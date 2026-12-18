@@ -52,6 +52,7 @@
 - 判定: ADDRESSED（re-review 4 @e4293fcb9cd848b548ce8c0d4ffca4ff9dfa05ab）
 - 判定: ADDRESSED（re-review 5 @af8ae2edcadcd3b248ca289d493b2fa1df2ac1a6）
 - 判定: ADDRESSED（re-review 6 @890f4871f739382daa0bcdda69f09fd76f2d1a7f）
+- 判定: ADDRESSED（re-review 7 @a14432293a8510876c7b92ad13bab540cf210b16）
 
 ## R2. 端末の時計が進んでいると、届かなくなった後も `追いついた` が出続け、手順書どおりに携帯を消すと未送信が戻らない
 - 成果物: crates/server/src/lib.rs:822-848 / docs/owner-migration.md §4
@@ -76,6 +77,7 @@
 - 判定: ADDRESSED（re-review 4 @e4293fcb9cd848b548ce8c0d4ffca4ff9dfa05ab）
 - 判定: ADDRESSED（re-review 5 @af8ae2edcadcd3b248ca289d493b2fa1df2ac1a6）
 - 判定: ADDRESSED（re-review 6 @890f4871f739382daa0bcdda69f09fd76f2d1a7f）
+- 判定: ADDRESSED（re-review 7 @a14432293a8510876c7b92ad13bab540cf210b16）
 
 ## R4. `label-guard-install.sh` は、Scenario 4 件の THEN を観測していない（網に繋がない・別の番号・何も書かない・どの起動の引数でも）
 - 成果物: tools/release/label-guard-install.sh:116-121,131,160-170 / .github/workflows/ci.yml:856-866
@@ -329,6 +331,7 @@ final reviewer（`superpowers:requesting-code-review` の code-reviewer）が、
 - 判定: ADDRESSED（re-review 2 @ada362712749ed565af8e85adc91d309c0546e0d）
 - 判定: ADDRESSED（re-review 5 @af8ae2edcadcd3b248ca289d493b2fa1df2ac1a6）
 - 判定: ADDRESSED（re-review 6 @890f4871f739382daa0bcdda69f09fd76f2d1a7f）
+- 判定: ADDRESSED（re-review 7 @a14432293a8510876c7b92ad13bab540cf210b16）
 
 ## final review（e487f5b..6ebe031。2 回目）
 
@@ -359,6 +362,7 @@ final reviewer（`superpowers:requesting-code-review` の code-reviewer）が、
 - 判定: ADDRESSED（re-review 3 @c0a669f4c227456b00331160d63909dd9edd0b38）
 - 判定: ADDRESSED（re-review 5 @af8ae2edcadcd3b248ca289d493b2fa1df2ac1a6）
 - 判定: ADDRESSED（re-review 6 @890f4871f739382daa0bcdda69f09fd76f2d1a7f）
+- 判定: ADDRESSED（re-review 7 @a14432293a8510876c7b92ad13bab540cf210b16）
 
 ## R28. 携帯の入れ直しのエミュレータの証跡が R2 の直しより前の head のもので、上書きが断られた理由も照らしていない（Task 13 の ⚠️）
 - 成果物: tools/android-st64-reinstall.sh
@@ -386,6 +390,7 @@ final reviewer（`superpowers:requesting-code-review` の code-reviewer）が、
 - kind: technical
 - 処置: rejected: 成果物の `.superpowers/sdd/st64-settle/report.md` は commit で直せるファイルではない —— `.gitignore:52` の `/.superpowers/sdd/` で追跡の外にあり（`git check-ignore -v .superpowers/sdd/st64-settle/report.md` が `.gitignore:52` を返す）、グラフが disk から読んで re-reviewer に渡し、`finish` が片付けで消す作業ファイル。追跡させると、片付けの削除が未 commit のまま残って merge gate が main に追従できず止まる（commit `701f4e441` が同じ理由で ST64 の作業報告を追跡から外した）。指摘の中身（報告が見出し 1 行で、試験の名前も出力も無い）は、この回の report.md の「settle（re-review 4 の後…）」の節で R30〜R42 ごとに、変えたもの・走らせた試験の名前・出力（`cargo test` の本数と rc・self-test の rc・変異で落ちたこと・`verify-run 13.1`／`14.1` の PASS と全文のログの場所）を書いて満たした
 - 判定: ADDRESSED（re-review 5 @af8ae2edcadcd3b248ca289d493b2fa1df2ac1a6）
+- 判定: ADDRESSED（re-review 7 @a14432293a8510876c7b92ad13bab540cf210b16）
 
 # ST64 code-verify（2 回目。HEAD 95ff34120。2026-12-18。Task 16（深掘り Q9・D25）の後）
 
@@ -456,6 +461,7 @@ PR #528 は draft で、head は `e4293fcb9`（いまの HEAD より 7 commit �
 - 処置: fixed 12.1
 - 判定: ADDRESSED（re-review 5 @af8ae2edcadcd3b248ca289d493b2fa1df2ac1a6）
 - 判定: ADDRESSED（re-review 6 @890f4871f739382daa0bcdda69f09fd76f2d1a7f）
+- 判定: ADDRESSED（re-review 7 @a14432293a8510876c7b92ad13bab540cf210b16）
 
 ## R33. 13.1 の台本に DB の合言葉の形の文字列が字面で書かれ、`check-db-secret.sh` が落ちる（CI `chain` の赤。14.1 の検査 7 本の外）
 - 成果物: tools/android-st64-reinstall.sh / openspec/changes/st64-unlabeled-guard-and-owner-migration/tasks.md
@@ -479,6 +485,7 @@ PR #528 は draft で、head は `e4293fcb9`（いまの HEAD より 7 commit �
 - 処置: fixed 16.2
 - 判定: ADDRESSED（re-review 5 @af8ae2edcadcd3b248ca289d493b2fa1df2ac1a6）
 - 判定: ADDRESSED（re-review 6 @890f4871f739382daa0bcdda69f09fd76f2d1a7f）
+- 判定: ADDRESSED（re-review 7 @a14432293a8510876c7b92ad13bab540cf210b16）
 
 ## R35. `check-vulns.sh` が `npm vite 7.3.7` の新しい勧告で落ちる（1.1 の検証。main も同じ版）
 - 成果物: web/package-lock.json / tools/check-vulns.sh
@@ -601,6 +608,7 @@ final reviewer（`superpowers:requesting-code-review` の code-reviewer）が、
 - 提案: §4 の 3 に「判定が `まだ` で、位置の行の今からの分が `先` なら、携帯の時計が進んでいる。消さずに時計を直し、強制停止して開き直してから `追いついた` まで待つ」を足し、`check-owner-migration-doc.sh` で確かめる。この組み合わせのサーバの試験（古い位置と先の位置が両方ある端末で `まだ` と `先` になる）を足す。spec の手順書の Requirement に 1 文足すのは、言い換えの範囲なら仮（design の D に反転条件を書く）でよい
 - 処置: fixed D28 仮
 - 判定: ADDRESSED（re-review 6 @890f4871f739382daa0bcdda69f09fd76f2d1a7f）
+- 判定: ADDRESSED（re-review 7 @a14432293a8510876c7b92ad13bab540cf210b16）
 
 ## R45. 守りの関数の doc コメントが R38 の後の順と逆で、R38 で生まれた D6 の例外が design・spec に書かれていない
 - 成果物: crates/collector-windows/src/main.rs, openspec/changes/st64-unlabeled-guard-and-owner-migration/design.md
@@ -609,6 +617,7 @@ final reviewer（`superpowers:requesting-code-review` の code-reviewer）が、
 - 提案: doc コメントを今の順に直す。design D6 に R38 の例外（一度も収集していない `--scheduled` は確かめずに静かに終わる）を 1 行、（仮）と反転条件つきで足す
 - 処置: fixed D29 仮
 - 判定: ADDRESSED（re-review 6 @890f4871f739382daa0bcdda69f09fd76f2d1a7f）
+- 判定: ADDRESSED（re-review 7 @a14432293a8510876c7b92ad13bab540cf210b16）
 
 ## R46. 小さな残り（予行の `icacls /remove:g`・Task 16 の Minor F1〜F3・`label-embed-check.sh` の `export`）
 - 成果物: tools/release/owner-migration-rehearsal.sh, tools/check-owner-migration-doc.sh, crates/server/src/st64_tests.rs, tools/release/label-embed-check.sh
@@ -617,6 +626,7 @@ final reviewer（`superpowers:requesting-code-review` の code-reviewer）が、
 - 提案: (1) 外す前の ACL を控えて戻すか、付いていないことを確かめてから外す。(2) 検査は段落の単位（空行で区切った塊）で照らす。試験の名前を Scenario に合わせる。(3) `export` を関数の中の `local` か、サブシェルに閉じる
 - 処置: fixed 16.2
 - 判定: ADDRESSED（re-review 6 @890f4871f739382daa0bcdda69f09fd76f2d1a7f）
+- 判定: ADDRESSED（re-review 7 @a14432293a8510876c7b92ad13bab540cf210b16）
 
 ## final review（3332fb4..a747adc。4 回目）
 
@@ -631,6 +641,7 @@ final reviewer（`superpowers:requesting-code-review` の code-reviewer）が、
 - kind: technical
 - 提案: 3 つの段で、段を探す語と別の「直す」の文（`時計.*直|日付と時刻`）を照らす。`--self-test` に、その文を消すと落ちる例を 3 段ぶん足す
 - 処置: fixed 16.2
+- 判定: ADDRESSED（re-review 7 @a14432293a8510876c7b92ad13bab540cf210b16）
 
 ## R48. R46 (2)（Task 16 F2）の直しが半分: `block_of` が段の 1 行目でなく、探す語の行から読む
 - 成果物: tools/check-owner-migration-doc.sh
@@ -638,6 +649,7 @@ final reviewer（`superpowers:requesting-code-review` の code-reviewer）が、
 - kind: technical
 - 提案: 探す語の行から上へ、番号つきの項目の行（か空行の次の行）まで戻ってから段を読む。`--self-test` に、探す語の前で折り返す例を足す
 - 処置: fixed 16.2
+- 判定: ADDRESSED（re-review 7 @a14432293a8510876c7b92ad13bab540cf210b16）
 
 ## R49. 小さな残り（試験のコメントの段の番号・§4 の 4 の待つ目安・予行の ACL の控えの後始末）
 - 成果物: crates/server/src/st64_tests.rs, docs/owner-migration.md, tools/release/owner-migration-rehearsal.sh
@@ -645,3 +657,4 @@ final reviewer（`superpowers:requesting-code-review` の code-reviewer）が、
 - kind: technical
 - 提案: (1) 「§4 の 4」に直す。(2) §4 の 4 に待つ時間の目安と「時計を直した後も変わらないときは、位置の権限・収集を確かめる」を 1 文足し、検査で照らす。(3) 控えの置き場を trap で消すか、die の前に消す
 - 処置: fixed 16.2
+- 判定: ADDRESSED（re-review 7 @a14432293a8510876c7b92ad13bab540cf210b16）
