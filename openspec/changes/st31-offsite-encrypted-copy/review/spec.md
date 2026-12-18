@@ -290,3 +290,115 @@
 - 処置: fixed design.md （Risks の行を「動画の原本と衛星に渡した記録の台帳を足すと 1 年目 約 100〜120 GB。Q19」に直した）
 
 - ほか: tasks 15.1 の `st31_send_ -- --list` の下限が弱い（今 36 本）との観察で、下限を 37（今の 36 本＋`st31_send_direct_` の 1 本）に上げた
+
+# Q20 の答えを写した後の確かめ（2026-12-18。`spec --answers Q20`）
+
+機械の検査（写した後の作業ツリー）:
+- `openspec validate st31-offsite-encrypted-copy --strict`: valid
+- `check_chain.py .`: OK（warn 1 件は FR-109 の SHALL の数で、この change の外）
+- `check_scenarios.py . st31-offsite-encrypted-copy`: FAIL 5 件（Q20 で足した 5 本の Scenario に印が無い。どれも未完の Task 16 が置く印で、16.2 の検証にこの検査の rc=0 が入っている）
+- `review_triage.py . st31-offsite-encrypted-copy`: FAIL 7 件（review/code.md R6・R25・R32・R45・R52・R74・R100。判定の後の commit 42949fa が成果物に触れた。この席の外の帳簿）
+- `spec_overlap.py candidates . st31-offsite-encrypted-copy`: 0 件（観点 7: 該当なし）
+
+観点 1・5・9 は今回の差分では該当なし（要件へ戻すもの無し。deep.md:315-317。explain.md は無い。ST31.md の完了の判定は enter の受け方に触れない）。
+観点 6 は review/answers.md（Q20: 写った。答え以外の変更は D28（仮））。
+
+## R28. Requirement の本文で「控えと違う紙は断らない」と「どの組とも合わない紙は断る」が同じ入力で食い違い、どちらを先に当てるかが書かれていない（重大度: 中）
+- 成果物: openspec/changes/st31-offsite-encrypted-copy/specs/distribution/spec.md
+- 根拠: spec.md:10 は「控えの指紋と違う → 断らずに渡す」と無条件に言い、spec.md:11 は「組の指紋を読めて、どれとも合わない → 控えの有無に依らず断る」と言う。控え A・組 A・紙 C は両方に当たる。Scenario「組の指紋を読めて、どの組とも合わない紙は、控えがあっても無くても断る」（:70-74）と design D25 の順（:264-268 の 1. が 4. より先）では断るが、本文だけ読むと「断らずに渡す」も読める
+- kind: technical
+- 提案: :10 の WHEN に「組の指紋を読めて、どの組とも合わない紙のときを除き」を足すか、:10 と :11 の順を入れ替えて「上の IF に当たらなければ」と書く
+- 処置: fixed specs/distribution/spec.md （断る IF を先に置き、控えと違う紙を受ける WHEN を「上の IF に当たらずに受けた紙」に直した。design D25 の 1.〜4. の順と揃う）
+
+## R29. 「どの組とも合わない紙は断る」の条件に「組が 1 つ以上ある」が無く、暗号化した組が 0 のときに全部の紙を断ると読める（重大度: 中）
+- 成果物: openspec/changes/st31-offsite-encrypted-copy/specs/distribution/spec.md
+- 根拠: spec.md:11 の IF は「組の指紋を読める…とき、そのどれとも合わない」だけで、組が 0 なら「どれとも合わない」が常に真になる。design D25 の 1.（「組が 1 つ以上あれば」）・3.（「暗号化した組が無いときは受ける」。design.md:265,267）と、Scenario「サーバの控えと違う紙でも受け、控えを替える」（GIVEN 組は無い・受ける。:58-62）と食い違う。今の `enter_allowed`（crates/installer/src/offsite.rs:209 の `!sets.is_empty()`）も組 0 は受ける
+- kind: technical
+- 提案: :11 の条件を「拠点内の暗号化した組が 1 つ以上あり、その指紋を読める（…）とき」に直す
+- 処置: fixed specs/distribution/spec.md （IF の条件を「拠点内の暗号化した組が 1 つ以上あり、その指紋を読める」に直し、design D25 の 1. も同じ字面にした）
+
+## R30. Scenario「サーバの控えと違う紙でも受け、控えを替える」が 3 つの主張を束ね、印を付ける試験がそのうち 1 つしか確かめられない（重大度: 中）
+- 成果物: openspec/changes/st31-offsite-encrypted-copy/specs/distribution/spec.md、openspec/changes/st31-offsite-encrypted-copy/tasks.md
+- 根拠: THEN（spec.md:62）は (1) rc=0 で 2 つの指紋が出力にある (2) 取り込んだ後の `key.json` の指紋が鍵 B (3) 設定の保管先が前と同じ、を AND で持つ。tasks 16.1 (c) は印をインストーラの純粋な関数の試験に付け、(2) は既存のサーバの試験 `st31_key_handoff_replaces_an_existing_key_after_matching_readback` が持つとするが、その試験（crates/server/src/st31_offsite_tests.rs:454-463）は `key.json` があることしか見ず、指紋が新しい鍵のものかを見ない。印も無い。(3) は 16.1 のどの試験も見ない。インストーラの側が (1) を満たせば、サーバが控えを替えなくてもこの Scenario は緑になる
+- kind: technical
+- 提案: Scenario を「インストーラは控えと違う紙を受けて 2 つの指紋を示す」と「サーバは引き継ぎを取り込むと控えを入れた紙の指紋に替え、保管先は変えない」の 2 本に割り、後者はサーバの試験（既存の試験に `key.json` の指紋が新しい鍵と同じかの確かめを足すか 16.2 の試験）に印を付ける
+- 処置: fixed specs/distribution/spec.md （インストーラ側「…2 つの指紋と戻し方を示す」とサーバ側「…控えをその紙の指紋に替え、保管先を変えない」の 2 本に割った。tasks 16.2 (a) でサーバの試験が key.json の指紋が鍵 B と同じこと・保管先が同じことを見る）
+
+## R31. Scenario「取り違えた紙の後に正しい紙を入れ直すと、元の保管庫へ送りが戻る」の THEN が 6 つの主張を束ねている（重大度: 低）
+- 成果物: openspec/changes/st31-offsite-encrypted-copy/specs/distribution/spec.md
+- 根拠: spec.md:86 の THEN は、鍵 B の間のスナップショットの数・失敗の種類 `repo_mismatch`、鍵 A の後の同じ id・スナップショットが 1 つ増える・状態 `ok`・保管先が一度も替わらない、を 1 本で持つ。片方の局面だけ直した作りでも、試験の書き方しだいで 1 本の緑に隠れる。tasks 16.2 が見る「`key.json` が鍵 A の指紋に戻る」は Scenario に無い
+- kind: technical
+- 提案: 「違う紙の間は送らず `repo_mismatch` を残し、控えた id と保管先を変えない」と「正しい紙に戻すと同じ保管庫へ送り `ok` になる」の 2 本に割る（16.2 の試験 1 本に 2 つの印を付けてよい）
+- 処置: fixed specs/distribution/spec.md （「取り違えた紙の間は送らず、保管庫の id と保管先を変えない」と「…元の保管庫へ送りが戻る」の 2 本に割り、key.json が鍵 A に戻ることを後者の THEN に足した。tasks 16.2 (b) を揃えた）
+
+## R32. Requirement の本文の「違う紙の間に取った拠点内の組は、その紙の鍵で暗号化される（その紙で解ける）」を、どの Scenario も言っていない（重大度: 低）
+- 成果物: openspec/changes/st31-offsite-encrypted-copy/specs/distribution/spec.md
+- 根拠: spec.md:13 の最後の文。Q20 の答え（deep.md:308）で本人が受け入れた帰結だが、:58-86 の 5 本の Scenario と tasks 16.2 はどれも、違う紙の間に取った組の `encryption.json` の指紋や `backup-decrypt` で解けるかを見ない
+- kind: technical
+- 提案: 約束として残すなら、16.2 の流れの鍵 B の間に組を 1 つ取らせ、その組の印の指紋が鍵 B のものであることを THEN に足す。約束でなく説明なら、本文から design D25 の段落（design.md:270）へ移す
+- 処置: fixed specs/distribution/spec.md （約束でなく Q20 で受け入れた帰結の説明なので、本文から外し design D25 の段落に残した）
+
+## R33. Scenario「選んだ置き場が見えないときは、指紋を示して受ける」が既定の置き場の組の有無を決めておらず、片方だけ読めるときの受け方を落とせない（重大度: 低）
+- 成果物: openspec/changes/st31-offsite-encrypted-copy/specs/distribution/spec.md
+- 根拠: spec.md:78 の GIVEN は「選んだ置き場のフォルダが無く、控えも無い」だけ。design D25 の 1.（design.md:265）は既定と選んだ置き場の両方が見えるときだけ組で判定し、選んだ置き場が見えなければ既定の置き場に合わない組があっても 2. で受ける。既定の置き場が空の試験だけでは、「既定の置き場の組で判定して断る」作りも、D25 の否（provisional.jsonl の D25 resolved。指紋の集まりが空になってどの紙も受ける）と同じ型の取りこぼしも見分けられない
+- kind: technical
+- 提案: GIVEN に「既定の置き場には打ち込む紙と合わない暗号化した組がある」を足し、それでも受けて「確かめられなかった」を示すことを THEN で見る（D25 の読み方を変えるなら design と spec を一緒に直す）
+- 処置: fixed specs/distribution/spec.md （GIVEN に既定の置き場の鍵 A の組を足し、鍵 C の紙で受けて「確かめられなかった」を示すことを見る形にした。design D25 の 2. と tasks 16.1 (c) も揃えた）
+
+## R34. tasks 16.1 の試験の数の下限 5 が、今ある 3 本に 2 本を足すだけで通る（重大度: 低）
+- 成果物: openspec/changes/st31-offsite-encrypted-copy/tasks.md
+- 根拠: tasks.md:165 の `st31_key_enter_ -- --list` の下限は 5。今ある `st31_key_enter_` の試験は 3 本（crates/installer/src/offsite.rs:616・628・663）。16.1 (c) が印を付ける Scenario は 4 本で、「どの組とも合わない紙は、控えがあっても無くても断る」は控えあり・控え無しの 2 つの場合を持つ
+- kind: technical
+- 提案: 下限を 7（今の 3 本 ＋ Scenario 4 本）に上げる（Q19 の確かめで 15.1 の下限を今の本数＋足す本数に上げたのと同じ形）
+- 処置: fixed 16.1 （下限を 7 に上げた。今の 3 本 ＋ インストーラ側の Scenario 4 本）
+
+## R35. D28（仮）の示す文（`repo_mismatch` で止まる・入れ直せば戻る）は観測できる出力だが、design にだけあり spec に無い（重大度: 低）
+- 成果物: openspec/changes/st31-offsite-encrypted-copy/design.md
+- 根拠: design.md:303 は「保管庫の鍵と違う紙なら拠点外の送りが `repo_mismatch` で止まる。正しい紙を `offsite-key enter` で入れ直せば元の保管庫へ戻る」を示すと決め、tasks 16.1 (a) もこの文を作らせる。spec.md:10 と Scenario（:62）は 2 つの指紋しか言わない。`openspec archive` は main specs しか更新しないので、この案内は正典に残らない
+- kind: technical
+- 提案: spec.md:10 の「控えていた指紋と打ち込んだ紙の指紋を示す」に案内の中身を足し、Scenario の THEN（R30 で割った後のインストーラ側）に出力の確かめを足す
+- 処置: fixed specs/distribution/spec.md （受けた後に示す文（2 つの指紋・repo_mismatch で止まる・enter で入れ直せば戻る）を本文に置き、インストーラ側の Scenario の THEN で見る）
+
+## R36. design D25 の冒頭が「下の第 2・3 段」を指すが、書き直した後の段の並び（1.〜4.）と合わない（重大度: 低）
+- 成果物: openspec/changes/st31-offsite-encrypted-copy/design.md
+- 根拠: design.md:259「`enter` の受け方（下の第 2・3 段）は第 7 回の Q20 で本人が決めた」。書き直した後の受け方は :264-271 の段落と 1.〜4. の番号付きの並びにあり、「第 2・3 段」はもう存在しない並びを指している
+- kind: technical
+- 提案: 「下の受け方（1.〜4.）」に直す
+- 処置: fixed design.md （「下の 1.〜4.」に直した）
+
+## R37. 書き直した D25 に「保管庫の合言葉」「鍵を失った回の口」が残る（重大度: 低）
+- 成果物: openspec/changes/st31-offsite-encrypted-copy/design.md
+- 根拠: `python3 scripts/wording.py …/design.md` が design.md:270「合言葉」・:264「の口」を挙げる。:270 は restic の保管庫のパスワード、:264 は `offsite-key enter` のサブコマンドを指す
+- kind: technical
+- 提案: 「保管庫のパスワード（鍵から作る）」「鍵を失ったときに使うサブコマンド」に直す
+- 処置: fixed design.md （「保管庫のパスワード（鍵から作る）」「鍵を失ったときに使うサブコマンド」に直した）
+
+# R28〜R37 の処置の確かめ（2026-12-18）
+
+- R28・R29・R31・R32・R35・R36・R37: spec distribution:10-13 と design D25（:259-275）・D28（:303）で閉じた。Q20 の 4 つの要素（控えと違う紙を受けて控えを替える／組の指紋を読めて組があれば合う紙だけ／選んだ置き場が見えなければ指紋を示して受ける／違う紙の間は `repo_mismatch` で送らず正しい紙で同じ保管庫へ戻る）は本文と 7 本の Scenario にある
+- R30・R33・R34: spec の側は閉じた（Scenario を割り、GIVEN に既定の置き場の鍵 A の組を足した）。tasks の側は下の R38 のとおり、直した 16.1 が壊れた形で入っている
+- `openspec validate --strict`: valid / `check_chain`: OK / `check_scenarios`: FAIL 7 件（Q20 の Scenario 7 本の印が無い。未完の Task 16 が置く）/ `review_triage`: FAIL 7 件（code.md R6 ほか。前回と同じ、この席の外）
+
+## R38. tasks.md に Task 4.2〜15.2 が丸ごと 2 回入り、Task 16.1 が食い違う 2 つの版で残っている（重大度: 高）
+- 成果物: openspec/changes/st31-offsite-encrypted-copy/tasks.md
+- 根拠: `git diff -U0 -- tasks.md` は :160 に 118 行を足す 1 か所だけ。`sed -n 60,158p` と `sed -n 166,264p` を diff すると一致し（済んだ 4.2〜15.2 の写し）、番号の重なりは 20 件（4.2・4.3・4.4・5.1・5.2・6.1・6.2・7.1・8.1・9.1・10.1〜10.4・11.1・13.1・14.1・15.1・15.2・16.1）。`## Task 16` も :160 と :266 の 2 回ある。2 つの 16.1 は中身が食い違う:
+  - :164 の 16.1 は直した後の (c)（「…2 つの指紋と戻し方を示す」「…既定の置き場に合わない組があっても指紋を示して受ける」、控えあり・無しの両方）を持つが、次の行 :165 は Task 4.1 の検証（`st31_key_ … -ge 5`。:59 と同じ）で、clippy と絞った検証が無い
+  - :270 の 16.1 は直した後の検証（`st31_key_enter_ … -ge 7` と clippy）を持つが、(c) は直す前の字面のまま。いまの spec に無い Scenario の名前「サーバの控えと違う紙でも受け、控えを替える」「選んだ置き場が見えないときは、指紋を示して受ける」を印に付けさせ、控えが替わることを既存の `st31_key_handoff_replaces_an_existing_key_after_matching_readback` に任せている（R30 の処置と食い違う）
+  - 下流の Task agent が :270 の (c) に従うと、印は spec に無い名前に付き（`check_scenarios` は `spec に無い Scenario を指す印` の warn しか出さず、16.2 の `check_scenarios` rc=0 で初めて落ちる）、:164 に従うと試験の本数の下限が 5 のままになる
+- kind: technical
+- 提案: :160〜:265（壊れた 1 回目の Task 16 と、済んだ Task の写し）を消し、:270 の 16.1 の (c) を :164 の直した字面に置き換える。直した後に番号の重なりが 0 件で、16.1 が 1 つだけ残ることを確かめる
+- 処置: fixed tasks.md （写り込んだ 1 つ目の Task 16 と Task 4.2〜15.2 の写しを消し、16.1 の (c) を直した後の字面にした。tasks.md の差分は Task 16 の節だけ）
+
+## R39. 本文の「上の IF に当たらずに受けた紙」が、上にある 2 つの IF のどちらを指すか読み分けられない（重大度: 低）
+- 成果物: openspec/changes/st31-offsite-encrypted-copy/specs/distribution/spec.md
+- 根拠: spec.md:12 の「上の IF」より上に、:7「IF 3 回とも打ち直した鍵が合わない…」と :10「IF 拠点内の暗号化した組が 1 つ以上あり…」の 2 つの IF がある。意図は :10 だが、字面は特定しない
+- kind: technical
+- 提案: 「上の、組の指紋と合わない紙を断る IF に当たらずに受けた紙」のように名指す
+- 処置: fixed specs/distribution/spec.md （「組と合わない紙を断る上の IF に当たらずに」と名指しした）
+
+# R38・R39 の処置の確かめ（2026-12-18）
+
+- R38: 閉じた。`git diff -U0 -- tasks.md` は :160 に 12 行（Task 16 の節）を足す 1 か所だけで、番号の重なりは 0 件、`## Task 16` は 1 つ。16.1 の (c) は直した後の字面、検証は `st31_key_enter_ … -ge 7` と clippy。Q20 の Scenario 7 本の名前は、どれも tasks.md に 1 回ずつ（16.1 に 4 本、16.2 に 3 本）ある
+- R39: 閉じた。spec.md:12 が「組と合わない紙を断る上の IF」と名指す
+- `openspec validate --strict`: valid / `check_scenarios`: FAIL 7 件（Q20 の 7 本の印は未完の Task 16 が置く）
+- 新しい指摘なし
