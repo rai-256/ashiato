@@ -323,7 +323,7 @@ soak_evaluate() {
   soak_collector_pid "$dir/collector.pid"
   [[ "$(<"$dir/health")" == 200 ]] || die "置き終わりの healthz が 200 ではない"
   for svc in ashiato-db ashiato-server ashiato-updater; do
-    tail -n 1 "$dir/services/$svc" | grep -q '|RUNNING|' || die "$svc が置き終わりに実行中でない"
+    tail -n 1 "$dir/services/$svc" | grep '|RUNNING|' >/dev/null || die "$svc が置き終わりに実行中でない"
   done
   [[ -f "$dir/collector.pid" ]] || die 'PC の収集アプリの PID の読みが無い'
   soak_out "collector outage_notice_unavailable=$(grep -c 'outage_notice_unavailable' "$dir/logs/collector.log" 2>/dev/null || true)"
@@ -545,7 +545,7 @@ soak_run() {
   fi
   if [[ -n "$SOAK_PROFILE" && -z "$SOAK_DOWNLOADS" ]]; then
     local downloads
-    downloads="$(reg.exe query 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders' /v '{374DE290-123F-4565-9164-39C4925E467B}' 2>/dev/null | tr -d '\r' | sed -n 's/.*REG_[A-Z_]*[[:space:]]\{1,\}//p' | head -n 1)"
+    downloads="$(reg.exe query 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders' /v '{374DE290-123F-4565-9164-39C4925E467B}' 2>/dev/null | tr -d '\r' | sed -n 's/.*REG_[A-Z_]*[[:space:]]\{1,\}//p' | awk -v n=1 'NR<=n')"
     downloads="${downloads//%USERPROFILE%/$USERPROFILE}"
     [[ -n "$downloads" ]] || downloads="$USERPROFILE\\Downloads"
     SOAK_DOWNLOADS="$(soak_native_path "$downloads")"
@@ -712,9 +712,9 @@ EOF
   for name in soak_service_failures soak_log_errors soak_check_records soak_collector_no_queries soak_collector_restart_gap soak_collector_pid; do
     [[ "$wiring" == *"$name"* ]] || die "self-test: 実地の判定関数を呼んでいない: $name"
   done
-  reset_line="$(grep -n '^sc\|^taskkill\|^reg\|^icacls' "$calls" | head -n 1 | cut -d: -f1)"
-  rule_line="$(grep -n '^netsh .*delete rule' "$calls" | head -n 1 | cut -d: -f1)"
-  setup_line="$(grep -n '^setup install' "$calls" | head -n 1 | cut -d: -f1)"
+  reset_line="$(grep -n '^sc\|^taskkill\|^reg\|^icacls' "$calls" | awk -v n=1 'NR<=n' | cut -d: -f1)"
+  rule_line="$(grep -n '^netsh .*delete rule' "$calls" | awk -v n=1 'NR<=n' | cut -d: -f1)"
+  setup_line="$(grep -n '^setup install' "$calls" | awk -v n=1 'NR<=n' | cut -d: -f1)"
   (( reset_line < rule_line && rule_line < setup_line )) || die 'self-test: 掃除・塞ぎ・インストールの順序が違う'
   [[ ! -e "$work/C:/ProgramData/ashiato-updater/status.json" ]] || die 'self-test: status.json が残っている'
   # GitHub Actions の Windows runner には unzip が無い。置く段も PowerShell の Expand-Archive で配る zip を開けること
@@ -1009,7 +1009,7 @@ soak_self_test() {
   grep -q '\*\*\*' "$work/secrets/out" "$work/secrets/err" || die "self-test: redaction marker missing"
   # Scenario: 置く段の台本は観測を出さずに落ちる道を持たない
   "$root/tools/release/check-ng-observations.sh" "$0" >/dev/null || die "self-test: observation checker failed"
-  ! find "$TMPDIR" -mindepth 1 \( -name 'ch22-soak-eval.*' -o -name 'ch22-soak-observed.*' \) | grep -q . || die 'self-test: 判定の一時置き場が残った'
+  ! find "$TMPDIR" -mindepth 1 \( -name 'ch22-soak-eval.*' -o -name 'ch22-soak-observed.*' \) | grep . >/dev/null || die 'self-test: 判定の一時置き場が残った'
 }
 
 # 判定の時刻: 置く段の始まり・置く間の始まり・収集アプリを止めた・起こし直した・置き終わり。

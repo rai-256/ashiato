@@ -450,9 +450,9 @@ EOF
   local fake="$work/ashiato-collector-windows.exe"
   printf 'fake' >"$fake"
   ASHIATO_BUILD_VERSION="0.4.0-dev.20261102" version="0.4.0-dev.20261102" archive_collector "$work/dev.zip" "$fake"
-  zipinfo -1 "$work/dev.zip" | grep -Fxq ashiato-collector-windows-dev.exe
+  zipinfo -1 "$work/dev.zip" | grep -Fx ashiato-collector-windows-dev.exe >/dev/null
   ASHIATO_BUILD_VERSION="0.4.0" version="0.4.0" archive_collector "$work/official.zip" "$work/ashiato-collector-windows.exe"
-  zipinfo -1 "$work/official.zip" | grep -Fxq ashiato-collector-windows.exe
+  zipinfo -1 "$work/official.zip" | grep -Fx ashiato-collector-windows.exe >/dev/null
 }
 
 # 重い --self-test とは別。組み立てはせず、VC ランタイムの写しと許諾の行だけを見る（CH28 D1）
@@ -493,7 +493,7 @@ self_test_zip_extraction() {
   local work fake archive destination calls previous_path
   # Git Bash では、同じ local 文で先に初期化した変数を後ろの初期値から参照できない。
   # ここへ戻すと Windows の package-windows だけが止まるため、実装の形も自己試験する。
-  if declare -f extract_zip | grep -Fq 'local archive="$1" destination="$2" ps_archive="$archive" ps_destination="$destination"'; then
+  if declare -f extract_zip | grep -F 'local archive="$1" destination="$2" ps_archive="$archive" ps_destination="$destination"' >/dev/null; then
     die 'zip 展開の引数と PowerShell 用の値を同じ local 文で初期化している'
   fi
   work="$(mktemp -d "${TMPDIR:-/tmp}/release-zip-extraction.XXXXXX")"

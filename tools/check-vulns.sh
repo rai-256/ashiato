@@ -489,8 +489,8 @@ GH
   printf '%s' $'依存: ansi_term\n版: 0.12.1\n勧告: RUSTSEC-2021-0139\n重大度: 不明\nURL: https://osv.dev/vulnerability/RUSTSEC-2021-0139' | diff -u - "$gh_body_dir/create-1" || return 1
   printf '%s' $'依存: lodash\n版: 4.17.20\n勧告: GHSA-29mw-wpgm-hmr9\n重大度: 5.3\nURL: https://osv.dev/vulnerability/GHSA-29mw-wpgm-hmr9\n依存: lodash\n版: 4.17.20\n勧告: GHSA-35jh-r3h4-6jhm\n重大度: 7.2\nURL: https://osv.dev/vulnerability/GHSA-35jh-r3h4-6jhm\n依存: lodash\n版: 4.17.20\n勧告: GHSA-r5fr-rjxr-66jc\n重大度: 8.1\nURL: https://osv.dev/vulnerability/GHSA-r5fr-rjxr-66jc\n依存: lodash\n版: 4.17.20\n勧告: GHSA-xxjr-mmjv-4gpg\n重大度: 6.9\nURL: https://osv.dev/vulnerability/GHSA-xxjr-mmjv-4gpg' | diff -u - "$gh_body_dir/create-2" || return 1
   echo "== Scenario: ラベルが無いと空の文字で答える gh でも、ラベルを作ってから issue を立てる"
-  label_line="$(grep -n '^label create 脆弱性' "$gh_log" | head -n1 | cut -d: -f1)"
-  issue_line="$(grep -n '^issue create ' "$gh_log" | head -n1 | cut -d: -f1)"
+  label_line="$(grep -n '^label create 脆弱性' "$gh_log" | awk -v n=1 'NR<=n' | cut -d: -f1)"
+  issue_line="$(grep -n '^issue create ' "$gh_log" | awk -v n=1 'NR<=n' | cut -d: -f1)"
   [[ -n "$label_line" && -n "$issue_line" && "$label_line" -lt "$issue_line" ]] || return 1
   echo "== Scenario: ラベルがあれば、作り直さない"
   : >"$gh_log"
