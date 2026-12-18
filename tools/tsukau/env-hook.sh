@@ -1267,6 +1267,22 @@ EOF2
   pc_up pc3 || ng "PC の相手が rc≠0 で終わった: $(cat "$pb/pc3.out")"
   local log3 guide3 ready3; log3="$(pclog pc3)"; ready3="$pb/pc3/ready"; guide3="$(sed -n 's/^GUIDE=//p' "$ready3")"
 
+  starts_ok3() { # $1=state。connect.start があり、listener.<pid>.start が 2 つ以上あって中身があり、その PID は生きていない
+    local f p st n=0
+    [ -s "$1/connect.start" ] || return 1
+    for f in "$1"/listener.*.start; do
+      [ -s "$f" ] || return 1
+      p="${f##*/listener.}"; p="${p%.start}"
+      st="$(ps -o stat= -p "$p" 2>/dev/null)"; [ -z "$st" ] || [[ "$st" == Z* ]] || return 1
+      n=$((n + 1))
+    done
+    [ "$n" -ge 2 ]
+  }
+  # 試験: up は connect と一時の口（WSL 側の待ち受けと Windows 側の powershell）の starttime を書く。書かなければ、片付けも
+  # close_listeners も照合で止めず、一時の口が確かめの後も残る（review/code.md R84・R89）
+  chk "up は connect.start と、一時の口ごとの listener.<pid>.start（WSL 側と Windows 側の 2 つ以上）を書き、確かめの後に一時の口は 1 つも生きていない" \
+    'starts_ok3 "$pb/pc3"'
+
   # 試験: install-server が読む port は、Sandbox へ渡す共有の pc/ に必ず写す
   chk "PC server の port は共有の pc/server-port.txt にあり、install-server が同じ値を読める" \
     '[ -s "$pb/pc3.f/server-port-seen" ] && cmp -s "$HOOK_DIR/pc/server-port.txt" "$pb/pc3.f/server-port-seen"'
@@ -1795,6 +1811,9 @@ EOF2
   chk "up の group を止めた後も箱とエミュレータは生きていて、up と別の session にいる" \
     '[ -f "$ab/ph13/ready" ] && ! unav ph13 && [ -n "$box13" ] && [ -n "$emu13" ] && ! dead "$box13" && ! dead "$emu13" \
       && [ "$(ps -o sid= -p "$box13" | tr -d " ")" != "$up13" ] && [ "$(ps -o sid= -p "$emu13" | tr -d " ")" != "$up13" ]'
+  # 試験: 箱の args は印 ashiato-tsukau-box で始まる。印が消えると verify-batch.sh の snap が箱の残りを数えない（review/code.md R85・R88）
+  chk "箱のプロセスの args は ashiato-tsukau-box で始まる" \
+    '[ -n "$box13" ] && ps -o args= -p "$box13" | grep -q "^ashiato-tsukau-box\( \|$\)"'
   ph_down ph13
   chk "その後の down は端末のログを写してから emu kill し、箱とエミュレータは生きておらず、rc=0" \
     'ordered "$(adblog ph13)" " -s emulator-5600 logcat -d" " -s emulator-5600 emu kill" && [ -s "$ab/ph13.ev/phone-logs/logcat.txt" ] \

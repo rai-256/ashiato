@@ -861,7 +861,7 @@ rec = {"argv": a, "path": env("PATH"), "which_adb": shutil.which("adb"), "which_
        "pc_zips": env("ASHIATO_TSUKAU_PC_ZIPS")}
 with open(env("FAKE_LOG"), "a") as f:
     f.write(json.dumps(rec, ensure_ascii=False) + "\n")
-for k in ("FAKE_LEAVE_DOCKER", "FAKE_LEAVE_PS", "FAKE_LEAVE_BOX"):
+for k in ("FAKE_LEAVE_DOCKER", "FAKE_LEAVE_PS", "FAKE_LEAVE_BOX", "FAKE_LEAVE_OTHER"):
     if env(k):
         open(env(k), "w").close()
 if env("FAKE_SCRIBBLE"):
@@ -936,6 +936,8 @@ SHF
 echo "  PID COMMAND"
 if [[ -n "${FAKE_LEAVE_PS:-}" && -e "$FAKE_LEAVE_PS" ]]; then echo "4242 /x/qemu-system-x86_64 -avd ashiato-tsukau-api35 -port 5580 -no-window"; fi
 if [[ -n "${FAKE_LEAVE_BOX:-}" && -e "$FAKE_LEAVE_BOX" ]]; then echo "4244 ashiato-tsukau-box infinity"; fi
+# 打ち切りの後にだけ現れる、こちらが立てていないもの（印の無い sleep infinity・ほかの AVD）。数えないことを見る（review/code.md R88）
+if [[ -n "${FAKE_LEAVE_OTHER:-}" && -e "$FAKE_LEAVE_OTHER" ]]; then echo "4246 sleep infinity"; echo "4247 /x/qemu-system-x86_64 -avd ashiato-api35 -port 5556"; fi
 echo "4245 sleep infinity"
 echo "4243 /x/qemu-system-x86_64 -avd ashiato-api35 -port 5554"
 SHF
@@ -962,7 +964,7 @@ mk_sdk() {
 
 reset_case() { # 偽の台本のつまみを初期値に戻し、この場面の置き場を新しくする
   unset FAKE_STOP FAKE_MODE FAKE_RC FAKE_CLEANUP FAKE_TITLES FAKE_EVIDENCE FAKE_SCRIBBLE FAKE_INIT_RC FAKE_BUILD_RC \
-    FAKE_LEAVE_DOCKER FAKE_LEAVE_PS FAKE_LEAVE_BOX FAKE_TERM_MARK FAKE_WSB_CWD_LOG VB_PATH VB_ANDROID_HOME VB_SDK_ROOT VB_RECHECK VB_TERM VB_KILL VB_WIN_CWD
+    FAKE_LEAVE_DOCKER FAKE_LEAVE_PS FAKE_LEAVE_BOX FAKE_LEAVE_OTHER FAKE_TERM_MARK FAKE_WSB_CWD_LOG VB_PATH VB_ANDROID_HOME VB_SDK_ROOT VB_RECHECK VB_TERM VB_KILL VB_WIN_CWD
   CASE_N=$((CASE_N + 1))
   OUTR="$T/home/someone/.local/state/ashiato2/tsukau-$CASE_N"
   FAKE_LOG="$T/calls-$CASE_N.jsonl"
@@ -1196,13 +1198,14 @@ test_seat() {
   VB_TERM=1; VB_KILL=1
   vb "$d" t1
   check "携帯の段落" "携帯: 時間の上限で打ち切った。片付けに残りがある" "$(para 携帯)"
+  # 打ち切りの後にだけ現れる、印の無い sleep infinity とほかの AVD のエミュレータは数えない（review/code.md R88）
   reset_case; d="$T/s16b"; mk_case "$d" t1 "$AND"
-  export FAKE_MODE=hang
+  export FAKE_MODE=hang FAKE_LEAVE_OTHER="$T/mark16b"
   VB_TERM=1; VB_KILL=1
   vb "$d" t1
-  check "ほかの AVD のエミュレータは残りに数えない" "携帯: 時間の上限で打ち切った" "$(para 携帯)"
+  check "ほかの AVD のエミュレータと印の無い sleep infinity は残りに数えない" "携帯: 時間の上限で打ち切った" "$(para 携帯)"
   # 試験: 席が KILL で終わり、エミュレータは無く携帯の網を持たない箱だけが残っても、片付けに残りがあると書く（review/code.md R85）。
-  # 印の無い sleep infinity は数えない
+  # 印の無い sleep infinity を数えないことは s16b が見る
   reset_case; d="$T/s16c"; mk_case "$d" t1 "$AND"
   export FAKE_MODE=hang FAKE_LEAVE_BOX="$T/mark16c"
   VB_TERM=1; VB_KILL=1

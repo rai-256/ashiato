@@ -103,3 +103,24 @@
 - `tools/test-android-emulator.sh` → rc=0、`tools/tsukau/public-title.sh --self-test` → rc=0
 - `python3 scripts/review_triage.py . ch21-trial-use-before-verify --no-verdict` → triage: OK
 - shellcheck はこの PC に無く走らせていない。本物の Sandbox（8.1）とエミュレータ（10.1）はこの回は走らせていない（変えたのは PID の照合・箱の argv[0]・snap の数え方・文書）
+
+## settle（R88〜R90）
+
+### R88（fixed D22）
+- 直す前の再現: `snap` の awk を `/ashiato-tsukau-box|sleep infinity|-avd/` に広げた mutant で `tools/tsukau/verify-batch.sh --self-test` → rc=0。env-hook.sh の箱を `exec sleep infinity` に戻した mutant で `tools/tsukau/env-hook.sh --self-test` → rc=0（指摘どおり）
+- 変えたもの: tools/tsukau/verify-batch.sh —— 偽の ps に `FAKE_LEAVE_OTHER`（打ち切りの後にだけ `4246 sleep infinity` と `4247 … -avd ashiato-api35 -port 5556` を出す）を足し、s16b がそれを使う（check 名「ほかの AVD のエミュレータと印の無い sleep infinity は残りに数えない」）。s16c の注釈を直した。tools/tsukau/env-hook.sh —— ph13 に「箱のプロセスの args は ashiato-tsukau-box で始まる」の check
+- 直した後の mutant: awk の mutant → verify-batch `--self-test` rc=1（`NG: ほかの AVD のエミュレータと印の無い sleep infinity は残りに数えない`）。`exec -a` を外す mutant → env-hook `--self-test` rc=1（`NG 箱のプロセスの args は ashiato-tsukau-box で始まる`）
+
+### R89（fixed D3）
+- 直す前の再現: up の `proc_start … >` 3 か所（listener.$pid.start・listener.$lpid.start・connect.start）を消した mutant で env-hook `--self-test` → rc=0（指摘どおり）
+- 変えたもの: tools/tsukau/env-hook.sh —— pc3（PC の up が通る回）の直後に `starts_ok3` の check「up は connect.start と、一時の口ごとの listener.<pid>.start（WSL 側と Windows 側の 2 つ以上）を書き、確かめの後に一時の口は 1 つも生きていない」
+- 直した後の mutant: 同じ 3 か所を消す → rc=1（`NG up は connect.start と、…`）
+
+### R90（fixed D22）
+- 変えたもの: specs/verify-environment/spec.md の「片付けに残りがあるとみなす」の列挙に箱（印 `ashiato-tsukau-box`）を足した。design.md D22 に「箱の印」の項を足した
+- `openspec validate ch21-trial-use-before-verify --strict` → valid
+
+### 走らせたもの（直した木）
+- `tools/tsukau/verify-batch.sh --self-test` → rc=0（`verify-batch --self-test: ok`）
+- `tools/tsukau/env-hook.sh --self-test` → rc=0（`env-hook.sh --self-test: 通った`。新しい 2 つの check が OK）
+- shellcheck はこの PC に無く走らせていない。本物の Sandbox（8.1）とエミュレータ（10.1）は走らせていない（変えたのは試験と文書だけで、製品側の台本の振る舞いは変えていない）

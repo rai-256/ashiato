@@ -281,6 +281,7 @@ harness2 は非公開の repo なので、依頼の本文に CH21 の決定を�
 - `adb` は全部、箱の中の adb のサーバに対して `-s <serial>`（D35（仮））。`adb devices` だけは名指ししない（自分の serial が残っているかを見る）。実機・ほかのエミュレータに入れない・止めない（ST53 D14 の「実機には入れない」と同じ向き）。席の `PATH` には `adb` を置かず、席が端末に届く口は `phone.sh` だけ（D32）
 - 画面を出さない: 席は `adb exec-out screencap` で写しを撮るので窓は要らない。Sandbox（Q9）と違い、本人のデスクトップに窓が出ない
 - 片付け: `logcat -d` を `$TSUKAU_EVIDENCE/phone-logs/` へ写してから `emu kill`、残れば `emu_stop_own`。止めた後もその serial が `adb devices` に残れば rc≠0
+- 箱の印: 網を持たない箱（D35（仮））の `sleep` は `exec -a ashiato-tsukau-box` で起こし、プロセスの名前を `ashiato-tsukau-box` にする。箱は up と別の session にいるので、席が KILL で終わって down に届かないと箱だけが残りうる。`verify-batch.sh` の `snap` はこの印のプロセスを `box:<pid>` として数え、呼ぶ前に無かった箱が残れば「片付けに残りがある」と書く。印の無い `sleep infinity` とほかの AVD は数えない（review/code.md R85・R90）
 - 確認バッチの準備の `install_on_emulators`（そのとき繋がっているエミュレータ全部に本人のサーバ向けの APK を入れる）は、この PC の adb のサーバに繋がっているエミュレータに入れる。席のエミュレータは箱の中の別の adb のサーバにだけ繋がるので、手で呼んだ席のエミュレータが動いている間に別の確認バッチの準備が走っても入らない（D35（仮））
 - 失わない側: 毎回まっさらで、本人のエミュレータ・実機・計測テストに触れない。AVD を残すだけ
 - 費用: エミュレータの起動（冷えた起動で数分）とメモリ（数 GB）。KVM が使えない日は携帯の相手が回らない
