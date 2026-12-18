@@ -1630,3 +1630,22 @@ spec の Requirement の文「木の中のファイルを指す symlink でも�
 - kind: technical
 - 処置: fixed 15.1 —— 判定は変えない（安全側のまま）。docs/testing.md §4.7 の「入れ方」の括弧に、`~/.local` や `~/.local/state` など置き場の途中のフォルダが dotfiles の管理による正当な symlink でも切になり、置き場は実体のフォルダで作ることを足した。tools/verify-prep.sh の判定の注釈にも同じことを 1 文足した（コードの振る舞いは変えていない）。`verify-batch.sh --self-test` rc=0
 - 判定: ADDRESSED（re-review 19 @dff7294f9ebb9ab3cded3c983186cd79ef0b9787）
+
+## final review（ab25d0f..bc20217）
+
+2 回目の final review。settle（dff7294f9。R84〜R87）の範囲 e75099e..bc20217 を全部読み、そのうえでブランチ全体を見た。申し送り（docs/handoff/CH21.md）は無い。1 回目が読まなかった public-title.sh・pc/*.ps1（probe.ps1 を含む）・pc.sh・phone.sh・verify-batch.sh の 1〜1326 行も全文を読んだ。読んでいないのは、verify-batch.sh の 1326 行以降、env-hook.sh の本体の大半（up_web・up_pc・up_android・real_check_*）、build-pc.sh、wsb-bin.sh、emulator-start.sh の差分、design・spec・tasks・deep の本文。これらには所見を出していない。HEAD で `public-title.sh --self-test`・`verify-batch.sh --self-test`・`env-hook.sh --self-test`・`tools/test-android-emulator.sh` はどれも rc=0 だった。`check_scenarios.py` と `evidence.py check --story` も OK。Critical・Important は無い。R84 の照合の向き（starttime が無い・合わないときは止めない）と、R85 の `snap` の awk が本物の `exec -a` の args に合うことは確かめた。Task 15 の F1・F2、⚠️15.2、Task 16 の仕分けは 1 回目に同意する。そのほか次を推奨する（merge は止めない）。Task gate の証跡が HEAD より古く、`evidence.py check --task` は 8・10・13・14 で FAIL を返す。本物の Sandbox の 8.1（R81・R84 より前の版）と本物のエミュレータの 10.1（R85 より前の版）は、走らせ直すのが安全である。HEAD の CI は、最後に走った ecd9b072d より後の版でまだ緑を確かめていない。
+
+## R88. R85 の直しの試験が、箱に印を付ける側も、印の無いものを数えない側も固定していない
+- 成果物: tools/tsukau/verify-batch.sh（:938-940 の偽の ps。s16b・s16c）、tools/tsukau/env-hook.sh（:773 の `exec -a ashiato-tsukau-box`。ph13 など箱の試験）
+- 根拠: 偽の ps は `4245 sleep infinity` と `4243 … -avd ashiato-api35` を、打ち切りの前にも後にも出す。このため awk が拾っても `comm -13` で消える。mutant で確かめた。:205 の awk を `sleep infinity|-avd` まで広げても `verify-batch.sh --self-test` は rc=0 だった。env-hook.sh:773 を `exec sleep infinity` に戻しても `env-hook.sh --self-test` は rc=0 だった。印が消えると `snap` は箱を数えなくなり、R85 が黙って元に戻る。s16c の注釈「印の無い sleep infinity は数えない」と s16b の「ほかの AVD は数えない」は、何も固定していない。直し方: 偽の ps に、打ち切りの後だけ出す「印の無い sleep infinity」と「ほかの AVD」の行を足し、数えないことを見る。env-hook の箱の試験（ph13 など）で、`ps -o args= -p "$box"` が `ashiato-tsukau-box` で始まることを check する（Minor）
+- kind: technical
+
+## R89. R84 の直しで、starttime を書く側（`connect.start`・`listener.<pid>.start`）を試験が固定していない。書かなくなると、一時の口が確かめの後も残る
+- 成果物: tools/tsukau/env-hook.sh（:357・:386・:538 の `proc_start … >`。:1457-1505 の PC の up・down の試験）
+- 根拠: dn5・dn6 は `connect.start` と `listener.<pid>.start` を手で書いている。mutant で確かめた。up の :357・:386・:538 の `proc_start … >` を 3 か所とも消しても、`env-hook.sh --self-test` は rc=0 だった。R84 の後は、starttime が無いと `close_listeners` が一時の口を止めない。WSL 側の python と、手元の網の IPv4 で待ち受ける Windows 側の listen.ps1 は、確かめの後も `PC_LISTEN_S`（300 秒）まで生き続ける。これは R84 の直しで新しくできた壊れ方である。今のコードは書いているので、実害は無い。直し方: PC の up の試験で、ready の後に `listeners.pids` の各 PID が生きていないこと（または各 `.start` があること）と、`connect.start` があることを check する（Minor）
+- kind: technical
+
+## R90. R85 の処置は「fixed D22」だが、spec と design は箱を「片付けの残り」に数えると書いていない
+- 成果物: openspec/changes/ch21-trial-use-before-verify/specs/verify-environment/spec.md（:84）、openspec/changes/ch21-trial-use-before-verify/design.md（D22）
+- 根拠: spec.md:84 は、残りを今も「Sandbox・専用の AVD のエミュレータ・`ashiato-tsukau-` の compose project」の 3 種だけとしている。design にも `ashiato-tsukau-box` や箱の印の記述は無い。e75099e..bc20217 で design.md と spec は変わっていない。観測できる振る舞い（箱だけが残っても「片付けに残りがある」と書く）が正典に無い。R68・R86 と同じ型のずれである。直し方: spec.md:84 の列挙に「`ashiato-tsukau-box` の印を持つ、携帯の網を持たない箱」を足す。design D22 に 1 行足す。s16c を Scenario にするなら、印も揃える（Minor）
+- kind: technical
