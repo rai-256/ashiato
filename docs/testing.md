@@ -180,10 +180,11 @@ deep.md の「本人の答え」にある数値・列挙・する/しないは�
   - PC: 私設網と手元の網を塞ぎ、外には（GitHub だけ）つないだ Sandbox。塞いで確かめてから入れる。確かめられなければ `UNAVAILABLE=` で席を起こさない（手で緩めない）
   - 携帯: 網を切った専用の AVD `ashiato-tsukau-api35` のエミュレータ。網の無い箱の中で起こし、自分の serial だけを操作する。実機とほかのエミュレータには入れない・止めない
 - **既定では確認バッチから席を呼ばない**: 手元のスイッチが入っているときだけ、確認バッチの準備が席を呼ぶ（design D41（仮））。切のあいだ、手順書には「使ってみる席: 回さなかった（確認バッチから席を呼ぶスイッチが切ってある）」の 1 段落だけが足される
-  - 入れ方: `mkdir -p ~/.local/state/ashiato2/tsukau && touch ~/.local/state/ashiato2/tsukau/verify-batch.on`（通常のファイルなら入。中身は読まない）
+  - 入れ方: `mkdir -p ~/.local/state/ashiato2/tsukau && touch ~/.local/state/ashiato2/tsukau/verify-batch.on`（通常のファイルなら入。symlink は切として扱う。中身は読まない）
   - 切り方: `rm ~/.local/state/ashiato2/tsukau/verify-batch.on`
   - スイッチは準備を走らせる利用者のホームで見る。確認バッチの木の中のファイルは読まない。PC ごとの設定なので、別の PC で確認バッチを作るときは入れ直す
   - 入れた後は、確認バッチから席がホストで動く（IMP-05 の残るリスク: 席がホストで `.env` や確認バッチの DB を読み、モデルへの入力にしうる）。入れるかは本人が決める
+  - 確認バッチに入れた PR のコード（ビルド・依存の導入・`tools/verify-prep.sh` 自体の書き換え）が準備の中でホームにスイッチを作れば、切っていても席が回りうる（IMP-05 の残るリスクとして受け入れた。settle の Q-S3）
 - **呼ばれ方**: スイッチが入っているときだけ、確認バッチの準備（`tools/verify-prep.sh`）が `tools/tsukau/verify-batch.sh` を呼ぶ。落ちても準備は止まらず、決まった段落になる。
   目録は `dist/verify-<tag>/tsukau.json`（git が無視する）。候補の本文と根拠は目録が指す手元の結果で確認し、人間が直す・本人に聞く・違和感の issue にする。公開の文書・issue・commit には候補の本文と根拠を書かない
 - **手で呼ぶとき**: `tools/tsukau/build-pc.sh` で PC の収集アプリを組んでから `/tsukau`。差し込み口は `tools/tsukau/tsukau.json`
