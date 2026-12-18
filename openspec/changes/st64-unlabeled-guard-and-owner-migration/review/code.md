@@ -51,6 +51,7 @@
 - 判定: ADDRESSED（re-review 2 @ada362712749ed565af8e85adc91d309c0546e0d）
 - 判定: ADDRESSED（re-review 4 @e4293fcb9cd848b548ce8c0d4ffca4ff9dfa05ab）
 - 判定: ADDRESSED（re-review 5 @af8ae2edcadcd3b248ca289d493b2fa1df2ac1a6）
+- 判定: ADDRESSED（re-review 6 @890f4871f739382daa0bcdda69f09fd76f2d1a7f）
 
 ## R2. 端末の時計が進んでいると、届かなくなった後も `追いついた` が出続け、手順書どおりに携帯を消すと未送信が戻らない
 - 成果物: crates/server/src/lib.rs:822-848 / docs/owner-migration.md §4
@@ -74,6 +75,7 @@
 - 判定: ADDRESSED（re-review 3 @c0a669f4c227456b00331160d63909dd9edd0b38）
 - 判定: ADDRESSED（re-review 4 @e4293fcb9cd848b548ce8c0d4ffca4ff9dfa05ab）
 - 判定: ADDRESSED（re-review 5 @af8ae2edcadcd3b248ca289d493b2fa1df2ac1a6）
+- 判定: ADDRESSED（re-review 6 @890f4871f739382daa0bcdda69f09fd76f2d1a7f）
 
 ## R4. `label-guard-install.sh` は、Scenario 4 件の THEN を観測していない（網に繋がない・別の番号・何も書かない・どの起動の引数でも）
 - 成果物: tools/release/label-guard-install.sh:116-121,131,160-170 / .github/workflows/ci.yml:856-866
@@ -91,6 +93,7 @@
 - 判定: ADDRESSED（re-review 3 @c0a669f4c227456b00331160d63909dd9edd0b38）
 - 判定: ADDRESSED（re-review 4 @e4293fcb9cd848b548ce8c0d4ffca4ff9dfa05ab）
 - 判定: ADDRESSED（re-review 5 @af8ae2edcadcd3b248ca289d493b2fa1df2ac1a6）
+- 判定: ADDRESSED（re-review 6 @890f4871f739382daa0bcdda69f09fd76f2d1a7f）
 
 ## R5. PC の収集アプリの「署名ファイルが通れば、いつもどおり収集を始める」は、収集を始めたことを観測していない
 - 成果物: crates/collector-windows/tests/st64_label_guard.rs:186-199 / crates/collector-windows/src/main.rs:16
@@ -101,6 +104,7 @@
 - 判定: ADDRESSED（re-review 1 @e7239a4e01c948e7d0f0f6c7142ceab159324647）
 - 判定: ADDRESSED（re-review 4 @e4293fcb9cd848b548ce8c0d4ffca4ff9dfa05ab）
 - 判定: ADDRESSED（re-review 5 @af8ae2edcadcd3b248ca289d493b2fa1df2ac1a6）
+- 判定: ADDRESSED（re-review 6 @890f4871f739382daa0bcdda69f09fd76f2d1a7f）
 
 ## R6. PC の収集アプリの守りは置き場を字面で比べるので、`..` を含む置き場の指定や `LOCALAPPDATA` の無い起動で外れる
 - 成果物: crates/collector-windows/src/label_guard.rs:10-13 / crates/collector-windows/src/main.rs:92-110
@@ -111,6 +115,7 @@
 - 判定: ADDRESSED（re-review 1 @e7239a4e01c948e7d0f0f6c7142ceab159324647）
 - 判定: ADDRESSED（re-review 4 @e4293fcb9cd848b548ce8c0d4ffca4ff9dfa05ab）
 - 判定: ADDRESSED（re-review 5 @af8ae2edcadcd3b248ca289d493b2fa1df2ac1a6）
+- 判定: ADDRESSED（re-review 6 @890f4871f739382daa0bcdda69f09fd76f2d1a7f）
 
 ## R7. `check-guards.sh workflows` は `toJSON(secrets)` を見逃し、PC の署名の鍵が取り下げの手順にも渡る形を通す
 - 成果物: tools/release/check-guards.sh:567-578 / .github/workflows/label.yml
@@ -153,6 +158,7 @@
 - 判定: ADDRESSED（re-review 2 @ada362712749ed565af8e85adc91d309c0546e0d）
 - 判定: ADDRESSED（re-review 4 @e4293fcb9cd848b548ce8c0d4ffca4ff9dfa05ab）
 - 判定: ADDRESSED（re-review 5 @af8ae2edcadcd3b248ca289d493b2fa1df2ac1a6）
+- 判定: ADDRESSED（re-review 6 @890f4871f739382daa0bcdda69f09fd76f2d1a7f）
 
 ## code-verify の結論
 - 結論: 不一致（10 件。R1〜R10）。申告の検証コマンドは全部 rc=0 で通るが、Scenario の主張や本人の決定を観測していないもの（R1・R4・R5・R7〜R10）と、隙間（R2 は消した記録を復元できない型、R3 は手順書の 1 段目が本人のサーバで走らない、R6 は守りが外れる置き場の指定）がある
@@ -271,6 +277,7 @@ final reviewer（`superpowers:requesting-code-review` の code-reviewer）が、
 - 判定: ADDRESSED（re-review 2 @ada362712749ed565af8e85adc91d309c0546e0d）
 - 判定: ADDRESSED（re-review 4 @e4293fcb9cd848b548ce8c0d4ffca4ff9dfa05ab）
 - 判定: ADDRESSED（re-review 5 @af8ae2edcadcd3b248ca289d493b2fa1df2ac1a6）
+- 判定: ADDRESSED（re-review 6 @890f4871f739382daa0bcdda69f09fd76f2d1a7f）
 
 ## R21. `label-embed-check.sh` が Windows に無い `/usr/bin/zip` を名前で呼んでおり、package-windows が赤になる（Task 4 F21）
 - 成果物: tools/release/label-embed-check.sh, tools/release/label-key.sh
@@ -281,6 +288,7 @@ final reviewer（`superpowers:requesting-code-review` の code-reviewer）が、
 - 判定: ADDRESSED（re-review 2 @ada362712749ed565af8e85adc91d309c0546e0d）
 - 判定: ADDRESSED（re-review 4 @e4293fcb9cd848b548ce8c0d4ffca4ff9dfa05ab）
 - 判定: ADDRESSED（re-review 5 @af8ae2edcadcd3b248ca289d493b2fa1df2ac1a6）
+- 判定: ADDRESSED（re-review 6 @890f4871f739382daa0bcdda69f09fd76f2d1a7f）
 
 ## R22. `label-embed-check.sh --self-test` の否定の段は、どの理由で落ちても合格になり、「別の鍵を通したら止める」判定を一度も通らない（Task 4 F14・F18）
 - 成果物: tools/release/label-embed-check.sh
@@ -291,6 +299,7 @@ final reviewer（`superpowers:requesting-code-review` の code-reviewer）が、
 - 判定: ADDRESSED（re-review 2 @ada362712749ed565af8e85adc91d309c0546e0d）
 - 判定: ADDRESSED（re-review 4 @e4293fcb9cd848b548ce8c0d4ffca4ff9dfa05ab）
 - 判定: ADDRESSED（re-review 5 @af8ae2edcadcd3b248ca289d493b2fa1df2ac1a6）
+- 判定: ADDRESSED（re-review 6 @890f4871f739382daa0bcdda69f09fd76f2d1a7f）
 
 ## R23. インストーラの repair の試験は `should_check` しか見ず、秘密を作り直す前に止まることを固定していない（D26）
 - 成果物: crates/installer/src/lib.rs, crates/installer/src/main.rs
@@ -319,6 +328,7 @@ final reviewer（`superpowers:requesting-code-review` の code-reviewer）が、
 - 処置: fixed 4.1
 - 判定: ADDRESSED（re-review 2 @ada362712749ed565af8e85adc91d309c0546e0d）
 - 判定: ADDRESSED（re-review 5 @af8ae2edcadcd3b248ca289d493b2fa1df2ac1a6）
+- 判定: ADDRESSED（re-review 6 @890f4871f739382daa0bcdda69f09fd76f2d1a7f）
 
 ## final review（e487f5b..6ebe031。2 回目）
 
@@ -338,6 +348,7 @@ final reviewer（`superpowers:requesting-code-review` の code-reviewer）が、
 - 処置: fixed 5.1
 - 判定: ADDRESSED（re-review 3 @c0a669f4c227456b00331160d63909dd9edd0b38）
 - 判定: ADDRESSED（re-review 4 @e4293fcb9cd848b548ce8c0d4ffca4ff9dfa05ab）
+- 判定: ADDRESSED（re-review 6 @890f4871f739382daa0bcdda69f09fd76f2d1a7f）
 
 ## R27. 文書は「起動せず／前の版のままにしてください」と利用者に指示しているが、実際は収集アプリが自分で起動を拒み、前の版に戻す手順も抜けている（Task 11 F11 の残り）
 - 成果物: docs/collector-setup.md, docs/owner-migration.md
@@ -347,6 +358,7 @@ final reviewer（`superpowers:requesting-code-review` の code-reviewer）が、
 - 処置: fixed 11.1
 - 判定: ADDRESSED（re-review 3 @c0a669f4c227456b00331160d63909dd9edd0b38）
 - 判定: ADDRESSED（re-review 5 @af8ae2edcadcd3b248ca289d493b2fa1df2ac1a6）
+- 判定: ADDRESSED（re-review 6 @890f4871f739382daa0bcdda69f09fd76f2d1a7f）
 
 ## R28. 携帯の入れ直しのエミュレータの証跡が R2 の直しより前の head のもので、上書きが断られた理由も照らしていない（Task 13 の ⚠️）
 - 成果物: tools/android-st64-reinstall.sh
@@ -434,6 +446,7 @@ PR #528 は draft で、head は `e4293fcb9`（いまの HEAD より 7 commit �
 - 提案: 段 10 の前に、渡した `ASHIATO_SETUP_TEST_LABEL_PUBKEY` と署名ファイルの鍵が同じかを台本で確かめて出す。中断させる install が守りで断られたら、印の確かめより前に「守りで断られた」と落とす。`--self-test` に、鍵の組が違うと段 10 が落ちる場合を足す。CI の `install-windows` が緑になるまで、5.1・6.2 は終わっていない
 - 処置: fixed 6.2
 - 判定: ADDRESSED（re-review 5 @af8ae2edcadcd3b248ca289d493b2fa1df2ac1a6）
+- 判定: ADDRESSED（re-review 6 @890f4871f739382daa0bcdda69f09fd76f2d1a7f）
 
 ## R32. 12.1 は `[x]` だが、CI `owner-migration-windows` が赤い。0.1.0 のサーバへ原本を積む段で 503 `storage_unavailable`
 - 成果物: tools/release/owner-migration-rehearsal.sh / .github/workflows/ci.yml
@@ -442,6 +455,7 @@ PR #528 は draft で、head は `e4293fcb9`（いまの HEAD より 7 commit �
 - 提案: 0.1.0 のサーバに原本の置き場を設定してから積む（0.1.0 のインストーラが原本の置き場を作るかを、`de49710d1` の木で確かめる）。予行の `--self-test` に、原本の受け取りが 503 を返したら理由を出して落ちる場合を足す。CI の job が緑になるまで、12.1 は終わっていない
 - 処置: fixed 12.1
 - 判定: ADDRESSED（re-review 5 @af8ae2edcadcd3b248ca289d493b2fa1df2ac1a6）
+- 判定: ADDRESSED（re-review 6 @890f4871f739382daa0bcdda69f09fd76f2d1a7f）
 
 ## R33. 13.1 の台本に DB の合言葉の形の文字列が字面で書かれ、`check-db-secret.sh` が落ちる（CI `chain` の赤。14.1 の検査 7 本の外）
 - 成果物: tools/android-st64-reinstall.sh / openspec/changes/st64-unlabeled-guard-and-owner-migration/tasks.md
@@ -464,6 +478,7 @@ PR #528 は draft で、head は `e4293fcb9`（いまの HEAD より 7 commit �
 - 提案: 手順書 §4 に段を足す: ただの `まだ` が続き、表の位置の行の届いた時刻は新しいのに今からの分が 10 を越えるときは、携帯の時計の遅れを疑う。時計を直し、起動し直して待つ。`判定できない` の段には、位置の記録が無いときの原因（位置の権限が無い・位置の収集が止まっている）を足す。どちらも `check-owner-migration-doc.sh` で確かめる
 - 処置: fixed 16.2
 - 判定: ADDRESSED（re-review 5 @af8ae2edcadcd3b248ca289d493b2fa1df2ac1a6）
+- 判定: ADDRESSED（re-review 6 @890f4871f739382daa0bcdda69f09fd76f2d1a7f）
 
 ## R35. `check-vulns.sh` が `npm vite 7.3.7` の新しい勧告で落ちる（1.1 の検証。main も同じ版）
 - 成果物: web/package-lock.json / tools/check-vulns.sh
@@ -530,6 +545,7 @@ PR #528 は draft で、head は `e4293fcb9`（いまの HEAD より 7 commit �
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed 7.1
 - 判定: ADDRESSED（re-review 5 @af8ae2edcadcd3b248ca289d493b2fa1df2ac1a6）
+- 判定: ADDRESSED（re-review 6 @890f4871f739382daa0bcdda69f09fd76f2d1a7f）
 
 ## R39. An interrupted update can no longer be finished or rolled back unless the signature file is found. `install()` now calls `verify_install_label` before the `update_stage_path(layout).exists()` branch, which runs `finish_update` or `rollback`. Fix: run the resume/rollback branch first and verify only before steps that replace the executables, or skip the check when only resuming.
 - 成果物: crates/installer/src/main.rs:2768
@@ -576,6 +592,7 @@ final reviewer（`superpowers:requesting-code-review` の code-reviewer）が、
 - kind: technical
 - 提案: ci.yml:701 の絞りに `st64_last_received_line` を足す（下限の本数の検査も合わせる）か、`ch14_` と `st64_` の両方を走らせる。走らせて 2 つ目の assert が成り立たなければ、試験を直す
 - 処置: fixed 10.2
+- 判定: ADDRESSED（re-review 6 @890f4871f739382daa0bcdda69f09fd76f2d1a7f）
 
 ## R44. 時計が進む前の位置の履歴がある携帯は、`判定できない` でなく `まだ` になり、手順書にその出口が無い（Task 16・D25 の隙間）
 - 成果物: docs/owner-migration.md, tools/check-owner-migration-doc.sh, crates/server/src/lib.rs
@@ -583,6 +600,7 @@ final reviewer（`superpowers:requesting-code-review` の code-reviewer）が、
 - kind: daily
 - 提案: §4 の 3 に「判定が `まだ` で、位置の行の今からの分が `先` なら、携帯の時計が進んでいる。消さずに時計を直し、強制停止して開き直してから `追いついた` まで待つ」を足し、`check-owner-migration-doc.sh` で確かめる。この組み合わせのサーバの試験（古い位置と先の位置が両方ある端末で `まだ` と `先` になる）を足す。spec の手順書の Requirement に 1 文足すのは、言い換えの範囲なら仮（design の D に反転条件を書く）でよい
 - 処置: fixed D28 仮
+- 判定: ADDRESSED（re-review 6 @890f4871f739382daa0bcdda69f09fd76f2d1a7f）
 
 ## R45. 守りの関数の doc コメントが R38 の後の順と逆で、R38 で生まれた D6 の例外が design・spec に書かれていない
 - 成果物: crates/collector-windows/src/main.rs, openspec/changes/st64-unlabeled-guard-and-owner-migration/design.md
@@ -590,6 +608,7 @@ final reviewer（`superpowers:requesting-code-review` の code-reviewer）が、
 - kind: conflict
 - 提案: doc コメントを今の順に直す。design D6 に R38 の例外（一度も収集していない `--scheduled` は確かめずに静かに終わる）を 1 行、（仮）と反転条件つきで足す
 - 処置: fixed D29 仮
+- 判定: ADDRESSED（re-review 6 @890f4871f739382daa0bcdda69f09fd76f2d1a7f）
 
 ## R46. 小さな残り（予行の `icacls /remove:g`・Task 16 の Minor F1〜F3・`label-embed-check.sh` の `export`）
 - 成果物: tools/release/owner-migration-rehearsal.sh, tools/check-owner-migration-doc.sh, crates/server/src/st64_tests.rs, tools/release/label-embed-check.sh
@@ -597,3 +616,4 @@ final reviewer（`superpowers:requesting-code-review` の code-reviewer）が、
 - kind: technical
 - 提案: (1) 外す前の ACL を控えて戻すか、付いていないことを確かめてから外す。(2) 検査は段落の単位（空行で区切った塊）で照らす。試験の名前を Scenario に合わせる。(3) `export` を関数の中の `local` か、サブシェルに閉じる
 - 処置: fixed 16.2
+- 判定: ADDRESSED（re-review 6 @890f4871f739382daa0bcdda69f09fd76f2d1a7f）
