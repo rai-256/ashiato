@@ -617,3 +617,28 @@ final reviewer（`superpowers:requesting-code-review` の code-reviewer）が、
 - 提案: (1) 外す前の ACL を控えて戻すか、付いていないことを確かめてから外す。(2) 検査は段落の単位（空行で区切った塊）で照らす。試験の名前を Scenario に合わせる。(3) `export` を関数の中の `local` か、サブシェルに閉じる
 - 処置: fixed 16.2
 - 判定: ADDRESSED（re-review 6 @890f4871f739382daa0bcdda69f09fd76f2d1a7f）
+
+## final review（3332fb4..a747adc。4 回目）
+
+final reviewer（`superpowers:requesting-code-review` の code-reviewer）が、ブランチ全体を見た。settle の直し 890f4871f（R43〜R46）は全部の hunk を読み、走らせて確かめた。それより前は抜き取りで読み、前の席の判定に頼った（1.6MB の diff は通して読んでいない）。R43〜R46 の直しは指摘に当たっており、壊したものは見つからなかった。R43 の化ける例 `ま` は、python の cp932 でも試験の期待値 `縺ｾ` になる。R44 のサーバの試験は走らせて ok。R46 (1) は `/save`・`/restore` の形になった。R1〜R46 は出し直していない。
+走らせたもの: `tools/check-owner-migration-doc.sh` と `--self-test`（rc=0）、`cargo test -p ashiato-server st64_`（42 passed）、`owner-migration-rehearsal.sh --self-test`・`label-embed-check.sh --self-test`（ok）、windows-gnu の `cargo clippy -p ashiato-setup -p ashiato-collector-windows --all-targets -D warnings`（通る）、`cargo fmt --all --check`、`openspec validate`、`check_scenarios.py`（ok）。`provisional.py check` は D28・D29 で rc=1（別の席の確かめはグラフの provisional_review が書く。コードの指摘ではないので R にしない）。
+走らせていないもの: Windows の job、エミュレータの 13.1、workspace 全体の試験と clippy、shellcheck。**PR #528 の head は e4293fcb9 のまま**で、R31・R32・R36〜R43・R46 (1) の直しは本物の Windows とエミュレータで観測されていない。`install-windows`・`owner-migration-windows`・`package-windows`・`collector-windows-runtime`・`android-instrumented` の緑は push 後に観測する（コードの指摘ではないので R にしない）。
+申し送り（`docs/handoff/ST64.md`）は、3 回目の final から増えていない（最後の変更は 2026-12-11 の df3233692）。
+
+## R47. 手順書の検査が、3 つの段のどれでも「携帯の時計を直す」を観測していない（R34・R44 の Scenario の THEN）
+- 成果物: tools/check-owner-migration-doc.sh
+- 根拠: `tools/check-owner-migration-doc.sh:71` の時計の進みの段の `grep -qF '時計'` は、段を探す語 `時計が進んでいます` そのものに当たるので必ず通る。`:63-66` の時計の遅れの段は `時計` を何も照らさない。`:57` の判定できないの段も、段の中の別の文（「携帯の時計が進んでいた間」など）に当たる。reviewer が一時のファイルで、各段から「携帯の時計（設定の日付と時刻の自動設定）を直します。」を消した手順書を通したところ、§4 の 3・§4 の 4・§4 の 6 のどれから消しても rc=0 だった。spec の手順書の Scenario（判定が `まだ` で位置の行が `先` のとき／判定できないとき）の THEN には「携帯の時計を直す」があり、検査はその Scenario の印を出しているのに観測していない。その文が消えると、本人は待ち続けるだけになる（R44 の行き止まりに戻る。消す方へは導かないので記録は失わない）（確かさ 5。走らせた）
+- kind: technical
+- 提案: 3 つの段で、段を探す語と別の「直す」の文（`時計.*直|日付と時刻`）を照らす。`--self-test` に、その文を消すと落ちる例を 3 段ぶん足す
+
+## R48. R46 (2)（Task 16 F2）の直しが半分: `block_of` が段の 1 行目でなく、探す語の行から読む
+- 成果物: tools/check-owner-migration-doc.sh
+- 根拠: `tools/check-owner-migration-doc.sh:10-12` の `block_of` は、渡された行（探す語 `時計が遅れ`・`時計が進んでいます`・`判定できない` の当たった行）から下だけを読む。探す語の前で段を折り返すと、段の 1 行目に残った `` `まだ` `` を読まない。reviewer が「携帯の時計が進んでいます。」の前で折り返した正しい手順書を通すと `NG: 時計の進みの段に、ただの まだ の判定が無い`（rc=1）、「携帯の時計が遅れています。」の前で折り返すと `NG: 時計の遅れの段に、ただの まだ の判定が無い`（rc=1）になった。`--self-test` の折り返しの例は「直します。」の後でしか折り返さないので見逃す（確かさ 5。走らせた）
+- kind: technical
+- 提案: 探す語の行から上へ、番号つきの項目の行（か空行の次の行）まで戻ってから段を読む。`--self-test` に、探す語の前で折り返す例を足す
+
+## R49. 小さな残り（試験のコメントの段の番号・§4 の 4 の待つ目安・予行の ACL の控えの後始末）
+- 成果物: crates/server/src/st64_tests.rs, docs/owner-migration.md, tools/release/owner-migration-rehearsal.sh
+- 根拠: (1) `crates/server/src/st64_tests.rs:282` のコメントは「手順書の §4 の 3」と書くが、R44 の段は §4 の 4 に入った。§4 の 3 はいま時計の遅れの段（確かさ 5。grep で他に §4 の段の番号を引く所は 0 件）。(2) `docs/owner-migration.md` §4 の 4 は「変わらず」とだけ書き、§4 の 3 の「15 分待っても」のような目安が無い。時計を直した後に携帯が送るのをやめた端末では、位置の行は `先` のまま判定も `まだ` が続くので、§4 の 4 に戻り続けて、送れていない原因（位置の権限・収集が止まっている）に行き着かない。消す方へは導かない（確かさ 3。読んだだけ）。(3) `tools/release/owner-migration-rehearsal.sh:184-191` は、`/grant` や `/restore` の失敗で die すると、`mktemp -d` で作った ACL の控えの置き場が残る。CI の runner の中だけの話（確かさ 4。読んだだけ）
+- kind: technical
+- 提案: (1) 「§4 の 4」に直す。(2) §4 の 4 に待つ時間の目安と「時計を直した後も変わらないときは、位置の権限・収集を確かめる」を 1 文足し、検査で照らす。(3) 控えの置き場を trap で消すか、die の前に消す
