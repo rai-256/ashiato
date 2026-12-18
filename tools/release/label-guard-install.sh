@@ -133,6 +133,12 @@ machine_snapshot() {
 write_other_number_signature() {
   local dest="$1" server_zip="$2" collector_zip="$3" key_work private other
   if [[ "${LABEL_GUARD_SELF_TEST:-0}" == 1 ]]; then printf 'other-number\n' >"$dest"; return 0; fi
+  # 下で key_work へ cd してから署名するので、zip は絶対パスにする（CI の引数は package/… の相対パスで、
+  # label-key.sh が「zip が無い」で落ちた。CI run 50318029533）
+  [[ -f "$server_zip" ]] || die "別の番号に署名するサーバの zip が無い: $server_zip"
+  [[ -f "$collector_zip" ]] || die "別の番号に署名する PC の収集アプリの zip が無い: $collector_zip"
+  server_zip="$(cd "$(dirname "$server_zip")" && pwd)/$(basename "$server_zip")"
+  collector_zip="$(cd "$(dirname "$collector_zip")" && pwd)/$(basename "$collector_zip")"
   key_work="$(mktemp -d "${TMPDIR:-/tmp}/label-guard-other.XXXXXX")"
   private="$("$root/tools/release/label-key.sh" test "$key_work")"
   other="$(cd "$key_work" && "$root/tools/release/label-key.sh" sign "$private" 0.0.9 "$(git -C "$root" rev-parse HEAD)" "$server_zip" "$collector_zip")"

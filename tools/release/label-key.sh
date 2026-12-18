@@ -39,7 +39,7 @@ hash_zip_file() { zip_file "$1" "$2" | sha256sum | awk '{print $1}'; }
 sign_label() {
   local private="$1" number="$2" commit="$3" server_zip="$4" collector_zip="$5" output unsigned signature
   [[ -f "$private" && -r "$private" ]] || die "秘密の鍵が無い"
-  check_number "$number"; check_commit "$commit"; [[ -f "$server_zip" && -f "$collector_zip" ]] || die "zip が無い"
+  check_number "$number"; check_commit "$commit"; [[ -f "$server_zip" ]] || die "サーバの zip が無い: $server_zip"; [[ -f "$collector_zip" ]] || die "PC の収集アプリの zip が無い: $collector_zip"
   [[ "$format" == 1 ]] || die "署名ファイルの形の版を読めない"
   output="$(pwd)/ashiato-label-${number}-build.sig"
   unsigned="$(mktemp "${TMPDIR:-/tmp}/label-unsigned.XXXXXX")"
