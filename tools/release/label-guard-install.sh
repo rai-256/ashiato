@@ -148,11 +148,20 @@ outbound_block() {
   [[ "${LABEL_GUARD_SELF_TEST:-0}" == 1 ]] && { printf '%s\n' "$action" >>"${LABEL_GUARD_OUTBOUND_CALLS:?}"; return 0; }
   case "$action" in
     on)
-      MSYS2_ARG_CONV_EXCL='*' netsh.exe advfirewall set allprofiles logging droppedconnections enable >/dev/null
-      MSYS2_ARG_CONV_EXCL='*' netsh.exe advfirewall firewall add rule "name=$rule" dir=out action=block \
-        "program=$(cygpath -w "$program")" "remoteip=0.0.0.0-126.255.255.255,128.0.0.0-255.255.255.255,::2-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff" enable=yes >/dev/null ;;
+      netsh_or_die '落とした通信の記録を有効にできない' advfirewall set allprofiles logging droppedconnections enable
+      netsh_or_die '外への通信を塞げない' advfirewall firewall add rule "name=$rule" dir=out action=block \
+        "program=$(cygpath -w "$program")" "remoteip=0.0.0.0-126.255.255.255,128.0.0.0-255.255.255.255,::2-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff" enable=yes ;;
     off) MSYS2_ARG_CONV_EXCL='*' netsh.exe advfirewall firewall delete rule "name=$rule" >/dev/null || true ;;
   esac
+}
+# netsh は失敗の理由を標準出力に出す。捨てると set -e で何も言わずに落ちる（CI run 50227241224・50255701931 で、
+# 段「網に繋がずに通る」が理由なしの exit 1 で落ちた）ので、落ちたときは出力を理由として出す
+netsh_or_die() {
+  local what="$1" out rc; shift
+  set +e
+  out="$(MSYS2_ARG_CONV_EXCL='*' netsh.exe "$@" 2>&1)"; rc=$?
+  set -e
+  [[ "$rc" == 0 ]] || die "$what（netsh rc=$rc）: $(printf '%s' "$out" | tr -d '\r' | tr '\n' ' ')"
 }
 dropped_sends() {
   [[ "${LABEL_GUARD_SELF_TEST:-0}" == 1 ]] && { echo 0; return 0; }

@@ -107,16 +107,38 @@ run_collector() {
       return 1
     }
   else
-    set +e
-    ASHIATO_CONFIG_FROM_ENV=1 timeout 45s "$exe" --config-from-env --collect >>"$log" 2>&1
-    local rc=$?
-    set -e
-    [[ "$rc" == 0 || "$rc" == 124 ]] || return "$rc"
     [[ -n "$state_dir" ]] || {
       echo 'NG: 収集アプリの状態置き場が無い' >&2
       return 1
     }
+    # 旧版を timeout で止めた直後は、新しい収集アプリが「ロックを持たない前の版が動いているかもしれない」
+    # （CH37 の launch.rs D9。生存印 120 秒・止まっていた期間の印 150 秒）として already_running で断って終わる。
+    # 本物の守りはそのままにして、断られた間は印が古くなるまで起こし直す（CI run 50255701931 で、
+    # 断られた 1 回目のまま outbox を確かめて落ちた）
+    local rc before after deadline=$((SECONDS + 240))
+    while :; do
+      before="$(already_running_count "$state_dir")"
+      set +e
+      ASHIATO_CONFIG_FROM_ENV=1 timeout 45s "$exe" --config-from-env --collect >>"$log" 2>&1
+      rc=$?
+      set -e
+      after="$(already_running_count "$state_dir")"
+      if (( after > before )) && [[ "$SECONDS" -lt "$deadline" ]]; then
+        printf '%s\n' 'collector refused as already_running; retrying after the previous-version marks go stale' >>"$log"
+        sleep 10
+        continue
+      fi
+      break
+    done
+    [[ "$rc" == 0 || "$rc" == 124 ]] || return "$rc"
   fi
+}
+
+# 収集アプリの記録の already_running の行の数（記録が無ければ 0）
+already_running_count() {
+  local f="$1/collector.log"
+  [[ -f "$f" ]] || { echo 0; return 0; }
+  { grep -c 'kind=already_running' "$f" || true; } | tr -d '\r'
 }
 
 run_old_collector_blocked() {
