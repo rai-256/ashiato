@@ -1,6 +1,6 @@
 # ST64 実装タスク — 札の無い組み立てを正式版の上に入れず、本人の PC と携帯を新しい形へ移す
 
-読む順: `deep.md`（**本人の答え Q1〜Q8**）→ `defaults.md`（聞かない既定 C1〜C7・仮の候補 P1〜P4）→ このファイル → `specs/distribution/spec.md` → `design.md` → `premises.md` → `CLAUDE.md`。
+読む順: `deep.md`（**本人の答え Q1〜Q9**）→ `defaults.md`（聞かない既定 C1〜C7・仮の候補 P1〜P4）→ このファイル → `specs/distribution/spec.md` → `design.md` → `premises.md` → `CLAUDE.md`。
 
 **前提**: requires の ST62（ラベルの操作 `label.sh`・`label.yml`・記録のタグ・`<番号>-build` の名前）と ST58（インストーラの更新と戻し・PC の収集アプリの入れ替え）。ST58 は archive 済みで main にある。ST62 は下流の PR の head で gate を通った `d5f98f1` の spec を読んだ（`deps.json`）。下流の入口が ST62 の gate 済みの実装を取り込む（`python3 scripts/story_deps.py included ST64 ST62` が真であることを Task 3 の前に確かめる）。
 
@@ -14,11 +14,11 @@
 
 - **テストには `Scenario: <名前>` の印を置く。** Rust / Kotlin はコメント（`// Scenario: 何も入っていない PC には、署名ファイルの無い組み立ても入る`）、bash は `echo "== Scenario: …"`。
   `scripts/check_scenarios.py` が spec の全 Scenario と突き合わせる。印の名前は spec の `#### Scenario:` と**一字一句合わせる**
-- **この change の Scenario**: `distribution` の ADDED 69 本と `record-envelope` の ADDED 16 本に ST64 が印を置く（全部このファイルのどこかの Task が名指しする）。MODIFIED の 4 本のうち、文を変えた Scenario は「正式版のラベルを持ったことの無い公開リリースは先行公開」（置くものに署名ファイルを足した）だけで、ST62 の印のある確かめ（`label.sh --self-test`）を新しい文に合わせて直す。**ST62 の印を消さない**
+- **この change の Scenario**: `distribution` の ADDED 80 本と `record-envelope` の ADDED 16 本に ST64 が印を置く（全部このファイルのどこかの Task が名指しする）。MODIFIED の 4 本のうち、文を変えた Scenario は「正式版のラベルを持ったことの無い公開リリースは先行公開」（置くものに署名ファイルを足した）だけで、ST62 の印のある確かめ（`label.sh --self-test`）を新しい文に合わせて直す。**ST62 の印を消さない**
 - **本人の決定（下流は変えない）**: Q1 ラベルを付けるときに配布物とは別の署名ファイルを置く（網に繋がずに確かめる）/ Q2 PC の署名の鍵は新しく作る（携帯の正式な鍵は使わない）/ Q3 PC の収集アプリは起動のたびに確かめる /
   Q4 本人の携帯の鍵は本人も分からない（手順書は鍵を照らさずに進む。D16（仮））/ Q5 携帯はサーバで最後に届いた時刻が追いついたことを見てから入れ直す（最後の数分の欠けは受け入れた）/ Q6 本人の機器は最初の本物のラベルの後に本人が移す（この Story では移さない）/
-  Q7 サーバが 4 つのエンドポイントで拒否し、携帯が捨てずに残すものを控え、残っている間は `追いついた` を出さない（D20。携帯が捨てる記録の 6 つの理由は控えない）/ Q8 最後の数分の原本の欠けの報告は受け入れた欠けに足す（`last-received` に原本の欠けの報告の時刻の行を足さない）。
-  聞かない既定: D5・D8・D9・D12・D13・D14・D17・D18（`defaults.md` C1〜C7）。D7 は D6 に伴う ST58 の入れ替えへの積み増し。仮: D2・D3・D4・D6・D11・D15・D16・D19・D21・D22・D23・D24（反転条件は design）。D1 は本人の答え（Q1）、D10・D20 は本人の答え（Q5・Q7・Q8）
+  Q7 サーバが 4 つのエンドポイントで拒否し、携帯が捨てずに残すものを控え、残っている間は `追いついた` を出さない（D20。携帯が捨てる記録の 6 つの理由は控えない）/ Q8 最後の数分の原本の欠けの報告は受け入れた欠けに足す（`last-received` に原本の欠けの報告の時刻の行を足さない）/ Q9 今より 1 分を越えて先に作られた位置の記録を判定の 1 件から除き、表の今からの分は `先` と出し、手順書に `判定できない` のときは消さずに時計を直して起動し直し待つ段を足す（D25）。
+  聞かない既定: D5・D8・D9・D12・D13・D14・D17・D18（`defaults.md` C1〜C7）。D7 は D6 に伴う ST58 の入れ替えへの積み増し。仮: D2・D3・D4・D6・D11・D15・D16・D19・D21・D22・D23・D24（反転条件は design）。D1 は本人の答え（Q1）、D10・D20 は本人の答え（Q5・Q7・Q8）、D25 は本人の答え（Q9）
 - **名前は統一する**: 署名ファイル `ashiato-label-<番号>-build.sig`（1 行目 `ashiato-label 1`。形は design D2）・形の版のファイル `tools/release/label-format`・公開鍵の置き場 `tools/release/label-keys/<作った日>.pub`・鍵と署名のスクリプト `tools/release/label-key.sh`（`new`・`test`・`pub`・`sign`・`verify`）・secret `ASHIATO_LABEL_KEY`・
   試験用の環境変数 `ASHIATO_SETUP_TEST_LABEL_PUBKEY`・`ASHIATO_COLLECTOR_TEST_LABEL_PUBKEY`・試験の公開鍵のファイル `label-test-key.pub`（zip の置き場の外）・本人の機器の一覧 `tools/release/owner-installed.txt`・インストーラのサブコマンド `last-received`・サーバのサブコマンド `ashiato-server last-received`・判定の語 `追いついた`・`まだ`・`まだ（断った記録が残っている）`・`判定できない`・拒否の控えの表 `core.rejected_item`（エンドポイントの名前 `ingest`・`heartbeat`・`drops`・`media_missing`）・その移行 `<作成時刻>_rejected_item.sql`・
   スクリプト `tools/release/label-guard-install.sh`・`tools/release/label-embed-check.sh`・`tools/release/owner-migration-rehearsal.sh`・`tools/android-st64-reinstall.sh`・`tools/check-owner-migration-doc.sh`・CI の job `owner-migration-windows`・手順書 `docs/owner-migration.md`・共有の材料 `docs/contracts/label-sig-vectors.json`
@@ -161,3 +161,29 @@ Scenario ではない —— 機械が全部の Scenario を見る。ここは�
 
 - [ ] 15.1 **止まった通知が読めるか**: 何も入っていない Windows Sandbox に試験の zip のサーバを入れた後、署名ファイルを外した PC の収集アプリを起こし、通知に版と「ラベルを一度も付けていない組み立てなので収集を始めません」と理由が出て、何をすればよいか（署名ファイルを zip と同じフォルダに置く）が読めるかを見る。続けて署名ファイルの無いサーバの zip のインストーラを走らせ、コンソールの文が読めるかを見る
   > 物理: device —— CI の Windows の runner は対話の無いセッションで、通知が画面にどう出るかは見えない（試験は通知の仕組みを呼んだことまで見る）
+
+## Task 16: 時計の進んだ携帯の判定と表と手順書（深掘り第 3 回 Q9。design D25）
+
+番号 15 は上の「人間の確認待ち」が使っているので飛ばす。済んだ Task 10・11 の行は変えない。
+
+- [ ] 16.1 `crates/server/src/lib.rs` の判定と表を D25 にする:
+  `query_last_received_statuses` の位置の 1 件を、作られた時刻が `now` より 1 分を越えて先の記録を除いた中で選ぶ（問い合わせの条件に `event_time <= $now + 1 分` を足す。ORDER BY は今のまま）。除いた後に 1 件も無ければ `判定できない`。
+  `last_received_position_status` から「作られた時刻が 1 分を越えて先なら `判定できない`」の枝を外す（その記録はもう渡らない）。秒まで比べること・届いた時刻も 10 分以内を求めることは変えない。
+  `last_received_report_conn` の記録の行の `minutes_ago` を、作られた時刻が `now` より 1 分を越えて先なら文字列 `先` にする（1 分先までは今と同じく 0 に丸めた数）。作られた時刻・届いた時刻の列は今のまま最大の値を出す。1 分の値は判定と表で 1 つの定数を使う。
+  `tools/` のスクリプト（`android-st64-reinstall.sh`・`release/owner-migration-rehearsal.sh` など）が `minutes_ago` を数として読んでいれば、`先` を受けても落ちないように直す（読んでいなければ触らない）。
+  試験（`crates/server/src/st64_tests.rs`。名前は `st64_last_received_`）: 今の `st64_last_received_future_created_cannot_judge` の印を `// Scenario: 今より 1 分を越えて先に作られた位置の記録しか無ければ、判定できない` に替え、中の「1 分までの進みは許す」の確かめを新しい試験へ移す。
+  新しい試験: `// Scenario: 今より 1 分を越えて先に作られた位置の記録があっても、時計を直した後に届いた位置で追いついた`（半年先に作られて 30 分前に届いた位置と、3 分前に作られて 2 分前に届いた位置。届いた時刻は `core.event.ingest_time` を試験の中で書き換えて固定する）・
+  `// Scenario: 作られた時刻が今より 1 分先までの位置の記録は、判定に使う`（ちょうど 1 分先で `追いついた`）・
+  `// Scenario: 今より 1 分を越えて先に作られた記録の今からの分は、先と出す`（1 分 1 秒先の位置の行の `minutes_ago` が `"先"`）・
+  `// Scenario: 作られた時刻が今より 1 分先までの記録の今からの分は、0 と出す`（30 秒先の行の `minutes_ago` が数の 0）。
+  印を替えた試験（しか無ければ判定できない）の GIVEN は 1 分 1 秒先にする（半年先の確かめは残してよい）。
+  ほかの `st64_last_received_` の試験（控えが先に効く・10 分ちょうど・10 分 1 秒・届いてから 10 分を越えて `まだ`）が今のまま通ること。
+  検証: `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server st64_last_received_ && test "$(cargo test -p ashiato-server st64_last_received_ -- --list 2>/dev/null | grep -c ": test$")" -ge 21'` rc=0 / `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; cargo clippy -p ashiato-server --all-targets -- -D warnings'` rc=0
+  絞った検証: `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; cargo test -p ashiato-server st64_last_received_'` rc=0
+
+- [ ] 16.2 手順書 `docs/owner-migration.md` の「4. 携帯を移す」に、判定が `判定できない` のときの段を、アプリをアンインストールする段より前に足す: 携帯のアプリを**消さない**・携帯の時計（日付と時刻の自動設定）を直す・設定の「アプリ」から強制停止して開き直す（開き直した時刻を控え直す）・`last-received` で `追いついた` になるまで待つ。表の今からの分に `先` と出る行は、携帯の時計が進んでいた間に作られた記録で、判定には使わないこと、その端末では表の分で 5 分以内を待つ目安は使えず `追いついた` で決めることを書く（D25）。
+  `tools/check-owner-migration-doc.sh` に `echo '== Scenario: 手順書の携帯の段は、判定できないときは消さずに、時計を直して起動し直してから待つ'` と確かめ（携帯の段に `判定できない` の行があり、その段落に消さない旨・時計を直す旨・起動し直す旨・待つ旨があり、アンインストールの行より前）を足す。`--self-test` に、その段を消した手順書を落とす場合を足す。
+  検証: `tools/check-owner-migration-doc.sh` rc=0 / `tools/check-owner-migration-doc.sh --self-test` rc=0 / `bash -c 'out=$(tools/check-owner-migration-doc.sh 2>&1); grep -qxF "== Scenario: 手順書の携帯の段は、判定できないときは消さずに、時計を直して起動し直してから待つ" <<<"$out"'` rc=0
+
+- [ ] 16.3 全体の突き合わせ
+  検証: `python3 scripts/check_scenarios.py . st64-unlabeled-guard-and-owner-migration` rc=0 / `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && scripts/quiet-run all -- cargo test --workspace'` rc=0
