@@ -78,6 +78,7 @@
 - 判定: ADDRESSED（re-review 5 @af8ae2edcadcd3b248ca289d493b2fa1df2ac1a6）
 - 判定: ADDRESSED（re-review 6 @890f4871f739382daa0bcdda69f09fd76f2d1a7f）
 - 判定: ADDRESSED（re-review 7 @a14432293a8510876c7b92ad13bab540cf210b16）
+- 判定: ADDRESSED（re-review 8 @181ed5200f055f4c47b59da87b5de4c9cc0dc821）
 
 ## R4. `label-guard-install.sh` は、Scenario 4 件の THEN を観測していない（網に繋がない・別の番号・何も書かない・どの起動の引数でも）
 - 成果物: tools/release/label-guard-install.sh:116-121,131,160-170 / .github/workflows/ci.yml:856-866
@@ -96,6 +97,7 @@
 - 判定: ADDRESSED（re-review 4 @e4293fcb9cd848b548ce8c0d4ffca4ff9dfa05ab）
 - 判定: ADDRESSED（re-review 5 @af8ae2edcadcd3b248ca289d493b2fa1df2ac1a6）
 - 判定: ADDRESSED（re-review 6 @890f4871f739382daa0bcdda69f09fd76f2d1a7f）
+- 判定: ADDRESSED（re-review 8 @181ed5200f055f4c47b59da87b5de4c9cc0dc821）
 
 ## R5. PC の収集アプリの「署名ファイルが通れば、いつもどおり収集を始める」は、収集を始めたことを観測していない
 - 成果物: crates/collector-windows/tests/st64_label_guard.rs:186-199 / crates/collector-windows/src/main.rs:16
@@ -391,6 +393,7 @@ final reviewer（`superpowers:requesting-code-review` の code-reviewer）が、
 - 処置: rejected: 成果物の `.superpowers/sdd/st64-settle/report.md` は commit で直せるファイルではない —— `.gitignore:52` の `/.superpowers/sdd/` で追跡の外にあり（`git check-ignore -v .superpowers/sdd/st64-settle/report.md` が `.gitignore:52` を返す）、グラフが disk から読んで re-reviewer に渡し、`finish` が片付けで消す作業ファイル。追跡させると、片付けの削除が未 commit のまま残って merge gate が main に追従できず止まる（commit `701f4e441` が同じ理由で ST64 の作業報告を追跡から外した）。指摘の中身（報告が見出し 1 行で、試験の名前も出力も無い）は、この回の report.md の「settle（re-review 4 の後…）」の節で R30〜R42 ごとに、変えたもの・走らせた試験の名前・出力（`cargo test` の本数と rc・self-test の rc・変異で落ちたこと・`verify-run 13.1`／`14.1` の PASS と全文のログの場所）を書いて満たした
 - 判定: ADDRESSED（re-review 5 @af8ae2edcadcd3b248ca289d493b2fa1df2ac1a6）
 - 判定: ADDRESSED（re-review 7 @a14432293a8510876c7b92ad13bab540cf210b16）
+- 判定: NOT ADDRESSED（re-review 8 @181ed5200f055f4c47b59da87b5de4c9cc0dc821）: 却下の根拠は「report.md の settle の節に R30〜R42 ごとの試験名と出力を書いた」だが、.superpowers/sdd/st64-settle/report.md は wc -l で 1 行、見出し '# ST64 の処置の fix report（settle が追記する）' だけで、その節は無い。この回の fix の試験名・出力も無い。追跡の外でも、中身が無いので満たしていない。
 
 # ST64 code-verify（2 回目。HEAD 95ff34120。2026-12-18。Task 16（深掘り Q9・D25）の後）
 
@@ -452,6 +455,7 @@ PR #528 は draft で、head は `e4293fcb9`（いまの HEAD より 7 commit �
 - 処置: fixed 6.2
 - 判定: ADDRESSED（re-review 5 @af8ae2edcadcd3b248ca289d493b2fa1df2ac1a6）
 - 判定: ADDRESSED（re-review 6 @890f4871f739382daa0bcdda69f09fd76f2d1a7f）
+- 判定: ADDRESSED（re-review 8 @181ed5200f055f4c47b59da87b5de4c9cc0dc821）
 
 ## R32. 12.1 は `[x]` だが、CI `owner-migration-windows` が赤い。0.1.0 のサーバへ原本を積む段で 503 `storage_unavailable`
 - 成果物: tools/release/owner-migration-rehearsal.sh / .github/workflows/ci.yml
@@ -462,6 +466,7 @@ PR #528 は draft で、head は `e4293fcb9`（いまの HEAD より 7 commit �
 - 判定: ADDRESSED（re-review 5 @af8ae2edcadcd3b248ca289d493b2fa1df2ac1a6）
 - 判定: ADDRESSED（re-review 6 @890f4871f739382daa0bcdda69f09fd76f2d1a7f）
 - 判定: ADDRESSED（re-review 7 @a14432293a8510876c7b92ad13bab540cf210b16）
+- 判定: ADDRESSED（re-review 8 @181ed5200f055f4c47b59da87b5de4c9cc0dc821）
 
 ## R33. 13.1 の台本に DB の合言葉の形の文字列が字面で書かれ、`check-db-secret.sh` が落ちる（CI `chain` の赤。14.1 の検査 7 本の外）
 - 成果物: tools/android-st64-reinstall.sh / openspec/changes/st64-unlabeled-guard-and-owner-migration/tasks.md
@@ -627,6 +632,7 @@ final reviewer（`superpowers:requesting-code-review` の code-reviewer）が、
 - 処置: fixed 16.2
 - 判定: ADDRESSED（re-review 6 @890f4871f739382daa0bcdda69f09fd76f2d1a7f）
 - 判定: ADDRESSED（re-review 7 @a14432293a8510876c7b92ad13bab540cf210b16）
+- 判定: ADDRESSED（re-review 8 @181ed5200f055f4c47b59da87b5de4c9cc0dc821）
 
 ## final review（3332fb4..a747adc。4 回目）
 
@@ -658,3 +664,16 @@ final reviewer（`superpowers:requesting-code-review` の code-reviewer）が、
 - 提案: (1) 「§4 の 4」に直す。(2) §4 の 4 に待つ時間の目安と「時計を直した後も変わらないときは、位置の権限・収集を確かめる」を 1 文足し、検査で照らす。(3) 控えの置き場を trap で消すか、die の前に消す
 - 処置: fixed 16.2
 - 判定: ADDRESSED（re-review 7 @a14432293a8510876c7b92ad13bab540cf210b16）
+- 判定: ADDRESSED（re-review 8 @181ed5200f055f4c47b59da87b5de4c9cc0dc821）
+
+## settle_review（re-review 8 @181ed52）: 処置の直しが新しく壊したもの
+
+## R50. already_running の起こし直しは 240 秒の期限まで続く。収集アプリが already_running 以外の理由で毎回落ちる場合は、期限まで待ってから最後の 1 回の rc で判定する。害は無いが、失敗が分かるまでに時間がかかる。
+- 成果物: tools/release/owner-migration-rehearsal.sh
+- 根拠: tools/release/owner-migration-rehearsal.sh:113-135（re-review 8 の New Breakage。Minor）
+- kind: technical
+
+## R51. report_delivery_failure の healthz の確かめが ASHIATO_BASE_URL の既定 http://127.0.0.1:18700 を前提にしている。実際の待ち受けと違うと診断の healthz が不正確になる。診断だけの話。
+- 成果物: tools/release/owner-migration-rehearsal.sh
+- 根拠: tools/release/owner-migration-rehearsal.sh:312（re-review 8 の New Breakage。Minor）
+- kind: technical
