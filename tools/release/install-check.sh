@@ -586,8 +586,9 @@ start_service() { sc.exe start "$1" >/dev/null 2>&1 || true; }
 # CI の runner の C: は空きが余白（20 GiB）に足りないことがあり、実測すると組が no_space で取れない。
 # backup-install.sh の ROOMY_DRIVE と同じく、200 GiB のドライブに 100 GiB 空いているとみなす
 # （空きの守りそのものは単体の試験 st30_keep_・st30_place_ が見る）。
-take_a_full_set() {
-  local expected_url="$1" before sets="$STATE/backups/sets" manifest deadline
+# サービスのサーバに完全な組を 1 つ取らせる（送るのは Sender。送り終わりは待たない）
+take_a_set_only() {
+  local before sets="$STATE/backups/sets" manifest deadline
   before="$(find "$sets" -mindepth 2 -maxdepth 2 -name manifest.json ! -path '*.part/*' 2>/dev/null | LC_ALL=C sort)"
   MSYS2_ARG_CONV_EXCL='*' reg.exe add \
     'HKLM\SYSTEM\CurrentControlSet\Services\ashiato-server' /v Environment \
@@ -607,9 +608,21 @@ take_a_full_set() {
   MSYS2_ARG_CONV_EXCL='*' reg.exe delete \
     'HKLM\SYSTEM\CurrentControlSet\Services\ashiato-server' /v Environment /f >/dev/null ||
     die 'サーバのバックアップ時刻の差し込みを外せない'
+}
+
+# 送った組の名前（status.json の last_sent。無ければ空）
+last_sent_name() {
+  grep -oE '"last_sent":\{"name":"[^"]*"' "$STATE/offsite/status.json" 2>/dev/null | tail -n 1 || true
+}
+
+take_a_full_set() {
+  local expected_url="$1" deadline sent_before
+  # 前の回の last_sent で待ちを抜けない（抜けると送っている途中の保管庫に次の場面が触る）。この回の送り終わりを待つ
+  sent_before="$(last_sent_name)"
+  take_a_set_only
   deadline=$((SECONDS + 600))
   until grep -Fq '"url": "'"$expected_url"'"' "$STATE/offsite/state.json" 2>/dev/null &&
-    grep -Fq '"last_sent":{"name"' "$STATE/offsite/status.json" 2>/dev/null; do
+    [[ -n "$(last_sent_name)" && "$(last_sent_name)" != "$sent_before" ]]; do
     [[ "$SECONDS" -lt "$deadline" ]] || die 'Sender が 10 分で送信を完了しない'
     sleep 5
   done
@@ -1625,10 +1638,14 @@ check_test_zip() {
   offsite_key="$offsite_key_replace"
   echo '== Scenario: 鍵を替えると保管先も新しい保管庫になり、前の保管庫の場所が示される'
 
-  local missing_repo_url="${offsite_url}/new" rest_url_http
-  take_a_full_set "$missing_repo_url"
-  grep -Fq '"url": "'"$missing_repo_url"'"' "$STATE/offsite/state.json" ||
+  take_a_full_set "${offsite_url}/new"
+  grep -Fq '"url": "'"${offsite_url}/new"'"' "$STATE/offsite/state.json" ||
     die '保管先を替えた後の控えが無い'
+
+  # 控えた保管庫が消えた場面は、別の保管庫（/gone）で作る。/new は後の場面（消す・入れ直す）が中身ごと使う
+  local missing_repo_url="${offsite_url}/gone" rest_url_http
+  run_offsite_command repo-gone-dest "\"$setup_win\" offsite-dest $missing_repo_url" "$password_input"
+  take_a_full_set "$missing_repo_url"
   rest_url_http="${missing_repo_url#rest:}"
   # rest-server の API に保管庫ごと消す口は無い（DELETE は 404）。試験用 rest-server の置き場（--path）から直に消す。
   # rest-server は要求のたびに置き場を見るので、消せば次の要求から保管庫が無い扱いになる。
@@ -1640,7 +1657,14 @@ check_test_zip() {
     die "控えた保管庫が試験用 rest-server の置き場に無い: $rest_data/$repo_rel"
   rm -rf "${rest_data:?}/$repo_rel" || die '控えた保管庫を試験用 rest-server から外せない'
   run_offsite_command repo-missing-check "\"$setup_win\" offsite-dest $missing_repo_url" "$password_input"
-  [[ "$(status_failure_kind "$STATE/offsite/status.json")" == repo_missing ]] || die 'repo_missing の状態が残らない'
+  # repo_missing は Sender が送ろうとした回に記録される（sender.rs の repository_action）。保管先を設定し直しただけでは
+  # 送る回が来ないので、組を 1 つ取らせて、送る回の失敗が状態に残るまで待つ
+  take_a_set_only
+  local repo_missing_deadline=$((SECONDS + 600))
+  until [[ "$(status_failure_kind "$STATE/offsite/status.json" 2>/dev/null)" == repo_missing ]]; do
+    [[ "$SECONDS" -lt "$repo_missing_deadline" ]] || die 'repo_missing の状態が残らない'
+    sleep 5
+  done
 
   run_offsite_command repo-new "\"$setup_win\" offsite-repo new"
   wait_healthz 150
@@ -1653,6 +1677,8 @@ check_test_zip() {
     die '控えを外しただけなのに新しい保管庫が作られた'
   fi
   echo '== Scenario: 控えた保管庫を外すと、サーバの控えが無くなり、前の保管庫の場所が示される'
+  # 後の場面のために、保管先を中身のある /new へ戻す（控えが無いので、Sender は次の回に今の保管庫の ID を控える）
+  run_offsite_command dest-back-new "\"$setup_win\" offsite-dest ${offsite_url}/new" "$password_input"
 
   local before_uninstall="$WORK/snapshots-before-uninstall.json"
   RESTIC_PASSWORD="$offsite_key" RESTIC_REST_USERNAME="${ASHIATO_TEST_REST_USERNAME:-ashiato}" \
