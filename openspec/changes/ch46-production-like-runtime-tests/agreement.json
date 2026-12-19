@@ -1,6 +1,6 @@
 {
   "status": "accepted",
-  "digest": "f3f43ba9e7c23b6df2a7b56f613481da6758494c78e7806063f2fe296845ba13",
+  "digest": "dfc92fc31d5c57c83cd306fdd5c6624ba76765a76a76d3cccdd135952233dc94",
   "head": "4e19d132966c62ef6cf18b82cf173214215ac320",
   "answers": "deep-answers-1.txt",
   "picked": "合意する",
@@ -31,6 +31,19 @@
       "id": "IMP-05",
       "severity": "medium",
       "title": "本番と同じ置き場を消すほかの Windows の確認用スクリプトは、守りの対象に入らない"
+    }
+  ],
+  "carried": [
+    {
+      "from": "f3f43ba9e7c23b6df2a7b56f613481da6758494c78e7806063f2fe296845ba13",
+      "because": [
+        "D12",
+        "D15",
+        "D5",
+        "D6",
+        "Q13"
+      ],
+      "at": "2026-12-19T09:05:42Z"
     }
   ]
 }
