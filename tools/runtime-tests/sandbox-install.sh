@@ -6,7 +6,7 @@ root=$(cd "$(dirname "$0")/../.." && pwd)
 hook=${RUNTIME_TESTS_HOOK:-$root/tools/tsukau/env-hook.sh}
 pc=${RUNTIME_TESTS_PC:-$root/tools/tsukau/pc.sh}
 xfail=$root/tools/runtime-tests/xfail.sh
-report=$root/tools/runtime-tests/report.sh
+report=${RUNTIME_TESTS_REPORT:-$root/tools/runtime-tests/report.sh}
 tmp=$(printenv TMPDIR || true); [ -n "$tmp" ] || tmp=/tmp
 work=
 trap '[ -z "$work" ] || rm -rf "$work"' EXIT
@@ -248,7 +248,7 @@ run_upgrade() {
       if upgrade_observation_ok "$before" "$after" >/dev/null 2>&1; then break; fi
     done
     printf '%s\n' "$after" >"$state/after.ids"
-    upgrade_observation_ok "$before" "$after" || { rc=1; stage='更新する前後の記録'; }
+    upgrade_observation_ok "$before" "$after" >/dev/null 2>&1 || { rc=1; stage='更新する前後の記録'; }
     if [ "$rc" -eq 0 ]; then status=$(original_status "$state"); [[ "$status" =~ ^2[0-9][0-9]$ ]] || { rc=1; stage='原本の受け口'; }; fi
     if [ "$rc" -eq 0 ] && grep -Fq 'NT SERVICE\ashiato-updater' <<<"$(TSUKAU_STATE=$state "$pc" exec 'icacls C:\ProgramData\ashiato /T' 2>/dev/null || true)"; then rc=1; stage='更新係のアカウントが状態の置き場を読めない'; fi
   fi
@@ -302,6 +302,11 @@ EOF
   bad_hook=$t/bad-hook; sed '/echo server=ok/d' "$fake_hook" >"$bad_hook"; chmod +x "$bad_hook"
   output=; rc=0; RUNTIME_TESTS_HOOK="$bad_hook" RUNTIME_TESTS_PC="$fake_pc" ORIGINAL_MARKER="$original_marker" "$0" --no-report --path fresh --zips "$t/zips" >"$t/bad.out" 2>&1 || rc=$?
   [ "$rc" = 1 ]; grep -Fxq 'fresh: 落ちた（DB の初期化）' "$t/bad.out"; [ "$(grep -c '^fresh:' "$t/bad.out")" = 1 ]
+  bad_zips=$t/bad-zips; mkdir "$bad_zips"
+  (cd "$t/collector" && zip -q "$bad_zips/ashiato-collector-windows-test.zip" collector.exe)
+  (cd "$t" && zip -q "$bad_zips/ashiato-server-test-windows-x86_64.zip" manifest)
+  output=; rc=0; RUNTIME_TESTS_HOOK="$fake_hook" RUNTIME_TESTS_PC="$fake_pc" ORIGINAL_MARKER="$original_marker" "$0" --no-report --path fresh --zips "$bad_zips" >"$t/bad-manifest.out" 2>&1 || rc=$?
+  [ "$rc" = 1 ]; grep -Fxq 'fresh: 落ちた（DB の初期化）' "$t/bad-manifest.out"; [ "$(grep -c '^fresh:' "$t/bad-manifest.out")" = 1 ]
   echo '== Scenario: DLL の欠けた zip の目録を与えると、DB の初期化の段の判定が落ちる'; manifest_ok "$m"; sed -i '/vcruntime140_1.dll/d' "$m"; must_fail manifest_ok "$m"; printf '%s\n' vcruntime140_1.dll >>"$m"
   echo '== Scenario: Sandbox を起こせないときは、通ったと別の終了コードで終わり、受け皿に置く'
   cat >"$t/fail-hook" <<'EOF'
@@ -323,6 +328,15 @@ EOF
   printf 'sandbox-install\t#123\n' >"$t/xfail.txt"
   output=; rc=0; output=$(ORIGINAL_MARKER="$original_marker" RUNTIME_TESTS_XFAIL_FILE="$t/xfail.txt" RUNTIME_TESTS_HOOK="$fake_hook" RUNTIME_TESTS_PC="$fake_pc" "$0" --no-report --path fresh --zips "$t/zips" 2>&1) || rc=$?
   [ "$rc" = 1 ]; grep -Fq '印が残っている: sandbox-install' <<<"$output"
+  output=; rc=0; output=$(ORIGINAL_MARKER="$original_marker" RUNTIME_TESTS_XFAIL_FILE="$t/xfail.txt" RUNTIME_TESTS_HOOK="$bad_hook" RUNTIME_TESTS_PC="$fake_pc" "$0" --no-report --path fresh --zips "$t/zips" 2>&1) || rc=$?
+  [ "$rc" = 0 ]; grep -Fq '既知の失敗 #123: sandbox-install' <<<"$output"
+  fake_report=$t/report; cat >"$fake_report" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >"${REPORT_MARKER:?}"
+EOF
+  chmod +x "$fake_report"
+  rc=0; RUNTIME_TESTS_XFAIL_FILE="$t/no-xfail" RUNTIME_TESTS_REPORT="$fake_report" REPORT_MARKER="$t/report-called" "$0" --path fresh --zips "$t/missing-zips" >/dev/null 2>&1 || rc=$?
+  [ "$rc" = 2 ]; grep -Fq 'sandbox-install not-run Windows Sandbox' "$t/report-called"
   mkdir "$t/repo"; git -C "$t/repo" init -q; git -C "$t/repo" config user.email test@example.invalid; git -C "$t/repo" config user.name test
   touch "$t/repo/a"; git -C "$t/repo" add a; git -C "$t/repo" commit -qm old; old=$(git -C "$t/repo" rev-parse HEAD)
   touch "$t/repo/b"; git -C "$t/repo" add b; git -C "$t/repo" commit -qm now; now=$(git -C "$t/repo" rev-parse HEAD)
