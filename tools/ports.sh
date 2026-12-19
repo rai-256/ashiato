@@ -64,6 +64,20 @@ elif [[ -z ${ASHIATO_DB_PORT:-} || -z ${ASHIATO_HTTP_PORT:-} ]]; then
   : "${ASHIATO_HTTP_PORT:=$((19200 + 2 * _ports_n))}"
 fi
 export ASHIATO_DB_PORT ASHIATO_HTTP_PORT
+# HTTP+1 は settings-server、panic-log、既存 smoke が使うため予約済み。
+# rest-server は HTTP 系列の隣接 worktree の口と重ならない専用の帯へ置く。
+# The main checkout and verification batch intentionally share HTTP 18787,
+# so rest-server needs its own stable ports outside Story's 19000-19799 band.
+if [[ -z ${ASHIATO_REST_PORT:-} ]]; then
+  if [[ -z $_ports_dirs || $_ports_gitdir == "$_ports_common" ]]; then
+    ASHIATO_REST_PORT=18887
+  elif [[ ${_ports_root##*/} == *-verify ]]; then
+    ASHIATO_REST_PORT=18888
+  else
+    ASHIATO_REST_PORT=$((ASHIATO_HTTP_PORT + 400))
+  fi
+fi
+export ASHIATO_REST_PORT
 
 # `.env` の DB の URL（合言葉は `.env` だけが持つ。ST28 / design D19）の port を、この worktree の DB の port に差し替える。
 # 合言葉を台本に書かないまま、worktree ごとの DB に繋ぐ（2026-10-05。ST05 と ST28 の統合）

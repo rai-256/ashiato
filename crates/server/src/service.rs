@@ -811,15 +811,16 @@ impl ServiceEnd {
 pub async fn run_service() -> anyhow::Result<()> {
     std::env::set_var("ASHIATO_SERVICE_MODE", "1");
     let settings = std::env::var_os("ASHIATO_SETTINGS_PATH");
-    let state = settings
+    let state_root = settings
         .as_deref()
         .map(Path::new)
         .and_then(Path::parent)
         .and_then(Path::parent)
-        .map_or_else(
-            || std::path::PathBuf::from("logs/server"),
-            |p| p.join("logs/server"),
-        );
+        .map(std::path::Path::to_path_buf);
+    let state = state_root.clone().map_or_else(
+        || std::path::PathBuf::from("logs/server"),
+        |p| p.join("logs/server"),
+    );
     let log = Arc::new(Mutex::new(ServerLog::new(
         state,
         log_day(chrono::Utc::now()),
@@ -829,6 +830,26 @@ pub async fn run_service() -> anyhow::Result<()> {
         .with_ansi(false)
         .with_env_filter("info")
         .init();
+    if let (Some(state_root), Some(settings_path)) = (state_root.as_deref(), settings.as_deref()) {
+        let settings_dir = Path::new(settings_path)
+            .parent()
+            .unwrap_or_else(|| Path::new("."));
+        if crate::offsite::key::load_or_import(state_root, settings_dir).is_err() {
+            tracing::error!(kind = "key_store", "拠点外の鍵を読み出せない");
+        }
+        match crate::offsite::target::consume_new_repository_request(state_root, settings_dir) {
+            Ok(Some(_)) => tracing::info!(
+                kind = "offsite_repository_receipt_removed",
+                "拠点外の保管庫の控えを外した"
+            ),
+            Ok(None) => {}
+            Err(error) => tracing::error!(
+                kind = "offsite_repository_request",
+                error = %error,
+                "拠点外の保管庫の控えを外せない"
+            ),
+        }
+    }
     let Ok(url) = std::env::var("DATABASE_URL") else {
         log_startup_refusal("database_url_missing");
         return Err(StartupRefused::new("database_url_missing").into());

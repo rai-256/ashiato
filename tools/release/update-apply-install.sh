@@ -12,6 +12,9 @@ die() {
   local file
   echo "NG: $*" >&2
   if [[ -n "$current_scenario_work" ]]; then
+    # ディスクが尽きて落ちた回（os error 112）に、どこが埋まっていたかを次の CI で見る
+    echo "== 空き（$current_scenario_work と C:）:" >&2
+    df -h "$current_scenario_work" /c 2>&1 | tr -d '\r' >&2 || true
     for file in install.out prior.out retry.out trace; do
       [[ -s "$current_scenario_work/$file" ]] || continue
       echo "== $file の末尾（$current_scenario_work）:" >&2
@@ -174,7 +177,7 @@ die_install() {
     local backups='C:/ProgramData/ashiato/backups/pre-migrate'
     if [[ -d "$backups" ]]; then
       echo "== 退避の置き場の ACL（$backups）:"
-      MSYS2_ARG_CONV_EXCL='*' icacls.exe 'C:\ProgramData\ashiato\backups\pre-migrate' /T 2>&1 | tr -d '\r' | head -n 40 || true
+      MSYS2_ARG_CONV_EXCL='*' icacls.exe 'C:\ProgramData\ashiato\backups\pre-migrate' /T 2>&1 | tr -d '\r' | awk -v n=40 'NR<=n' || true
     fi
   } >&2
   die "$what"
@@ -187,7 +190,7 @@ append_install_output() {
 
 windows_sc() { MSYS2_ARG_CONV_EXCL='*' sc.exe "$@" 2>/dev/null | tr -d '\r'; }
 windows_icacls() { MSYS2_ARG_CONV_EXCL='*' icacls.exe "$@" 2>/dev/null | tr -d '\r'; }
-service_state_code() { windows_sc query "$1" | awk -F ':' 'toupper($1) ~ /STATE/ { split($2,a," "); print a[1]; exit }'; }
+service_state_code() { windows_sc query "$1" | awk -F ':' '_done { next } toupper($1) ~ /STATE/ { split($2,a," "); print a[1]; _done = 1; next }'; }
 
 # 各 Scenario の「前の版の初回インストール」の前に、PC を何も入っていない形へ戻す。
 # 同じ job の前の段（install-check・update-check-install）と前の Scenario が新しい版（0.0.3）を残すと、
@@ -395,8 +398,8 @@ assert_scenario_result() {
       observed="$(paused_observation "$trace")"
       grep -Fq 'pause-stage=migrating' "$trace" || die $'移行の段で待っている間に見ていない\n'"$observed"
       ! grep -Eq '^pause-healthz=200$' "$trace" || die $'移行の段で待っている間に healthz が答えた\n'"$observed"
-      sed -n '/^pause-server-state:$/,/^pause-server-config:$/p' "$trace" | grep -Eq 'STATE[[:space:]]*:[[:space:]]*1[[:space:]]' || die $'移行の段で待っている間にサーバが実行中でないと確認できない\n'"$observed"
-      grep -A8 '^pause-server-config:$' "$trace" | grep -Eq 'START_TYPE[[:space:]]*:[[:space:]]*4' || die $'移行の段で待っている間に開始の種類が無効でない\n'"$observed"
+      sed -n '/^pause-server-state:$/,/^pause-server-config:$/p' "$trace" | grep -E 'STATE[[:space:]]*:[[:space:]]*1[[:space:]]' >/dev/null || die $'移行の段で待っている間にサーバが実行中でないと確認できない\n'"$observed"
+      grep -A8 '^pause-server-config:$' "$trace" | grep -E 'START_TYPE[[:space:]]*:[[:space:]]*4' >/dev/null || die $'移行の段で待っている間に開始の種類が無効でない\n'"$observed"
       ;;
     '更新しても、秘密と設定と画面の合言葉は変わらない')
       (( rc == 0 )) || die '秘密保持の更新が失敗した'
@@ -410,7 +413,7 @@ assert_scenario_result() {
       # 前の版の退け先は観測の「previous=present」の行で見る。素の previous は、同じ権限を直す PowerShell の C#（IntPtr previous）に当たる
       # 当たった行は trace の先の方にあることが多く、die の末尾 40 行には入らない。落ちたら当たった行そのものを添える
       local entered
-      entered="$(grep -nE 'ashiato-server\.exe"? migrate( |$)|service_stop.*ashiato-server|^previous=present$' "$trace" | head -n 5 || true)"
+      entered="$(grep -nE 'ashiato-server\.exe"? migrate( |$)|service_stop.*ashiato-server|^previous=present$' "$trace" | awk -v n=5 'NR<=n' || true)"
       [[ -z "$entered" ]] || die $'同じ版なのに更新手順へ入った\n'"$entered"
       ;;
     'サーバのアカウントは、更新の途中の印を書けない')
@@ -460,8 +463,8 @@ assert_scenario_result() {
       ;;
     '戻した後、切っていない更新係は動いている')
       (( rc != 0 )) || die '移行の失敗が成功扱いになった'
-      grep -A4 '^updater-service:$' "$trace" | grep -Eq 'STATE[[:space:]]*:[[:space:]]*4' || die '戻し後の更新係が実行中でない'
-      grep -A8 '^updater-config:$' "$trace" | grep -Eq 'START_TYPE[[:space:]]*:[[:space:]]*2' || die '戻し後の更新係の開始の種類が自動でない' ;;
+      grep -A4 '^updater-service:$' "$trace" | grep -E 'STATE[[:space:]]*:[[:space:]]*4' >/dev/null || die '戻し後の更新係が実行中でない'
+      grep -A8 '^updater-config:$' "$trace" | grep -E 'START_TYPE[[:space:]]*:[[:space:]]*2' >/dev/null || die '戻し後の更新係の開始の種類が自動でない' ;;
     '書きかけの退避は戻さない') (( rc != 0 )) && [[ "$(failed_db_delta "$trace")" == 0 ]] || die '書きかけ退避を戻した' ;;
     '戻した回は退避を消さない')
       (( rc != 0 )) || die '戻した回が成功扱いになった'
@@ -484,7 +487,7 @@ assert_scenario_result() {
       (( rc != 0 )) || die '途中停止が成功扱いになった'
       grep -Fq 'update-stage=present' "$trace" || die '途中で止まった印が残っていない'
       grep -Fq 'sc-start-refused=1' "$trace" || die '止まった後の sc start が断られていない'
-      grep -A8 '^server-config:$' "$trace" | grep -Eq 'START_TYPE[[:space:]]*:[[:space:]]*4' || die '途中停止後の開始の種類が無効でない'
+      grep -A8 '^server-config:$' "$trace" | grep -E 'START_TYPE[[:space:]]*:[[:space:]]*4' >/dev/null || die '途中停止後の開始の種類が無効でない'
       ;;
     '移行の後に止まった更新は、走らせ直すと戻してからやり直し、新しい版で起きる'|'移行の後に止まった更新は、前の版のインストーラで走らせ直すと前の版で起きる')
       (( rc == 0 )) || die '移行後停止の再実行が成功しなかった'
@@ -511,8 +514,8 @@ assert_scenario_result() {
       (( rc != 0 )) || die '戻し失敗が成功扱いになった'
       grep -Fq 'ashiato-setup.exe rollback' "$output" || die '戻しのやり直しの口が出ていない'
       grep -Fq 'この回の退避:' "$output" || die 'この回の退避の場所が出ていない'
-      ! grep -A3 '^server-state:$' "$trace" | grep -Eq 'STATE[[:space:]]*:[[:space:]]*4' || die '戻しが落ちた後にサーバが実行中'
-      grep -A8 '^server-config:$' "$trace" | grep -Eq 'START_TYPE[[:space:]]*:[[:space:]]*4' || die '戻しが落ちた後の開始の種類が無効でない'
+      ! grep -A3 '^server-state:$' "$trace" | grep -E 'STATE[[:space:]]*:[[:space:]]*4' >/dev/null || die '戻しが落ちた後にサーバが実行中'
+      grep -A8 '^server-config:$' "$trace" | grep -E 'START_TYPE[[:space:]]*:[[:space:]]*4' >/dev/null || die '戻しが落ちた後の開始の種類が無効でない'
       ;;
     '戻しをやり直す口で、前の版で起きる')
       (( rc == 0 )) || die '戻しのやり直しが失敗した'
@@ -544,7 +547,7 @@ assert_scenario_result() {
     '大きい版の違う PostgreSQL を持つ配布物では、何も替えずに止まる') (( rc != 0 )) && grep -Eq 'PG_MAJOR|PostgreSQL|not_applied' "$trace" || die 'PostgreSQL 大版違いの停止を確認できない' ;;
     'サーバの切った更新の確認は、更新でも戻しでも切ったまま')
       grep -Fq 'update-check-enabled=false' "$trace" || die '更新確認の無効状態を確認できない'
-      grep -A8 '^updater-config:$' "$trace" | grep -Eq 'START_TYPE[[:space:]]*:[[:space:]]*4' || die '切った更新係の開始の種類が無効でない' ;;
+      grep -A8 '^updater-config:$' "$trace" | grep -E 'START_TYPE[[:space:]]*:[[:space:]]*4' >/dev/null || die '切った更新係の開始の種類が無効でない' ;;
     *) die "Scenario の判定が未定義: $name" ;;
   esac
 }
@@ -552,7 +555,7 @@ assert_scenario_result() {
 server_version_at() {
   local raw
   raw="$(MSYS2_ARG_CONV_EXCL='*' "$1" --version 2>/dev/null || true)"
-  grep -oE '[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.]+)?' <<<"$raw" | head -n 1 || true
+  grep -oE '[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.]+)?' <<<"$raw" | awk -v n=1 'NR<=n' || true
 }
 
 # 移行の段で待っている間に取った観測（pause-stage= から pause-server-config: の後の sc qc の出力まで）。
@@ -764,6 +767,17 @@ run_scenario() {
   append_install_output "$output" "$trace"
   assert_scenario_result "$name" "$output" "$trace" "$rc" "$old_version" "$new_version"
   echo "== Scenario: $name"
+  drop_scenario_extracts "$work"
+}
+
+# 通った Scenario の展開した配布物（old・new・prior・retry）を、job の終わりを待たずに消す。出力と観測（*.out・trace）は残す。
+# 配布物は 1 つ約 180 MB に解け、1 Scenario で 2〜3 個、全部で 36 Scenario ある。終わりまで溜めると 13 GB を越え、
+# ST31 が restic（約 33 MB）を配布物に足した後の束ねた木で、runner の C: が尽きた（run 50454087504。os error 112）
+drop_scenario_extracts() {
+  local dir
+  for dir in old new prior retry; do
+    rm -rf -- "${1:?}/$dir" 2>/dev/null || echo "記録: 展開した配布物を消せない: $1/$dir" >&2
+  done
 }
 
 run_windows_check() {
@@ -873,11 +887,11 @@ EOF
   grep -Fxq 'st58-installer-reason: port 5432 in use' <<<"$die_install_log" || die 'インストーラの失敗に出力の末尾が出ない'
   grep -Fq 'NG: self-test の初回インストール' <<<"$die_install_log" || die 'インストーラの失敗に NG の行が出ない'
   ( die_install 3 "$work/die-install.out" x ) >/dev/null 2>&1 && die 'die_install が止まらない'
-  PATH="$fake_path:$PATH" windows_sc ashiato-server qc | grep -q 'START_TYPE' || die '偽の sc.exe 経路を通っていない'
-  PATH="$fake_path:$PATH" windows_icacls 'C:\ProgramData\ashiato\update' | grep -q Administrators || die '偽の icacls.exe 経路を通っていない'
-  PATH="$fake_path:$PATH" ashiato-setup.exe install | grep -q '更新が完了' || die '偽の installer 経路を通っていない'
-  PATH="$fake_path:$PATH" ashiato-server.exe healthz | grep -q 'healthz=200' || die '偽の server 経路を通っていない'
-  PATH="$fake_path:$PATH" psql -c count | grep -q 'count=7' || die '偽の psql 経路を通っていない'
+  PATH="$fake_path:$PATH" windows_sc ashiato-server qc | grep 'START_TYPE' >/dev/null || die '偽の sc.exe 経路を通っていない'
+  PATH="$fake_path:$PATH" windows_icacls 'C:\ProgramData\ashiato\update' | grep Administrators >/dev/null || die '偽の icacls.exe 経路を通っていない'
+  PATH="$fake_path:$PATH" ashiato-setup.exe install | grep '更新が完了' >/dev/null || die '偽の installer 経路を通っていない'
+  PATH="$fake_path:$PATH" ashiato-server.exe healthz | grep 'healthz=200' >/dev/null || die '偽の server 経路を通っていない'
+  PATH="$fake_path:$PATH" psql -c count | grep 'count=7' >/dev/null || die '偽の psql 経路を通っていない'
   grep -q '^sc ' "$calls" && grep -q '^icacls ' "$calls" && grep -q '^setup ' "$calls" && grep -q '^server ' "$calls" && grep -q '^psql ' "$calls" || die '偽のコマンドの記録が不足'
   local window_output="$work/window-install.out" window_trace="$work/window-trace"
   # 移行が落ちる窓: インストーラの環境の差し込みで起こす
@@ -1086,6 +1100,15 @@ EOF
   printf '%s\n' "$observe_log" >>"$stale_trace"
   stale_fail_log="$( (assert_scenario_result "$stale_name" "$evidence_output" "$stale_trace" 0 0.0.2 0.0.3) 2>&1 || true)"
   grep -Fq '走らせた後の権限を読めない' <<<"$stale_fail_log" || die 'ずっと落ちる観測の trace が、読めない理由で落ちていない'
+  # 通った Scenario の展開した配布物は消し、出力と観測は残す（run 50454087504 で C: が尽きた）
+  local extracts="$work/extracts" dir
+  for dir in old new prior retry; do mkdir -p "$extracts/$dir"; printf x >"$extracts/$dir/ashiato-setup.exe"; done
+  printf x >"$extracts/install.out"; printf x >"$extracts/trace"
+  drop_scenario_extracts "$extracts"
+  for dir in old new prior retry; do [[ ! -e "$extracts/$dir" ]] || die "展開した配布物が残った: $dir"; done
+  [[ -s "$extracts/install.out" && -s "$extracts/trace" ]] || die '展開した配布物と一緒に出力か観測を消した'
+  awk '/^run_scenario\(\)/,/^}/' "$0" | grep -Fx '  drop_scenario_extracts "$work"' >/dev/null ||
+    die 'run_scenario が通った Scenario の展開した配布物を消さない'
   echo 'OK: update-apply-install の自己試験'
 }
 

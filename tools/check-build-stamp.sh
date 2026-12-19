@@ -96,12 +96,12 @@ unset ASHIATO_BUILD_COMMIT
 # 正規表現の中で文字どおりに読むよう、版番号の . や + を逃がす
 re_quote() { printf '%s' "$1" | sed 's/[][\\.^$*+?(){}|/]/\\&/g'; }
 # 宣言した版番号（design D5 の出所）
-cargo_version="$(sed -n '/^\[workspace\.package\]/,/^\[/{s/^version *= *"\([^"]*\)".*/\1/p}' Cargo.toml | head -n1)"
+cargo_version="$(sed -n '/^\[workspace\.package\]/,/^\[/{s/^version *= *"\([^"]*\)".*/\1/p}' Cargo.toml | awk -v n=1 'NR<=n')"
 [ -n "$cargo_version" ] || fail "Cargo.toml の [workspace.package] に version が無い"
 # 組み立てた成果物から印を拾う式（版番号は宣言した値）
 rust_stamp_re="$(re_quote "$cargo_version")\+([0-9a-f]{40}|unknown)(\.dirty)?(\.debug)?"
 need_shape() { # <ラベル> <印>
-  printf '%s' "$2" | grep -Eq "^${STAMP_RE}\$" || fail "$1: 印の形が違う: '$2'"
+  printf '%s' "$2" | grep -E "^${STAMP_RE}\$" >/dev/null || fail "$1: 印の形が違う: '$2'"
 }
 exact_stamp_in() { # <ラベル> <正規表現> <ファイルまたはディレクトリ>
   local label="$1" pattern="$2" path="$3" stamps count

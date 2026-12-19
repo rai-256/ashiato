@@ -3,19 +3,14 @@
 ### Requirement: 使ってみる席の差し込み口は、画面と PC と携帯の相手を持ち、手で呼んでも確認バッチから呼んでも同じ置き場に結果を残す
 
 THE SYSTEM SHALL harness2 の使ってみる席（`scripts/tsukau.py`）が読む差し込み口 `tools/tsukau/tsukau.json` を持たせる。
-鍵は `env_hook`（`tools/tsukau/env-hook.sh`。実行できる）・`targets`（`web`（画面）・`pc`（PC）・`android`（携帯のエミュレータ）の 3 つ）・`out_root`（repo の外の `~/.local/state/ashiato2/tsukau`）・`ready_timeout_s`（900）の 4 つと、harness2 の席の台本が席の環境から命令を隠す鍵を持った後は `seat_hide`（`["adb", "emulator"]`。席に渡す `PATH` から `adb` と `emulator` の置き場を外させる）だけにする。
-THE SYSTEM SHALL 手で呼ぶ `/tsukau` の席にも、`seat_hide` で `adb` と `emulator` を名前で見つけさせない（harness2 がその鍵を持った後。それまでは確認バッチの準備から呼ぶ席だけが外す）。
+鍵は `env_hook`（`tools/tsukau/env-hook.sh`。実行できる）・`targets`（`web`（画面）・`pc`（PC）・`android`（携帯のエミュレータ）の 3 つ）・`out_root`（repo の外の `~/.local/state/ashiato2/tsukau`）・`ready_timeout_s`（900）の 4 つだけにする。
+手で呼ぶ `/tsukau` の席から `adb` と `emulator` を隠す鍵（`seat_hide`）は CH21 では足さない（2026-12-11 本人の判断で Task 12 を外した。harness2 の依頼 #338 を見直すときに別の change で扱う）。確認バッチの準備から呼ぶ席は `verify-batch.sh` が外す（design D32）。
 THE SYSTEM SHALL 手で呼ぶ `/tsukau` も、確認バッチの準備から呼ぶ席も、この差し込み口と同じ `out_root` を使わせる。手で呼んだ席には処置へ渡す目録を作らせない（結果を手元に残すだけ）。
-導出元: CH21（依頼の「どこまで」。携帯は依頼では「外」だったが、仕様への違和感（第 1 回の合意）「スマホも操作するようにしてください。エミュレータとかで」で相手に足した）。深掘り Q5（第 1 回の推奨: 結果を残すだけ）・Q10（立てる上限 15 分）。`seat_hide` は IMP-13 の本人の答え（第 2 回の合意。design D32・D34（仮））。
+導出元: CH21（依頼の「どこまで」。携帯は依頼では「外」だったが、仕様への違和感（第 1 回の合意）「スマホも操作するようにしてください。エミュレータとかで」で相手に足した）。深掘り Q5（第 1 回の推奨: 結果を残すだけ）・Q10（立てる上限 15 分）。`seat_hide` は IMP-13 の本人の答え（第 2 回の合意。design D32・D34（仮））だったが、2026-12-11 に CH21 から外した（design D34（仮）の追記）。
 
 #### Scenario: 差し込み口の形が席の台本の契約に合う
 - **WHEN** `tools/tsukau/tsukau.json` を読む
-- **THEN** 鍵は `env_hook`・`targets`・`out_root`・`ready_timeout_s` と、あれば `seat_hide` だけで、`env_hook` の台本は実行でき、`ready_timeout_s` は 900、`out_root` は `~/.local/state/ashiato2/tsukau` である
-
-#### Scenario: harness2 の鍵が入った後は、差し込み口は席から adb と emulator を隠すよう名指す
-- **GIVEN** 席の台本（`.harness2/scripts/tsukau.py`）が鍵 `seat_hide` を持つ木
-- **WHEN** `tools/tsukau/tsukau.json` を読み、`python3 scripts/tsukau.py check` を走らせる
-- **THEN** `seat_hide` はちょうど `["adb", "emulator"]` で、`check` は rc=0 で終わる
+- **THEN** 鍵は `env_hook`・`targets`・`out_root`・`ready_timeout_s` だけで、`env_hook` の台本は実行でき、`ready_timeout_s` は 900、`out_root` は `~/.local/state/ashiato2/tsukau` である
 
 #### Scenario: 相手は画面と PC と携帯の 3 つである
 - **WHEN** `tools/tsukau/tsukau.json` の `targets` を読む
@@ -79,14 +74,14 @@ THE SYSTEM SHALL 同じ作業ツリーの同じ HEAD からは、何度求めて
 
 ### Requirement: 確認バッチの準備は、範囲のある相手ごとに 1 回、使い捨ての作業ツリーで、決まった時間と token で席を呼ぶ
 
-WHEN 確認バッチの準備（`tools/verify-prep.sh <tag>`）が、既存の成果物を作り終えたとき、
+WHEN 確認バッチの準備（`tools/verify-prep.sh <tag>`）が、既存の成果物を作り終え、確認バッチから席を呼ぶスイッチが入っているとき（スイッチの Requirement）、
 THE SYSTEM SHALL `tools/tsukau/verify-batch.sh <tag>` を呼ばせ、範囲のある相手ごとに 1 回、`scripts/tsukau.py run --target <相手> --minutes 10 --tokens 200000 --label verify-<tag>` で席を呼ばせる。範囲が空の相手は呼ばない。
 THE SYSTEM SHALL 席を、確認バッチの作業ツリーではなく、その HEAD を detached で取り出した使い捨ての作業ツリーで走らせる（`--repo` にその作業ツリーを渡す）。
 その作業ツリーには harness2 を繋ぎ（`init.py --worktree`）、`.env` を写さない。繋げなければ、その相手の席を呼ばない。席が終わったら（どの止まり方でも）その作業ツリーを消す。
 THE SYSTEM SHALL 画面の相手と携帯の相手には、確認バッチの準備が組んだサーバと画面の置き場を絶対パスで渡させる（`ASHIATO_TSUKAU_SERVER_BIN`・`ASHIATO_TSUKAU_WEB_DIST`）。
 THE SYSTEM SHALL PC の範囲があれば、席を呼ぶ前に確認バッチの木から配る zip を組ませ（`tools/tsukau/build-pc.sh`。上限 2,400 秒）、その置き場を絶対パスで渡させる（`ASHIATO_TSUKAU_PC_ZIPS`）。組めなければ PC の席を呼ばない（画面の席は呼ぶ）。
 THE SYSTEM SHALL 1 回の呼び出しに、立てる上限・席の時間・席の台本の片付けの上限に 1 分を足した 1,860 秒（900 + 600 + 300 + 60）で SIGTERM を送り、席の台本の片付けを 360 秒まで待ってから止めさせる（合わせて 2,220 秒）。打ち切った後でも、最後の行が読めて `stop` が `done`・`time`・`tokens` なら、席を呼んだ回として件数と題を写させる。
-打ち切った後、呼ぶ前に無かった Sandbox・専用の AVD（`ashiato-tsukau-api35`）のエミュレータ・`ashiato-tsukau-` で始まる compose project のどれかが残っていれば、片付けに残りがあるとみなす。
+打ち切った後、呼ぶ前に無かった Sandbox・専用の AVD（`ashiato-tsukau-api35`）のエミュレータ・携帯の相手の網を持たない箱（プロセスの名前が印 `ashiato-tsukau-box` のもの。印の無いプロセスは数えない）・`ashiato-tsukau-` で始まる compose project のどれかが残っていれば、片付けに残りがあるとみなす。
 THE SYSTEM SHALL どの相手の席も、`PATH` から `$ANDROID_HOME` と `$ANDROID_SDK_ROOT` の下の置き場を外した環境で呼ばせ（ほかの置き場の並びは変えない。値が無いか空の変数は外す置き場に数えない）、その `PATH` で `adb` と `emulator` が名前で見つからないことを確かめさせる。見つかれば、その回はどの相手の席も呼ばず、段落を「席を呼べなかった」、目録の `state` を `not_run` にさせる（理由は `dist/verify-<tag>/tsukau.log` にだけ書く）。
 導出元: CH21（依頼「小さい時間と token で毎回呼ぶ」）。深掘り Q7（第 1 回の推奨: 準備の中で、確認バッチの木から手元で組む）・Q10（10 分・20 万）。review/deep.md R2・R11。携帯の相手は仕様への違和感（第 1 回の合意）で足した。席の `PATH` から Android の道具を外すのは IMP-13 の本人の答え（第 2 回の合意「席を呼ぶ間は adb を席の PATH から外し、phone.sh だけが使えるようにする」。design D32・D33（仮））。
 
@@ -210,14 +205,15 @@ THE SYSTEM SHALL 席を呼ぶ台本に、確認バッチの作業ツリーのフ
 
 ### Requirement: 席の結果は、止まり方と件数と伏せた題だけを決まった文言で手順書に写す
 
-THE SYSTEM SHALL 確認バッチの準備に、席の結果を `dist/verify-<tag>/manifest.md` の最後に、頭の 1 段落と相手ごとに 1 段落ずつ足させる（手順書の冒頭と verify PR の本文に載る。手順書は段落ごとに 1 つの note になる）。
+THE SYSTEM SHALL 確認バッチから席を呼ぶスイッチが入っているとき（スイッチの Requirement。切っているときの 1 段落はそちら）、確認バッチの準備に、席の結果を `dist/verify-<tag>/manifest.md` の最後に、頭の 1 段落と相手ごとに 1 段落ずつ足させる（手順書の冒頭と verify PR の本文に載る。手順書は段落ごとに 1 つの note になる）。
 頭の段落は「使ってみる席（AI が利用者として使ってみた結果。人間の確認ではない）」、相手の段落は「画面: 」か「PC: 」か「携帯: 」で始まる。
-写すのは、席の台本の最後の行の JSON の止まり方（`stop`）・件数（`count`）・片付けに残りがあるか（`cleanup` が「済み」か）と、その実行のフォルダ（最後の行の `run`）の `result.json` の `candidates` の候補ごとの番号（席の台本が振る `id`。`C1` から）と題（公開の題の Requirement の台本を通したもの）と、前の回で試したものの ID と tag だけで、
+写すのは、席の台本の最後の行の JSON の止まり方（`stop`）・件数（`count`）・片付けに残りがあるか（`cleanup` が「済み」か）と、その実行のフォルダ（最後の行の `run`）の `result.json` の `candidates` の候補ごとの番号（席の台本が振る `id`。`C1` から）と題（公開の題の Requirement の台本を通したもの）と、前の回で試したものの ID・tag・候補の件数と番号（題は常に「（題は手元の結果に）」）だけで、
 1 行目のパス・`run`・`cleanup` の文・候補の本文・根拠・画像・ログは写さない。最後の行が JSON として読めなければ「席を呼べなかった」にする。
 THE SYSTEM SHALL 止まり方ごとに次の決まった文言を書かせる: `done` は「席が自分で終えた」、`time` は「時間を使い切った」、`tokens` は「token を使い切った」に続けて「。違和感の候補 <件数> 件」と候補の番号つきの題の一覧、
 `crashed` は「席が途中で落ちた」、`env_failed` は「相手を立てられなかった」、`interrupted` は「中断した」、席の台本が rc=2 で終わった・最後の行が読めない・台本が無い・harness2 を繋げなかったときは「席を呼べなかった」、
 打ち切ったときは、最後の行が読めて `stop` が `done`・`time`・`tokens` ならその文言、そうでなければ「時間の上限で打ち切った」、範囲が空の相手は「回さなかった（この回に<相手>を変えたものが無い）」、前の回で試したものを外して範囲が空になった相手は「回さなかった（この回に新しく入った<相手>のものが無い）」、確かめ直しで項目の無い相手は「回さなかった（直した候補が無い）」、PC の配る zip を組めなかったときは「配る zip を組めず、回さなかった」。
-片付けに残りがあれば、その段落に「片付けに残りがある」を足す。確かめ直しの回は「直した候補を確かめ直した」を足す。前の回で試したので範囲から外したものがあれば、「前の回で試した: <ID>（<前の tag>）」を並べる（ID と tag だけ）。
+片付けに残りがあれば、その段落に「片付けに残りがある」を足す。確かめ直しの回は「直した候補を確かめ直した」を足す。前の回で試したので範囲から外したものがあれば、「前の回で試した: <ID>（<前の tag>、候補 <件数> 件（<番号> （題は手元の結果に）…））」を並べる。題は常に「（題は手元の結果に）」にして、公開に自由文を写さない。
+候補がある段落には、候補の本文は手元の目録から確認し、人間が直す・本人に聞く・違和感の issue にすることを足す。
 THE SYSTEM SHALL どの相手をどの範囲で呼び、どの実行のフォルダに結果があるかは、手元の目録と `dist/verify-<tag>/tsukau.log`（どちらも git が無視する）にだけ書かせる。
 導出元: CH21（依頼「落ちても準備は止めず、警告として手順書に書く」「候補の本文を公開の repo に出さない」）。深掘り Q4（第 1 回の推奨: 題と種類とどの Story だけ）・Q12（止まり方ごとの決まった文言だけ）。
 
@@ -252,6 +248,7 @@ THE SYSTEM SHALL どの相手をどの範囲で呼び、どの実行のフォル
 THE SYSTEM SHALL 題を公開の repo に出す前に通す台本 `tools/tsukau/public-title.sh` を持たせる。標準入力の題 1 行ずつに、標準出力へ同じ数の行を返す。手順書の段落も、処置（harness2）が公開の repo に書く題も、これを通す。
 THE SYSTEM SHALL 題に次のどれかがあれば、その題を「（題は手元の結果に）」に置き換えさせる:
 この PC の利用者名・ホスト名・私設網の名前、確認バッチの作業ツリーの `.env` の 8 字以上の値、ホームや絶対パスの形（`/home/`・`/mnt/`・`/Users/`・`C:\`・`\\` で始まる語）、メールの形、IPv4 の形、
+ホームを表す `~/`・`$HOME`、手元の実行結果を表す `.local/state`・`RESULT.md`、IPv6 の形、
 確認バッチの手順書の commit の検査（`tools/check-private.sh`・`tools/check-secrets.sh`）が止める形。
 検査は台本を持つ使い捨ての作業ツリーに題を置き、一時の index で stage して当てる（確認バッチの作業ツリーには何も置かない）。検査を走らせられない（`tools/check-secrets.sh` が gitleaks を用意できない など）ときは、全部の題を伏せる。
 THE SYSTEM SHALL 伏せなかった題は、改行を空白にし、80 字で切り、`@` を「＠」に、`#` に続く数字の `#` を「＃」に替えてから返させる（公開の repo で人への通知や issue への繋がりにしない）。
@@ -295,22 +292,54 @@ THE SYSTEM SHALL 席を呼んでも、確認バッチの準備が作る成果物
 導出元: CH21（依頼「席が落ちても・時間切れでも、確認バッチの準備は止めない」）。深掘り Q13（第 1 回の推奨: 守るもの）。
 
 #### Scenario: 席の呼び出しが落ちても、準備の rc は 0 のまま
-- **GIVEN** rc=1 で終わり何も出さない偽の `tools/tsukau/verify-batch.sh` と、中身のある仮の `manifest.md`
+- **GIVEN** rc=1 で終わり何も出さない偽の `tools/tsukau/verify-batch.sh` と、中身のある仮の `manifest.md`（確認バッチから席を呼ぶスイッチを入れた環境）
 - **WHEN** 確認バッチの準備の、席を呼ぶ部分を `set -euo pipefail` の下で走らせる
 - **THEN** rc=0 で、`manifest.md` の頭は元の中身のままで、その後に「使ってみる席: 呼べなかった」で始まる 1 段落がある
 
 #### Scenario: 席の呼び出しが終わらなくても、上限で打ち切って準備を続ける
-- **GIVEN** 終わらない偽の `tools/tsukau/verify-batch.sh` と、上限を 2 秒に縮めた自己試験
+- **GIVEN** 終わらない偽の `tools/tsukau/verify-batch.sh` と、上限を 2 秒に縮めた自己試験（確認バッチから席を呼ぶスイッチを入れた環境）
 - **WHEN** 確認バッチの準備の、席を呼ぶ部分を `set -euo pipefail` の下で走らせる
 - **THEN** 10 秒以内に rc=0 で終わり、`manifest.md` に「使ってみる席: 呼べなかった」で始まる段落がある
 
-#### Scenario: 準備の席の部分の上限は、席の呼び出しの全体の上限と同じ
+#### Scenario: 準備の外側の上限は、内側の合計より片付けの余白 600 秒だけ長い
 - **WHEN** `tools/verify-prep.sh` の席を呼ぶ部分と `tools/tsukau/verify-batch.sh --print-limits` を読む
-- **THEN** 席の部分の既定の上限は 9360 で、`--print-limits` の全体の値と同じである
+- **THEN** 席の部分の既定の上限は 9960 で、`--print-limits` の全体の値より片付けの余白 600 秒だけ長い
 
 #### Scenario: 席の段落は、既存の段落の後に足すだけ
 - **WHEN** 確認バッチの準備の台本を読む
 - **THEN** 席を呼ぶ部分は `manifest.md` を書く部分より後にあり、`manifest.md` へは追記（`>>`）だけで書き、`run.sh`・`ashiato-server`・`web/`・`app-debug.apk` を書く行を持たない
+
+### Requirement: 確認バッチから席を呼ぶのは、本人が手元でスイッチを入れたときだけにし、既定は呼ばない
+
+THE SYSTEM SHALL 確認バッチの準備（`tools/verify-prep.sh`）に、準備を走らせる利用者のホームの `~/.local/state/ashiato2/tsukau/verify-batch.on` が通常のファイル（symlink でない）としてあるときだけ、席の呼び出し（`tools/tsukau/verify-batch.sh <tag>`）を呼ばせる。
+ファイルが無い（既定）か、通常のファイルでないか symlink なら、席の呼び出しを呼ばず、手順書（`manifest.md`）の既存の段落の後に「使ってみる席: 回さなかった（確認バッチから席を呼ぶスイッチが切ってある）」の 1 段落だけを足させ、準備を rc=0 のまま続けさせる。
+THE SYSTEM SHALL スイッチを、確認バッチの木の中の同じ名前のファイルや木の中の値から読ませず、木の中のファイルを指す symlink でも、置き場の途中のフォルダが木の中を指す symlink でも入らないようにする（木に置いただけのファイルではスイッチが入らない）。確認バッチに入れた PR のコードが準備の中で利用者のホームにスイッチを作る経路は、この Requirement では塞がない（design の Risks・IMP-05 の残るリスク）。手順書の段落には、スイッチのパスとホームのパスを書かせない。
+導出元: CH21。settle の第 2 回の Q-S1 の本人の答え（2026-12-17「確認バッチから席を呼ぶかどうかのスイッチを足し、既定は呼ばないにしてから merge する」。review/code.md R31・IMP-05）。木の中から入らない範囲は settle の第 4 回の Q-S3 の本人の答え（2026-12-18「主張を守れる範囲に狭めて merge する」。review/code.md R73）。置き場は design D41（仮）。
+
+#### Scenario: スイッチが無ければ、確認バッチの準備は席を呼ばず、回さなかったと 1 段落だけ書く
+- **GIVEN** ホームを空の一時の置き場にした環境（`~/.local/state/ashiato2/tsukau/verify-batch.on` が無い）と、呼ばれたら記録のファイルに 1 行書いて段落を出す偽の `tools/tsukau/verify-batch.sh` と、中身のある仮の `manifest.md`
+- **WHEN** 確認バッチの準備の、席を呼ぶ部分を `set -euo pipefail` の下で走らせる
+- **THEN** rc=0 で、偽の `tools/tsukau/verify-batch.sh` の記録は空で、`manifest.md` の頭は元の中身のままで、その後に「使ってみる席: 回さなかった（確認バッチから席を呼ぶスイッチが切ってある）」の段落がちょうど 1 つあり、`manifest.md` にホームのパスと `verify-batch.on` は無い
+
+#### Scenario: スイッチを入れたときだけ、確認バッチの準備は席を呼ぶ
+- **GIVEN** ホームの一時の置き場に `.local/state/ashiato2/tsukau/verify-batch.on` を空のファイルとして置いた環境と、上と同じ偽の `tools/tsukau/verify-batch.sh` と仮の `manifest.md`
+- **WHEN** 確認バッチの準備の、席を呼ぶ部分を `set -euo pipefail` の下で走らせる
+- **THEN** rc=0 で、偽の `tools/tsukau/verify-batch.sh` はちょうど 1 回呼ばれ、`manifest.md` には偽物の出した段落があり、「回さなかった（確認バッチから席を呼ぶスイッチが切ってある）」は無い
+
+#### Scenario: 確認バッチの木にスイッチの名前のファイルがあっても、手元のホームに無ければ席を呼ばない
+- **GIVEN** ホームを空の一時の置き場にし、確認バッチの作業ツリーの側に `tools/tsukau/verify-batch.on` と `.local/state/ashiato2/tsukau/verify-batch.on` を置いた環境と、上と同じ偽の `tools/tsukau/verify-batch.sh` と仮の `manifest.md`
+- **WHEN** 確認バッチの準備の、席を呼ぶ部分を `set -euo pipefail` の下で走らせる
+- **THEN** 偽の `tools/tsukau/verify-batch.sh` の記録は空で、`manifest.md` に「使ってみる席: 回さなかった（確認バッチから席を呼ぶスイッチが切ってある）」の段落がある
+
+#### Scenario: スイッチの置き場がファイルでなければ、切ったままとして扱う
+- **GIVEN** ホームの一時の置き場に `.local/state/ashiato2/tsukau/verify-batch.on` をフォルダとして作った環境と、上と同じ偽の `tools/tsukau/verify-batch.sh` と仮の `manifest.md`
+- **WHEN** 確認バッチの準備の、席を呼ぶ部分を `set -euo pipefail` の下で走らせる
+- **THEN** rc=0 で、偽の `tools/tsukau/verify-batch.sh` の記録は空で、`manifest.md` に「使ってみる席: 回さなかった（確認バッチから席を呼ぶスイッチが切ってある）」の段落がある
+
+#### Scenario: ホームのスイッチが確認バッチの木の中のファイルを指す symlink なら、切ったままとして扱う
+- **GIVEN** 確認バッチの作業ツリーの側に `tools/tsukau/verify-batch.on` を置き、ホームの一時の置き場の `.local/state/ashiato2/tsukau/verify-batch.on` をそれを指す symlink にした環境と、上と同じ偽の `tools/tsukau/verify-batch.sh` と仮の `manifest.md`
+- **WHEN** 確認バッチの準備の、席を呼ぶ部分を `set -euo pipefail` の下で走らせる
+- **THEN** rc=0 で、偽の `tools/tsukau/verify-batch.sh` の記録は空で、`manifest.md` に「使ってみる席: 回さなかった（確認バッチから席を呼ぶスイッチが切ってある）」の段落がある
 
 ### Requirement: 確認バッチを作り直したときは、前の回で試していない新しく入ったものだけを範囲にする
 
@@ -318,13 +347,13 @@ WHEN 確認バッチの準備が相手の範囲を決めたとき（確かめ直
 THE SYSTEM SHALL 範囲に入ったものごとに、相手・ID・その PR のいちばん新しいコミット（その merge の 2 つ目の親）の組を、`out_root` の下の試した記録と突き合わせ、同じ組で席が終えた（止まり方が `done`・`time`・`tokens`）記録があるものを範囲から外させる。外した後の範囲が空なら、その相手の席を呼ばない。
 `origin/main` が進んだだけでは、試したものを範囲に戻さない。PR のいちばん新しいコミットが変わったものは、新しく入ったものとして範囲に入れる。
 THE SYSTEM SHALL 席が終えたら（最後の行の `stop` が `done`・`time`・`tokens`）、席に渡した範囲のものの組を、回の tag と実行のフォルダとともに試した記録に足させる。それ以外の止まり方・最後の行が読めない打ち切りでは足さない（次の回に試し直す）。
-THE SYSTEM SHALL 範囲から外したものを、その相手の段落に「前の回で試した: <ID>（<前の tag>）」の形で並べさせ、目録のその相手の `earlier` に `{"id", "tag", "run"}` を書かせる。外した後の範囲が空の相手は、段落を「回さなかった（この回に新しく入った<相手>のものが無い）」で始め、目録の `state` を `skipped` にする。
+THE SYSTEM SHALL 範囲から外したものを、その相手の段落に「前の回で試した: <ID>（<前の tag>、候補 <件数> 件（<番号> （題は手元の結果に）…））」の形で並べさせ、目録のその相手の `earlier` に `{"id", "tag", "run"}` を書かせる。題は常に固定の伏せ文言にし、公開に自由文を写さない。外した後の範囲が空の相手は、段落を「回さなかった（この回に新しく入った<相手>のものが無い）」で始め、目録の `state` を `skipped` にする。
 導出元: CH21（依頼「毎回」）。深掘り Q11（本人の答え: 新しく入ったものだけを範囲にする）。design D10・D21。
 
 #### Scenario: 前の回で試したものは外し、新しく入ったものだけを範囲にする
 - **GIVEN** 確認バッチ `t1` で画面の範囲 ST12 の席が `done` で終わった後、同じ PR のコミットの ST12 と、新しい `web/src/B.tsx` を変えた `feat/st13-b` を重ねた確認バッチ `t2`
 - **WHEN** `tools/tsukau/verify-batch.sh t2` を走らせる
-- **THEN** 偽の席の台本は `--target web` で 1 回だけ呼ばれ、`--scope` は ST13 の行だけで ST12 の行が無く、画面の段落に「前の回で試した: ST12（t1）」があり、目録の `web` の `earlier` に `"id": "ST12"`・`"tag": "t1"` がある
+- **THEN** 偽の席の台本は `--target web` で 1 回だけ呼ばれ、`--scope` は ST13 の行だけで ST12 の行が無く、画面の段落に「前の回で試した: ST12（t1、候補 1 件（C1 （題は手元の結果に）））」があり、目録の `web` の `earlier` に `"id": "ST12"`・`"tag": "t1"` がある
 
 #### Scenario: 目録の earlier の run は、前の回で席を呼んだ実行のフォルダである
 - **GIVEN** 確認バッチ `t1` で画面の範囲 ST12 の席が `done` で終わり、`t1` の目録の `web` の `run` が `/home/someone/.local/state/ashiato2/tsukau/20261120-010203-web` だった後、同じ PR のコミットの ST12 を重ねた確認バッチ `t2`
@@ -334,7 +363,7 @@ THE SYSTEM SHALL 範囲から外したものを、その相手の段落に「前
 #### Scenario: 新しく入ったものが無ければ、呼ばずに回さなかったと書く
 - **GIVEN** 確認バッチ `t1` で画面の範囲 ST12 の席が `done`・候補 1 件で終わった後、同じ `origin/main` と同じ PR のコミットで merge を作り直した確認バッチ `t2`
 - **WHEN** `tools/tsukau/verify-batch.sh t2` を走らせる
-- **THEN** 席の台本は呼ばれず、画面の段落は「回さなかった（この回に新しく入った画面のものが無い）」で始まって「前の回で試した: ST12（t1）」があり、目録の `web` は `state` が `skipped`・`earlier` に `"tag": "t1"` がある
+- **THEN** 席の台本は呼ばれず、画面の段落は「回さなかった（この回に新しく入った画面のものが無い）」で始まって「前の回で試した: ST12（t1、候補 1 件（C1 （題は手元の結果に）））」と候補の扱い方の案内があり、目録の `web` は `state` が `skipped`・`earlier` に `"tag": "t1"` がある
 
 #### Scenario: main が進んだだけでは、呼び直さない
 - **GIVEN** `t1` の後に、`origin/main` だけを進め、画面の範囲は同じ PR のコミットの ST12 だけの確認バッチ `t3`
@@ -378,16 +407,18 @@ THE SYSTEM SHALL 確かめ直しでは試した記録を読ませず（範囲か
 WHEN 差し込み口が PC の相手を立てるとき（`env-hook.sh up <repo> <state> pc`）、
 THE SYSTEM SHALL 起こす前に別の Windows Sandbox が動いていれば立てずに `UNAVAILABLE=` を置かせる（待たない）。
 THE SYSTEM SHALL 配る形のサーバの zip と PC の収集アプリの zip が、`ASHIATO_TSUKAU_PC_ZIPS` の置き場にも `dist/tsukau-pc/<HEAD のコミット>/` にも無ければ、立てずに `UNAVAILABLE=` を置かせる（理由に `tools/tsukau/build-pc.sh` の名前）。
-THE SYSTEM SHALL そうでなければ、網をつないだ（`.wsb` に `<Networking>Disable</Networking>` を書かない）Sandbox を 1 つ起こし、その id を `<state>` に残し、何かを入れる前に、Sandbox の中のファイアウォールで外向きの既定を「塞ぐ」にし、外の宛先と、Sandbox の既定のゲートウェイへの名前の問い合わせ（53 番）だけを通させる。
-通す外の宛先は `env-hook.sh` が数から組み（`env-hook.sh --print-net-rules` で出せる）、私設網（tailscale の IPv4 の範囲と IPv6 の範囲）・3 つの私用の範囲・リンクローカル（IPv4 と IPv6）・IPv6 の私用の範囲・マルチキャストを含めない。
-THE SYSTEM SHALL 確かめは対照つきで行わせる: その回だけ待ち受ける一時の口を、この PC の私設網の宛先（IPv4 と、あれば IPv6）と手元の網の宛先（Windows 側のこの PC のアドレス）に立て、塞ぐ前に Sandbox の中からその口に届く（つながる）ことを、塞いだ後に同じ口が時間切れになることを見る。外は `api.github.com` を引いて HTTPS で届くかを見る。
+THE SYSTEM SHALL `wsb` と Windows 側の `powershell.exe` を、Windows 側のフォルダを作業フォルダにして呼ばせる（`powershell.exe` は名前で見つからなければ Windows の決まった置き場から）。`wsb list` が応えない（rc≠0・時間切れ・rc=0 のまま `Status(` を出す）ときは、動いている Sandbox を確かめられないとして立てずに `UNAVAILABLE=` を置かせる（理由に「応えない」）。
+THE SYSTEM SHALL そうでなければ、網をつないだ（`.wsb` に `<Networking>Disable</Networking>` を書かない）Sandbox を 1 つ起こし、その id を `<state>` に残し、何かを入れる前に、Sandbox の中のファイアウォールで、Sandbox を起こすたびに Windows が足す行き先を問わない許可の規則（`Container: allow outbound`）を含め、塞ぐ台本が自分で作るもの（`tsukau` の組）のほかの有効な外向きの許可の規則を全部切り、外向きの既定を「塞ぐ」にし、GitHub の番地と、Sandbox の既定のゲートウェイへの名前の問い合わせ（53 番）だけを通させる。塞ぐ台本が許可の規則を切れた印（`outbound-allow=off`）を返さなければ、何も入れずに `UNAVAILABLE=` を置かせる（理由に `Container: allow outbound` と `outbound-allow=off`）。
+通す外の宛先は、立てるたびに GitHub の番地の表（`api.github.com/meta`）を取り、その `web` と `api` の範囲から `env-hook.sh` が組む（`env-hook.sh --print-net-rules` で出せる）。表にあっても、私設網（tailscale の IPv4 の範囲と IPv6 の範囲）・3 つの私用の範囲・リンクローカル（IPv4 と IPv6）・IPv6 の私用の範囲・マルチキャストに当たる範囲は含めない。表を取れないか通す範囲が無ければ、外を通す規則を置かずに外向きを全部塞いで確かめ、続けて `INFO_NET=` と案内に「外に届かない」と書かせる（案内には表を取れなかったことも書く）。
+THE SYSTEM SHALL 確かめは対照つきで行わせる: その回だけ待ち受ける一時の口を、この PC の私設網の宛先（IPv4 と、あれば IPv6）と手元の網の宛先（Windows 側のこの PC のアドレス）と、Sandbox がつながる網のこの PC のリンクローカル（IPv6。あれば）に立て、塞ぐ前に Sandbox の中からその口に届く（つながる）ことを、塞いだ後に同じ口に届かない（時間切れ・道が無い・ファイアウォールの拒否）ことを見る。外は `api.github.com` を引いて HTTPS で届くかを見る。
+私設網の IPv6 の口に、塞ぐ前に「道が無い」で届かなければ、Sandbox の中にその宛先だけへの一時の道（リンクローカル経由）と一時の送り元の番地を足して当て直し、Sandbox の外へ出る（時間切れか、つながる）ことを見て、塞いだ後はファイアウォールに拒まれることまで見る（拒まれなければ、塞げていないとして下の全部塞ぐ側に倒す）。一時の道は確かめの後、何かを入れる前に外す。リンクローカルの口が無く一時の道を足せなければ、確かめられないとして何も入れずに `UNAVAILABLE=` を置かせる（理由に口の名前 `tail6`）。
 一時の口を立てられない（この PC の私設網の宛先を求められない・待ち受けを立てられない）か、塞ぐ前に一時の口に届かなければ、確かめられないとして何も入れずに `UNAVAILABLE=` を置かせる（理由に口の名前）。塞いだ後に私設網か手元の網の口に届いたら、外の宛先を通す規則も外して外向きを全部塞ぎ、同じ口で確かめ直す。それでも届けば、何も入れずに `UNAVAILABLE=` を置かせる。外にだけ届かなかったときは続け、案内と `INFO_NET=` にそう書く。一時の口は確かめの後に閉じる。
 THE SYSTEM SHALL 確かめた後に、配る形のサーバの zip を、その場で作った乱数の合言葉でインストーラで入れ（`--repo` と確認バッチの作業ツリーの `.env` は読まない）、サーバが応えたら Sandbox の窓を本人のデスクトップに開き（`wsb connect`）、その後に配る形の PC の収集アプリを利用者のセッション（`ExistingLogin`）で起こしてから、案内（`GUIDE=`）を置いた `ready` を置かせる。
-案内には、Sandbox の中でコマンドを走らせて出力を受け取る口と画面の写しを撮る口（`tools/tsukau/pc.sh`）、サービスとログの場所、網の様子（外にはつながり、私設網と手元の網は塞いである。全部塞いだ回・外に届かなかった回はそう書く）、
+案内には、Sandbox の中でコマンドを走らせて出力を受け取る口と画面の写しを撮る口（`tools/tsukau/pc.sh`）、サービスとログの場所、網の様子（外へつながるのは GitHub だけで、私設網と手元の網とほかの外のサイトは塞いである。全部塞いだ回・外に届かなかった回はそう書く）、
 触らないもの（本人のサーバ・本人の PC の配布版 `C:\ProgramData\ashiato`・確認バッチの DB・main の checkout の `.env`・本人が起こした Sandbox・ファイアウォールの規則）を書く。
 THE SYSTEM SHALL 片付け（`env-hook.sh down <repo> <state> pc`）では、Sandbox の中のサービスのログ・更新係の置き場の `checks.jsonl` とログ・PC の収集アプリのログ・サービスに関わるシステムのイベントの抜き書きを `$TSUKAU_EVIDENCE/pc-logs/` へ写してから、`<state>` に残した id の Sandbox だけを止めさせる。
 止めた後もその id が動いていれば rc≠0 で終わらせる。ほかの Sandbox には触らせない。
-導出元: CH21（依頼「PC（Windows Sandbox に配る zip を入れる）」）。深掘り Q7（第 1 回の推奨: 確認バッチの木から手元で組む）・Q8（本人の答え: 外にはつなぎ、私設網と手元の網を塞ぐ。選んだ案の「塞げたことを確かめてから渡す」と、塞げなければ網を切る側に倒す）・Q9（窓を開いて画面も触る）。review/deep.md R4。review/spec.md R22・R23。design D6・D26（仮）・D29（仮）。
+導出元: CH21（依頼「PC（Windows Sandbox に配る zip を入れる）」）。深掘り Q7（第 1 回の推奨: 確認バッチの木から手元で組む）・Q8（本人の答え: 外にはつなぎ、私設網と手元の網を塞ぐ。選んだ案の「塞げたことを確かめてから渡す」と、塞げなければ網を切る側に倒す。2026-12-02 の本人の答えで外は GitHub だけにした。review/real-sandbox.md）・Q9（窓を開いて画面も触る）。review/deep.md R4。review/spec.md R22・R23。design D6・D26（仮）・D29（仮）。
 
 #### Scenario: 別の Sandbox が動いていれば、立てずに断る
 - **GIVEN** 動いている Sandbox の id を 1 つ返す偽の `wsb`
@@ -409,10 +440,45 @@ THE SYSTEM SHALL 片付け（`env-hook.sh down <repo> <state> pc`）では、San
 - **WHEN** `tools/tsukau/env-hook.sh up <repo> <state> pc` を走らせる
 - **THEN** 塞ぐ前の確かめ・塞ぐ台本・塞いだ後の確かめの `exec` がこの順に、サーバのインストールの `exec` より先に呼ばれる
 
-#### Scenario: 通す外の宛先は、私設網と手元の網の範囲を含まない
-- **GIVEN** 自己試験が数から組んだ見本の宛先: tailscale の IPv4 の範囲の 1 つ・IPv6 の範囲の 1 つ・3 つの私用の範囲の 1 つずつ・IPv4 のリンクローカル・IPv6 の私用の範囲の 1 つ・IPv6 のリンクローカル・マルチキャスト・外の宛先 1 つ
-- **WHEN** `tools/tsukau/env-hook.sh --print-net-rules` の出力の範囲に、見本を 1 つずつ当てる
-- **THEN** 外の宛先だけがどれかの範囲に入り、ほかの見本はどの範囲にも入らない
+#### Scenario: 通す外の宛先は、GitHub の番地の表の web と api の範囲だけで、私設網と手元の網の範囲を含まない
+- **GIVEN** 外の範囲（IPv4 と IPv6）を `web` と `api` に持ち、そこに tailscale の IPv4 と IPv6 の範囲・3 つの私用の範囲・IPv4 と IPv6 のリンクローカル・IPv6 の私用の範囲・マルチキャストを混ぜ、別の鍵に外の範囲を 1 つ持つ偽の GitHub の番地の表と、自己試験が数から組んだ見本の宛先（表の `web` と `api` の外の範囲の 1 つずつ・混ぜた範囲の 1 つずつ・表に無い外の宛先・別の鍵の範囲の 1 つ）
+- **WHEN** その表で `tools/tsukau/env-hook.sh --print-net-rules` を走らせ、出力の範囲に見本を 1 つずつ当てる
+- **THEN** 表の `web` と `api` の外の見本だけがどれかの範囲に入り、ほかの見本はどの範囲にも入らず、出力は立てたときに塞ぐ台本へ渡った範囲と同じである
+
+#### Scenario: GitHub の番地の表を取れなければ、外向きを全部塞いで続け、外に届かないと書く
+- **GIVEN** 番地の表を取れない環境と、確かめに「一時の口に届く」（塞ぐ前）・「どこにも届かない」（全部塞いだ後）と答える偽の `wsb` と配る zip の置き場
+- **WHEN** `tools/tsukau/env-hook.sh up <repo> <state> pc` を走らせる
+- **THEN** 外を通す塞ぎ方は呼ばれず、全部塞ぐ台本・確かめ・サーバのインストールの `exec` がこの順に呼ばれ、`ready` に `INFO_NET=外に届かない` があり、案内に「GitHub の番地の表を取れなかった」がある
+
+#### Scenario: wsb と powershell.exe は Windows 側のフォルダで呼ぶ
+- **GIVEN** 呼ばれたときの作業フォルダを記録する偽の `wsb` と偽の `powershell.exe`
+- **WHEN** `tools/tsukau/env-hook.sh up <repo> <state> pc` を走らせる
+- **THEN** 記録された作業フォルダは、どれも Windows 側のフォルダ（自己試験では差し替えたフォルダ）である
+
+#### Scenario: wsb list が応えなければ、立てずに断る
+- **GIVEN** `list` に rc=0 のまま `Status(StatusCode="Cancelled", …)` を返す偽の `wsb` と配る zip の置き場
+- **WHEN** `tools/tsukau/env-hook.sh up <repo> <state> pc` を走らせる
+- **THEN** `<state>/ready` に `UNAVAILABLE=` の行があり、その理由に「応えない」があり、`wsb start` は呼ばれない
+
+#### Scenario: 塞ぐ台本が既定の何でも通す規則を切れた印を返さなければ、何も入れずに断る
+- **GIVEN** 塞ぐ台本に `outbound-allow=off` を返さない偽の `wsb` と配る zip の置き場
+- **WHEN** `tools/tsukau/env-hook.sh up <repo> <state> pc` を走らせる
+- **THEN** `<state>/ready` に `UNAVAILABLE=` の行があり、その理由に `Container: allow outbound` と `outbound-allow=off` があり、サーバのインストールの `exec` も `connect` も呼ばれない
+
+#### Scenario: 私設網の IPv6 に道が無ければ、Sandbox の中に一時の道を足して塞ぎを確かめ、入れる前に外す
+- **GIVEN** 私設網の IPv6 の宛先を返す偽の `tailscale`、リンクローカルを返す偽の `powershell.exe`、塞ぐ前の確かめに「私設網の IPv6 は道が無い」、一時の道を足した後は「私設網の IPv6 は時間切れ・ほかは届く」、塞いだ後は「どれも拒まれる」と答える偽の `wsb` と配る zip の置き場
+- **WHEN** `tools/tsukau/env-hook.sh up <repo> <state> pc` を走らせる
+- **THEN** 塞ぐ前の確かめ・一時の道を足す（私設網の IPv6 の宛先へ、リンクローカル経由）・塞ぐ前の確かめ（1 回）・塞ぐ台本・塞いだ後の確かめ・一時の道を外す・サーバのインストールの `exec` がこの順に呼ばれ、`ready` に `INFO_NET=塞いだ` がある
+
+#### Scenario: 一時の道を足した私設網の IPv6 がファイアウォールに拒まれなければ、外向きを全部塞いで確かめ直す
+- **GIVEN** 上と同じ偽の `tailscale` と `powershell.exe`、塞いだ後の確かめに「私設網の IPv6 は時間切れ（拒否でない）」、全部塞いだ後は「どれも拒まれる」と答える偽の `wsb` と配る zip の置き場
+- **WHEN** `tools/tsukau/env-hook.sh up <repo> <state> pc` を走らせる
+- **THEN** 全部塞ぐ台本の `exec` がサーバのインストールの `exec` より先に呼ばれ、`ready` に `INFO_NET=全部塞いだ` がある
+
+#### Scenario: 私設網の IPv6 に道が無く一時の道も足せなければ、何も入れずに断る
+- **GIVEN** 私設網の IPv6 の宛先を返す偽の `tailscale`、リンクローカルを返さない偽の `powershell.exe`、塞ぐ前の確かめに「私設網の IPv6 は道が無い」と答える偽の `wsb` と配る zip の置き場
+- **WHEN** `tools/tsukau/env-hook.sh up <repo> <state> pc` を走らせる
+- **THEN** `<state>/ready` に `UNAVAILABLE=` の行があり、その理由に `tail6` があり、塞ぐ台本の `exec` もサーバのインストールの `exec` も呼ばれない
 
 #### Scenario: 一時の口を立てられなければ、何も入れずに断る
 - **GIVEN** この PC の私設網の宛先を返さない偽の `tailscale` と、配る zip の置き場と、受けた引数を記録する偽の `wsb`
@@ -457,7 +523,7 @@ THE SYSTEM SHALL 片付け（`env-hook.sh down <repo> <state> pc`）では、San
 #### Scenario: PC の案内は、口と網と触らないものを書く
 - **GIVEN** 塞ぐ前の確かめに「一時の口に届く」、塞いだ後の確かめに「私設網に届かない・手元の網に届かない・外に届く」と答える偽の `wsb` と配る zip の置き場
 - **WHEN** `tools/tsukau/env-hook.sh up <repo> <state> pc` を走らせる
-- **THEN** `ready` の `GUIDE=` の案内に `tools/tsukau/pc.sh exec`・`tools/tsukau/pc.sh shot`・画面の操作の仕方（`exec` で UI Automation を使う）・「私設網と手元の網は塞いで」・`C:\ProgramData\ashiato`・`.env`・「触らない」がある
+- **THEN** `ready` の `GUIDE=` の案内に `tools/tsukau/pc.sh exec`・`tools/tsukau/pc.sh shot`・画面の操作の仕方（`exec` で UI Automation を使う）・「GitHub」・「私設網と手元の網とほかの外のサイトは塞いで」・`C:\ProgramData\ashiato`・`.env`・「触らない」がある
 
 #### Scenario: 片付けは、中のログを写してから自分の Sandbox だけを止める
 - **GIVEN** `<state>` に id `sb-1` が残り、動いている Sandbox として `sb-1` と `sb-other` を返す偽の `wsb`
@@ -476,7 +542,7 @@ THE SYSTEM SHALL 片付け（`env-hook.sh down <repo> <state> pc`）では、San
 
 #### Scenario: 本物の Sandbox で、私設網と手元の網を塞いだまま配る形が入り、片付けで残らない
 - **WHEN** この PC で、組んだ配る zip を置いて `tools/tsukau/env-hook.sh up` と `down` を PC の相手で本物の Sandbox に対して走らせる
-- **THEN** `ready` に `UNAVAILABLE=` が無く、`INFO_NET=` は「塞いだ」で、塞ぐ前には届いたこの PC の私設網と手元の網の一時の口に、塞いだ後の Sandbox の中から届かず、`api.github.com` の名前が引けて HTTPS で届き、Sandbox の中のサーバが loopback で応え、PC の収集アプリのプロセスがあり、`down` は rc=0 で、終わった後に動いている Sandbox は無い
+- **THEN** `ready` に `UNAVAILABLE=` が無く、`INFO_NET=` は「塞いだ」で、塞ぐ前には届いたこの PC の私設網（IPv4 と IPv6）と手元の網とリンクローカルの一時の口に、塞いだ後の Sandbox の中から届かず（一時の道を足した私設網の IPv6 はファイアウォールに拒まれ）、GitHub 以外の外のサイト（`www.microsoft.com`）に届かず、`api.github.com` の名前が引けて HTTPS で届き、Sandbox の中のサーバが loopback で応え、PC の収集アプリのプロセスがあり、`down` は rc=0 で、終わった後に動いている Sandbox は無い
 
 ### Requirement: 携帯の相手は、専用のエミュレータを網を切って起こし、その回のサーバ向けに組んだ APK を入れて立て、自分が起こしたエミュレータだけを、中のログを写してから片付ける
 
@@ -705,33 +771,3 @@ THE SYSTEM SHALL 画面の相手を、Android の SDK（`$ANDROID_HOME`）が無
 - **GIVEN** 立てた回の compose project と、別の `ashiato-verify-t1` の project を返す偽の `docker`
 - **WHEN** `tools/tsukau/env-hook.sh down <repo> <state> web` を走らせる
 - **THEN** `docker compose` の `down -v` は立てた回の project にだけ呼ばれ、`ashiato-verify-t1` への呼び出しは無く、`<state>/tree` は無い
-
-### Requirement: 処置との契約を守り、処置まで通ることを、公開の repo に何も出さない実地の 1 回で受け入れる
-
-THE SYSTEM SHALL 処置（harness2 の確認バッチ。入口は design D15 の 1 で依頼した台本）に対して、ashiato2 が持つ契約 —— 目録 `dist/verify-<tag>/tsukau.json`・公開の題の台本 `tools/tsukau/public-title.sh`・確かめ直しの口 `TSUKAU_RECHECK` —— を守らせる。
-選別・直す数の上限（3 件まで・1 回まで）・本人に聞く問い・違和感の issue の振る舞いは harness2 への依頼（design D15）が約束し、ashiato2 の正典は約束しない。
-THE SYSTEM SHALL CH21 の受け入れを、実地の台本 `tools/tsukau/real-run.sh` の 1 回で確かめさせる: 使い捨ての確認バッチの木（push 先は一時の bare repo、`gh` は呼ばれた引数と本文を記録する偽物、偽の Story の作業ツリーと緑を返す CI を持つ）に、
-画面と PC を変えた偽の `feat/ch99-tsukau-real` を重ね、席の候補に、用意した候補を 2 つ足す（その回の画面の文言を崩した「この回が原因」のものと、main の版でも起きる「前から」のもの。根拠の文は自己試験が決めた字面）。
-そのうえで処置を走らせ、用意した 2 つの候補が、どちらも処置の結果（直した・本人に聞く・違和感の issue・誤検知のどれか）を持ち、公開の repo に向けて出たもの（bare repo の commit の本文・手順書の JSON・偽の `gh` の本文）に実行のフォルダのパスと用意した根拠の文が無いことを見る。
-本物の公開の repo には何も出させない。処置の入口が無ければ、確かめは「確認バッチの処置（harness2）が無い」と出して rc=127 で落ちる（飛ばさない。rc=127 は「要る環境が無い」として証跡に残り、AI の直しの輪に流れない）。
-導出元: CH21（依頼「見つけた後の処置」）。深掘り Q1（第 1 回の推奨）・Q2・Q3（数と「迷えば本人へ」は harness2 への依頼が持つ）・Q4（題と種類とどの Story だけ）・Q13（処置まで実地で通す）。review/deep.md R1。review/spec.md R2・R4・R5・R6。
-
-#### Scenario: 本物で、用意した 2 つの候補はどちらも処置の結果を持つ
-- **GIVEN** harness2 の処置が入った木と、上の使い捨ての確認バッチの木と、用意した 2 つの候補
-- **WHEN** `tools/tsukau/real-run.sh` を走らせる
-- **THEN** 処置の結果に、用意した 2 つの候補の `id` がどちらもあり、それぞれが「直した」「本人に聞く」「違和感の issue」「誤検知」のどれかである
-
-#### Scenario: 本物で、直した候補は Story のブランチに直しが載り、席で確かめ直される
-- **GIVEN** 上と同じ実地の 1 回で、「直した」になった候補
-- **WHEN** 一時の bare repo の `feat/ch99-tsukau-real` と、作り直した回の目録を読む
-- **THEN** `feat/ch99-tsukau-real` に直しの commit があり、作り直した回の目録の `recheck` にその候補の `id` がある（「直した」になった候補が無ければ、この Scenario は「直した 0 件」と 1 行出して落ちる）
-
-#### Scenario: 本物の処置で公開の repo に向けて出たものは、題と番号だけ
-- **GIVEN** 上と同じ実地の 1 回の結果
-- **WHEN** 一時の bare repo に push された commit の本文・足された試験の名前と中の文字列・手順書の JSON・記録する偽の `gh` に渡った本文（issue とコメント）を読む
-- **THEN** どれにも実行のフォルダのパス（`.local/state`）・`RESULT.md`・`/home/`・用意した根拠の文は無く、本物の公開の repo への push と本物の `gh` の呼び出しは 1 つも無い
-
-#### Scenario: harness2 の処置が無ければ、実地の確かめは落ちる
-- **GIVEN** 処置の入口が無い木
-- **WHEN** `tools/tsukau/real-run.sh` を走らせる
-- **THEN** rc=127 で、「確認バッチの処置（harness2）が無い」と 1 行出す

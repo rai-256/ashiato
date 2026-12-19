@@ -1,0 +1,139 @@
+{
+  "title": "確認バッチ 20261219-2014",
+  "subtitle": "ST31 暗号化した写しを拠点外へ送る / CH21 確認バッチの前に、その回で足した機能を使ってみる席（/tsukau）で確かめ、違和感を直すか人間に回す / CH43 CI の台本の pipefail と grep -q の競合で、一致しているのに落ちる不具合を直す",
+  "note": [
+    "選んだら一番下の「回答をコピー」を押して、セッションに貼り戻してください。通らなかったものは補足に「何が違ったか」を 1 行。",
+    "起動: `./dist/verify-20261219-2014/run.sh` —— DB → サーバ（release、ビルド済み）→ 画面（build 済み）→ 偽データ（SEED=normal|max|empty）。Ctrl-C で全部止まる。",
+    "画面 `http://127.0.0.1:5180`（`WEB_PORT` で変えられる）/ API は `.env` の BIND（既定 `127.0.0.1:18787`）。port が使用中なら run.sh がその場で止まる。どの画面がどの URL かは `docs/screens.md`。",
+    "画面を開くと合言葉のログインが出る（`.env` の `WEB_PASSWORD`。`API_TOKEN` とは別の値）。読む・作り直すのは画面の合言葉でログインして（`tools/web-login.sh`）。API の合言葉は送るだけ。",
+    "スマホ・端末から届かせるなら `https://<手元の網のホスト名>:<port>`（`tailscale serve` の HTTPS。手順は `docs/network.md`）（`.env` の `ALLOWED_HOSTS`） ——  **IP ではなくホスト名**（`tailscale serve` はホスト名で振り分けるので、IP 宛は tailscale 自身が 404 を返す。実測 2026-09-16: 収集アプリが `error=server_404` を出し続けた）。",
+    "確認に使う 1 行（手順書の問いが「手順書の…を叩く」と書いているもの）—— 作り直し: `cookie=\"$(tools/web-login.sh http://127.0.0.1:18787)\"; curl -sS -H \"$cookie\" -H 'content-type: application/json' -X POST http://127.0.0.1:18787/stays/rebuild -d '{\"radius_m\":30}'`（戻すときは `100`。範囲外の値は 400 で、基準も滞在も変わらない）。 位置が変わっていないこと: `COMPOSE_PROJECT_NAME=ashiato-verify-20261219-2014 docker compose exec -T db psql -U ashiato -d ashiato -tAc \"select count(*), md5(string_agg(content_hash, ',' order by content_hash)) from core.event where logical_source='c01-location'\"`（作り直しの前後で同じ値）。",
+    "Android: `dist/verify-20261219-2014/app-debug.apk` を作った。エミュレータが無いので入れていない（手で入れる: `adb -s エミュレータ install -r dist/verify-20261219-2014/app-debug.apk`）。接続先は `~/.gradle/gradle.properties` の `ashiato.baseUrl`（`collector-android/README.md`）。",
+    "時計のずれの測り直し（`c01-clock`）: 数えていない（docker が無い、または数えられる DB が 1 つも無い）。run.sh の後に、この回の DB で数える: `COMPOSE_PROJECT_NAME=ashiato-verify-20261219-2014 docker compose exec -T db psql -U ashiato -d ashiato -tAc \"select coalesce(sum((payload->>'trigger'='retry')::int),0) as retry, coalesce(sum((payload->>'trigger'='hourly')::int),0) as hourly from core.event where logical_source='c01-clock' and payload->>'kind'='clock-skew' and event_time > now() - interval '7 days'\"`",
+    "この回の DB（project `ashiato-verify-20261219-2014`）は、確認を終えても消えずに残る（次の回は別の DB に立つ。本体で消した記録も、この DB からは消えない）。消すなら: `COMPOSE_PROJECT_NAME=ashiato-verify-20261219-2014 docker compose down -v`（この回に電話が送った記録も消える）。design D13・deep.md Q6。",
+    "成果物: `dist/verify-20261219-2014/`（ashiato-server / web / app-debug.apk / run.sh）。ソースは verify ブランチの head。",
+    "使ってみる席: 回さなかった（確認バッチから席を呼ぶスイッチが切ってある）",
+    "録画: 撮っていない —— このバッチの Story（ST31 CH21 CH43）に録画のシナリオが無い"
+  ],
+  "questions": [
+    {
+      "id": "ST31-T12.1",
+      "topic": "ST31 12.1",
+      "kind": "check",
+      "question": "本物の本人の機器（自宅の外）に rest-server を起こし、`offsite-key new`（紙に書き写す）→ `offsite-dest` → 次の毎週の完全が機器に届き、`GET /backup-status` の拠点外の欄が `ok` になることを見る。サーバのサービスのアカウントから私設網の中の機器へ届くか（premises P12 の Windows の部分）もここで分かる",
+      "why": "ST31 の tasks.md「人間の確認待ち」。機械で代われない",
+      "context": "物理: device",
+      "options": [
+        {
+          "label": "通った",
+          "detail": "手順どおりに確かめて、成り立った"
+        },
+        {
+          "label": "通らなかった",
+          "detail": "成り立たなかった。補足に何が違ったかを書く"
+        },
+        {
+          "label": "確認できない（まだ）",
+          "detail": "実データや期日が要る。持ち越しの一覧に残る（見られるようになったら操作盤で「次の確認に入れる」）"
+        }
+      ]
+    },
+    {
+      "id": "ST31-L4",
+      "topic": "ST31 確かめたこと・残るリスク",
+      "kind": "check",
+      "question": "ST31 について、下の確かめたこと・未確認・残るリスクを読んだ。この残るリスクを受けてよいか",
+      "why": "人間はコードではなく、独立の席が何を確かめ何を確かめていないかと、GO の影響分析に残るリスクを受ける",
+      "context": "code-verify: 結論: 申告と実測が不一致（3 件。R104・R105・R108。ほかに Minor の R106・R107）。検証コマンドは 27/28 がいまの木で rc=0 だった。残る 1 件は 11.1 の `cargo test --workspace` で rc=101。Task 16.2 で足した `st31_key_reenter_…` は、9 回のうち 2 回落ちた（workspace 1・単独 3・CPU を絞って 3・`st31_` 全体 2）（3 段目の待ちを越えた・スナップショットの数が合わない）。原因は確定していない（R105）。R104 は、Task 16.1 (b) の `main.rs` の配線（選んだ置き場が見えないことの見分け・合わない紙では引き継ぎを置かない）を壊しても、installer の試験が全部通ること。R108 は、サーバの restic に時間の上限が無いこと。止まった restic の `forget` が、ロックを持ったまま 23 分残るのを観測した。R86〜R103 の直しのうち、R88・R90・R95・R102 は壊すと試験が落ちた\n見た範囲: 28 件の検証コマンドの走らせ直し（11.1 の `cargo test --workspace` と、16.2 の `st31_` 全体を 2 回。どれも rest-server の `up` / `down` つき。2.1〜15.1 の server の試験は `st31_` と workspace の走りで代えた）。`st31_key_reenter_` を単独で 6 回（うち 3 回は CPU を 1 つに絞り、状態の出力を一時的に足した）、止まった restic の状態・fd・ロックの観測、`tools/check-vulns.sh` と `cargo tree -i proc-macro-error2`、workspace の Windows 向けの clippy、件数の下限の全部、鍵の固定値の python での計算し直し、壊した 10 通り（Task 16 の 6・R88/R90/R95/R102 の 4）、`check_scenarios.py`、文書の grep、`plan_fix.py pending`、`gh pr list` / `gh run list` と最後の 2 つの run の失敗のログ、rest-server の Windows の zip の指紋と中身\n見ていない範囲: Windows の実機と CI の `install-windows`（HEAD の run が無い。最後の 2 つの run は rest-server を起こす段で落ち、その直しの `42949fa61` は未 push で、CI ではまだ走っていない）、R105・R108 の原因の切り分け（workspace 全体を走らせ直しておらず、restic が止まった理由は strace が無く見ていない）、R86・R87・R89・R91〜R94・R96〜R101・R103 の直しの壊し、本人の機器と Tailscale（12.1）\nsecurity-review: 結論: 指摘なし\n見た範囲: - 前回の security review（9b644ff..f6d4bdb）の後に Story が足した分（`--first-parent` で 30 commit。main の取り込み 16c6b0bfe が連れてきた CH31・CH39 の差分は除く）を中心に見た。router と API の入口は Story の側で変わっていない（lib.rs の差分は取り込みの分だけ）（2）\n見ていない範囲: Windows 実機の ACL（`offsite\\staging`・`.part-N`・資格情報ストア）。脆弱性の例外の表に足した 3 行（RUSTSEC-2026-0374・-0173・-0620）の「届かない」は、手元に advisory の本文が無く確かめていない。CI の rest-server が runner の外から届くか\n[NOTE] 機械が承認した検証コマンドの訂正: 無し\n残るリスク: 送れていないことに状態を開くまで気づけない（IMP-01）\n残るリスク: PC が乗っ取られると写しを消されうる（Q8）\n残るリスク: 消した本文が写しにふつう 12 か月残る（Q5。PC を止めた・時計が進んだ回の守りの間はそれより長い）\n残るリスク: 機器を入れ替えた後は、本人が offsite-repo new を走らせるまで拠点外へ送らない（Q12）",
+      "options": [
+        {
+          "label": "通った（残るリスクを受ける）",
+          "detail": "ここに記録した根拠と残るリスクを受ける"
+        },
+        {
+          "label": "通らなかった（受けない）",
+          "detail": "受けない。補足に理由を書く"
+        }
+      ]
+    },
+    {
+      "id": "ST31-F",
+      "topic": "ST31 違和感",
+      "kind": "check",
+      "question": "ST31「暗号化した写しを拠点外へ送る」の説明（下）と、触った画面と動きは合っていたか。違和感は無かったか（あれば補足に「何が・どこで」）",
+      "why": "正しさは機械のテストが持つ。人間にしか分からないのは「使ってみてどうか」と、作られた製品の振る舞いが分かるかだけ",
+      "context": "合意したときから変わった仕様: design.md / go.json / specs/data-durability/spec.md / specs/distribution/spec.md / tasks.md\n仕様書の要点がいまの仕様とずれている（15 件。例: GO の要点が決定を落としている —— 本人の答え（Q）・聞かずに決めた既定（C）・仮の決定（D（仮））は全部どこかの点（機能・未解決・AI に任せた細部）の refs に出す: Q17 Q18 Q19 Q20 Q21 D27 D28 D29 D30）\nAI が決めたこと・答えで直したこと（9 件。読むだけでよい・返事は要らない。変えたいものがあれば、この問いを「通らなかった」にして補足に「D<n> を〜に」と書く）:\n- D6（仮）拠点内の暗号化の既定と、切り替えの前に取った組の扱い →「既定は切る。切り替えの前の組は書き換えず 30 日の保持のまま残す」（失わない理由: 入れる前の平文の組は ST30 で本人が選んだ置き場に既にあり、残しても読める人は増えない。消すと 30 日の戻し先は戻らないが、残す側は後から消す・暗号化し直すを選べる・乗っている決定: D5）\n- D10（仮）外した写しの中身を prune でどこまで消すか →「prune --max-unused 0 で、外した写しにしか無い塊を残さない」（前の本人の答え Q4 と同じ向き）\n- D22（仮）拠点内の暗号化を入れたまま鍵を読めない回に、組をどう取るか →「選んだ置き場でなく既定の置き場（DB と同じドライブ）に暗号化せずに取り、encrypt_key_missing を残す」（失わない理由: 外付けに平文を書かず、拠点内のバックアップも止めない。既定の置き場は DB と同じドライブで読める人は増えない）\n- D19（仮）送りの途中で止まった後に offsite\\staging に残った平文の組をいつ消すか →「サービスの起動のとき（Sender::new）に前の回の一時の写しを消し、送りを始めるときにも送る組以外を消す（D19 の本文どおり）」（前の本人の答え Q13 と同じ向き）\n- D27（仮）age が連れてくる io_tee 0.1.1（MIT OR Apache-2.0。許諾のファイルも authors も無い）を、ST53 D19（仮）の規則で落とすか、どれかを選んで配るか →「部品ごとに選ぶ式の表 tools/licenses/rust-elections.tsv を足し、io_tee 0.1.1 は Apache-2.0 を選んで配る（一覧に Elected の行と Apache-2.0 の全文だけ。ST53 D7 の対応表の形）。D19 の一般の規則と自己試験は変えない。あわせて MIT の全文を texts に足す」（失わない理由: 作者を作文しない。表に無い作者の無い部品は今までどおり落ちる。spec の本文は変えない・乗っている決定: D5）\n- D28（仮）控えと違う紙を受けたとき、何を示すか →「控えていた指紋と打ち込んだ紙の指紋を並べ、違う紙なら送りが repo_mismatch で止まり、正しい紙を入れ直せば戻ることを示す」（失わない理由: 受け方（Q20）は変えず、示す文を足すだけ。取り違えに enter の時点で気づける・乗っている決定: Q20, D25）\n- D30（仮）restic の時間の上限と、http の保管先を確かめた番地へ固定するか →「読むだけの操作は 30 分・量に比例する操作は 24 時間で打ち切り、http は確かめた先頭の番地に替えて渡し、https は名前のまま渡す」（失わない理由: 止まった restic で送りが止まり続けず、私設網の外へパスワードが出ない。仮想ホストの構成は https で名前のまま送れる・乗っている決定: D1, D2, D7, D15）\n- Q15 「時計が狂ったまま送り続けたときの 12 か月（D23 を返した）」を推奨と違う答えにし、仕様をそれに合わせて直した（GO 資料は推奨の答えで書いた形で読んだ。出所: st31-offsite-encrypted-copy/deep.md）\n- Q16 「保管先の URL を替えたときの元の保管庫（D24 を返した）」を推奨と違う答えにし、仕様をそれに合わせて直した（GO 資料は推奨の答えで書いた形で読んだ。出所: st31-offsite-encrypted-copy/deep.md）\n録画 ▶ 動画なし（この Story の録画のシナリオが無い）。起動して触って確かめる",
+      "options": [
+        {
+          "label": "通った",
+          "detail": "違和感なし"
+        },
+        {
+          "label": "通らなかった",
+          "detail": "違和感あり。補足に何が・どこで"
+        }
+      ],
+      "doc": "docs/briefs/verify-20261219-2014/ST31-spec.html"
+    },
+    {
+      "id": "CH21-F",
+      "topic": "CH21 違和感",
+      "kind": "check",
+      "question": "CH21「確認バッチの前に、その回で足した機能を使ってみる席（/tsukau）で確かめ、違和感を直すか人間に回す」の説明（下）と、触った画面と動きは合っていたか。違和感は無かったか（あれば補足に「何が・どこで」）",
+      "why": "正しさは機械のテストが持つ。人間にしか分からないのは「使ってみてどうか」と、作られた製品の振る舞いが分かるかだけ",
+      "context": "合意したときから変わった仕様: design.md / go.json / proposal.md / specs/distribution/spec.md / specs/verify-environment/spec.md / tasks.md\n仕様書の要点がいまの仕様とずれている（61 件。例: hook.4: refs の Scenario「harness2 の鍵が入った後は、差し込み口は席から adb と emulator を隠すよう名指す」が change の spec に無い（名前は一字一句））\nAI が決めたこと・答えで直したこと（19 件。読むだけでよい・返事は要らない。変えたいものがあれば、この問いを「通らなかった」にして補足に「D<n> を〜に」と書く）:\n- D1（仮）席の結果の置き場と、確認バッチの回との結び付け方 →「tsukau.json に out_root（~/.local/state/ashiato2/tsukau）を明示し、--label verify-<tag> で走らせる」（失わない理由: 結果は手元にだけ残り、公開に新しく出るものは無い。置き場は後から変えられる）\n- D3（仮）PC の Sandbox の取り合いと、閉じる前に中のログを外へ写すか →「動いている Sandbox があれば待たずに断り、自分の id だけを止め、止める前にサービス・更新係・PC の収集アプリのログとイベントの抜き書きを実行のフォルダへ写す」（失わない理由: 写す側なので、Sandbox を閉じても選別の席が読む根拠が手元に残る。録画と本人の Sandbox には触らない）\n- D5（仮）PC の配る zip を組む場所・上限と、立てる時間に数えるか →「席を呼ぶ前に C:\\dev\\ashiato2-tsukau-build で組み（上限 2,400 秒）、立てる時間に数えない」（失わない理由: 組めなければ PC の席を回さないだけで、準備も画面の席も止まらない。上限と置き場は後から変えられる・乗っている決定: Q7）\n- D7（仮）席が本人の本物（合言葉・DB・配布版）に触れないようにどう遠ざけるか →「画面の相手は専用の project・空いている port・乱数の合言葉で .env の無い木から立て、案内に触らないものを名指す」（失わない理由: 本人の合言葉と確認バッチの DB を席に渡さないので、モデルへの入力にも公開にも出ない。偽データの環境は使い捨て）\n- D9（仮）席をどの作業ツリーで走らせるか →「確認バッチの HEAD を detached で取り出した使い捨ての作業ツリーで、harness2 を繋ぎ .env を写さずに走らせ、終わったら消す」（失わない理由: 席が何を書いても確認バッチの作業ツリーと手順書の commit に混ざらず、本人の合言葉も渡らない）\n- D22（仮）携帯の相手のエミュレータをどう起こし、何を触らないか →「専用の AVD ashiato-tsukau-api35 を 1 つだけ、画面なし・前のデータを消して起こし、adb は自分の serial だけを名指す。KVM が無い・同じ AVD が動いていれば UNAVAILABLE」（失わない理由: 毎回まっさらで、実機・本人や計測テストのエミュレータに入れず止めない。AVD を残すだけ）\n- D26（仮）網を塞いだ・切ったことを、何で確かめるか →「塞ぐ前に届くことと塞いだ後に届かないことの対で見る。PC はその回だけ立てた一時の口、携帯はその回のサーバの port を当て、外へは問わず経路で見る。塞ぐ前に届かなければ立てない」（失わない理由: 確かめで届く先は自分の一時の口とその回のサーバだけ。確かめられなければ何も入れない・乗っている決定: Q8, D6, D31, D35）\n- D29（仮）Sandbox で通す外の範囲をどこで組み、どう固定するか →「env-hook.sh が bash で数から組んで PowerShell に渡し（--print-net-rules）、自己試験が見本の宛先を当てて私設網と手元の網を含まないことを固定する」（失わない理由: 除き忘れが自己試験で落ちる。確かめの対照が当てない機器への穴を範囲の側で塞ぐ・乗っている決定: Q8, D6, D26）\n- D30（仮）携帯の相手にどの APK を入れ、資格情報をどう渡すか →「配る APK でなく debug の組み立てを、その回の専用の環境向け（端末の中の 127.0.0.1:18787 → adb reverse）に up の中で組み、接続先と資格情報（その回の乱数）は -P で渡す」（失わない理由: 配る APK の署名の鍵と本人の接続先・資格情報を席の木に持ち込まない。-P は gradle.properties の本人の値に負けない・乗っている決定: D7）\n- D33（仮）席の PATH から Android の置き場を外した後も adb か emulator が名前で見つかるときどうするか →「その回はどの相手の席も呼ばず、段落は「席を呼べなかった」、目録は not_run。理由は tsukau.log にだけ」（失わない理由: 本人の実機に届く席を起こさない。今の PC では adb は $ANDROID_HOME の下の 1 つだけ・乗っている決定: D32）\n- D34（仮）手で呼ぶ /tsukau の席の環境から adb を外す口をどこに置くか →「harness2 に差し込み口の鍵 seat_hide を処置とは別の依頼で頼み、入った後に tsukau.json に [\"adb\",\"emulator\"] を足す（Task 12.2）。verify-batch.sh の外し方も残す」（失わない理由: 手で呼ぶ道も同じ形で閉じ、断られても確認バッチの道は D32 で閉じている・乗っている決定: D32, D18）\n- D35（仮）携帯のエミュレータに起動の時から網を持たせない道を何にするか →「利用者と網の名前空間を分けた箱（unshare。中は loopback だけ）でエミュレータと専用の adb のサーバを起こし、サーバへは Unix のソケットの橋、adb は nsenter で箱に入って呼ぶ。エミュレータの網の引数（restrict=on）には頼らない」（失わない理由: 箱の中には外への道が無く、起動の間も外へ出ない。箱を作れない・lo のほかの網があれば何も起こさない。箱の中の reverse と橋が本物で通らなければ携帯の相手を回さず本人に返す（Task 10）・乗っている決定: D31, D22）\n- D37（仮）前の回で試した候補を、作り直した手順書にどこまで残すか →「件数と ID を常に伏せた題として載せる」（失わない理由: D21 の試し直さない条件と公開題の秘匿を保つ）\n- D38（仮）公開する候補 ID が席由来の自由文字列でも、候補の有無を残しつつ公開を防ぐにはどうするか →「C1〜C9999 だけを出し、ほかは C? に丸める」（失わない理由: 候補の件数と伏せた題、手元の完全な目録・乗っている決定: D37）\n- D41（仮）確認バッチから席を呼ぶスイッチを、どこに・どの形で持つか →「準備を走らせる利用者のホームの ~/.local/state/ashiato2/tsukau/verify-batch.on が通常のファイルなら入、無ければ切（既定）。確認バッチの木の中からは読まない」（失わない理由: 既定は呼ばないので、どの置き場でも本人が入れるまで席は確認バッチから回らない。入れる・切るは手元の 1 行で取り消せ、置き場を変えるのは台本の 1 か所・乗っている決定: D14）\n- Q-G1 「harness2 への依頼のうち仮の決定に乗る項目」を推奨と違う答えにし、仕様をそれに合わせて直した（GO 資料は推奨の答えで書いた形で読んだ。出所: ch21-trial-use-before-verify/deep.md）\n- Q-G2 「携帯のエミュレータの起動から網を切るまで」を推奨と違う答えにし、仕様をそれに合わせて直した（GO 資料は推奨の答えで書いた形で読んだ。出所: ch21-trial-use-before-verify/deep.md）\n- Q11 「作り直しのとき」を推奨と違う答えにし、仕様をそれに合わせて直した（GO 資料は推奨の答えで書いた形で読んだ。出所: ch21-trial-use-before-verify/deep.md）\n- Q8 「Sandbox の網」を推奨と違う答えにし、仕様をそれに合わせて直した（GO 資料は推奨の答えで書いた形で読んだ。出所: ch21-trial-use-before-verify/deep.md）\n録画 ▶ 動画なし（この Story の録画のシナリオが無い）。起動して触って確かめる",
+      "options": [
+        {
+          "label": "通った",
+          "detail": "違和感なし"
+        },
+        {
+          "label": "通らなかった",
+          "detail": "違和感あり。補足に何が・どこで"
+        }
+      ],
+      "doc": "docs/briefs/verify-20261219-2014/CH21-spec.html"
+    },
+    {
+      "id": "CH43-T5.1",
+      "topic": "CH43 5.1",
+      "kind": "check",
+      "question": "この change の PR の CI（`gh pr checks` で run の番号を引く）で、`chain`（`install-check.sh --self-test` を含む）・`package-windows`・`install-windows` が緑になる。",
+      "why": "CH43 の tasks.md「人間の確認待ち」。機械で代われない",
+      "context": "",
+      "options": [
+        {
+          "label": "通った",
+          "detail": "手順どおりに確かめて、成り立った"
+        },
+        {
+          "label": "通らなかった",
+          "detail": "成り立たなかった。補足に何が違ったかを書く"
+        },
+        {
+          "label": "確認できない（まだ）",
+          "detail": "実データや期日が要る。持ち越しの一覧に残る（見られるようになったら操作盤で「次の確認に入れる」）"
+        }
+      ]
+    },
+    {
+      "id": "CH43-F",
+      "topic": "CH43 違和感",
+      "kind": "check",
+      "question": "CH43「CI の台本の pipefail と grep -q の競合で、一致しているのに落ちる不具合を直す」の説明（下）と、触った画面と動きは合っていたか。違和感は無かったか（あれば補足に「何が・どこで」）",
+      "why": "正しさは機械のテストが持つ。人間にしか分からないのは「使ってみてどうか」と、作られた製品の振る舞いが分かるかだけ",
+      "context": "合意したときから変わった仕様: design.md / proposal.md / tasks.md\n仕様書の要点がいまの仕様とずれている（13 件。例: GO の要点が決定を落としている —— 本人の答え（Q）・聞かずに決めた既定（C）・仮の決定（D（仮））は全部どこかの点（機能・未解決・AI に任せた細部）の refs に出す: Q5 D9）\n録画 ▶ 動画なし（この Story の録画のシナリオが無い）。起動して触って確かめる",
+      "options": [
+        {
+          "label": "通った",
+          "detail": "違和感なし"
+        },
+        {
+          "label": "通らなかった",
+          "detail": "違和感あり。補足に何が・どこで"
+        }
+      ],
+      "doc": "docs/briefs/verify-20261219-2014/CH43-spec.html"
+    }
+  ]
+}

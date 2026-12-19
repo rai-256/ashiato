@@ -119,7 +119,7 @@ pub fn backup_before_migrate(
     if std::env::var("ASHIATO_SERVER_TEST_MIGRATE_FAIL").as_deref() == Ok("during-backup") {
         std::process::exit(1);
     }
-    let mut cmd = std::process::Command::new(&cfg.pg_dump);
+    let mut cmd = crate::spawn::command(crate::spawn::Executable::PgDump, &cfg.pg_dump)?;
     cmd.args([
         "--no-password",
         "--format=custom",

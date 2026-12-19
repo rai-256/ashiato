@@ -60,3 +60,64 @@
   ほかの口では、元の保管庫が残ることを本人に示している: `offsite-dest off`（specs/distribution/spec.md:69・Scenario :87-90）、`offsite-key new --replace`（distribution:11）、`offsite-repo new`（distribution:104）、消すとき（distribution:202）。URL を替える `offsite-dest <別の URL>` だけは、前の保管庫の場所も手で消す案内も示さない（distribution:67・Scenario :76-79・:97-100）。本人が知らないまま元の保管庫が残るので、FR-70 と Q4・Q5（受け入れたのは 12 か月まで）を越える `exported` になる。
   失わない側は安く作れる: `offsite-dest` は `offsite\state.json` を読んで、控えた URL と違えば前の場所と案内を示す（tasks 4.4 で `offsite-repo new` が同じものを読む）。または URL を替えても控えを残して `repo_missing` で止め、`offsite-repo new` の案内に寄せる。どちらにするかは design で比べていないので、仮では閉じられない。
   補足（判定は変えない）: (a) 本人が誤って、ディスクが一時に外れている間に `offsite-repo new` を走らせると、マウント先の下の空の道に新しい保管庫ができる。ディスクが戻ると、元の保管庫は自分の鍵で開けるのに、控えた id と違うので `repo_mismatch` で止まる（spec:178）。示す文の「元の保管庫が後で見つかったら、送られないまま残る」は、この場合の実際（送りが止まり、もう一度 `offsite-repo new` を走らせると元の保管庫に戻る）と合わない。(b) 引き継ぎのファイルの権限とサーバの起動の時の読み方は D4 に倣っているが、`rests_on` には D3 しかない。
+
+## D19
+- 判定: 確か
+- 根拠: 条件 1: 消すのは、拠点内の暗号化した組を `offsite\staging\<組>` へ解いた平文の写しだけ。元の組は組の置き場に残る（`crates/server/src/offsite/sender.rs:309-333` は組の置き場の `source` から解く）。送り終えた区切りは保管庫にスナップショットとして残り（D7）、止まった後は組を解き直して続ける。restic が中身で重複を除くので、送り直しの費用は CPU と時間だけになる（design.md D19）。送っている組が拠点内の保持で消えた場合は、消したかどうかに依らず最も新しい完全へ移る（`sender.rs:540-560` `send_latest_available`）。消す側で `uncaptured` / `discarded` / `exported` / `rewrite-all` は起きない。残す側（R33 の前の形）は、組を取った後に本文ごと消した記録を含む平文を C: に期限なく残す（`exported`）。失わない側は消す側になる。
+  実装: 起動のときの消去は `Sender::new`（`sender.rs:110-115`）。本番の呼び出しは `backup/mod.rs:87` の `watch` の頭の 1 か所で、`backup::start`（`backup/mod.rs:34-46`）から起動のたびに通る。R33 が指摘した「`run_to` が `Ok` のときだけ通る」の形ではなくなった。送りが失敗したときは `send_latest`（`sender.rs:296-299`）が消す。拠点内の回の空きのためには `discard_staging`（`sender.rs:642`）が消す。
+  条件 2: 費用は消す処理だけ。要件の本文は変えない。
+  条件 3: `follows` の Q13（deep.md:173-177。C: に置く平文を DB の写しに絞る向き）と同じ向き。解いてから送ること自体は Q19（D26）で本人が選んでいて、この仮が決めるのは消す時期だけ。
+  補足（判定は変えない）:
+  (a) `chosen` の「送りを始めるときにも送る組以外を消す」は、`send_latest_available`（`sender.rs:549-556`）にしか無い。ふだんの入口の `send_set`（`sender.rs:309-316`）は、送る組と同じ名前の一時の写ししか消さない。そのため、送りの途中の panic で `send_latest` の消去を通らなかった場合（毒された錠は `lock_sender` が `into_inner` で使い続ける。`backup/mod.rs:121-131`）や、末尾の `fs::remove_dir_all(staging)?`（`sender.rs:512-514`）が失敗した場合には、別の組の平文が次の起動まで残る。`send_set` の頭で `offsite\staging` の中の送る組以外を消せば、本文どおりになる。
+  (b) `Sender::new` が消すのに失敗した場合（`sender.rs:113` の `?`）と、`BackupConfig` を読めずに `watch` が起きない場合（`backup/mod.rs:45-55`）は、平文の写しがその起動の間ずっと残る。前者は状態に `record_start_failure` が出る（`backup/mod.rs:97-99`）。
+  (c) `rests_on` が空。土台として D7（区切りのスナップショットで送った分が残るので、解き直しても失わない）と D26（暗号化していない組は解かない。消す対象が暗号化した組だけになる）を挙げておく。
+
+## D25
+- 判定: 否
+- 根拠: 条件 1（選んだ側で `exported` が起きる）と条件 4（土台の決定が `rests_on` に無い）に当たる。design D25 の第 3 段は「`key.json` が無く、組に前と後の 2 つの指紋があるとき前の紙も受ける。失うものは無い。今の紙を `enter` し直せば戻る」としている。この「戻る」が実装では成り立たない。
+  検算: サーバが引き継ぎを取り込むと、打ち込んだ鍵の指紋で `offsite\key.json` を書く（`crates/server/src/offsite/key.rs:33-36` `write_fingerprint`）。そのため、前の紙を `enter` した後は `key.json` に前の鍵の指紋が入る。続けて今の紙を `enter` すると、`enter_allowed` の `Some(stored) if stored != key.fingerprint()`（`crates/installer/src/offsite.rs:203-207`）で断られ、`--replace` を案内される。`--replace` は新しい鍵を作り、新しい保管庫に替える（`crates/installer/src/main.rs:3776-3790`。spec distribution:11）。今の紙で使っていた保管庫は送り先から外れ、D9・D10 の 12 か月の外し方が二度と走らない。本文ごと消した記録が入った 12 か月より古い写しが、本人の手で消すまで残る。これは D24 の否と同じ残り方で、FR-70・Q4・Q5（受け入れたのは 12 か月まで）を越える `exported` になる。
+  同じことは、前の紙を持っていない場合にも起きる。`key.json` が無い回（資格情報ストアに鍵が無いと、サーバが起動のたびに `key.json` を消す。`key.rs:37-44`。つまり `encrypt_key_missing` の回、D25 が `enter` を開けた当の場面）に、暗号化した組が選んだ置き場（外付け）にだけあり、外付けがつながっていないとする。このとき `encrypted_set_fingerprints` は無い道を `Ok(())` で飛ばす（`offsite.rs:162-164`）。指紋の集まりが空になり、`enter_allowed` は `None` の腕（`offsite.rs:212`）で形の合うどの紙も受ける。design D25 が掲げた「取り違えた紙で組を読めなくしない」が、この条件では効かない。取り違えた紙が入ると、上と同じく正しい紙は断られ、`--replace` しか道が無くなる。取り違えた鍵は保管庫の合言葉と合わず、送りは `failing` になる。さらに、外付けが戻ると、正しい鍵の組は `other_key_set`（`crates/server/src/backup/run.rs:657-665`）で印だけの組になり、新しい完全ができた後は 30 日の保持で消える（`backup/plan.rs:395-430`）。
+  単体の試験（`offsite.rs:667-673`）は `enter_allowed` の 1 回の判定しか見ておらず、`enter` の後に `key.json` が替わってから正しい紙を入れ直す流れは確かめていない。
+  失わない側は安く作れる。例: `enter` で `key.json` と違う紙でも、組の指紋か保管庫の合言葉に合えば受けて `key.json` を替える。外付けの置き場が設定にあるのに見えないときは、`enter` を断るか、指紋を確かめられないと示す。ただし、どれにするかを design で比べていないので、仮では閉じられない。
+  条件 2: `--replace` を断らない本体（spec distribution:11 の流れに合わせる）は、費用が「替えた後の最初の回に完全を取る」だけで、範囲も要件も越えない。前の鍵の組は、`keep_latest`（`plan.rs:418-423`）により新しい鍵の完全ができるまで最新の鎖として残る。新しい鍵の回が取れない間に 30 日で消えることも無いので、`--replace` そのものでは `discarded` は起きない。否は、上の `enter` の部分に限る。
+  条件 4: `rests_on` は D5・D6・D22 だけ。実際には次に依っている: D4（鍵の引き継ぎと `key.json` の書き方。上の検算の土台）、D3・D24（保管庫を替えると前の保管庫が控えから外れる）、ST30 の保持の `keep_latest`（前の鍵の組が新しい完全の前に消えないこと）、review R100 の受け入れ（前の紙を受ける）。
+  A として返すときは、「`key.json` が無い回の `enter` に、確かめられない紙・前の紙を受けるか」と「受けた後に正しい紙へ戻す口を持つか」を対にして問う。
+
+## D27
+- 判定: 確か
+- 根拠: 条件 1: 失うものは見つからなかった。
+  - 部品の側に残すべき表示が無い: cargo の registry の `io_tee-0.1.1/` には `Cargo.toml`・`Cargo.toml.orig`・`README.md`・`src` しか無く、許諾のファイルも NOTICE も無い。`Cargo.toml` に `authors` も無い（`license = "MIT OR Apache-2.0"` だけ）。`src`・README にも著作権の行は無い（`grep -rn Copyright`）。Apache-2.0 で配るときに求められるのは、全文を添えることと、部品が持つ表示・NOTICE を残すことだけ。残すものが無いので、一覧の項は部品が持つものを全部載せている（`uncaptured` ではない）。同じ入力から組み直せば同じ項になる。
+  - 外に出るもの: PR の CI（`package-linux`）が一覧を外に出すのは ST53 D19 の確かめ（archive/2026-11-09-st53-license-bundle/provisional-review.md の D19）と同じ。出る項は `License: MIT OR Apache-2.0` の行と `Elected: Apache-2.0`、Apache-2.0 の全文で、選べる許諾のうち一方を選ぶのは配る側に許されている。反転条件（法務の確かめで MIT の表示が要ると分かる）に当たっても、io_tee の表示はどの出所にも無く、添えられるものは無い。採れる手は部品を替えることだけで、それは次の版で済む。落とす側を選んでも `age` が組めず、もう出た写しが良くなるわけではない。この決定で増える `exported` は無い。
+  - 広がらない: 表は名前と版の組で引く（`tools/release/notices.sh` の `rust_election`）。表に無い部品と版の違う部品は、ST53 D19 のとおり落ちる。選ぶ式が式の OR の選択肢でなければ（AND を含む式も）落ちる（`or_alternative`）。`HOLDER_EXEMPT` は `Apache-2.0` のままで、`! holder_exempt 'MIT OR Apache-2.0'` の自己試験も残っている。`bash tools/release/notices.sh --self-test` → rc=0（新しい Scenario「…選ぶ表に免除の式があればその全文だけで通り、表に無いか選択肢の外なら落ちる」を含む）。
+  - 本物で組んだ: `tools/release/notices.sh server <tmp>` → rc=0。io_tee の項は `License: MIT OR Apache-2.0`／`Elected: Apache-2.0（…）`／Apache License の全文になった。`Elected` の行はこの 1 件だけ。足した MIT の全文で通る `bech32 0.9.1`・`cookie-factory 0.3.3` は、どちらも `Copyright: Clark Moody`・`Copyright: Geoffroy Couprie …; Pierre Chifflier …` を添えている（`authors` から。作文していない）。io_tee を連れてくるのは `age-core` ← `age` で、使う側は `ashiato-server` と `ashiato-setup`（`cargo tree -i io_tee -e normal --workspace`）。どちらも同じ `emit_rust` を通る。
+  条件 2: 費用は表の 1 ファイル（1 行）と `notices.sh` の 2 関数と自己試験の段、`texts/MIT.txt` で、範囲を越えない。spec の IF（specs/distribution/spec.md:5001「許諾の全文も著作権の表示も見つからない部品があれば落とす」）は、io_tee に全文があるので文面どおりで、本文は変えない。:4995 の「許諾の全文と著作権の表示を書く」は、表示を持たない部品では ST53 D19 の jsr305 と同じ読み方になる。
+  条件 3: `follows` は無い。
+  条件 4: `rests_on` は D5（`age` を足したこと）だけ。挙がっていない土台は 2 つで、どちらも動かない。(a) ST53 D19（仮）: 作者の無い部品を既定で落とす規則。ST53 の provisional-review.md の D19 で「確か」になっている。(b) ST53 D7: 選べる 2 つの部品は表でどちらを選んだかを書いて通す。これは Q12 の本人の答え（AND で読む）に付いた本文で、仮の D ではない。D27 はこれを Rust に移しただけで、向きは同じ。`rests_on` に ST53 D19 と ST53 D7 を書いておくと、D19 の反転条件（Apache-2.0 にも表示が要る）が効いたときに、この表も一緒に空にする手掛かりになる（判定は変えない）。
+
+## D28
+- 判定: 確か
+- 根拠: 条件 1: 失うものは見つからなかった。D28 が足すのは、受けると決まった紙（Q20・D25 の 4.）について端末に示す文だけで、受け方・引き継ぎ・控え・保管庫は変えない。文は `crates/installer/src/offsite.rs:222-227`（`enter_allowed` の `stored != entered` の腕）で組み、`crates/installer/src/main.rs:3801-3809` が引き継ぎを置く前に出す。断る腕（`offsite.rs:209-214`）は文より前に返るので、断った紙にこの文は出ない。文の主張も実装と合う。取り違えた鍵では restic が「wrong password」で断り、`ResticFailure::RepoMismatch`（`crates/server/src/offsite/restic.rs:111-115`）→ 状態の `repo_mismatch`（`offsite/status.rs:104`）になる。正しい紙を入れ直すと、同じ保管庫・同じ id で送りが `ok` に戻ることは、本物の rest-server で走る試験 `st31_key_reenter_wrong_paper_stops_sending_and_the_right_paper_restores_it`（`crates/server/src/st31_offsite_tests.rs:431-483`）が固定している。控えが無いときに文を出さないことでも失うものは無い（違う紙が入っても D25 の 4. で入れ直せる）。
+  条件 2: 費用は文 1 つと単体の試験（`offsite.rs:723-758`）だけ。要件の本文は変えない（spec distribution:12・:62 はこの文を写したもの）。
+  条件 3: `follows` は無い。
+  条件 4: `rests_on` の Q20・D25 が土台。D25 の土台の D3（`repo_mismatch` の意味）・D4（`write_fingerprint`）は D25 を通して挙がっている。
+  補足（判定は変えない）: 文は引き継ぎの取り込みより前に出る。管理者の確認で止めたときや、引き継ぎが失敗したときも「サーバは控えを…替えます」と出る。誤った案内にはなるが、失うものは無い。
+
+## D29
+- 判定: 否
+- 根拠: 条件 1（選んだ側で `exported` が起きる）と条件 4（土台の決定が `rests_on` に無い）に当たる。D29 が `docs/install.md:144` に置いた段は、`repo_mismatch` の原因を「サーバの鍵が保管庫の鍵と合わない」の 1 つとしている。そのうえで、紙を 1 枚ずつ `offsite-key enter` する手順だけを示し、「`offsite-repo new` や `offsite-key new --replace` は使いません」と書く。`docs/backup-restore.md:22` も同じ読み方でそこを指す。
+  ところが、`repo_mismatch` はもう 1 つの原因でも出る。控えた id と保管庫の id が違う場合で、`crates/server/src/offsite/target.rs:38-41` の `Some(_) => RepositoryAction::Mismatch` → `sender.rs:376` の `bail!("repo_mismatch")` を通る。spec data-durability:186・:514 も「id が違う・鍵で開けない」を同じ語にしている。状態の API は 2 つの原因を同じ `repo_mismatch` で返し、見分ける欄を持たない。
+  id が違う場合の典型は design D24 の補足 (a) で、外付けが外れている間に `offsite-repo new` を走らせた後、ディスクが戻った場合に当たる。この場合の戻し方は「もう一度 `offsite-repo new` を走らせる」で、インストーラも `repo_new_notice`（`crates/installer/src/offsite.rs:355-358`）でそう示している。しかし `repo_new_notice` は端末に 1 度出るだけで、後から状態の API の `repo_mismatch` を見た本人が辿る文書は、D29 の段だけになる（D29 が置かれた理由そのもの）。その段は紙を替えさせ、`offsite-repo new` を禁じる。
+  正しい紙はもう入っているので、紙を何枚替えても `repo_mismatch` は消えない。その間、元の保管庫へは送られず、12 か月の外し方（D9・D10）も走らない。本文ごと消した記録を含む 12 か月より古い写しが、本人が文書と違う手を取るまで残る。これは D3・D24 が避けようとした残り方そのもので、FR-70・Q4・Q5 を越える `exported` になる。加えて、合わない紙を `enter` するたびに控えが替わり、暗号化を入れていれば、その回の拠点内の組は違う鍵で取られる。
+  条件 2: 直すのは安い。例: 段の頭で「直前に `offsite-repo new` を走らせていたら（ディスクが戻った後なら）、もう一度 `offsite-repo new`」と分ける。または、状態の API・ログで「id が違う」と「鍵で開けない」の 2 つを分ける。ただし、どちらにするかを design で比べていないので、仮では閉じられない。
+  条件 3: `follows` は無い。
+  条件 4: `rests_on` は Q20・D25・D28 だけ。`repo_mismatch` のもう 1 つの原因を決めた D3（id の控えと `Mismatch`）と D24（`offsite-repo new` の後の補足 (a)・`repo_new_notice`）が挙がっていない。design D29 の「依る決定」（Q10・Q20・D25・D28）にも無い。
+
+## D30
+- 判定: 確か
+- 根拠: 条件 1: 失うものは見つからなかった。
+  - 時間の上限（`crates/server/src/offsite/restic.rs:20-55`、`:477-482` で操作ごとに選ぶ）: 越えたときは restic を止め（`:226`）、失敗として記録して 1 時間後に試し直す。送り終えた区切りはスナップショットとして保管庫に残り（D7）、宙に浮いたデータは次の prune が消す（P14b）。残ったロックは、次の回の始めに `restic unlock` が外す（D7・P14c）。打ち切った `check`・`prune` の種類は `unfinished_failure` で `verify_failed`・`prune_failed` として残る（`:46-55`）。どれも試し直しで取り戻せ、`uncaptured` / `discarded` / `exported` / `rewrite-all` は起きない。上限の無い前の形は、止まった restic が `failing` も書かずに送りを止め続けた（R108 の観測）。その間、拠点外の写しが黙って古くなるので、失わない側は上限を置く側になる。
+  - 番地の固定（`crates/server/src/offsite/target.rs:153-200`、使う側は `restic.rs:553`）: http は私設網の内と確かめた先頭の番地に替えて渡し、IPv6 は `[…]` で包む（`target.rs:174`）。https は名前のまま渡す。固定で起きうるのは「名前の仮想ホストに届かない」「先頭の番地が落ちていると `unreachable`」で、どちらも送らないだけで試し直しに乗り、写しも鍵も外へ出ない。固定しない側は、確かめの後に名前を引き直されると私設網の外へ rest-server のパスワードを出しうる（R111。`exported`）。試験は `target.rs:351-400`。
+  条件 2: 費用は定数 2 つと失敗の種類の対応、URL を替える関数だけで、保管庫の形も要件の本文も変えない。
+  条件 3: `follows` は無い。
+  条件 4: `rests_on` は D1・D2・D7・D15。挙がっていない土台は D8（仮。昼 8:00〜24:00 の速さ 1,024 KiB/s。`backup` の 24 時間が足りるかを決める）と D11（仮。`check --read-data-subset` の 12 分の 1）。どちらも反転しても、D30 の反転条件（上限を区切りの大きさと速さから決める）の範囲で直せる。
+  補足（判定は変えない）: `restic.rs:25` の注釈と design D30 の反転条件は「区切りは 2 GiB」を前提にしている。しかし DB の写しは区切らずに 1 つの `backup` で送る（`sender.rs:446` の `kind=db`。D7 の 1.）。P5（確かさ 1）は、衛星に渡した記録の台帳が DB の中で年 約 48 GB 増えるとしている。速さは起こした時点で決まる（`restic.rs:435`。D8 は区切りの途中で替えない）。そのため、昼に起こした DB の送りは 1,024 KiB/s × 24 時間 ≒ 84 GiB を越えると、毎回打ち切られて最初から送り直す（P14: restic は止めた送りを再開しない）。夜に起こした回は回線の速さで決まり、試し直しは 25 時間ごとに始める時刻がずれるので、永く止まり続けるとは限らない。それでも確認バッチでは、反転条件を「初回」に限らず「DB の写しが年ごとに大きくなり、1 つの `backup` が 24 時間に収まらない」と読み替えて見るのがよい。
