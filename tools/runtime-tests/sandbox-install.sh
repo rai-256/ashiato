@@ -216,7 +216,7 @@ run_upgrade() {
     TSUKAU_STATE=$state "$pc" exec 'Remove-Item C:\tsukau\zips\ashiato-*.zip -Force; Copy-Item C:\tsukau\share\in\update-zips\*.zip C:\tsukau\zips\ -Force' \
       >"$state/upgrade-zips.out" 2>&1 || { rc=1; stage='更新する段'; }
   fi
-  if ! manifest_ok_zip "$(server_zip "$current" || true)" "$state/current.manifest"; then rc=1; stage='DB の初期化'; fi
+  if [ "$rc" -eq 0 ] && ! manifest_ok_zip "$(server_zip "$current" || true)" "$state/current.manifest"; then rc=1; stage='DB の初期化'; fi
   pw=$(openssl rand -hex 24); printf '%s\n%s\n' "$pw" "$pw" >"$(cat "$state/share-dir")/in/pw.txt"
   [ "$rc" -ne 0 ] || TSUKAU_STATE=$state "$pc" run System install-server.ps1 >"$state/upgrade-install.out" 2>&1 || { rc=1; stage='DB の初期化'; }
   if [ "$rc" -eq 0 ] && ! grep -q 'server=ok' "$state/upgrade-install.out"; then rc=1; stage='DB の初期化'; fi
