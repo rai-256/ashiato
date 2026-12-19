@@ -1,0 +1,17 @@
+{
+  "tag": "20261219-1519",
+  "run_id": "",
+  "commit": "",
+  "overall": "none",
+  "cleanup": "-",
+  "failed_step": "",
+  "folder": "",
+  "folder_windows": "",
+  "note": "撮っていない（このバッチの Story にシナリオが無い）",
+  "scenarios": [],
+  "uncovered_stories": [
+    "ST31",
+    "CH21",
+    "CH43"
+  ]
+}
