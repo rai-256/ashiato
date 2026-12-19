@@ -4,10 +4,12 @@ pub mod commands;
 pub mod console;
 pub mod db;
 pub mod layout;
+pub mod offsite;
 pub mod password;
 pub mod secrets;
 pub mod state;
 pub mod update_plan;
+pub use ashiato_offsite_key::OffsiteKey;
 
 #[cfg(test)]
 mod tests {
@@ -1070,7 +1072,8 @@ mod tests {
                 "ashiato-server.exe",
                 "ashiato-setup.exe",
                 "db-roles.sql",
-                "pgsql"
+                "pgsql",
+                "restic"
             ]
         );
     }
