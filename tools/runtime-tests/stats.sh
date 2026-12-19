@@ -1,0 +1,248 @@
+#!/usr/bin/env bash
+# 本番の写しを使い捨ての PostgreSQL 17 に戻し、量だけを統計する。
+set -Eeuo pipefail
+
+cd "$(dirname "$0")/../.."
+
+image=postgres:17
+script_path="$PWD/tools/runtime-tests/stats.sh"
+work=''
+container=''
+volume=''
+db_password=''
+stderr_file=''
+stdout_file=''
+
+cleanup() {
+  [ -z "$container" ] || docker rm -f "$container" >/dev/null 2>&1 || true
+  [ -z "$volume" ] || docker volume rm "$volume" >/dev/null 2>&1 || true
+  [ -z "$stderr_file" ] || rm -f "$stderr_file"
+  [ -z "$stdout_file" ] || rm -f "$stdout_file"
+  [ -z "$work" ] || rm -rf "$work"
+}
+trap cleanup EXIT
+
+die_usage() {
+  echo "使い方: $script_path <写しの置き場> | --self-test | --check-volumes <ファイル>" >&2
+  exit 2
+}
+
+sqlstate() {
+  local file=$1
+  sed -nE 's/.*[^0-9A-Z]([0-9A-Z]{5})$/\1/p' "$file" | head -n 1
+}
+
+fail_stage() {
+  local stage=$1 file=$2 state
+  state="$(sqlstate "$file")"
+  [ -n "$state" ] || state=XX000
+  echo "$stage: $state" >&2
+  exit 1
+}
+
+wait_for_db() {
+  local i
+  for i in $(seq 1 120); do
+    if docker exec "$container" pg_isready -q -U postgres -d postgres; then
+      return 0
+    fi
+    [ "$i" -lt 120 ] || return 1
+    sleep 0.5
+  done
+}
+
+run_psql() {
+  local sql=$1
+  : >"$stdout_file"
+  : >"$stderr_file"
+  docker exec -i "$container" psql -X -q -t -A -v VERBOSITY=sqlstate \
+    -v ON_ERROR_STOP=1 -U postgres -d postgres \
+    >"$stdout_file" 2>"$stderr_file" <<SQL
+$sql
+SQL
+}
+
+start_database() {
+  db_password="stats-password-$$"
+  container="ashiato-runtime-stats-$$"
+  volume="ashiato-runtime-stats-$$"
+  docker volume create "$volume" >/dev/null
+  docker run -d --name "$container" -e POSTGRES_PASSWORD="$db_password" \
+    -v "$volume:/var/lib/postgresql/data" "$image" >/dev/null
+  wait_for_db || { : >"$stderr_file"; echo "DB が応えない" >&2; exit 1; }
+}
+
+restore_dump() {
+  local copy=$1
+  if [ -d "$copy/db" ]; then
+    mkdir -p "$work/pgdata"
+    docker run --rm --name "ashiato-runtime-stats-combine-$$" \
+      -v "$copy/db:/input:ro" -v "$work:/work" "$image" \
+      pg_combinebackup /input -o /work/pgdata >"$stdout_file" 2>"$stderr_file" \
+      || fail_stage "戻し" "$stderr_file"
+    docker rm -f "$container" >/dev/null 2>&1 || true
+    docker volume rm "$volume" >/dev/null 2>&1 || true
+    container=''
+    volume=''
+    container="ashiato-runtime-stats-$$"
+    docker run -d --name "$container" -v "$work/pgdata:/var/lib/postgresql/data" "$image" >/dev/null \
+      2>"$stderr_file" || fail_stage "戻し" "$stderr_file"
+    wait_for_db || fail_stage "戻し" "$stderr_file"
+    return 0
+  fi
+  if [ -f "$copy" ] && file "$copy" | grep -q 'PostgreSQL custom database dump'; then
+    docker cp "$copy" "$container:/tmp/stats.dump" 2>"$stderr_file" || fail_stage "戻し" "$stderr_file"
+    docker exec "$container" pg_restore --no-owner --exit-on-error -U postgres -d postgres \
+      /tmp/stats.dump >"$stdout_file" 2>"$stderr_file" || fail_stage "戻し" "$stderr_file"
+  elif [ -f "$copy" ]; then
+    docker exec -i "$container" psql -X -q -v VERBOSITY=sqlstate -v ON_ERROR_STOP=1 \
+      -U postgres -d postgres <"$copy" >"$stdout_file" 2>"$stderr_file" || fail_stage "戻し" "$stderr_file"
+  else
+    local dump
+    dump="$(find "$copy" -maxdepth 2 -type f \( -name '*.dump' -o -name '*.backup' -o -name '*.sql' \) -print -quit 2>/dev/null || true)"
+    [ -n "$dump" ] || { echo "戻し: 42P01" >&2; exit 1; }
+    restore_dump "$dump"
+  fi
+}
+
+calculate() {
+  local sql
+  sql='
+WITH source_rows AS (
+  SELECT logical_source,
+         count(*)::bigint AS event_rows,
+         percentile_cont(0.50) WITHIN GROUP (ORDER BY octet_length(raw::text))::bigint AS body_p50_bytes,
+         percentile_cont(0.95) WITHIN GROUP (ORDER BY octet_length(raw::text))::bigint AS body_p95_bytes,
+         max(octet_length(raw::text))::bigint AS body_max_bytes
+    FROM core.event
+   GROUP BY logical_source
+), daily AS (
+  SELECT logical_source,
+         (event_time AT TIME ZONE $$Asia/Tokyo$$)::date AS day,
+         count(*)::bigint AS event_day_rows,
+         sum(octet_length(raw::text))::bigint AS body_bytes
+    FROM core.event
+   GROUP BY logical_source, (event_time AT TIME ZONE $$Asia/Tokyo$$)::date
+), by_source AS (
+  SELECT s.logical_source, s.event_rows, s.body_p50_bytes, s.body_p95_bytes, s.body_max_bytes,
+         coalesce(max(d.event_day_rows), 0)::bigint AS day_rows_max,
+         coalesce(max(d.body_bytes), 0)::bigint AS day_bytes_max
+    FROM source_rows s
+    LEFT JOIN daily d USING (logical_source)
+   GROUP BY s.logical_source, s.event_rows, s.body_p50_bytes, s.body_p95_bytes, s.body_max_bytes
+)
+SELECT jsonb_build_object(
+  $$stats_date$$, current_date,
+  $$sources$$, coalesce((SELECT jsonb_object_agg(logical_source, jsonb_build_object(
+    $$rows$$, event_rows,
+    $$body_p50_bytes$$, body_p50_bytes,
+    $$body_p95_bytes$$, body_p95_bytes,
+    $$body_max_bytes$$, body_max_bytes,
+    $$day_rows_max$$, day_rows_max,
+    $$day_bytes_max$$, day_bytes_max
+  )) FROM by_source), jsonb_build_object())
+)::text;'
+  if [ "${STATS_SELF_TEST_BROKEN:-0}" = 1 ]; then
+    sql+=$'\nSELECT (\x27not-a-number-row-value\x27)::integer;'
+  fi
+  run_psql "$sql" || fail_stage "集計" "$stderr_file"
+  tr -d '\r' <"$stdout_file" | sed '/^$/d' | tail -n 1
+}
+
+run_stats() {
+  local copy=$1 json state_dir state_file
+  [ -e "$copy" ] || { echo "戻し: 42P01" >&2; exit 1; }
+  work="$(mktemp -d "${TMPDIR:-/tmp}/ashiato-stats.XXXXXX")"
+  stderr_file="$work/stderr"
+  stdout_file="$work/stdout"
+  start_database
+  restore_dump "$copy"
+  json="$(calculate)"
+  state_dir="${XDG_STATE_HOME:-$HOME/.local/state}/ashiato2/runtime-tests"
+  mkdir -p "$state_dir"
+  state_file="$state_dir/stats-$(python3 -c 'import json,sys; print(json.load(sys.stdin)["stats_date"])' <<<"$json").json"
+  printf '%s\n' "$json" >"$state_file"
+  printf '%s\n' "$json"
+}
+
+check_volumes() {
+  local file=$1 line key value
+  [ -f "$file" ] || { echo "volumes.env が無い: $file" >&2; exit 1; }
+  while IFS= read -r line || [ -n "$line" ]; do
+    [ -n "$line" ] || { echo "volumes.env の空行" >&2; exit 1; }
+    if [[ "$line" == STATS_DATE=* ]]; then
+      value=${line#STATS_DATE=}
+      [[ "$value" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || { echo "STATS_DATE が不正" >&2; exit 1; }
+    elif [[ "$line" =~ ^([A-Z][A-Z0-9_]*)=(0|[1-9][0-9]?0*)$ ]]; then
+      key=${BASH_REMATCH[1]}
+      value=${BASH_REMATCH[2]}
+      : "$key" "$value"
+    else
+      echo "volumes.env の行が不正" >&2
+      exit 1
+    fi
+  done <"$file"
+}
+
+self_test() {
+  local self_work dump broken out err secret
+  self_work="$(mktemp -d "${TMPDIR:-/tmp}/ashiato-stats-self.XXXXXX")"
+  work="$self_work"
+  stderr_file="$work/self-stderr"
+  stdout_file="$work/self-stdout"
+  start_database
+  run_psql "CREATE SCHEMA core;
+CREATE TABLE core.event (logical_source text NOT NULL, event_time timestamptz NOT NULL, raw jsonb NOT NULL);
+INSERT INTO core.event VALUES
+ ('source-a', '2026-12-17T00:00:00Z', '{\"body\":\"record-secret\",\"lat\":35.6812,\"lon\":139.7671}'),
+ ('source-a', '2026-12-17T12:00:00Z', '{\"body\":\"second-secret\",\"lat\":35.6813,\"lon\":139.7672}'),
+ ('source-b', '2026-12-18T00:00:00Z', '{\"body\":\"third-secret\",\"lat\":35.6814,\"lon\":139.7673}');" \
+    || fail_stage "偽データ" "$stderr_file"
+  dump="$work/fake.dump"
+  docker exec "$container" pg_dump -Fc -U postgres -d postgres -f /tmp/fake.dump >/dev/null 2>"$stderr_file" || fail_stage "偽データ" "$stderr_file"
+  docker cp "$container:/tmp/fake.dump" "$dump" >/dev/null 2>"$stderr_file" || fail_stage "偽データ" "$stderr_file"
+  docker rm -f "$container" >/dev/null
+  docker volume rm "$volume" >/dev/null
+  container=''; volume=''
+
+  secret='record-secret|second-secret|third-secret|35\.6812|139\.7671|2026-12-17T00:00:00Z'
+  out="$work/good.out"; err="$work/good.err"
+  (HOME="$self_work/home" XDG_STATE_HOME='' "$script_path" "$dump" >"$out" 2>"$err") || { cat "$err" >&2; exit 1; }
+  grep -q '"stats_date"' "$out" || { echo "自己試験: 日付が無い" >&2; exit 1; }
+  ! grep -Eq "$secret" "$out" "$err" "$self_work/home/.local/state/ashiato2/runtime-tests/stats-"*.json \
+    || { echo "自己試験: 偽の値が漏れた" >&2; exit 1; }
+  python3 - "$self_work/home/.local/state/ashiato2/runtime-tests/"*.json <<'PY'
+import json, sys
+data = json.load(open(sys.argv[1], encoding="utf-8"))
+assert set(data) == {"stats_date", "sources"}
+assert isinstance(data["stats_date"], str)
+for fields in data["sources"].values():
+    assert all(isinstance(value, int) and not isinstance(value, bool) for value in fields.values())
+PY
+
+  broken="$work/broken.dump"
+  cp "$dump" "$broken"
+  out="$work/broken.out"; err="$work/broken.err"
+  if HOME="$self_work/home" XDG_STATE_HOME='' STATS_SELF_TEST_BROKEN=1 "$script_path" "$broken" >"$out" 2>"$err"; then
+    echo "自己試験: 壊れた集計が通った" >&2; exit 1
+  fi
+  grep -Eq '^集計: [0-9A-Z]{5}$' "$err" || { echo "自己試験: SQLSTATE が無い" >&2; exit 1; }
+  ! grep -Eq "$secret|not-a-number-row-value" "$out" "$err" || { echo "自己試験: エラーの値が漏れた" >&2; exit 1; }
+  if docker ps -a --format '{{.Names}}' | grep -q '^ashiato-runtime-stats-'; then
+    echo "自己試験: コンテナが残った" >&2; exit 1
+  fi
+  if docker volume ls --format '{{.Name}}' | grep -q '^ashiato-runtime-stats-'; then
+    echo "自己試験: volume が残った" >&2; exit 1
+  fi
+  echo '== Scenario: 統計のスクリプトは、数と日付だけを出す'
+  echo '== Scenario: 集計が落ちると、段の名前とエラーの種類だけを出す'
+  echo '== Scenario: 使い捨ての DB は、通っても落ちても消える'
+  echo '== Scenario: repo に書く量は、丸めた値と統計の日付だけ'
+}
+
+case "${1:-}" in
+  --self-test) [ $# -eq 1 ] || die_usage; self_test ;;
+  --check-volumes) [ $# -eq 2 ] || die_usage; check_volumes "$2" ;;
+  -*) die_usage ;;
+  *) [ $# -eq 1 ] || die_usage; run_stats "$1" ;;
+esac
