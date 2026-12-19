@@ -73,7 +73,7 @@ body() {
   }
   db_cid() { docker compose ps -aq db --no-trunc; }
   db_vols() { docker inspect "$(db_cid)" --format '{{range .Mounts}}{{if eq .Type "volume"}}{{.Name}}{{"\n"}}{{end}}{{end}}'; }
-  vol_exists() { docker volume ls -q | grep -qx "$1"; }
+  vol_exists() { docker volume ls -q | grep -x "$1" >/dev/null; }
   own_net=$(docker compose config --format json | python3 -c 'import json,sys; print(json.load(sys.stdin)["networks"]["default"]["name"])')
   net_id() { docker network inspect "$1" --format '{{.Id}}' 2>/dev/null || true; }
   cid_of() { docker inspect "$1" --format '{{.Id}}' 2>/dev/null || true; }
@@ -128,7 +128,7 @@ body() {
 
   stage="4. 別のコンテナが volume を使っている"
   echo "Scenario: DB の volume をほかのコンテナが使っていれば、何も消さずに非 0 で終わる"
-  vol4=$(db_vols | head -n1)
+  vol4=$(db_vols | awk -v n=1 'NR<=n')
   cid4=$(db_cid)
   docker create --name "$sp-vol" -v "$vol4:/sentinel" "$image" true >/dev/null
   marked

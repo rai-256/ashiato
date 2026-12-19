@@ -103,7 +103,7 @@ PY
 
 first_license_file() {
   local dir="$1"
-  find "$dir" -maxdepth 2 -type f \( -iname 'license*' -o -iname 'copying*' -o -iname 'notice*' -o -path '*/LICENSES/*' \) -print 2>/dev/null | sort | head -n1
+  find "$dir" -maxdepth 2 -type f \( -iname 'license*' -o -iname 'copying*' -o -iname 'notice*' -o -path '*/LICENSES/*' \) -print 2>/dev/null | sort | awk -v n=1 'NR<=n'
 }
 
 all_license_files() {
