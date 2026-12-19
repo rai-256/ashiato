@@ -74,31 +74,47 @@
   検証: `tools/runtime-tests/xfail.sh --self-test` rc=0
   検証: `tools/runtime-tests/xfail.sh --check` rc=0
 
-## Task 4: まっさらな Windows の試験（design D2・D5・D14。【Q3】【Q13】）
+## Task 4: まっさらな Windows の試験（design D2・D5・D14・D15。【Q3】【Q13】）
 
 - [ ] 4.1 `tools/workbox.json` の host_only に `tools/runtime-tests/(sandbox-install|volume-android|evidence-run)\\.sh` を足す（この後の Task の本人の PC の検証が作業箱の外で走るため）。
   網を切った Windows Sandbox（`.wsb` に `<Networking>Disable</Networking>`）の中で、CH21 の `install-server.ps1` で入れたサーバに、Sandbox の中から loopback で HTTP が届くかを 1 回確かめ、結果を `premises.md` に確かさ 5 の行（文頭「網を切った Sandbox」）として足す。
   届かなければ design D5 の反転条件のとおり CH21 の `block.ps1` で外と私設網を塞ぐ形に替え、design D5 の見出しの（仮）を外して理由を書く。
   検証: `bash -c 'python3 -c "import json,sys; d=json.load(open(\"tools/workbox.json\")); sys.exit(0 if any(\"runtime-tests/(sandbox-install\" in x for x in d[\"host_only\"]) else 1)"'` rc=0
   検証: `bash -c 'grep -n "網を切った Sandbox" openspec/changes/ch46-production-like-runtime-tests/premises.md | grep -q "| 5 |"'` rc=0
-- [ ] 4.2 `tools/runtime-tests/sandbox-install.sh [<commit> | --zips <置き場>]` を書く。`<commit>` なら `gh run list --commit` でその commit の CI の run を探して `package-windows-release` の成果物を落とし、`--zips` なら置き場の zip を使う。
+- [ ] 4.2 `tools/runtime-tests/sandbox-install.sh [<commit> | --zips <置き場>] [--path fresh|upgrade|both] [--prev-zips <置き場>] [--commit <sha>]` を書く（この項目は新しく入れる経路 `fresh` を作る。前の版から更新する経路 `upgrade` は 4.3。既定の `both` は 4.3 の後に 2 つを順に通す。`--commit` は今の版の commit で、4.3 が前の版を選ぶのに使う）。`<commit>` なら `gh run list --commit` でその commit の CI の run を探して `package-windows-release` の成果物を落とし、`--zips` なら置き場の zip を使う。
   CH21 の `env-hook.sh` の up / down で Sandbox を立てて畳み（網は 4.1 の形）、段を順に走らせる: zip を広げる・インストーラ・DB の初期化・サーバが応える・収集アプリの起動（`wsb connect` で窓を開く）・
   記録が DB に入る（収集アプリが積んだ記録の行が 1 件以上）・原本の受け口が原本を 1 枚受け付ける（2xx）・更新係のアカウントが状態の置き場を読めない（`icacls C:\ProgramData\ashiato /T` に `NT SERVICE\ashiato-updater` が無い）。
-  通らなかった段の名前を 1 行出して rc=1。Sandbox を起こせない・結果を回収できない・zip を取れないときは rc=2。最後に `xfail.sh apply` を通し、rc が 1 か 2 なら `report.sh` を呼ぶ（`--no-report` で呼ばない）。
-  `--self-test` は、zip の目録から `vcruntime140_1.dll` を抜いた入力で DB の初期化の段の判定が落ちる（抜かない目録では通る）・段の判定の部品が偽の観測から正しく段の名前を出す・Sandbox を起こせない偽の `wsb` で rc=2 になる、を確かめる。
+  経路ごとの結果の行を必ず 1 行出す（`fresh: 通った`・`fresh: 落ちた（<段の名前>）`・`fresh: 走らなかった（<理由>）`。design D15）。段が通らなければ rc=1。Sandbox を起こせない・結果を回収できない・zip を取れないときは rc=2。最後に `xfail.sh apply` を通し、rc が 1 か 2 なら `report.sh` を呼ぶ（`--no-report` で呼ばない）。
+  `--self-test` は、zip の目録から `vcruntime140_1.dll` を抜いた入力で DB の初期化の段の判定が落ちる（抜かない目録では通る）・段の判定の部品が偽の観測から正しく段の名前と `fresh:` の結果の行を出す・Sandbox を起こせない偽の `wsb` で rc=2 になる、を確かめる。
   Scenario: `まっさらな Windows に配る zip を入れると、PC の収集アプリの記録がサーバに届く`・`DLL の欠けた zip の目録を与えると、DB の初期化の段の判定が落ちる`・`Sandbox を起こせないときは、通ったと別の終了コードで終わり、受け皿に置く`
   検証: `tools/runtime-tests/sandbox-install.sh --self-test` rc=0
-  検証: `bash -c 'z="$TMPDIR/ch46-zips"; scripts/quiet-run buildpc -- tools/tsukau/build-pc.sh "$z" && scripts/quiet-run sandbox -- tools/runtime-tests/sandbox-install.sh --no-report --zips "$z"'` rc=0（本人の PC。host_only）
+  検証: `bash -c 'z="$TMPDIR/ch46-zips"; scripts/quiet-run buildpc -- tools/tsukau/build-pc.sh "$z" && scripts/quiet-run sandbox -- tools/runtime-tests/sandbox-install.sh --no-report --path fresh --zips "$z"'` rc=0（本人の PC。host_only）
+  絞った検証: `tools/runtime-tests/sandbox-install.sh --self-test` rc=0
+
+- [ ] 4.3 `sandbox-install.sh` に前の版から更新する経路（`--path upgrade`。design D15）を足す。前の版は `--prev-zips` が無ければ、番号の下書き（`gh release list`）のうち、組んだ commit が今の版の commit（`<commit>` か `--commit`）と違い、その祖先にあるもので、
+  番号を 3 つの数字として数で比べて最も大きいものを選び、サーバと PC の収集アプリの Windows の zip を `gh release download` で取る。今の版の commit が分からない（`--zips` で `--commit` が無い）ときは、この経路を走らなかったにする。
+  新しく入れる経路とは別の Sandbox を立て（同時に 1 つだけ。新しく入れる経路の Sandbox を畳んでから）、段を順に走らせる:
+  前の版を入れる（前の版の zip で、4.2 の zip を広げる〜記録が DB に入るまで）・収集アプリを止める・前の版の収集アプリの送りかけの分が DB に入り終わるのを待つ（行数が 2 回続けて変わらない）・更新する直前に DB の記録の行の識別子を Sandbox の中の一時のファイルに控える・今の版に更新する（今の版の `ashiato-setup.exe`）・
+  今の版の収集アプリに入れ替えて起こす・更新する前の記録が残る（控えた識別子が全部ある）・更新の後の記録が入る（控えに無い行が 1 件以上）・原本の受け口が原本を 1 枚受け付ける・更新係のアカウントが状態の置き場を読めない。
+  結果の行は `upgrade: 通った`・`upgrade: 落ちた（<段の名前>）`・`upgrade: 走らなかった（<理由>）` の 1 行。今の版に更新してから後の段が通らなければ落ちた。
+  今の版の commit が分からない・前の版の配布物を取れない・前の版を入れる段が通らないときは走らなかった（前の版が入らないのは今の版の不具合ではない）。
+  `both` では 2 つの経路を順に通し、どちらかが落ちたら rc=1、そうでなくどちらかが走らなかったら rc=2、両方通ったら rc=0。
+  `--self-test` に足す: 全体の行数は増えたが控えた識別子が 1 つ欠けた偽の観測で「更新する前の記録が残る」の段が落ちる（全部ある観測では通る）・控えに無い行が 0 件の偽の観測で「更新の後の記録が入る」の段が落ちる（1 件ある観測では通る）・
+  前の版を取れない偽の `gh` で `fresh: 通った` と `upgrade: 走らなかった（…）` の 2 行が出て rc=2・
+  偽の `gh release list` と偽の祖先の関係から、今の版と同じ commit の番号と祖先でない番号を飛ばし、`0.9.0` と `0.10.0` が並ぶときに `0.10.0` を選ぶ。
+  Scenario: `前の版を入れてから今の版に更新しても、更新する前の記録が残り、更新の後の記録も届く`・`更新する前の記録の行が 1 つでも欠けると、更新する前の記録が残るの判定が落ちる`・`更新の後に新しい記録の行が入らないと、更新の後の記録が入るの判定が落ちる`・`前の版の配布物を取れないときは、前の版から更新する経路を走らなかったとして、通ったと別の終了コードで終わる`
+  検証: `tools/runtime-tests/sandbox-install.sh --self-test` rc=0
+  検証: `bash -c 'z="$TMPDIR/ch46-zips"; scripts/quiet-run buildpc -- tools/tsukau/build-pc.sh "$z" && scripts/quiet-run sandbox -- tools/runtime-tests/sandbox-install.sh --no-report --path upgrade --zips "$z" --commit "$(git rev-parse HEAD)"'` rc=0（本人の PC。host_only。前の版は `gh` で取る）
   絞った検証: `tools/runtime-tests/sandbox-install.sh --self-test` rc=0
 
 ## Task 5: 確認バッチの準備で、配る物を変えた PR ごとにまっさらな Windows の試験を走らせる（design D6。【Q2】）
 
 - [ ] 5.1 `tools/runtime-tests/sandbox-prs.sh <tag> <PR 番号…>` を書く。PR ごとに `gh pr view` で base と head を取り、`git diff --name-only <base>...<head> | tools/release/changes.sh code` が真の PR だけについて、
-  その head の CI の `package-windows-release` を落として `sandbox-install.sh --zips` を 1 つずつ順に走らせ、PR ごとの結果（通った・落ちた・走らなかった）と段の名前を 1 行ずつ標準出力に出す。真の PR が無ければ「まっさらな Windows の試験: 走らせない（配る物を変える PR が無い）」を出す。
+  その head の CI の `package-windows-release` を落として `sandbox-install.sh --zips <置き場> --commit <head の commit>`（既定の `both`。新しく入れる経路と前の版から更新する経路）を 1 つずつ順に走らせ、試験が出す `fresh:` と `upgrade:` の結果の行を読んで、PR ごとに 2 つの経路の結果（通った・落ちた（段の名前）・走らなかった（理由））を 1 行に並べて標準出力に出す。真の PR が無ければ「まっさらな Windows の試験: 走らせない（配る物を変える PR が無い）」を出す。
   自分の rc は試験の結果に依らず 0（引数の誤りだけ 2）。
   `tools/verify-prep.sh` に数行を足す: 確認バッチに入る PR の番号（`verify_batch.sh` が渡すもの。渡し方は CH21 の `verify-prep.sh` の形に合わせる）で `sandbox-prs.sh` を、CH21 の試用の段より前に呼び、出力を `manifest.md` の冒頭に写す。
   `sandbox-prs.sh` が起こせない・落ちたときは、理由の 1 行を `manifest.md` の冒頭に書いて準備を続ける（準備の rc を変えない）。
-  `--self-test` は偽の `gh` と偽の `sandbox-install.sh` で、`crates/installer/` を変えた PR → 走らせる、`docs/` と `openspec/` だけの PR → 走らせず「走らせない」の行、2 つの PR → 順に 2 回（同時に 2 つ起こさない）、試験が rc=1・rc=2 でも自分は rc=0、を確かめる。
+  `--self-test` は偽の `gh` と偽の `sandbox-install.sh` で、`crates/installer/` を変えた PR → 走らせる、`docs/` と `openspec/` だけの PR → 走らせず「走らせない」の行、2 つの PR → 順に 2 回（同時に 2 つ起こさない）、試験が rc=1・rc=2 でも自分は rc=0、偽の `sandbox-install.sh` が `fresh: 通った` と `upgrade: 走らなかった（前の版を取れない）` を出すと、その PR の出力の 1 行に 2 つの経路の結果が並び、`--commit` に PR の head が渡る、を確かめる。
   Scenario: `配る物を変えた PR が入った確認バッチの準備では、まっさらな Windows の試験が走る`・`配る物を変えない確認バッチの準備では、まっさらな Windows の試験を走らせない`・`まっさらな Windows の試験を起こせなくても、確認バッチの準備は続く`
   検証: `tools/runtime-tests/sandbox-prs.sh --self-test` rc=0
 
@@ -162,7 +178,7 @@
   検証: `tools/runtime-tests/check-reverted.sh --self-test` rc=0
 - [ ] 10.2 design D2 の表のとおり、7 件それぞれを戻した版（`$TMPDIR` の `git worktree` で直しの commit を `git revert --no-commit`。CH28 は zip から DLL を抜く。CH34 は D2 の条件で型を作り出す側に替えることがある）で組み、
   当てた試験を走らせて落ちること、今の版（この change の木）で通ることを記録し、`openspec/changes/ch46-production-like-runtime-tests/evidence/reverted.md` に書く。
-  まっさらな Windows の 3 件は本人の PC の Sandbox（戻した木で `tools/tsukau/build-pc.sh` を走らせて組んだ zip を `sandbox-install.sh --no-report --zips`）、
+  まっさらな Windows の 3 件は本人の PC の Sandbox（戻した木で `tools/tsukau/build-pc.sh` を走らせて組んだ zip を `sandbox-install.sh --no-report --path fresh --zips`。design D12）、
   CH34 は `volume-pc.sh`（戻した木の例）、CH33 は `volume-android.sh`（戻した木の APK）、CH35・CH37 は `evidence-run.sh`（戻した木と今の木をそれぞれ `runtime-check/` の枝で）。
   戻す commit が衝突したら型を作り出す側に替え、その旨を `- 戻し方:` に書く。戻した木と組んだ物と一時の枝は、終わったら消す。
   検証: `tools/runtime-tests/check-reverted.sh openspec/changes/ch46-production-like-runtime-tests/evidence/reverted.md` rc=0
@@ -201,5 +217,5 @@
 - [ ] 13.2 merge の後の最初の夜に、`runtime-nightly.yml` が予定で走り、3 つの試験が緑か、落ちたなら受け皿に `実行時試験` の issue が開いている。AI が CI の記録で確かめる。済みの条件:
   `gh run list --workflow runtime-nightly.yml --event schedule --limit 1 --json conclusion,databaseId` の run があり、緑か、`gh issue list --label 実行時試験 --state open` にその夜の試験の issue がある
   > 物理: deploy —— 予定の起動は main に入った後でしか起きない
-- [ ] 13.3 merge の後、配る物を変えた PR が入った最初の確認バッチで、`dist/verify-<tag>/manifest.md` の冒頭にまっさらな Windows の試験の PR ごとの結果の行があり、落ちた・走らなかったなら受け皿に issue がある。AI が置き場と issue で確かめる。
+- [ ] 13.3 merge の後、配る物を変えた PR が入った最初の確認バッチで、`dist/verify-<tag>/manifest.md` の冒頭にまっさらな Windows の試験の PR ごとの結果の行（新しく入れる経路と前の版から更新する経路の 2 つの結果）があり、落ちた・走らなかったなら受け皿に issue がある。AI が置き場と issue で確かめる。
   > 物理: deploy —— 確認バッチの準備は、merge の後の確認バッチでしか起きない

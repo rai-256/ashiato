@@ -190,3 +190,159 @@
 - 観点 7: 該当なし（spec_overlap.py candidates が 0 件）
 - 観点 8: R21。wording.py は 0 件
 - 観点 9: 該当なし（`explain.md` が無い）
+
+---
+
+# 第 2 段: `spec --answers Q13`（2026-12-19）
+
+対象: 直前の commit `d70949bdd` からの作業木の差分（`git diff`。specs/runtime-tests/spec.md・design.md・tasks.md・proposal.md・`docs/changes/CH46.md`）。
+答えの写りの判定は `review/answers.md`。ここには、今回の差分の範囲で見つけた指摘だけを足す（R24 から）。
+
+## 機械の検査（第 2 段）
+
+| コマンド | 結果 |
+|---|---|
+| `openspec validate ch46-production-like-runtime-tests --strict` | valid |
+| `python3 scripts/check_chain.py .` | chain: OK（warn 1 件: FR-109。この change とは関係しない） |
+| `python3 scripts/check_scenarios.py . ch46-production-like-runtime-tests` | FAIL: 担保なし 35 件（実装の前なので想定どおり） |
+| `python3 scripts/review_triage.py . ch46-production-like-runtime-tests` | triage: OK（指摘 40 件 / 仮決め 5 件） |
+| `python3 scripts/spec_overlap.py candidates . ch46-production-like-runtime-tests` | `[]`（0 件） |
+| `python3 scripts/wording.py …/spec.md …/design.md` | 5 件（spec.md:12・14・51、design.md:27 の「の道」、design.md:73 の「る口」。→ R31） |
+
+## R24. 「前の版を入れる」の段が通らないとき、spec の本文は rc=1（落ちた）と rc=2（走らなかった）の両方を言っている
+- 成果物: openspec/changes/ch46-production-like-runtime-tests/specs/runtime-tests/spec.md
+- 根拠: spec.md:15（rc=1 になる段の列に「上げる道の前の版を入れる」がある）/ spec.md:16（「前の版そのものが何も入っていない Windows に入らないときは、上げる道を『走らなかった』」→ rc=2）/ tasks.md:98（「前の版を入れる段が通らないときは、上げる道を『走らなかった』」）/ design.md:160（前の版が入らないのは今の版の不具合でないので「落ちた」にしない）
+- kind: technical
+- 提案: spec.md:15 の段の列から「上げる道の前の版を入れる」を外し（rc=1 になるのは「今の版に上げる」から後の段だけ）、「前の版を入れる」の段で止まったら走らなかった（rc=2）と 1 か所にまとめる。tasks・design とそろえる。
+- 処置: fixed D15 仮 —— rc=1 になる段の列を「今の版を入れてから後の段」に限り、前の版を入れる段で止まったら走らなかった（rc=2）と 1 か所にまとめた（spec の Requirement の本文・tasks 4.3・D15）
+
+## R25. 「上げる前の記録が残る」を全体の行数で比べると、古い行が消えた分を新しい行が埋めれば通る。Scenario の「同じ数だけ残り」と tasks の「控えた数以上」も食い違う
+- 成果物: openspec/changes/ch46-production-like-runtime-tests/specs/runtime-tests/spec.md・tasks.md（4.3）・design.md（D15）
+- 根拠: spec.md:13・25（「上げる前に DB に入った記録の行が上げた後も同じ数だけ残り」）/ tasks.md:96-97（「上げる前の記録の行を数えて控える」「上げる前の記録が残る（控えた数以上）」「上げた後の記録が DB に入る（控えた数より増える）」）/ design.md:159（「上げた後に同じ数以上あること」）。全体の行数で見ると、上げる途中で k 行を失い k+1 行が足されても、2 つの段はどちらも通る。spec.md:27-29 の自己試験も「全体の行が少ない」観測だけを与える
+- kind: technical
+- 提案: 上げる前の行を、上げる直前に控えた境目（例: 取り込んだ時刻か行の通し番号の最大）で区切り、上げた後に「境目以前の行が控えた数と等しい」と「境目より後の行が 1 件以上」を別の段として数える、と D15・4.3 に書く。Scenario の「同じ数だけ」はその数え方で真偽が決まる。自己試験に「全体は増えたが境目以前が減った」観測を足す。
+- 処置: fixed D15 仮 —— 更新する直前に記録の行の識別子を控え、「更新する前の記録が残る」（控えた識別子が全部ある）と「更新の後の記録が入る」（控えに無い行が 1 件以上）を別の段にした。Scenario を「全部残り」に直し、両方の段の自己試験の Scenario を足した（tasks 4.3 の `--self-test` に「全体は増えたが控えた行が欠けた」観測を足した）
+
+## R26. 「前の版」を選ぶ基準の commit が、`--zips` で渡したときに決まらない。spec の「今の版より前で最も新しい番号」は、祖先でない番号も指しうる
+- 成果物: openspec/changes/ch46-production-like-runtime-tests/specs/runtime-tests/spec.md・design.md（D15）・tasks.md（4.3・5.1）
+- 根拠: design.md:155（前の版は「今の版の commit … その祖先にある commit の最も新しい番号」）/ tasks.md:104（4.3 の検証は `--path upgrade --zips "$z"` で commit を渡さない）/ tasks.md:110（5.1 も `sandbox-install.sh --zips` で、PR の head の commit を渡さない）/ spec.md:12（「今の版より前で最も新しい番号の配布物」— 祖先と書いていない）。実測（2026-12-19）: `gh release list` の最新は `build-0.10.0`（commit 03c80cd）だが、`git merge-base --is-ancestor 03c80cd HEAD` は rc=1（このブランチの祖先でない）。祖先でない番号を前の版にすると、前の版の DB に今の版の知らない移行が入っていることがあり、上げる段が今の版の不具合でないのに落ちる（`tools/release/update-apply-install.sh` の Scenario「DB に新しい版の知らない版があると、戻さずに前の版のまま起きる」）
+- kind: technical
+- 提案: `sandbox-install.sh` に今の版の commit を渡す引数（例: `--zips <置き場> --commit <sha>`。`<commit>` で呼んだときはその commit）を足し、5.1 は PR の head を、4.3 の検証は手元の HEAD を渡す、と 4.3・5.1 に書く。spec.md:12 と CH46.md の完了の判定の項目 2 の「今の版より前で最も新しい番号」を「今の版の commit の祖先で組んだ最も新しい番号」に直す。commit が分からないときは上げる道を走らなかった（rc=2）にする。
+- 処置: fixed D15 仮 —— `--commit <sha>` を足し（4.2 の引数・4.3 の検証は `git rev-parse HEAD`・5.1 は PR の head）、前の版を「今の版の commit の祖先で組んだ番号のうち最も大きいもの」とした（spec・proposal・CH46.md の完了の判定 2 も同じ字面）。commit が分からなければ走らなかった
+
+## R27. 受け皿の Requirement の「走らなかった」の定義の列に、上げる道の 2 つの理由が無い
+- 成果物: openspec/changes/ch46-production-like-runtime-tests/specs/runtime-tests/spec.md
+- 根拠: spec.md:179（「『走らなかった』とは、Windows Sandbox を起こせない・結果を回収できない・配る zip を取れない・エミュレータが起きない・試験の前提の組み立てが落ちた、のどれか」— 閉じた列）/ spec.md:16（前の版の配布物を取れない・前の版が入らないときも走らなかった）/ design.md:160（受け皿には「走らなかった」として届く）。「前の版が入らない」は列のどれにも当たらない
+- kind: technical
+- 提案: spec.md:179 の列に「上げる道の前の版の配布物を取れない・前の版が何も入っていない Windows に入らない」を足す（または列で閉じず、各試験の Requirement の rc=2 の条件を引く形にする）。
+- 処置: fixed 4.3 —— 受け皿の Requirement の「走らなかった」の列に、今の版の commit が分からない・前の版の配布物を取れない・前の版が入らないを足した
+
+## R28. 新しく入れる道の Scenario の「rc=0」は、既定の `both` では上げる道の結果に左右される。上げる道の Scenario は主張を 3 つ束ねている
+- 成果物: openspec/changes/ch46-production-like-runtime-tests/specs/runtime-tests/spec.md
+- 根拠: spec.md:19-21（WHEN は道を指定せず、THEN は「試験は rc=0 で終わる」）/ spec.md:14・16（2 つの道がどちらも通ったときだけ rc=0。上げる道が走らなかったら rc=2）/ tasks.md:84（既定は `both`）。上げる道の前の版を取れないだけで、新しく入れる道の Scenario が赤になる。spec.md:25 の THEN は「上げる前の行が残る」「上げた後の行が 1 件以上」「上げる道は通る」の 3 つを AND で束ね、「上げた後の行が入らない」で落ちることを確かめる Scenario が無い
+- kind: technical
+- 提案: spec.md:20 の WHEN を「新しく入れる道だけを通す」と書くか、THEN を「新しく入れる道は通る」にする。spec.md:25 は「残る」と「上げた後の行が入る」を別の Scenario にし、後者にも自己試験（上げた後の行が増えない観測で落ちる）を 4.3 に足す。
+- 処置: fixed 4.3 —— 新しく入れる経路の Scenario と前の版から更新する経路の Scenario の WHEN に、選ぶ経路を書いた。「残る」と「更新の後の記録が入る」の落ちる側を別々の Scenario にし、4.3 の自己試験に両方を置いた
+
+## R29. 道ごとの結果（通った）の出し方が決まっていないので、5.1 が「2 つの道の結果を 1 行に並べる」を作れない。5.1 の自己試験も 2 つの道の行を確かめない
+- 成果物: openspec/changes/ch46-production-like-runtime-tests/tasks.md（4.3・5.1）
+- 根拠: tasks.md:98（4.3 が決める出力は、落ちた段の `upgrade: <段>`／`fresh: <段>` と走らなかった理由の 1 行だけ。通った道の行は無い）/ tasks.md:99（rc は 2 つの道をまとめた 1 つ）/ tasks.md:110（5.1 は「PR ごとに 2 つの道それぞれの結果…を 1 行に並べて」出す）/ tasks.md:114（5.1 の `--self-test` は「走らせる・走らせない・順に 2 回・rc=1/2 でも自分は 0」だけ）/ spec.md:51（THEN「その PR の 2 つの道の結果の 1 行がある」）
+- kind: technical
+- 提案: 4.3 に、道ごとに必ず 1 行（例: `fresh: 通った`・`upgrade: 走らなかった（<理由>）`・`upgrade: 落ちた（<段>）`）を出す、を足し、自己試験で確かめる。5.1 はその行を読んで並べ、`--self-test` に「偽の `sandbox-install.sh` が fresh 通った・upgrade 走らなかったを出すと、出力の行に 2 つの結果が並ぶ」を足す。
+- 処置: fixed D15 仮 —— 経路ごとに `fresh:` / `upgrade:` の結果の行を必ず 1 行出すと spec・D15・4.2・4.3 に書き、5.1 はその行を読んで並べ、5.1 の `--self-test` に 2 つの結果が 1 行に並ぶこと・`--commit` に head が渡ることを足した
+
+## R30. 前の版の「最も新しい番号」の比べ方が決まっていない。今の版（PR の CI の zip）の版番号は出所の版で、前の版の番号より小さい
+- 成果物: openspec/changes/ch46-production-like-runtime-tests/design.md（D15）・tasks.md（4.3）
+- 根拠: `gh release list` に `build-0.9.0` と `build-0.10.0` が並ぶ（文字列で比べると 0.9.0 が新しくなる）/ tasks.md:100-101（選び方の自己試験は「同じ commit の番号を飛ばして祖先の最も新しい番号」だけで、比べ方を見ない）/ tools/release/draft.sh:41（PR の package は `ASHIATO_BUILD_VERSION` を渡さず出所の版で組む）・Cargo.toml:6（出所の版は 0.0.1）→ 確認バッチの上げる道は 0.9.0 などから 0.0.1 へ「上げる」。`crates/installer/src/update_plan.rs:13-26` の `version_action` は同じ系統で違う版なら更新に入るので通る見込みだが、design には書かれていない（確かめていない）
+- kind: technical
+- 提案: D15 に「番号は 3 つの数字を数として比べる」と「今の版は出所の版（番号を持たない）で、インストーラは系統と版の違いだけで更新に入る（`version_action`）。番号の大小は見ない」を前提として書き、4.3 の自己試験に 0.9.0 と 0.10.0 の組を足す。
+- 処置: fixed D15 仮 —— 番号は 3 つの数字を数で比べると書き、今の版は出所の版で、インストーラは版の大小を見ない見込み（`version_action`。確かめていない）と前提に書いた。反転条件（更新に入らなければ今の版に後の番号を付けて組む）を足し、4.3 の自己試験に 0.9.0 と 0.10.0 の組を足した
+
+## R31. 「道」「口」を、経路・引数の意味の比喩で使っている
+- 成果物: openspec/changes/ch46-production-like-runtime-tests/specs/runtime-tests/spec.md・design.md
+- 根拠: `python3 scripts/wording.py` の 5 件（spec.md:12・14・51、design.md:27 の「の道」、design.md:73 の「走らせる口」）。「上げる道」は深掘りの Q13 の問いの言葉だが、spec の本文では「新しく入れる経路／前の版から更新する経路」の意味、design.md:73 の「口」はスクリプトの引数の意味
+- kind: technical
+- 提案: 重大度は低。spec と design では「新しく入れる経路」「前の版から更新する経路」、design.md:73 は「引数」と書く（Scenario の名前を変えるなら tasks の Scenario の行も同じ字面に直す）。
+- 処置: fixed design.md —— 今回足した文の「道」を「経路」、「口」を「引数」に直した（Scenario の名前と tasks の Scenario の行も同じ字面）。`wording.py` は 0 件。design D5 の「試験に要る口」は先読みのときからの文で、今回の差分の外なので触れない
+
+## R32. 「本人の PC が使う更新の窓の道は試験しない」は Non-Goals にだけあり、D15 の「選ばなかった側」に無い
+- 成果物: openspec/changes/ch46-production-like-runtime-tests/design.md
+- 根拠: design.md:27（Non-Goals: 更新係が配布元から取ってきて上げる道そのものの試験はしない。網を切った Sandbox では配布元に届かないため）/ design.md:158・161（D15 は上げ方を「今の版の `ashiato-setup.exe` を走らせる」とし、選ばなかった側は (a) 本人の PC と同じ版 (b) 公開リリース の 2 つだけ）。Q13 の B の gain は「本人の PC と同じ道を、まっさらな Windows でも見られる」（deep-questions.json）で、更新の窓を通さないのはその gain に関わる選択
+- kind: technical
+- 提案: D15 の選ばなかった側に「(c) 更新の窓（更新係が配布元から取る）で上げる —— 網を切った Sandbox では配布元に届かない。取ってきた後はインストーラで上げるので、上げる中身は同じ」を足す（反転条件があれば添える）。仮の決定として確認バッチで人間が見る中身を D15 の節に揃える。
+- 処置: fixed D15 仮 —— D15 の選ばなかった側に (c) 更新の窓で更新する（網を切った Sandbox では配布元に届かない）を足し、Non-Goals の行は D15 (c) を指す形にした
+
+## 第 2 段の観点ごとのまとめ
+
+- 観点 1: Q13 の答え B は spec の Requirement と 3 つの Scenario、D5・D6・D12・D15、tasks 4.2・4.3・5.1・10.2・13.3、CH46.md の完了の判定 2・7 に写っている（`review/answers.md`）。中身の欠けは R24〜R30
+- 観点 2: R24・R25・R27・R28
+- 観点 3: R32
+- 観点 4: R26・R29・R30。順の誤りは無い（4.2 の検証は `--path fresh` で 4.3 を前提にしない。5.1・10.2 は 4.3 より後）
+- 観点 5（change）: 完了の判定の 2・7 は答えに合っている。項目 2 の「今の版より前で最も新しい番号」は R26
+- 観点 6: `review/answers.md`
+- 観点 7: 該当なし（spec_overlap.py candidates が 0 件）
+- 観点 8: R31
+- 観点 9: 該当なし（`explain.md` が無い）
+
+---
+
+# 第 3 段: R24〜R32 の処置の確かめ（2026-12-19）
+
+対象: R24〜R32 の処置の後の作業木（`git diff` は d70949bdd から）。答えの写りの判定は `review/answers.md`（書き直した）。
+
+## 機械の検査（第 3 段）
+
+| コマンド | 結果 |
+|---|---|
+| `openspec validate ch46-production-like-runtime-tests --strict` | valid |
+| `python3 scripts/check_chain.py .` | chain: OK（warn 1 件: FR-109） |
+| `python3 scripts/check_scenarios.py . ch46-production-like-runtime-tests` | FAIL: 担保なし 36 件（実装の前なので想定どおり。Scenario が 1 つ増えた） |
+| `python3 scripts/review_triage.py . ch46-production-like-runtime-tests` | triage: OK（指摘 49 件 / 仮決め 11 件） |
+| `python3 scripts/spec_overlap.py candidates . ch46-production-like-runtime-tests` | `[]`（0 件） |
+| `python3 scripts/wording.py …/spec.md …/design.md` | 0 件 |
+| spec の新しい Scenario 4 つと tasks 4.3 の Scenario の行の字面 | 一致（`comm` で差分なし） |
+
+処置の確かめ: R24〜R32 は 9 件とも、指摘した箇所が直っている。
+- R24: spec の rc=1 の列は「今の版を入れてから後の段」に限られた。前の版を入れる段は走らなかった（rc=2）だけになった
+- R25: 識別子を控えて突き合わせる形になった。2 つの段が別の Scenario になった
+- R26: `--commit` が足され、4.3 は HEAD、5.1 は head を渡す。前の版は祖先に限られた
+- R27・R28・R29・R30・R32: 処置の書いたとおり
+- R31: wording.py が 0 件になった
+
+処置で足した文の中に、新しく 2 件ある。
+
+## R33. 4.3 の段の順は「識別子を控える → 収集アプリを止める」なので、控えた後から止めるまでの間に前の版の収集アプリが送った行が「更新の後の記録が入る」を通してしまう
+- 成果物: openspec/changes/ch46-production-like-runtime-tests/tasks.md（4.3）・design.md（D15）
+- 根拠: tasks.md の 4.3 の段の列「更新する直前に DB の記録の行の識別子を Sandbox の中の一時のファイルに控える・収集アプリを止める・今の版に更新する」（控えるのが止めるより前）/ spec.md の 1 つ目の Requirement「更新の後に今の版の収集アプリが積んだ記録の行（控えに無い行）が DB に 1 件以上入る」/ design.md D15「更新する直前に … 識別子を … 控え、更新の後に … 控えに無い行が 1 件以上あること」。控えた後、止めるまでに前の版の収集アプリが送った行も「控えに無い行」になる。今の版の収集アプリが 1 件も送らなくても、この段は通りうる
+- kind: technical
+- 提案: 段の順を「収集アプリを止める → 送りかけの分がサーバに入り終わるのを待つ（例: 行の数が一定の時間変わらない）→ 識別子を控える → 更新する」に直す（4.3・D15）。4.3 の自己試験に「控えに無い行が、前の版の収集アプリを止める前の時刻のものだけ」の観測で落ちる組を足すか、控えに無い行を、今の版の収集アプリを起こした後に受け付けた行に限る。
+- 処置: fixed D15 仮 —— 順を「収集アプリを止める → 送りかけの分が入り終わるのを待つ（行数が 2 回続けて変わらない）→ 識別子を控える → 更新する」に直した（tasks 4.3・D15）
+
+## R34. design の「答えに依る部分」の Q13 の行が「3 つの Scenario」のまま。いまは 4 つ
+- 成果物: openspec/changes/ch46-production-like-runtime-tests/design.md
+- 根拠: design.md:183（「spec の『まっさらな Windows に…』の Requirement と 3 つの Scenario」）/ spec.md の 1 つ目の Requirement に足した Scenario は 4 つ（「前の版を入れてから…」「更新する前の記録の行が 1 つでも欠けると…」「更新の後に新しい記録の行が入らないと…」「前の版の配布物を取れないときは…」）。あわせて、行は D15 を書いているが、受け皿の Requirement の「走らなかった」の列（R27）と tasks 4.2・4.3・5.1 にも写したことを書いていない
+- kind: technical
+- 提案: 重大度は低。「4 つの Scenario と受け皿の Requirement の『走らなかった』の列、D5・D6・D12・D15」に直す。
+- 処置: fixed D15 —— 「答えに依る部分」の Q13 の行を 4 つの Scenario・確認バッチと受け皿の Requirement・tasks の写し先まで書き直した
+
+## 第 3 段の観点ごとのまとめ
+
+- 観点 1: Q13 は写ったまま（`review/answers.md`）。表の数え違いは R34
+- 観点 2: R33
+- 観点 3: 該当なし（確かめた範囲: 書き直した D15 と spec の 1 つ目の Requirement。観測できる振る舞いは spec にある）
+- 観点 4: R33。順の誤りは無い（4.2 の検証は `--path fresh` で、`--commit` は 4.3 で使う。5.1 は 4.3 の結果の行を前提にしていて、4.3 より後にある）
+- 観点 5（change）: CH46.md の完了の判定 2・7 は spec と同じ字面（祖先で組んだ番号のうち最も大きいもの・欠けずに残る）
+- 観点 7: 該当なし（spec_overlap.py candidates が 0 件）
+- 観点 8: 該当なし（wording.py は 0 件。読んだ範囲で比喩の言い換えは見つからなかった）
+- 観点 9: 該当なし（`explain.md` が無い）
+
+---
+
+# 第 4 段: R33・R34 の処置の確かめ（2026-12-19）
+
+機械の検査: `openspec validate --strict` valid / `check_chain.py` OK（warn 1 件: FR-109） / `check_scenarios.py` FAIL 担保なし 36 件（実装の前なので想定どおり） / `review_triage.py` OK / `spec_overlap.py candidates` `[]` / `wording.py` 0 件。
+
+- R33: 直っている。tasks.md:97 と design.md:161 の順が「収集アプリを止める → 送りかけの分が DB に入り終わるのを待つ（行数が 2 回続けて変わらない）→ 識別子を控える → 今の版に更新する」になり、控えた後に前の版の収集アプリが送る行は無くなった
+- R34: 直っている。design.md:183 の Q13 の行が、4 つの Scenario・確認バッチの Requirement・受け皿の Requirement の「走らなかった」の列・D5・D6・D12・tasks 4.2・4.3・5.1・10.2・13.3 を挙げている
+
+新しい指摘: なし。答えの写りの判定は `review/answers.md`（digest を取り直した）。
