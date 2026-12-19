@@ -11,7 +11,7 @@ usage() {
 
 # 出所の版を読む唯一の bash の入口（既定は根の Cargo.toml。検査の使い捨ての木は道を渡す。/code-review R40）
 source_version() {
-  sed -n '/^\[workspace\.package\]/,/^\[/{s/^version[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p;}' "${1:-$ROOT/Cargo.toml}" | head -n1
+  sed -n '/^\[workspace\.package\]/,/^\[/{s/^version[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p;}' "${1:-$ROOT/Cargo.toml}" | awk -v n=1 'NR<=n'
 }
 
 # 数字の列を 10 進数として $(( )) で読めるか。先頭の 0 を除いて 19 桁以上は 64 ビットを越え得て、$(( )) が黙って
@@ -407,7 +407,7 @@ self_test() {
   # Windows の取り出し（CRLF）と前後の空白は落とさない（Rust・gradle・画面と同じ。/code-review R6）
   for content in $'0\r\n' $' 0 \n' $'0\n'; do
     printf '%s' "$content" > "$broken/tools/release/MAJOR"
-    "$broken/tools/release/version.sh" check 0.2.0 >/dev/null 2>&1 || { echo "MAJOR の前後の空白で check が落ちた: $(od -c "$broken/tools/release/MAJOR" | head -n1)"; rm -rf "$broken"; return 1; }
+    "$broken/tools/release/version.sh" check 0.2.0 >/dev/null 2>&1 || { echo "MAJOR の前後の空白で check が落ちた: $(od -c "$broken/tools/release/MAJOR" | awk -v n=1 'NR<=n')"; rm -rf "$broken"; return 1; }
   done
   rm -rf "$broken"
   echo "== Scenario: versionCode は版番号の 3 つの数字から決まる"

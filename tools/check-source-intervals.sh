@@ -12,7 +12,7 @@ KT=collector-android/app/src/main/kotlin/dev/ashiato/collector
 # Kotlin の `const val NAME: Long = 60_000` / `30 * 60 * 1000L` をミリ秒の整数にして返す
 kotlin_ms() {
   local expr
-  expr=$(grep -hE "const val $1\b" "$KT"/*.kt | head -1 | sed -E 's/.*=[[:space:]]*//; s/_//g; s/L\b//g') || true
+  expr=$(grep -hE "const val $1\b" "$KT"/*.kt | awk -v n=1 'NR<=n' | sed -E 's/.*=[[:space:]]*//; s/_//g; s/L\b//g') || true
   [ -n "$expr" ] || { echo "  NG Kotlin の定数 $1 が見つからない" >&2; return 1; }
   [[ "$expr" =~ ^[0-9*[:space:]]+$ ]] || { echo "  NG $1 の式 '$expr' を読めない" >&2; return 1; }
   echo $((expr))
@@ -20,7 +20,7 @@ kotlin_ms() {
 # 移行の SQL の VALUES の行から取得の間隔を返す
 sql_interval() {
   local v
-  v=$(grep -E "^[[:space:]]*\('$1'," "$SQL" | head -1 | sed -E 's/.*,[[:space:]]*([0-9]+)\)[,[:space:]]*$/\1/')
+  v=$(grep -E "^[[:space:]]*\('$1'," "$SQL" | awk -v n=1 'NR<=n' | sed -E 's/.*,[[:space:]]*([0-9]+)\)[,[:space:]]*$/\1/')
   [[ "$v" =~ ^[0-9]+$ ]] || { echo "  NG $SQL に $1 の取得の間隔が無い" >&2; return 1; }
   echo "$v"
 }
