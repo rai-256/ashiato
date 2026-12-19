@@ -1,0 +1,4 @@
+<Configuration>
+  <MappedFolders><MappedFolder><HostFolder>C:\dev\ch45-p1</HostFolder><SandboxFolder>C:\p1</SandboxFolder><ReadOnly>false</ReadOnly></MappedFolder></MappedFolders>
+  <LogonCommand><Command>powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\p1\probe.ps1</Command></LogonCommand>
+</Configuration>

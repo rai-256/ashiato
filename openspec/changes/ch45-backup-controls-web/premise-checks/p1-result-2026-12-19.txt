@@ -1,0 +1,21 @@
+start admin=True
+disk E fs=ntfs exists=True
+disk F fs=exfat exists=True
+disk G fs=fat32 exists=True
+disk H fs=ntfs exists=True
+[SC] CreateService SUCCESS
+svc=S-1-5-80-2811024114-1924630786-1793468942-4286806219-2705631167 owner=S-1-5-21-2047949552-857980807-821054962-504
+admin-made C:\ProgramData\ashiato\backups\sets owner=O:BA dacl=D:P(A;OICI;0x1200a9;;;S-1-5-21-2047949552-857980807-821054962-504)(A;OICI;0x1301bf;;;S-1-5-80-2811024114-1924630786-1793468942-4286806219-2705631167)
+admin-made H:\ashiato-backups\sets owner=O:BA dacl=D:P(A;OICI;0x1200a9;;;S-1-5-21-2047949552-857980807-821054962-504)(A;OICI;0x1301bf;;;S-1-5-80-2811024114-1924630786-1793468942-4286806219-2705631167)
+svc who=NT SERVICE\ch45probe sid=S-1-5-80-2811024114-1924630786-1793468942-4286806219-2705631167 admin=False
+svc read default dacl=D:P(A;OICI;0x1200a9;;;S-1-5-21-2047949552-857980807-821054962-504)(A;OICI;0x1301bf;;;S-1-5-80-2811024114-1924630786-1793468942-4286806219-2705631167)
+svc C preexisting=False owner=O:S-1-5-80-2811024114-1924630786-1793468942-4286806219-2705631167 dacl=D:P(A;OICI;0x1200a9;;;S-1-5-21-2047949552-857980807-821054962-504)(A;OICI;0x1301bf;;;S-1-5-80-2811024114-1924630786-1793468942-4286806219-2705631167) same=False write=ok setacl_on_existing=skip
+svc E preexisting=False owner=O:S-1-5-80-2811024114-1924630786-1793468942-4286806219-2705631167 dacl=D:P(A;OICI;0x1200a9;;;S-1-5-21-2047949552-857980807-821054962-504)(A;OICI;0x1301bf;;;S-1-5-80-2811024114-1924630786-1793468942-4286806219-2705631167) same=False write=ok setacl_on_existing=skip
+svc F preexisting=False owner=O:WD dacl= same=False write=ok setacl_on_existing=skip
+svc G preexisting=False owner=O:WD dacl= same=False write=ok setacl_on_existing=skip
+svc H preexisting=True owner=O:BA dacl=D:P(A;OICI;0x1200a9;;;S-1-5-21-2047949552-857980807-821054962-504)(A;OICI;0x1301bf;;;S-1-5-80-2811024114-1924630786-1793468942-4286806219-2705631167) same=False write=ok setacl_on_existing=err UnauthorizedAccessException
+person list C:\ashiato-backups\sets = ok
+person write C:\ashiato-backups\sets = denied UnauthorizedAccessException
+person list E:\ashiato-backups\sets = ok
+person write E:\ashiato-backups\sets = denied UnauthorizedAccessException
+done
