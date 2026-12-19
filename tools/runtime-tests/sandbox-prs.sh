@@ -142,6 +142,17 @@ EOF
 
   echo '== Scenario: まっさらな Windows の試験を起こせなくても、確認バッチの準備は続く'
   [ "$(wc -l <"$t/install.log")" = 2 ]
+  fake_gh_fail=$t/gh-fail
+  cat >"$fake_gh_fail" <<'EOF'
+#!/usr/bin/env bash
+exit 1
+EOF
+  chmod +x "$fake_gh_fail"
+  output=; rc=0
+  RUNTIME_TESTS_GH="$fake_gh_fail" "$0" test-batch 101 >"$t/failure-output" 2>&1 || rc=$?
+  output=$(cat "$t/failure-output")
+  [ "$rc" = 0 ]
+  grep -Fxq '#101: fresh: 走らなかった（PR の base/head を読めない） / upgrade: 走らなかった（PR の base/head を読めない）' <<<"$output"
   echo 'OK: sandbox-prs self-test'
 }
 
