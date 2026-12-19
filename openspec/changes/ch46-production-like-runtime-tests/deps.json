@@ -3,6 +3,12 @@
     "spec_sha": "10bf3047823d4c8948ddb84bdb0858e208c550a1",
     "spec_pr": 523,
     "spec_change": "ch21-trial-use-before-verify",
-    "spec_at": "2026-12-19T08:50:35+00:00"
+    "spec_at": "2026-12-19T08:50:35+00:00",
+    "sha": "10bf3047823d4c8948ddb84bdb0858e208c550a1",
+    "pr": 523,
+    "branch": "feat/ch21-trial-use-before-verify",
+    "via": "10bf3047823d4c8948ddb84bdb0858e208c550a1",
+    "via_ref": "feat/ch21-trial-use-before-verify",
+    "at": "2026-12-19T10:02:14+00:00"
   }
 }
