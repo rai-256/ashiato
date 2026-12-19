@@ -36,8 +36,20 @@ try {
   [System.IO.File]::WriteAllBytes($body, [byte[]](1,2,3,4))
   $sha = (Get-FileHash -Algorithm SHA256 -LiteralPath $body).Hash.ToLowerInvariant()
   $uri = "http://127.0.0.1:__CH46_PORT__/media/originals/$sha?user_id=$($s.ASHIATO_ARCHIVE_USER_ID)"
+  $auth = @{ Authorization = "Bearer $($s.API_TOKEN)" }
   try {
-    $r = Invoke-WebRequest -UseBasicParsing -Method Put -Uri $uri -Headers @{ Authorization = "Bearer $($s.API_TOKEN)" } -InFile $body -ContentType 'application/octet-stream'
+    # 原本は、同じ利用者に同じ sha256 の写真の記録があるときだけ受ける（media.rs の find_record。無ければ 409 record_missing）。
+    # 携帯の原本の流れと同じく、記録 → 原本の順で送る（tools/smoke.d の ST09 と同じ記録の形）
+    $payload = [ordered]@{ kind = 'media'; sha256 = $sha; media_id = 7; volume = 'external_primary'; display_name = 'ch46-original.jpg'
+      relative_path = 'DCIM/Camera/'; time_basis = 'taken'; tz_basis = 'exif' }
+    $record = [ordered]@{ id = [guid]::NewGuid().ToString(); user_id = $s.ASHIATO_ARCHIVE_USER_ID; logical_source = 'c01-photo'
+      external_id = $sha; device_id = 'ch46-runtime-test'; origin = 'collected'
+      event_time = (Get-Date).ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss.ffffff'Z'"); tz_offset_min = 540; tz_id = 'Asia/Tokyo'
+      schema_version = 1; raw = ($payload | ConvertTo-Json -Compress); payload = $payload }
+    $json = ConvertTo-Json -InputObject @($record) -Depth 5 -Compress
+    Invoke-WebRequest -UseBasicParsing -Method Post -Uri "http://127.0.0.1:__CH46_PORT__/ingest" -Headers $auth `
+      -Body ([System.Text.Encoding]::UTF8.GetBytes($json)) -ContentType 'application/json' | Out-Null
+    $r = Invoke-WebRequest -UseBasicParsing -Method Put -Uri $uri -Headers $auth -InFile $body -ContentType 'application/octet-stream'
     $r.StatusCode
   } catch {
     if ($_.Exception.Response) { $_.Exception.Response.StatusCode.value__ } else { 0 }
