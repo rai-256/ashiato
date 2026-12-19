@@ -2,8 +2,8 @@
 
 ### Requirement: 画面で変えたバックアップの設定と、インストーラのサブコマンドは、同じ設定を読み書きし、互いの値を消さない
 
-THE SYSTEM SHALL インストーラのサブコマンド `backup-dir`・`backup-encrypt`・`offsite-dest` と、画面のバックアップの設定の口に、拠点内の置き場・拠点内の暗号化・拠点外の保管先と rest-server のパスワードを、同じ設定のファイル（`settings\server.json`）の同じ鍵で読み書きさせる。
-THE SYSTEM SHALL どちらにも、書く直前に設定のファイルを読み直させ、自分の書く鍵だけを置き換えさせ、ほかの鍵と値を変えさせない。
+THE SYSTEM SHALL インストーラのサブコマンド `backup-dir`・`backup-encrypt`・`offsite-dest` と、画面のバックアップの設定を変える口（`PUT /backup/settings/local`・`PUT /backup/settings/offsite`）に、拠点内の置き場・拠点内の暗号化・拠点外の保管先と rest-server のパスワードを、同じ設定のファイル（`settings\server.json`）の同じ項目で読み書きさせる。
+THE SYSTEM SHALL どちらにも、書く直前に設定のファイルを読み直させ、自分の書く項目だけを置き換えさせ、ほかの項目と値を変えさせない。
 WHEN インストーラのサブコマンドが値を書いてサーバのサービスを起こし直す THE SYSTEM SHALL 画面のバックアップの節に、起こし直した後はその値を出す。
 THE SYSTEM SHALL 画面で変えた値を、インストーラの走らせ直しと更新で変えない。
 THE SYSTEM SHALL インストーラのサブコマンドは今のまま使えるものとし、画面に同じ操作があることを理由に外さない。
@@ -20,7 +20,7 @@ THE SYSTEM SHALL インストーラのサブコマンドは今のまま使える
 
 - **GIVEN** `ashiato-setup.exe backup-dir E:\keep` で置き場を選び、サーバに暗号化の鍵がある
 - **WHEN** 画面で拠点内の暗号化を入れて保存し、設定のファイルを読む
-- **THEN** 選んだ置き場と印の鍵は `backup-dir` が書いた値のままで、暗号化の鍵 `ASHIATO_BACKUP_ENCRYPT` が入っている
+- **THEN** 選んだ置き場と印の項目は `backup-dir` が書いた値のままで、拠点内の暗号化の印が入っている
 
 #### Scenario: 画面で変えた値は、更新と走らせ直しで変わらない
 
@@ -34,7 +34,7 @@ THE SYSTEM SHALL バックアップの予定（増分の頻度・始まりの時
 THE SYSTEM SHALL インストーラ（インストール・走らせ直し・更新・`repair`・記録を残す消し）に、このファイルを書かせず、消させない。
 WHEN `repair` が設定を作り直す THE SYSTEM SHALL 予定と入切を変えず、出力の案内（置き場・暗号化・保管先の選び直し）に、画面の設定のバックアップの節からも選び直せることを足す。
 IF このファイルが無い THEN THE SYSTEM SHALL 既定の予定（毎日・2:00・日曜）と、拠点内も拠点外も入れている、として動く。
-IF このファイルがあるのに読めない THEN THE SYSTEM SHALL 予定の組を取らず（切っているかどうかが分からないので、取る側にも取らない側にも決めない）、異常 `backup_unreadable` を返し、画面で保存し直せば読める形に書き直す。
+IF このファイルがあるのに読めない THEN THE SYSTEM SHALL 予定の組も保持だけの回も走らせず（切っているかどうかが分からないので、取る側にも取らない側にも決めない）、異常 `backup_unreadable` を返し、画面で保存し直せば読める形に書き直す。
 
 導出元: CH45 深掘りの問いの前に決めた既定（間隔と入切は `repair` で消えない所に置く。消える項目は今の `backup-dir` と同じく `repair` の出力で選び直しを案内する）。design D1（仮）・D18（仮）。
 入切を設定のファイルに置くと、`repair` で切っていたことを忘れて黙って入る、または入れていたのに既定が切りになるので、状態の置き場に置く。
