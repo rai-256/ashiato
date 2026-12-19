@@ -109,7 +109,7 @@
 
 ## Task 5: 確認バッチの準備で、配る物を変えた PR ごとにまっさらな Windows の試験を走らせる（design D6。【Q2】）
 
-- [ ] 5.1 `tools/runtime-tests/sandbox-prs.sh <tag> <PR 番号…>` を書く。PR ごとに `gh pr view` で base と head を取り、`git diff --name-only <base>...<head> | tools/release/changes.sh code` が真の PR だけについて、
+- [x] 5.1 `tools/runtime-tests/sandbox-prs.sh <tag> <PR 番号…>` を書く。PR ごとに `gh pr view` で base と head を取り、`git diff --name-only <base>...<head> | tools/release/changes.sh code` が真の PR だけについて、
   その head の CI の `package-windows-release` を落として `sandbox-install.sh --zips <置き場> --commit <head の commit>`（既定の `both`。新しく入れる経路と前の版から更新する経路）を 1 つずつ順に走らせ、試験が出す `fresh:` と `upgrade:` の結果の行を読んで、PR ごとに 2 つの経路の結果（通った・落ちた（段の名前）・走らなかった（理由））を 1 行に並べて標準出力に出す。真の PR が無ければ「まっさらな Windows の試験: 走らせない（配る物を変える PR が無い）」を出す。
   自分の rc は試験の結果に依らず 0（引数の誤りだけ 2）。
   `tools/verify-prep.sh` に数行を足す: 確認バッチに入る PR の番号（`verify_batch.sh` が渡すもの。渡し方は CH21 の `verify-prep.sh` の形に合わせる）で `sandbox-prs.sh` を、CH21 の試用の段より前に呼び、出力を `manifest.md` の冒頭に写す。
