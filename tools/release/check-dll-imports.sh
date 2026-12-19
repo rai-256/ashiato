@@ -53,7 +53,7 @@ check_zip() {
     [ -n "$lp" ] || continue
     f="${orig[$lp]}"
     # objdump は ELF なども rc=0 で読むので、形式が PE（pei-）であることまで見る（code.md R3）
-    if ! out="$(objdump -p "$work/x/$f" 2>/dev/null)" || [[ "$(sed -n 's/.*[[:space:]]file format //p' <<<"$out" | head -n 1)" != pei-* ]]; then
+    if ! out="$(objdump -p "$work/x/$f" 2>/dev/null)" || [[ "$(sed -n 's/.*[[:space:]]file format //p' <<<"$out" | awk -v n=1 'NR<=n')" != pei-* ]]; then
       echo "NG: $f: PE として読めない" >&2; ng=1; imports["$lp"]=""; continue
     fi
     # objdump -p は遅延読み込みの DLL を DLL Name: に出さない。名前を読めないまま通さず落とす（code.md R2）
