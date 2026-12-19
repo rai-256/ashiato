@@ -146,7 +146,7 @@ wait_rows_settled() {
 }
 
 run_sandbox() {
-  local name=$1 zips=$2 state rows rc=0 stage= server status reason
+  local name=$1 zips=$2 state rows rc=0 stage= server status reason down_rc=0
   state=$work/$name; mkdir -p "$state"
   export ASHIATO_TSUKAU_PC_ZIPS=$zips TSUKAU_PC_NETWORKING=Disable TSUKAU_STATE=$state
   "$hook" up "$root" "$state" pc >"$state/up.log" 2>&1 & local up_pid=$!
@@ -161,7 +161,7 @@ run_sandbox() {
     "$hook" down "$root" "$state" pc >/dev/null 2>&1 || true; wait "$up_pid" 2>/dev/null || true
     echo "$name: 走らなかった（$reason）"; return 2
   fi
-  server=$(server_zip "$zips")
+  server=$(server_zip "$zips" || true)
   if ! manifest_ok_zip "$server" "$state/server.manifest"; then rc=1; stage='DB の初期化'; fi
   if [ "$rc" -eq 0 ] && ! grep -q 'server=ok' "$state/install.out"; then rc=1; stage='DB の初期化'; fi
   if [ "$rc" -eq 0 ] && ! grep -q 'collector=running' "$state/collector.out"; then rc=1; stage='収集アプリの起動'; fi
@@ -174,12 +174,18 @@ run_sandbox() {
     if [ ! -s "$state/before.ids" ] || [ ! -s "$state/after.ids" ]; then rc=2; stage='前の版の記録を控えられない'; fi
     [ "$rc" -ne 0 ] || upgrade_observation_ok "$(cat "$state/before.ids")" "$(cat "$state/after.ids")" || { rc=1; stage='更新する前後の記録'; }
   fi
-  "$hook" down "$root" "$state" pc >/dev/null 2>&1 || rc=2; wait "$up_pid" 2>/dev/null || true
+  "$hook" down "$root" "$state" pc >/dev/null 2>&1 || down_rc=$?
+  wait "$up_pid" 2>/dev/null || true
+  if [ "$rc" -eq 0 ] && [ "$down_rc" -ne 0 ]; then
+    rc=2
+    stage='Sandbox を畳めない'
+  fi
+  [ -n "$stage" ] || stage='結果を回収できない'
   [ "$rc" -eq 0 ] && echo "$name: 通った" || { [ "$rc" -eq 1 ] && echo "$name: 落ちた（$stage）" || echo "$name: 走らなかった（$stage）"; }; return "$rc"
 }
 
 run_upgrade() {
-  local current=$1 previous=$2 state before after rc=0 zipdir ids pw stage= status
+  local current=$1 previous=$2 state before after rc=0 zipdir ids pw stage= status down_rc=0
   state=$work/upgrade; mkdir -p "$state"
   export ASHIATO_TSUKAU_PC_ZIPS=$previous TSUKAU_PC_NETWORKING=Disable TSUKAU_STATE=$state
   "$hook" up "$root" "$state" pc >"$state/up.log" 2>&1 & local up_pid=$!
@@ -190,13 +196,11 @@ run_upgrade() {
   fi
   # 前の版を入れる段は、記録が DB に入るまで（入らなければ前の版の問題で、今の版の不具合ではない）
   if ! wait_ids "$state" >/dev/null; then
-    head -n 5 "$state/db-ids.err" 2>/dev/null || true
     "$hook" down "$root" "$state" pc >/dev/null 2>&1 || true; wait "$up_pid" 2>/dev/null || true; echo 'upgrade: 走らなかった（前の版の記録が DB に入らない）'; return 2
   fi
   TSUKAU_STATE=$state "$pc" exec 'Get-Process -Name ashiato-collector-windows -ErrorAction SilentlyContinue | ForEach-Object { taskkill.exe /T /F /PID $_.Id }' >/dev/null 2>&1 || true
   wait_rows_settled "$state" || true
   if ! before=$(db_ids "$state"); then
-    head -n 5 "$state/db-ids.err" 2>/dev/null || true
     "$hook" down "$root" "$state" pc >/dev/null 2>&1 || true; wait "$up_pid" 2>/dev/null || true; echo 'upgrade: 走らなかった（前の版の記録を控えられない）'; return 2
   fi
   printf '%s\n' "$before" >"$state/before.ids"
@@ -207,10 +211,12 @@ run_upgrade() {
   share=$(cat "$state/share-dir")
   update_zips="$share/in/update-zips"
   mkdir -p "$update_zips"
-  cp "$current"/ashiato-server-*.zip "$current"/ashiato-collector-windows-*.zip "$update_zips/"
-  TSUKAU_STATE=$state "$pc" exec 'Remove-Item C:\tsukau\zips\ashiato-*.zip -Force; Copy-Item C:\tsukau\share\in\update-zips\*.zip C:\tsukau\zips\ -Force' \
-    >"$state/upgrade-zips.out" 2>&1 || rc=1
-  if ! manifest_ok_zip "$(server_zip "$current")" "$state/current.manifest"; then rc=1; stage='DB の初期化'; fi
+  cp "$current"/ashiato-server-*.zip "$current"/ashiato-collector-windows-*.zip "$update_zips/" || { rc=1; stage='更新する段'; }
+  if [ "$rc" -eq 0 ]; then
+    TSUKAU_STATE=$state "$pc" exec 'Remove-Item C:\tsukau\zips\ashiato-*.zip -Force; Copy-Item C:\tsukau\share\in\update-zips\*.zip C:\tsukau\zips\ -Force' \
+      >"$state/upgrade-zips.out" 2>&1 || { rc=1; stage='更新する段'; }
+  fi
+  if ! manifest_ok_zip "$(server_zip "$current" || true)" "$state/current.manifest"; then rc=1; stage='DB の初期化'; fi
   pw=$(openssl rand -hex 24); printf '%s\n%s\n' "$pw" "$pw" >"$(cat "$state/share-dir")/in/pw.txt"
   [ "$rc" -ne 0 ] || TSUKAU_STATE=$state "$pc" run System install-server.ps1 >"$state/upgrade-install.out" 2>&1 || { rc=1; stage='DB の初期化'; }
   if [ "$rc" -eq 0 ] && ! grep -q 'server=ok' "$state/upgrade-install.out"; then rc=1; stage='DB の初期化'; fi
@@ -221,7 +227,9 @@ run_upgrade() {
     TSUKAU_STATE=$state "$pc" exec '$z = Get-ChildItem C:\tsukau\zips\ashiato-collector-windows-*.zip | Select-Object -First 1; Remove-Item C:\tsukau\collector -Recurse -Force; New-Item -ItemType Directory -Path C:\tsukau\collector | Out-Null; Expand-Archive -LiteralPath $z.FullName -DestinationPath C:\tsukau\collector -Force' \
       >"$state/upgrade-collector-install.out" 2>&1 || { rc=1; stage='収集アプリの起動'; }
   fi
-  [ "$rc" -eq 0 ] && TSUKAU_STATE=$state "$pc" run ExistingLogin start-collector.ps1 >"$state/upgrade-collector.out" 2>&1 || { rc=1; stage='収集アプリの起動'; }
+  if [ "$rc" -eq 0 ]; then
+    TSUKAU_STATE=$state "$pc" run ExistingLogin start-collector.ps1 >"$state/upgrade-collector.out" 2>&1 || { rc=1; stage='収集アプリの起動'; }
+  fi
   if [ "$rc" -eq 0 ]; then
     # 同じセッションで前景の変化を作る。窓ができる前の AppActivate は
     # 例外になるため、Notepad のメイン窓を待って Win32 API で前景化し、
@@ -244,12 +252,13 @@ run_upgrade() {
     if [ "$rc" -eq 0 ]; then status=$(original_status "$state"); [[ "$status" =~ ^2[0-9][0-9]$ ]] || { rc=1; stage='原本の受け口'; }; fi
     if [ "$rc" -eq 0 ] && grep -Fq 'NT SERVICE\ashiato-updater' <<<"$(TSUKAU_STATE=$state "$pc" exec 'icacls C:\ProgramData\ashiato /T' 2>/dev/null || true)"; then rc=1; stage='更新係のアカウントが状態の置き場を読めない'; fi
   fi
-  if [ "$rc" -eq 1 ]; then
-    tail -n 8 "$state/upgrade-install.out" 2>/dev/null || true
-    tail -n 8 "$state/upgrade-collector.out" 2>/dev/null || true
+  "$hook" down "$root" "$state" pc >/dev/null 2>&1 || down_rc=$?
+  wait "$up_pid" 2>/dev/null || true
+  if [ "$rc" -eq 0 ] && [ "$down_rc" -ne 0 ]; then
+    rc=2
+    stage='Sandbox を畳めない'
   fi
-  "$hook" down "$root" "$state" pc >/dev/null 2>&1 || rc=2; wait "$up_pid" 2>/dev/null || true
-  if [ "$rc" -eq 1 ] && [ -z "$stage" ]; then stage='更新する段'; fi
+  [ -n "$stage" ] || stage='更新する段'
   [ "$rc" -eq 0 ] && echo 'upgrade: 通った' || { [ "$rc" -eq 1 ] && echo "upgrade: 落ちた（$stage）" || echo "upgrade: 走らなかった（$stage）"; }
   return "$rc"
 }
@@ -280,13 +289,19 @@ EOF
 #!/usr/bin/env bash
 set -Eeuo pipefail
 if [ "$1" = run ] && [ "$3" = ch46-db-ids.ps1 ]; then echo 00000000-0000-4000-8000-000000000001
-elif [ "$1" = run ] && [ "$3" = ch46-original.ps1 ]; then echo 201
+elif [ "$1" = run ] && [ "$3" = ch46-original.ps1 ]; then : >"${ORIGINAL_MARKER:?}"; echo 201
 elif [ "$1" = exec ]; then echo 'BUILTIN\Administrators:(F)'
 fi
 EOF
   chmod +x "$fake_hook" "$fake_pc"
   m=$t/manifest; printf '%s\n' ashiato-server.exe pgsql/bin/vcruntime140_1.dll >"$m"
   echo '== Scenario: まっさらな Windows に配る zip を入れると、PC の収集アプリの記録がサーバに届く'; fresh_observation_ok 1 2xx 'BUILTIN\Administrators:(F)'
+  original_marker=$t/original-called
+  output=; rc=0; ORIGINAL_MARKER="$original_marker" RUNTIME_TESTS_HOOK="$fake_hook" RUNTIME_TESTS_PC="$fake_pc" "$0" --no-report --path fresh --zips "$t/zips" >"$t/fresh.out" 2>&1 || rc=$?
+  [ "$rc" = 0 ]; grep -Fxq 'fresh: 通った' "$t/fresh.out"; [ -f "$original_marker" ]
+  bad_hook=$t/bad-hook; sed '/echo server=ok/d' "$fake_hook" >"$bad_hook"; chmod +x "$bad_hook"
+  output=; rc=0; RUNTIME_TESTS_HOOK="$bad_hook" RUNTIME_TESTS_PC="$fake_pc" ORIGINAL_MARKER="$original_marker" "$0" --no-report --path fresh --zips "$t/zips" >"$t/bad.out" 2>&1 || rc=$?
+  [ "$rc" = 1 ]; grep -Fxq 'fresh: 落ちた（DB の初期化）' "$t/bad.out"; [ "$(grep -c '^fresh:' "$t/bad.out")" = 1 ]
   echo '== Scenario: DLL の欠けた zip の目録を与えると、DB の初期化の段の判定が落ちる'; manifest_ok "$m"; sed -i '/vcruntime140_1.dll/d' "$m"; must_fail manifest_ok "$m"; printf '%s\n' vcruntime140_1.dll >>"$m"
   echo '== Scenario: Sandbox を起こせないときは、通ったと別の終了コードで終わり、受け皿に置く'
   cat >"$t/fail-hook" <<'EOF'
@@ -303,8 +318,11 @@ EOF
   echo '== Scenario: 更新する前の記録の行が 1 つでも欠けると、更新する前の記録が残るの判定が落ちる'; must_fail upgrade_observation_ok $'a\nb' $'a\nc'
   echo '== Scenario: 更新の後に新しい記録の行が入らないと、更新の後の記録が入るの判定が落ちる'; must_fail upgrade_observation_ok $'a\nb' $'a\nb'
   echo '== Scenario: 前の版の配布物を取れないときは、前の版から更新する経路を走らなかったとして、通ったと別の終了コードで終わる'; fake_gh=$t/gh; printf '#!/usr/bin/env bash\nexit 1\n' >"$fake_gh"; chmod +x "$fake_gh"; RUNTIME_TESTS_GH="$fake_gh" must_fail download_commit_zips dead "$t/nope"
-  output=; rc=0; output=$(RUNTIME_TESTS_HOOK="$fake_hook" RUNTIME_TESTS_PC="$fake_pc" RUNTIME_TESTS_GH="$fake_gh" "$0" --no-report --path both --zips "$t/zips" --commit deadbeef 2>&1) || rc=$?
+  output=; rc=0; output=$(ORIGINAL_MARKER="$original_marker" RUNTIME_TESTS_HOOK="$fake_hook" RUNTIME_TESTS_PC="$fake_pc" RUNTIME_TESTS_GH="$fake_gh" "$0" --no-report --path both --zips "$t/zips" --commit deadbeef 2>&1) || rc=$?
   [ "$rc" = 2 ]; grep -Fxq 'fresh: 通った' <<<"$output"; grep -Eq '^upgrade: 走らなかった（前の版を取れない）$' <<<"$output"
+  printf 'sandbox-install\t#123\n' >"$t/xfail.txt"
+  output=; rc=0; output=$(ORIGINAL_MARKER="$original_marker" RUNTIME_TESTS_XFAIL_FILE="$t/xfail.txt" RUNTIME_TESTS_HOOK="$fake_hook" RUNTIME_TESTS_PC="$fake_pc" "$0" --no-report --path fresh --zips "$t/zips" 2>&1) || rc=$?
+  [ "$rc" = 1 ]; grep -Fq '印が残っている: sandbox-install' <<<"$output"
   mkdir "$t/repo"; git -C "$t/repo" init -q; git -C "$t/repo" config user.email test@example.invalid; git -C "$t/repo" config user.name test
   touch "$t/repo/a"; git -C "$t/repo" add a; git -C "$t/repo" commit -qm old; old=$(git -C "$t/repo" rev-parse HEAD)
   touch "$t/repo/b"; git -C "$t/repo" add b; git -C "$t/repo" commit -qm now; now=$(git -C "$t/repo" rev-parse HEAD)
