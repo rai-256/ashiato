@@ -661,7 +661,9 @@ remove_users() {
 # 前の回のインストールを消し、まっさらな機械にする（状態の置き場も消す）。
 clean_machine() {
   local service
-  for service in ashiato-server ashiato-db ashiato-updater; do
+  # install-windows の前段 label-guard-install.sh は開発版も起動する。55401 の開発用 DB を
+  # 残すと、この後の正式版 repair の一時待受を検査するときに別の postgres として混ざる。
+  for service in ashiato-server ashiato-db ashiato-updater ashiato-server-dev ashiato-db-dev ashiato-updater-dev; do
     if sc.exe query "$service" >/dev/null 2>&1; then
       sc.exe stop "$service" >/dev/null 2>&1 || true
       local until=$((SECONDS + 120))
@@ -672,13 +674,18 @@ clean_machine() {
   taskkill.exe /F /IM postgres.exe >/dev/null 2>&1 || true
   reg.exe delete 'HKLM\Software\Microsoft\Windows\CurrentVersion\Uninstall\ashiato' /f >/dev/null 2>&1 || true
   rm -rf "$PROGRAM"
+  rm -rf 'C:/Program Files/ashiato-dev'
   rm -rf 'C:/ProgramData/ashiato-updater'
-  if [[ -e "$STATE" ]]; then
-    icacls.exe "$(win "$STATE")" /setowner '*S-1-5-32-544' /T /C /L >/dev/null 2>&1 || true
-    icacls.exe "$(win "$STATE")" /grant '*S-1-5-32-544:(OI)(CI)F' /T /C /L >/dev/null 2>&1 || true
-    rm -rf "$STATE"
-  fi
-  [[ ! -e "$STATE" ]] || die '前の回の状態の置き場を消せない'
+  rm -rf 'C:/ProgramData/ashiato-updater-dev'
+  local state_dir
+  for state_dir in "$STATE" 'C:/ProgramData/ashiato-dev'; do
+    if [[ -e "$state_dir" ]]; then
+      icacls.exe "$(win "$state_dir")" /setowner '*S-1-5-32-544' /T /C /L >/dev/null 2>&1 || true
+      icacls.exe "$(win "$state_dir")" /grant '*S-1-5-32-544:(OI)(CI)F' /T /C /L >/dev/null 2>&1 || true
+      rm -rf "$state_dir"
+    fi
+    [[ ! -e "$state_dir" ]] || die "前の回の状態の置き場を消せない: $state_dir"
+  done
   rm -rf "$PROFILE_U/ashiato"
   icacls.exe "$(win "$DOWNLOADS_U")" /remove:g 'NT SERVICE\ashiato-server' /L >/dev/null 2>&1 || true
 }
@@ -1694,6 +1701,15 @@ self_test() {
   work="$(mktemp -d "${TMPDIR:-/tmp}/ashiato-install-self-test.XXXXXX")"
   trap "rm -rf '$work'" EXIT
   expect_fail() { if ( "$@" ) >/dev/null 2>&1; then die "外れた出力で通った: $*"; fi; }
+
+  # label-guard-install.sh は先に開発版を起動する。後続の実地検査をまっさらにする cleanup は、
+  # 正式版だけでなく開発版のサービスと状態も片付ける。
+  local cleanup_body
+  cleanup_body="$(sed -n '/^clean_machine() {/,/^}/p' "$0")"
+  for leftover in ashiato-server-dev ashiato-db-dev ashiato-updater-dev \
+    'C:/Program Files/ashiato-dev' 'C:/ProgramData/ashiato-dev' 'C:/ProgramData/ashiato-updater-dev'; do
+    grep -Fq -- "$leftover" <<<"$cleanup_body" || die "開発版を残さない cleanup に $leftover が無い"
+  done
 
   local -a blocked_remote_ips
   mapfile -t blocked_remote_ips < <(outbound_block_remote_ips)
