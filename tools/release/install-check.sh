@@ -595,6 +595,14 @@ take_a_set_only() {
     /t REG_MULTI_SZ /d 'ASHIATO_SERVER_TEST_BACKUP_NOW=1\0ASHIATO_SERVER_TEST_BACKUP_SPACE=214748364800:107374182400' /f >/dev/null ||
     die 'サーバのバックアップ時刻の差し込みを置けない'
   stop_service ashiato-server
+  # 差し込みは置き場に組が無いときだけ取る（backup/mod.rs の decide_from。組があれば今日の組として待つ）。
+  # 2 回目からは、前の組をサーバの見ない脇の置き場へよけてから起こす（後の場面は手元の組を使わない）
+  if [[ -n "$before" ]]; then
+    mkdir -p "$STATE/backups/aside" || die '前の組をよける置き場を作れない'
+    find "$sets" -mindepth 1 -maxdepth 1 -exec mv -t "$STATE/backups/aside/" {} + ||
+      die '前の組をよけられない'
+    before=''
+  fi
   start_service ashiato-server
   wait_healthz 150
   deadline=$((SECONDS + 600))
