@@ -280,6 +280,7 @@ final reviewer（`superpowers:requesting-code-review` の code-reviewer）が、
 - 判定: ADDRESSED（re-review 5 @af8ae2edcadcd3b248ca289d493b2fa1df2ac1a6）
 - 判定: ADDRESSED（re-review 10 @c5097cd4a4503e00522b5ff4a825bd55126835db）
 - 判定: ADDRESSED（re-review 12 @2d49650a9505dd80f730a7cb6d49a541402d947b）
+- 判定: ADDRESSED（re-review 13 @a1c06d249288f60de3ae58f37e578e4f2e390d29）
 
 ## R20. `label-embed-check.sh` は CI の配布物の zip を、使い捨ての鍵も信じる組み立てで上書きし、それが下書きのリリースまで流れる（Task 4 F20・F10。CI の赤では捕まらない）
 - 成果物: tools/release/label-embed-check.sh, crates/collector-windows/build.rs, crates/installer/build.rs
@@ -471,6 +472,7 @@ PR #528 は draft で、head は `e4293fcb9`（いまの HEAD より 7 commit �
 - 判定: ADDRESSED（re-review 6 @890f4871f739382daa0bcdda69f09fd76f2d1a7f）
 - 判定: ADDRESSED（re-review 8 @181ed5200f055f4c47b59da87b5de4c9cc0dc821）
 - 判定: ADDRESSED（re-review 10 @c5097cd4a4503e00522b5ff4a825bd55126835db）
+- 判定: ADDRESSED（re-review 13 @a1c06d249288f60de3ae58f37e578e4f2e390d29）
 
 ## R32. 12.1 は `[x]` だが、CI `owner-migration-windows` が赤い。0.1.0 のサーバへ原本を積む段で 503 `storage_unavailable`
 - 成果物: tools/release/owner-migration-rehearsal.sh / .github/workflows/ci.yml
