@@ -79,6 +79,7 @@
 - 判定: ADDRESSED（re-review 6 @890f4871f739382daa0bcdda69f09fd76f2d1a7f）
 - 判定: ADDRESSED（re-review 7 @a14432293a8510876c7b92ad13bab540cf210b16）
 - 判定: ADDRESSED（re-review 8 @181ed5200f055f4c47b59da87b5de4c9cc0dc821）
+- 判定: ADDRESSED（re-review 10 @c5097cd4a4503e00522b5ff4a825bd55126835db）
 
 ## R4. `label-guard-install.sh` は、Scenario 4 件の THEN を観測していない（網に繋がない・別の番号・何も書かない・どの起動の引数でも）
 - 成果物: tools/release/label-guard-install.sh:116-121,131,160-170 / .github/workflows/ci.yml:856-866
@@ -98,6 +99,7 @@
 - 判定: ADDRESSED（re-review 5 @af8ae2edcadcd3b248ca289d493b2fa1df2ac1a6）
 - 判定: ADDRESSED（re-review 6 @890f4871f739382daa0bcdda69f09fd76f2d1a7f）
 - 判定: ADDRESSED（re-review 8 @181ed5200f055f4c47b59da87b5de4c9cc0dc821）
+- 判定: ADDRESSED（re-review 10 @c5097cd4a4503e00522b5ff4a825bd55126835db）
 
 ## R5. PC の収集アプリの「署名ファイルが通れば、いつもどおり収集を始める」は、収集を始めたことを観測していない
 - 成果物: crates/collector-windows/tests/st64_label_guard.rs:186-199 / crates/collector-windows/src/main.rs:16
@@ -141,6 +143,7 @@
 - 判定: ADDRESSED（re-review 3 @c0a669f4c227456b00331160d63909dd9edd0b38）
 - 判定: ADDRESSED（re-review 4 @e4293fcb9cd848b548ce8c0d4ffca4ff9dfa05ab）
 - 判定: ADDRESSED（re-review 5 @af8ae2edcadcd3b248ca289d493b2fa1df2ac1a6）
+- 判定: ADDRESSED（re-review 10 @c5097cd4a4503e00522b5ff4a825bd55126835db）
 
 ## R9. 共有の署名の材料の「番号違い」「SHA-256 違い」は署名も壊れており、番号と SHA-256 の比較を独立に固定していない
 - 成果物: docs/contracts/label-sig-vectors.json / tools/release/label-key.sh:73-95
@@ -151,6 +154,7 @@
 - 判定: ADDRESSED（re-review 1 @e7239a4e01c948e7d0f0f6c7142ceab159324647）
 - 判定: ADDRESSED（re-review 2 @ada362712749ed565af8e85adc91d309c0546e0d）
 - 判定: ADDRESSED（re-review 4 @e4293fcb9cd848b548ce8c0d4ffca4ff9dfa05ab）
+- 判定: ADDRESSED（re-review 10 @c5097cd4a4503e00522b5ff4a825bd55126835db）
 
 ## R10. インストーラの `last-received` の試験は、昇格の命令を見ていない
 - 成果物: crates/installer/src/main.rs:4446-4453（`st64_setup_last_received_builds_server_command`）/ main.rs:3862-3864
@@ -163,6 +167,7 @@
 - 判定: ADDRESSED（re-review 4 @e4293fcb9cd848b548ce8c0d4ffca4ff9dfa05ab）
 - 判定: ADDRESSED（re-review 5 @af8ae2edcadcd3b248ca289d493b2fa1df2ac1a6）
 - 判定: ADDRESSED（re-review 6 @890f4871f739382daa0bcdda69f09fd76f2d1a7f）
+- 判定: ADDRESSED（re-review 10 @c5097cd4a4503e00522b5ff4a825bd55126835db）
 
 ## code-verify の結論
 - 結論: 不一致（10 件。R1〜R10）。申告の検証コマンドは全部 rc=0 で通るが、Scenario の主張や本人の決定を観測していないもの（R1・R4・R5・R7〜R10）と、隙間（R2 は消した記録を復元できない型、R3 は手順書の 1 段目が本人のサーバで走らない、R6 は守りが外れる置き場の指定）がある
@@ -194,6 +199,7 @@
 - 判定: ADDRESSED（re-review 1 @e7239a4e01c948e7d0f0f6c7142ceab159324647）
 - 判定: ADDRESSED（re-review 2 @ada362712749ed565af8e85adc91d309c0546e0d）
 - 判定: ADDRESSED（re-review 5 @af8ae2edcadcd3b248ca289d493b2fa1df2ac1a6）
+- 判定: ADDRESSED（re-review 10 @c5097cd4a4503e00522b5ff4a825bd55126835db）
 
 ## /code-review（e487f5b..44d2d73）
 
@@ -271,6 +277,7 @@ final reviewer（`superpowers:requesting-code-review` の code-reviewer）が、
 - 判定: ADDRESSED（re-review 3 @c0a669f4c227456b00331160d63909dd9edd0b38）
 - 判定: ADDRESSED（re-review 4 @e4293fcb9cd848b548ce8c0d4ffca4ff9dfa05ab）
 - 判定: ADDRESSED（re-review 5 @af8ae2edcadcd3b248ca289d493b2fa1df2ac1a6）
+- 判定: ADDRESSED（re-review 10 @c5097cd4a4503e00522b5ff4a825bd55126835db）
 
 ## R20. `label-embed-check.sh` は CI の配布物の zip を、使い捨ての鍵も信じる組み立てで上書きし、それが下書きのリリースまで流れる（Task 4 F20・F10。CI の赤では捕まらない）
 - 成果物: tools/release/label-embed-check.sh, crates/collector-windows/build.rs, crates/installer/build.rs
@@ -293,6 +300,7 @@ final reviewer（`superpowers:requesting-code-review` の code-reviewer）が、
 - 判定: ADDRESSED（re-review 4 @e4293fcb9cd848b548ce8c0d4ffca4ff9dfa05ab）
 - 判定: ADDRESSED（re-review 5 @af8ae2edcadcd3b248ca289d493b2fa1df2ac1a6）
 - 判定: ADDRESSED（re-review 6 @890f4871f739382daa0bcdda69f09fd76f2d1a7f）
+- 判定: ADDRESSED（re-review 10 @c5097cd4a4503e00522b5ff4a825bd55126835db）
 
 ## R22. `label-embed-check.sh --self-test` の否定の段は、どの理由で落ちても合格になり、「別の鍵を通したら止める」判定を一度も通らない（Task 4 F14・F18）
 - 成果物: tools/release/label-embed-check.sh
@@ -313,6 +321,7 @@ final reviewer（`superpowers:requesting-code-review` の code-reviewer）が、
 - 処置: fixed 6.1
 - 判定: ADDRESSED（re-review 2 @ada362712749ed565af8e85adc91d309c0546e0d）
 - 判定: ADDRESSED（re-review 5 @af8ae2edcadcd3b248ca289d493b2fa1df2ac1a6）
+- 判定: ADDRESSED（re-review 10 @c5097cd4a4503e00522b5ff4a825bd55126835db）
 
 ## R24. `last-received` の問い合わせは `core.event` 全体を端末ごとに配列へ積んでから先頭を取る（Task 10 F11）
 - 成果物: crates/server/src/lib.rs
@@ -334,6 +343,7 @@ final reviewer（`superpowers:requesting-code-review` の code-reviewer）が、
 - 判定: ADDRESSED（re-review 5 @af8ae2edcadcd3b248ca289d493b2fa1df2ac1a6）
 - 判定: ADDRESSED（re-review 6 @890f4871f739382daa0bcdda69f09fd76f2d1a7f）
 - 判定: ADDRESSED（re-review 7 @a14432293a8510876c7b92ad13bab540cf210b16）
+- 判定: ADDRESSED（re-review 10 @c5097cd4a4503e00522b5ff4a825bd55126835db）
 
 ## final review（e487f5b..6ebe031。2 回目）
 
@@ -375,6 +385,7 @@ final reviewer（`superpowers:requesting-code-review` の code-reviewer）が、
 - 判定: ADDRESSED（re-review 3 @c0a669f4c227456b00331160d63909dd9edd0b38）
 - 判定: ADDRESSED（re-review 4 @e4293fcb9cd848b548ce8c0d4ffca4ff9dfa05ab）
 - 判定: ADDRESSED（re-review 5 @af8ae2edcadcd3b248ca289d493b2fa1df2ac1a6）
+- 判定: ADDRESSED（re-review 10 @c5097cd4a4503e00522b5ff4a825bd55126835db）
 
 ## R29. 小さな残り（record-env の警告の重複と未検証・移行の凍結の否定の試験・件数合わせの試験・使わない鍵の生成）
 - 成果物: tools/record-env.sh, tools/check-released-migrations.sh, crates/collector-windows/tests/st58_pc_update.rs
@@ -457,6 +468,7 @@ PR #528 は draft で、head は `e4293fcb9`（いまの HEAD より 7 commit �
 - 判定: ADDRESSED（re-review 5 @af8ae2edcadcd3b248ca289d493b2fa1df2ac1a6）
 - 判定: ADDRESSED（re-review 6 @890f4871f739382daa0bcdda69f09fd76f2d1a7f）
 - 判定: ADDRESSED（re-review 8 @181ed5200f055f4c47b59da87b5de4c9cc0dc821）
+- 判定: ADDRESSED（re-review 10 @c5097cd4a4503e00522b5ff4a825bd55126835db）
 
 ## R32. 12.1 は `[x]` だが、CI `owner-migration-windows` が赤い。0.1.0 のサーバへ原本を積む段で 503 `storage_unavailable`
 - 成果物: tools/release/owner-migration-rehearsal.sh / .github/workflows/ci.yml
@@ -476,6 +488,7 @@ PR #528 は draft で、head は `e4293fcb9`（いまの HEAD より 7 commit �
 - 提案: keystore の合言葉を、検査の型に当たらない書き方にする（例: 実行のたびに `openssl rand` で作る）か、検査の許しの一覧に理由つきで足す。14.1 の検査に `check-db-secret.sh` を加える
 - 処置: fixed 13.1
 - 判定: ADDRESSED（re-review 5 @af8ae2edcadcd3b248ca289d493b2fa1df2ac1a6）
+- 判定: ADDRESSED（re-review 10 @c5097cd4a4503e00522b5ff4a825bd55126835db）
 
 ## R34. 時計の遅れた携帯は送り続けていても `まだ` のままで、手順書の携帯の段にその出口が無い
 - 成果物: crates/server/src/lib.rs:874-886 / docs/owner-migration.md §4
@@ -513,6 +526,7 @@ PR #528 は draft で、head は `e4293fcb9`（いまの HEAD より 7 commit �
 - 提案: 原因を切り分けてから直す（`wait_drained` を抜けた時刻と、位置の `kind=send` の時刻をログに出す）。読み直しの送りが続くことが原因なら、「送り切った」を件数が増えなくなったことで決め、間隔の測りの窓はその後から取る。13.1 の証跡は、いまの HEAD で取り直す
 - 処置: fixed 13.1
 - 判定: ADDRESSED（re-review 5 @af8ae2edcadcd3b248ca289d493b2fa1df2ac1a6）
+- 判定: ADDRESSED（re-review 10 @c5097cd4a4503e00522b5ff4a825bd55126835db）
 
 ## code-verify の結論
 - 結論: 不一致（5 件。R31・R32・R33・R35・R36）と隙間 1 件（R34）。手元の検証コマンドは `check-vulns.sh` と 13.1 のエミュレータの予行（2 回とも rc=1）を除いて rc=0。Task 16（Q9・D25）の判定・表・手順書は試験と検査で固定されている
@@ -546,6 +560,7 @@ PR #528 は draft で、head は `e4293fcb9`（いまの HEAD より 7 commit �
 - 提案: 控えは診断のためのものなので、`track` の失敗で要求を落とさない（ログに `op` と sqlstate だけ残して続ける）か、書く前に NUL を除くか形を確かめる。値に NUL を含む項目の試験を `st64_rejected_tests.rs` に足す
 - 処置: fixed 10.1
 - 判定: ADDRESSED（re-review 5 @af8ae2edcadcd3b248ca289d493b2fa1df2ac1a6）
+- 判定: ADDRESSED（re-review 10 @c5097cd4a4503e00522b5ff4a825bd55126835db）
 
 ## /code-review（3332fb4..f27f756）
 
@@ -567,6 +582,7 @@ PR #528 は draft で、head は `e4293fcb9`（いまの HEAD より 7 commit �
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: rejected: 守りを中断した更新の再開より前に掛けるのは、合意した正典の決定そのもの。spec（specs/distribution/spec.md:105）は「何かを書く前（サービスを止める・プログラムを置く・中断した更新を再開する前）に…確かめる」と書き、Scenario「中断した更新が残っていても、再開より前に止まる」（同 spec.md:167）と design の D5 の表（design.md:80「中断した更新の再開も新しい実行ファイルを置くので、再開より前に確かめる」）が同じことを固定している。`install()` の 2768 行で `verify_install_label` を `update_stage_path(layout).exists()` の枝より前に呼ぶのはその実装で、`tools/release/label-guard-install.sh` の段 10 が実地で見ている。再開できないまま残るわけでもない: 断る文言は署名ファイルの名前を挙げ「配布元から zip と一緒に … を落としてください」と出口を示す（crates/installer/src/main.rs の `find_verified_label`）ので、同じ番号の署名ファイルを横かダウンロードに置けば再開・戻しが進む。署名ファイルが無くても前の版へ戻すだけなら `ashiato-setup.exe rollback` は守りを掛けない（D5 の表の rollback の行。`label-guard-install.sh` の段 12「戻しは、署名ファイルが無くても止めない」）
 - 判定: ADDRESSED（re-review 5 @af8ae2edcadcd3b248ca289d493b2fa1df2ac1a6）
+- 判定: ADDRESSED（re-review 10 @c5097cd4a4503e00522b5ff4a825bd55126835db）
 
 ## R40. After a first install, the program folder has no signature file. `verify_install_label` returns `None` when no install markers exist, so `install_label_after_success` copies nothing. A later rerun or `repair` that uses `C:\Program Files\ashiato\ashiato-setup.exe` is then refused by the label guard, even for a properly labeled release. The CI scripts hide this by copying the test `.sig` into `$PROGRAM` by hand (`update-check-install.sh`). Fix: on a fresh install, if a matching `.sig` is next to setup or in Downloads, verify it and copy it to `program_dir` anyway.
 - 成果物: crates/installer/src/main.rs:3166
@@ -575,6 +591,7 @@ PR #528 は draft で、head は `e4293fcb9`（いまの HEAD より 7 commit �
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed 6.1
 - 判定: ADDRESSED（re-review 5 @af8ae2edcadcd3b248ca289d493b2fa1df2ac1a6）
+- 判定: ADDRESSED（re-review 10 @c5097cd4a4503e00522b5ff4a825bd55126835db）
 
 ## R41. On a Japanese Windows PC, `ashiato-setup last-received` prints garbled text. The server writes UTF-8 JSON containing Japanese values (`追いついた`, `まだ（断った記録が残っている）`, `判定できない`, `先`, `判定に入れない控え`). The installer decodes it with `console::decode_child_output`, which reads strictly in the console code page (cp932) first and tries UTF-8 only if that fails. Fix: use `console::decode_tail_output`, which tries UTF-8 first for Rust children, or pass the bytes through unchanged.
 - 成果物: crates/installer/src/main.rs:3940
@@ -583,6 +600,7 @@ PR #528 は draft で、head は `e4293fcb9`（いまの HEAD より 7 commit �
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed 10.2
 - 判定: ADDRESSED（re-review 5 @af8ae2edcadcd3b248ca289d493b2fa1df2ac1a6）
+- 判定: ADDRESSED（re-review 10 @c5097cd4a4503e00522b5ff4a825bd55126835db）
 
 ## R42. An ingest item can stay in the rejection table forever and hold its device at `まだ（断った記録が残っている）`. This happens when an earlier rejection had a non-permanent reason and a later one has a permanent reason. `track_in_tx` returns early for permanent ingest reasons (`should_record_for_endpoint` is false), so the existing row is neither updated nor deleted. The phone discards the item on the permanent rejection and never resends it. Fix: for ingest with a permanent reason, DELETE the row for that content key instead of returning early.
 - 成果物: crates/server/src/rejected_item.rs:689
