@@ -48,7 +48,7 @@
 
 ## Task 2: 入れる・止める試験の入口に、本番の守りを置く（design D4。【Q11】）
 
-- [ ] 2.1 `tools/runtime-tests/guard.sh` を書く（読み込んで使う部品。`runtime_guard` 関数）。Windows の上（`sc.exe` がある）で、`GITHUB_ACTIONS=true` でもなく利用者名が `WDAGUtilityAccount` でもないとき、
+- [x] 2.1 `tools/runtime-tests/guard.sh` を書く（読み込んで使う部品。`runtime_guard` 関数）。Windows の上（`sc.exe` がある）で、`GITHUB_ACTIONS=true` でもなく利用者名が `WDAGUtilityAccount` でもないとき、
   `sc.exe query` を `ashiato-server`・`ashiato-db`・`ashiato-server-dev`・`ashiato-db-dev` に当て、どれかが登録されていれば理由の 1 行を出して rc=3 で終わる。
   `tools/release/install-check.sh` と `tools/release/soak-install.sh` の入口（引数を読んだ直後、何かを入れる・止める前。`--self-test`・`--list` では呼ばない）で読み込んで呼ぶ。ほかの行は変えない。
   `--self-test`（`guard.sh --self-test`）は偽の `sc.exe`（PATH の前に置く）で、正式版の登録あり → rc=3、開発版だけの登録あり → rc=3、`GITHUB_ACTIONS=true` → 通る、利用者名 `WDAGUtilityAccount` → 通る、登録なし → 通る、を確かめ、
