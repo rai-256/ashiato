@@ -253,14 +253,15 @@ extract_zip() {
 }
 
 build_collector() {
-  local target="${1:-}" binary="ashiato-collector-windows"
+  local target="${1:-}" binary="ashiato-collector-windows" collector_release=1
+  [[ "${ASHIATO_PACKAGE_TEST_BUILD:-}" == 1 ]] && collector_release=0
   if [[ -n "$target" && "$target" != native ]]; then
     cargo_args=(--target "$target")
   else
     cargo_args=()
   fi
   [[ -n "$target" ]] && binary+=".exe"
-  (cd "$root" && ASHIATO_BUILD_VERSION="$version" cargo build --release -p ashiato-collector-windows "${cargo_args[@]}")
+  (cd "$root" && ASHIATO_BUILD_VERSION="$version" ASHIATO_RELEASE="$collector_release" cargo build --release -p ashiato-collector-windows "${cargo_args[@]}")
   mkdir -p "$out"
   local target_dir="${CARGO_TARGET_DIR:-$root/target}"
   local target_dir_name="${target:+$target/}"
@@ -391,6 +392,8 @@ build_one() {
 }
 
 self_test() {
+  echo "== Scenario: 公開鍵の無い commit の配る組み立ても組める"
+  [[ ! -e "$root/tools/release/label-keys/label-test-key.pub" ]] || die '試験鍵がリポジトリにある'
   local work internal_cache external_cache fakebin archive extracted
   work="$(mktemp -d "${TMPDIR:-/tmp}/release-build.XXXXXX")"
   trap "rm -rf '$work'" EXIT

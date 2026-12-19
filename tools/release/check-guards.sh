@@ -205,6 +205,30 @@ for name, job in jobs.items():
             if key == ("apply", "inputs.op=='retract'") and "secrets." in json.dumps(step): bad.append("取り下げの step が secrets を読む")
         if "uses" in step and not re.match(r"actions/(checkout|setup-java)@[0-9a-f]{40}", step["uses"]): bad.append("%s が許さない action を使う: %s" % (name, step["uses"]))
 for key in sorted(set(RUNS) - seen): bad.append("%s の job に決まった run（if: %s）が無い" % (key[0], key[1] or "なし"))
+# PC の署名鍵は、apply の move step の env にある定位置だけで secrets から読む。
+# env の別名・job/workflow の env・別 step への持ち出しも同じ秘密の参照なので拒む。
+def secret_refs(value, path=()):
+    if isinstance(value, dict):
+        for key, child in value.items():
+            yield from secret_refs(child, path + (key,))
+    elif isinstance(value, list):
+        for index, child in enumerate(value):
+            yield from secret_refs(child, path + (index,))
+    elif isinstance(value, str) and "secrets.ASHIATO_LABEL_KEY" in value:
+        yield path
+move_steps = [
+    (index, step) for index, step in enumerate(apply_.get("steps") or [])
+    if re.sub(r"\s|\$\{\{|\}\}", "", str(step.get("if", ""))) == "inputs.op=='move'"
+    and str(step.get("run", "")).strip() == RUNS[("apply", "inputs.op=='move'")]
+]
+if len(move_steps) != 1:
+    bad.append("署名鍵を渡す move step が 1 つでない")
+else:
+    move_index, move_step = move_steps[0]
+    allowed = ("jobs", "apply", "steps", move_index, "env", "ASHIATO_LABEL_KEY")
+    refs = list(secret_refs(doc))
+    if refs != [allowed] or (move_step.get("env") or {}).get("ASHIATO_LABEL_KEY") != "${{ secrets.ASHIATO_LABEL_KEY }}":
+        bad.append("PC の署名鍵が apply の move step の env にだけ渡されていない")
 def calls(job): return set(labelsh.findall(json.dumps(job)))
 if "plan" not in calls(plan): bad.append("判定の job が label.sh plan を呼ばない")
 if not {"apply", "retract"} <= calls(apply_): bad.append("承認の job が label.sh apply と retract を呼ばない")
@@ -458,6 +482,13 @@ number_workflow() {
 workflow() {
   local ci="$root/.github/workflows/ci.yml" label="$root/.github/workflows/label.yml" nightly="$root/.github/workflows/nightly.yml"
   [[ -f "$ci" && -f "$label" && -f "$nightly" ]] || die 'workflow が不足している'
+  local -a all_workflows
+  mapfile -t all_workflows < <(find "$root/.github/workflows" -maxdepth 1 -type f \( -name '*.yml' -o -name '*.yaml' \) -print | sort)
+  # secrets の全部を渡す形（toJSON(secrets)・secrets: inherit・名前を式で組む secrets[...]）は、鍵の名前を書かずに
+  # PC の署名の鍵を持ち出せるので、どの workflow にも置かない（review/code.md R7）
+  if grep -nEi 'tojson\([[:space:]]*secrets[[:space:]]*\)|secrets:[[:space:]]*inherit|secrets\[[[:space:]]*[^'"'"'"[:space:]]' "${all_workflows[@]}"; then
+    die 'secrets の全部か式で組んだ名前を渡す workflow がある（PC の署名の鍵の持ち出しになる）'
+  fi
   number_workflow "$root/.github/workflows/number.yml" || return 1
   grep -q 'tools/release/changes.sh code' "$ci" || die 'ci が共有の code 判定を使っていない'
   # 変わったものの一覧をパイプで判定へ渡さない。大きな一覧では grep -q が先に終わり、左の printf が SIGPIPE で落ち、
@@ -540,6 +571,19 @@ workflow() {
   done
   # 署名の台本にも期待の指紋を渡す（鍵の取り違えを署名の前に止める。code_verify R26）
   [[ "$(job_block "$label" apply | grep -c 'ASHIATO_EXPECT_CERT_SHA256: \${{ vars.ASHIATO_CERT_SHA256 }}')" == 1 ]] || die 'label の署名と検査に期待の指紋が渡らない'
+  local workflow_files label_key_workflows label_key_refs key_file
+  mapfile -t workflow_files < <(find "$root/.github/workflows" -maxdepth 1 -type f \( -name '*.yml' -o -name '*.yaml' \) -print | sort)
+  mapfile -t label_key_workflows < <(grep -l 'ASHIATO_LABEL_KEY' "${workflow_files[@]}" 2>/dev/null || true)
+  [[ ${#label_key_workflows[@]} -eq 1 && "${label_key_workflows[0]}" == "$label" ]] || die 'PC の署名の鍵が label.yml 以外の workflow に渡る'
+  label_key_refs=0
+  for key_file in "${workflow_files[@]}"; do
+    label_key_refs=$((label_key_refs + $({ grep -oE 'ASHIATO_LABEL_KEY[[:space:]]*:' "$key_file" || true; } | wc -l)))
+  done
+  [[ "$label_key_refs" == 1 ]] || die 'PC の署名の鍵が label.yml の apply の move step 以外にも渡る'
+  [[ "$(job_block "$label" apply | grep -c 'ASHIATO_LABEL_KEY: \${{ secrets.ASHIATO_LABEL_KEY }}')" == 1 ]] || die 'label の移動に署名の鍵が渡らない'
+  ! job_block "$label" plan | grep -q 'ASHIATO_LABEL_KEY' || die 'label の判定 job が署名の鍵を受け取る'
+  ! sed -n '/^      - if: inputs.op == '\''retract'\''/,/^      - if: inputs.op == '\''move'\''/p' <<<"$(job_block "$label" apply)" | grep -q 'ASHIATO_LABEL_KEY' \
+    || die 'label の取り下げの手順が署名の鍵を受け取る'
   # 移動と取り下げの 2 つの step のどちらにも渡す（code.md R24 で step を分けた）
   [[ "$(job_block "$label" apply | grep -c 'ASHIATO_LABELS_OPEN: \${{ vars.ASHIATO_LABELS_OPEN }}')" == 2 ]] || die 'label の承認の job の移動と取り下げの step に ASHIATO_LABELS_OPEN が渡らない'
   [[ "$(job_block "$label" plan | grep -c 'contents: write')" == 1 && "$(job_block "$label" apply | grep -c 'contents: write')" == 1 ]] || die 'label の判定と承認の job の書く権限が 1 つずつでない'
@@ -677,6 +721,8 @@ EOF
   mkdir -p "$fake_root/.github/workflows"
   mkdir -p "$fake_root/tools/release"; cp "$root/tools/release/label.sh" "$fake_root/tools/release/label.sh"
   cp "$root/.github/workflows/ci.yml" "$root/.github/workflows/label.yml" "$root/.github/workflows/nightly.yml" "$root/.github/workflows/number.yml" "$fake_root/.github/workflows/"
+  local workflow_file workflow_name
+  mapfile -t workflow_files < <(find "$root/.github/workflows" -maxdepth 1 -type f \( -name '*.yml' -o -name '*.yaml' \) -print | sort)
   sed '/tools\/release\/build.sh apk/d' "$root/.github/workflows/nightly.yml" >"$fake_root/.github/workflows/nightly.yml"
   if CHECK_GUARDS_ROOT="$fake_root" "$0" workflows >/dev/null 2>&1; then die 'APK の無い偽 nightly を通した'; fi
   sed '/tools\/release\/build.sh apk/a\      - run: tools/release/sign-apk.sh' "$root/.github/workflows/nightly.yml" >"$fake_root/.github/workflows/nightly.yml"
@@ -728,6 +774,43 @@ EOF
   label_mutant retract-command-substitution -e 's#^        run: tools/release/label.sh retract "\$NUMBER"$#        run: tools/release/label.sh retract "$(gh release create v1)"#'
   label_mutant retract-trailing-command -e 's#^        run: tools/release/label.sh retract "\$NUMBER"$#&; gh release create v1#'
   label_mutant retract-secret -e '/^        run: tools\/release\/label.sh retract "\$NUMBER"$/,/^          NUMBER: /s#^          NUMBER: .*#&\n          K: ${{ secrets.ASHIATO_SIGNING_KEY_ALIAS }}#'
+  echo "== Scenario: PC の署名の鍵は、承認の後の移動の手順にだけ渡す"
+  label_mutant workflow-label-secret -e '/^permissions:$/a\env:\n  ASHIATO_LABEL_KEY: ${{ secrets.ASHIATO_LABEL_KEY }}'
+  label_mutant apply-job-label-secret-alias -e '/^  apply:$/a\    env:\n      K: ${{ secrets.ASHIATO_LABEL_KEY }}'
+  label_mutant setup-java-label-secret-alias -e '/^      - uses: actions\/setup-java@/a\        env:\n          K: ${{ secrets.ASHIATO_LABEL_KEY }}'
+  label_mutant workflow-label-secret-alias -e '/^permissions:$/a\env:\n  K: ${{ secrets.ASHIATO_LABEL_KEY }}'
+  # label.yml 以外の全 workflow に鍵を植えた変異を順に置く。検査が label.yml
+  # だけを見ている退行や、特定の workflow 名だけを見ている退行を同時に捕まえる。
+  for workflow_file in "${workflow_files[@]}"; do
+    [[ "$workflow_file" == "$root/.github/workflows/label.yml" ]] && continue
+    workflow_name="${workflow_file##*/}"
+    {
+      cat "$workflow_file"
+      printf '\n# self-test: an out-of-place label key must be rejected\nenv:\n  ASHIATO_LABEL_KEY: '"'"'${{ secrets.ASHIATO_LABEL_KEY }}'"'"'\n'
+    } >"$fake_root/.github/workflows/$workflow_name"
+    if CHECK_GUARDS_ROOT="$fake_root" "$0" workflows >/dev/null 2>&1; then
+      die "偽の $workflow_name に署名の鍵を足した workflow を通した"
+    fi
+    cp "$workflow_file" "$fake_root/.github/workflows/$workflow_name"
+  done
+  # secrets の全部を渡す形は、鍵の名前を書かずに持ち出せる。全部の workflow で落とす（review/code.md R7）
+  label_mutant apply-job-all-secrets -e '/^  apply:$/a\    env:\n      ALL: ${{ toJSON(secrets) }}'
+  label_mutant retract-all-secrets -e '/^          NUMBER: \${{ inputs.number }}$/a\          ALL: ${{ toJson( secrets ) }}'
+  for workflow_file in "${workflow_files[@]}"; do
+    workflow_name="${workflow_file##*/}"
+    for planted in 'env:\n  ALL: ${{ toJSON(secrets) }}' 'env:\n  ONE: ${{ secrets[format('"'"'{0}_KEY'"'"', '"'"'ASHIATO_LABEL'"'"')] }}' 'jobs:\n  reuse:\n    uses: ./.github/workflows/x.yml\n    secrets: inherit'; do
+      { cat "$workflow_file"; printf '\n# self-test: whole secrets must be rejected\n'; printf "$planted"'\n'; } >"$fake_root/.github/workflows/$workflow_name"
+      if out=$(CHECK_GUARDS_ROOT="$fake_root" "$0" workflows 2>&1); then
+        die "偽の $workflow_name に secrets の全部を渡す形を足した workflow を通した"
+      fi
+      grep -Fq 'secrets の全部か式で組んだ名前を渡す' <<<"$out" || die "偽の $workflow_name を別の理由で落とした: $out"
+      cp "$workflow_file" "$fake_root/.github/workflows/$workflow_name"
+    done
+  done
+  label_mutant move-label-secret -e '/^          ASHIATO_LABEL_KEY:/d'
+  label_mutant plan-label-secret -e '/^          GH_TOKEN: \${{ github.token }}$/,/^          ASHIATO_LABELS_OPEN:/ {/^          GH_TOKEN:/a\          ASHIATO_LABEL_KEY: ${{ secrets.ASHIATO_LABEL_KEY }}
+}'
+  label_mutant retract-label-secret -e '/^          NUMBER: \${{ inputs.number }}$/a\          ASHIATO_LABEL_KEY: ${{ secrets.ASHIATO_LABEL_KEY }}'
   echo "== Scenario: ラベルの workflow は、ラベルの操作を 1 本ずつ走らせる"
   label_mutant no-concurrency -e '/^concurrency:$/,/^  cancel-in-progress: false$/d'
   label_mutant cancel-in-progress -e 's/^  cancel-in-progress: false$/  cancel-in-progress: true/'

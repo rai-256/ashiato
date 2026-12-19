@@ -886,6 +886,12 @@ pub const CATALOG: &[(&str, Class)] = &[
         },
     ),
     (
+        "rejected_item",
+        Class::Exclude {
+            reason: "受け付けると消える拒否の一時の控え",
+        },
+    ),
+    (
         "text_extraction",
         Class::Exclude {
             reason: "文字抽出の結果の表（ST35 が書き出しの形を決めるまで入れない。ST09）",

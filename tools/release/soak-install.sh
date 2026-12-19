@@ -5,6 +5,7 @@ set -u
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 # shellcheck source=check-ng-observations.sh
 source "$root/tools/release/check-ng-observations.sh"
+source "$root/tools/release/test-label-env.sh"
 
 # Git Bash が Windows のスイッチを POSIX の場所へ書き換えないようにする。
 # `/FI` や `/grant` が化けると、置く段の観測と掃除が黙って無効になる。
@@ -408,6 +409,7 @@ soak_remove_outbound_rule() {
 soak_install_server() {
   local archive="$1" work="$2" setup setup_native profile_args=()
   soak_extract_zip "$archive" "$work/server" || die '配るサーバの zip を開けない'
+  place_test_label_signature "$archive" "$work/server" || die '試験の署名ファイルをインストーラの横に置けない'
   setup="$work/server/ashiato-setup.exe"
   [[ -f "$setup" ]] || die '配るサーバの zip にインストーラが無い'
   setup_native="$(soak_native_path "$setup")"
@@ -530,6 +532,10 @@ soak_launch_collector() {
 
 soak_run() {
   local server_zip="$1" collector_zip="$2" work="$3" start soak_start stop='' restart='' end collector collector_native
+  # サーバは配る形の zip を何も入っていない機械に入れる（守りは掛からない）。試験の組み立てに替えるのは
+  # PC の収集アプリだけ（tasks 5.1・design D8）。試験の組み立ての更新係は送り先を試験の口からしか取らず、
+  # 配布元に問い合わせないので、サーバを試験の zip にすると更新係の確かめが no_destination で必ず落ちる（review/code.md R26）
+  use_test_label_key_for "$collector_zip" || die '試験の公開鍵を試験の zip に渡せない'
   mkdir -p "$work/services" "$work/observed"
   # 失敗が評価より前でも、秘密を含む観測は実地の作業場所だけに置き、cleanup で消す。
   NG_OBSERVED_DIR="$work/observed"
@@ -563,6 +569,9 @@ $SOAK_STATE_DIR/settings/owner.json"
   soak_start="$(date -u +%Y-%m-%dT%H:%M:%S.%3NZ)"
   soak_record_log_baselines "$work"
   soak_extract_zip "$collector_zip" "$work/collector" || die '配る PC の収集アプリの zip を開けない'
+  # PC の収集アプリは正式版の置き場で起きると、何も入っていない PC でも自分の横の署名ファイルを確かめる（D6（仮））。
+  # 試験の zip の署名ファイルを実行ファイルの横に置く（review/code.md R19・D8）
+  place_test_label_signature "$collector_zip" "$work/collector" || die '試験の署名ファイルを PC の収集アプリの横に置けない'
   collector="$work/collector/ashiato-collector-windows.exe"
   [[ -f "$collector" ]] || die '配る PC の収集アプリの zip に実行ファイルが無い'
   collector_native="$(soak_native_path "$collector")"
@@ -825,11 +834,14 @@ def check(value):
     assert 'update-check-install.sh --block-outbound' in commands
     assert 'install-check.sh --list' in commands
     assert 'soak-install.sh package/' in commands
+    # サーバは配る形・PC の収集アプリは試験の組み立て（review/code.md R26・tasks 5.1）
+    assert 'soak-install.sh package/package-windows-release/ashiato-server-' in commands
+    assert re.search(r'soak-install\.sh package/package-windows-release/ashiato-server-\S+ package/package-windows-test-new/ashiato-collector-windows-', commands)
     assert 'update-apply-install.sh \\' in commands
     assert commands.index('update-check-install.sh --block-outbound') < commands.index('install-check.sh --list')
     assert commands.index('soak-install.sh package/') > commands.index('update-apply-install.sh \\')
-    assert '- name: 配る形を外につながる状態で置く' in value
-    soak_step_start = value.index('- name: 配る形を外につながる状態で置く')
+    assert '- name: 配るサーバと試験の PC の収集アプリを外につながる状態で置く' in value
+    soak_step_start = value.index('- name: 配るサーバと試験の PC の収集アプリを外につながる状態で置く')
     assert '\n      # spec の Scenario' in value[soak_step_start:]
     soak_step_end = value.index('\n      # spec の Scenario', soak_step_start)
     assert 'timeout-minutes: 15' in value[soak_step_start:soak_step_end]
@@ -856,6 +868,8 @@ def must_fail(old, new):
         return
     raise AssertionError('壊した CI の写しを自己試験が通した')
 must_fail('soak-install.sh package/', 'soak-install.sh broken/')
+must_fail('soak-install.sh package/package-windows-release/ashiato-server-', 'soak-install.sh package/package-windows-test-new/ashiato-server-')
+must_fail('ashiato-server-*.zip package/package-windows-test-new/ashiato-collector-windows-', 'ashiato-server-*.zip package/package-windows-release/ashiato-collector-windows-')
 must_fail('update-check-install.sh --block-outbound', 'update-check-install.sh --no-block-outbound')
 must_fail('timeout-minutes: 15', 'timeout-minutes: 14')
 must_fail('soak-install.sh --list', 'soak-install.sh --scenarios')
@@ -928,6 +942,8 @@ soak_self_test() {
   cp -R "$base" "$work/no-check"; : >"$work/no-check/checks.jsonl"; expect_fail "$work/no-check"
   # Scenario: 届かない・読めない答えの行だけなら落ちる
   cp -R "$base" "$work/unreadable"; printf '{"at":"2026-11-20T00:01:00.000Z","ok":false,"reason":"unreadable","latest":null}\n' >"$work/unreadable/checks.jsonl"; expect_fail "$work/unreadable" "問い合わせの上限以外"
+  # 更新係が送り先を持たず問い合わせなかった行（試験の組み立てのサーバを入れたとき）は落ちる（review/code.md R26）
+  cp -R "$base" "$work/no-destination"; printf '{"at":"2026-11-20T00:01:00.000Z","ok":false,"reason":"no_destination","latest":null}\n' >"$work/no-destination/checks.jsonl"; expect_fail "$work/no-destination" "問い合わせの上限以外"
   # Scenario: 問い合わせの上限の行だけなら、警告を出して通る
   cp -R "$base" "$work/rate"; printf '{"at":"2026-11-20T00:01:00.000Z","ok":false,"reason":"rate_limited","latest":null}\n' >"$work/rate/checks.jsonl"; expect_pass "$work/rate" "::warning::updater は問い合わせの上限だけでした"
   # Scenario: 問い合わせの上限と届かないの行が混ざれば落ちる

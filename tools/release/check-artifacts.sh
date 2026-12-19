@@ -8,7 +8,12 @@ quiet_build() {
   "$@" >"$log" 2>&1 || { tail -n 40 "$log" >&2; return 1; }
 }
 . "$root/tools/release/android-tools.sh"
-usage() { echo "使い方: $0 <置き場> [--channel <release|beta|nightly>] [--allow-debug-key] [--expect-version <版番号>] [--asset-version <名前の版>] [--expect-commit <commit>] [--expect-license <ファイル>] | check <置き場> [...] | apk-same <署名した APK> <署名していない APK> | apk-version --expect-version <版番号> <apk...> | apk-build <版番号> | apk-label <apk> | apk-manifest <apk> | --self-test | --self-test-android" >&2; exit 2; }
+usage() { echo "使い方: $0 <置き場> [--channel <release|beta|nightly>] [--allow-debug-key] [--expect-version <版番号>] [--asset-version <名前の版>] [--expect-commit <commit>] [--expect-license <ファイル>] | check <置き場> [...] | label-verify <署名ファイル> <公開鍵> <サーバの zip> <PC の収集アプリの zip> | apk-same <署名した APK> <署名していない APK> | apk-version --expect-version <版番号> <apk...> | apk-build <版番号> | apk-label <apk> | apk-manifest <apk> | --self-test | --self-test-android" >&2; exit 2; }
+
+label_verify() {
+  [[ $# == 4 ]] || usage
+  "$root/tools/release/label-key.sh" verify "$1" "$2" "$3" "$4"
+}
 
 apk_dump() {
   local apk="$1"; [ -f "$apk" ] || die "APK が無い: $apk"
@@ -277,6 +282,7 @@ check_collector_windows_contents() {
   grep -Fq 'ASHIATO_COLLECTOR_TEST_TASK_NAME' <<<"$text" && die '配る PC の収集アプリに試験差し込みがある'
   grep -Fq 'ASHIATO_COLLECTOR_TEST_TOAST_LOG' <<<"$text" && die '配る PC の収集アプリに試験差し込みがある'
   grep -Fq 'ASHIATO_COLLECTOR_TEST_VERSION' <<<"$text" && die '配る PC の収集アプリに試験差し込みがある'
+  grep -Fq 'ASHIATO_COLLECTOR_TEST_LABEL_PUBKEY' <<<"$text" && die '配る PC の収集アプリに試験用のラベル鍵がある'
   grep -Fq 'https://api.github.com/repos/rai-256/ashiato/releases?per_page=20' <<<"$text" || die '配る PC の収集アプリに GitHub releases の宛先が無い'
   return 0
 }
@@ -401,6 +407,7 @@ check_artifacts() {
   [[ "$server_stamp" == "$updater_stamp" ]] || die 'Windows のサーバと更新係の版印が違う'
   windows_text="$(/usr/bin/unzip -p "$windows_archive" ashiato-server.exe ashiato-setup.exe ashiato-updater.exe 2>/dev/null | strings || true)"
   grep -Fq 'ASHIATO_SETUP_TEST_' <<<"$windows_text" && die '配るインストーラに試験差し込みがある'
+  grep -Fq 'ASHIATO_SETUP_TEST_LABEL_PUBKEY' <<<"$windows_text" && die '配るインストーラに試験用のラベル鍵がある'
   grep -Fq 'ASHIATO_SERVICE_TEST_' <<<"$windows_text" && die '配るサーバに試験差し込みがある'
   grep -Fq 'ASHIATO_SERVER_TEST_' <<<"$windows_text" && die '配るサーバに試験差し込みがある'
   grep -Fq 'backup run [--full]' <<<"$windows_text" && die '配るサーバに試験の組み立てだけの口 backup run がある'
@@ -473,6 +480,7 @@ self_test_cleanup() {
 }
 
 self_test() {
+  echo "== Scenario: 配る形の実行ファイルは、試験の鍵の環境変数の名前を持たない"
   echo "== Scenario: 携帯の配る APK の宛先は配布元である"
   local work; work="$(mktemp -d "${TMPDIR:-/tmp}/artifact-self-test.XXXXXX")"
   SELF_TEST_WORK="$work"
@@ -1062,6 +1070,7 @@ self_test() {
 }
 
 case "${1:-}" in
+  label-verify) shift; label_verify "$@" ;;
   apk-version) shift
     [ "${1:-}" = --expect-version ] && [ "$#" -ge 2 ] || usage
     want="$2"; shift 2

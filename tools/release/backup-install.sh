@@ -14,6 +14,8 @@ set -Eeuo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # 観測を出す部品（die・die_seen・ng_report と、命令の記録の包み）。NG の行は部品の口だけが出す（CH16）
 . "$root/tools/release/check-ng-observations.sh"
+# 試験の zip の公開鍵と署名ファイル（ST64 D8。正式版の系統の入った PC へ入れ直す回はラベルの守りを通る）
+. "$root/tools/release/test-label-env.sh"
 trap 'rc_err=$?; [[ $- != *e* ]] || ng_report "予期しない失敗（行 $LINENO・rc=$rc_err）: $BASH_COMMAND"' ERR
 usage() { echo "使い方: $0 <配る zip> <試験の旧 zip> <試験の新 zip> | --self-test | --list" >&2; exit 2; }
 
@@ -406,6 +408,9 @@ unpack() { # zip 名前。展開先のインストーラを SETUP に置く
   [[ -d "$destination" ]] || extract_zip "$1" "$destination"
   SETUP="$destination/ashiato-setup.exe"
   [[ -f "$SETUP" ]] || die "zip にインストーラが無い: $1"
+  # 試験の zip は、その zip の公開鍵を渡し、署名ファイルをインストーラの横に置く（review/code.md R19・D8）
+  use_test_label_key_for "$1" || die '試験の公開鍵を試験の zip に渡せない'
+  place_test_label_signature "$1" "$destination" || die '試験の署名ファイルをインストーラの横に置けない'
 }
 
 server_version() { "$1" --version 2>/dev/null | tr -d '\r' || true; } # サーバの実行ファイル。読めなければ空
@@ -464,7 +469,7 @@ json.dump(settings, open(path, "w", encoding="utf-8"), indent=2)' "$SETTINGS" "$
 # 配る zip: 初めてのインストール・走らせ直し・repair
 # ---------------------------------------------------------------------------
 check_release_zip() {
-  local install_out="$WORK/release-install.out" rerun_out="$WORK/release-rerun.out" repair_out="$WORK/release-repair.out"
+  local install_out="$WORK/release-install.out" rerun_out="$WORK/release-rerun.out"
   unpack "$1" release
   clean_machine
   must_setup '配る zip の初めてのインストール' "$install_out" install
@@ -483,9 +488,31 @@ check_release_zip() {
   echo '== Scenario: 実行時の役割は複製の権限を持たない'
   assert_equal "$(app_sql 'SELECT rolreplication FROM pg_roles WHERE rolname = current_user')" f 'ashiato_app の REPLICATION'
 
+  # 配る形の zip は何も入っていない段でだけ入れる。入っている PC へ入れ直すと、試験の鍵を読まない配る形は
+  # ラベルの守りで止まる（ST64 D8）。走らせ直し・repair の Scenario は試験の zip で見る（check_rerun_and_repair）
+  local settings_before rc=0
+  settings_before="$(sha256sum <"$SETTINGS")"
+  run_setup "$rerun_out" install || rc=$?
+  (( rc != 0 )) || die '入っている PC で配る形の zip の走らせ直しが進んだ（ラベルの守りを通った）'
+  grep -Fq 'は入りませんでした' "$rerun_out" ||
+    { ng_report '配る形の走らせ直しがラベルの守りでない理由で止まった' '' 2 "$rerun_out"; exit 1; } # ng-observations: 直前の ng_report が理由と出力を出す
+  [[ "$(sha256sum <"$SETTINGS")" == "$settings_before" ]] || die '守りで止まった走らせ直しが設定を書き換えた'
+}
+
+# ---------------------------------------------------------------------------
+# 試験の zip: 走らせ直しと repair（入っている PC へ入れ直すので、試験の鍵の署名ファイルで守りを通す。ST64 D8）
+# ---------------------------------------------------------------------------
+check_rerun_and_repair() {
+  local install_out="$WORK/rerun-install.out" rerun_out="$WORK/rerun-rerun.out" repair_out="$WORK/rerun-repair.out"
+  unpack "$1" new
+  clean_machine
+  must_setup '試験の zip の初めてのインストール' "$install_out" install
+  wait_healthz
+  assert_replication_works
+
   echo '== Scenario: 走らせ直しても、写しの役割の合言葉と設定の塊は増えも変わりもしない'
   local before="$BACKUP_PASSWORD"
-  must_setup '配る zip の走らせ直し' "$rerun_out" install
+  must_setup '試験の zip の走らせ直し' "$rerun_out" install
   wait_healthz
   [[ "$(json_get "$SETTINGS" "$BACKUP_KEY")" == "$before" ]] || die '走らせ直しで写しを取る役割の合言葉が変わった'
   assert_equal "$(marker_count "$(db_conf)")" 1 '走らせ直しの後の postgresql.conf の印の数'
@@ -1079,6 +1106,7 @@ run_windows_check() {
   powershell.exe -NoProfile -NonInteractive -Command 'Set-Culture ja-JP' || die '地域の設定を ja-JP にできない'
 
   check_release_zip "$1"
+  check_rerun_and_repair "$3"
   check_stop_after_role "$3"
   check_update_unrepresentable "$2" "$3"
   check_update "$2" "$3"

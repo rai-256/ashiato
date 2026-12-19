@@ -101,6 +101,7 @@ dependencies = [
 name = "ashiato-build-stamp"
 version = "0.0.1"
 dependencies = [
+ "base64 0.22.1",
  "tempfile",
 ]
 
@@ -181,6 +182,7 @@ dependencies = [
  "rpassword",
  "serde_json",
  "sha1 0.10.7",
+ "sha2 0.10.9",
  "tempfile",
  "windows-sys 0.61.2",
 ]
@@ -189,10 +191,13 @@ dependencies = [
 name = "ashiato-update-check"
 version = "0.0.1"
 dependencies = [
+ "base64 0.22.1",
  "chrono",
+ "ring",
  "semver",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
 ]
 
 [[package]]

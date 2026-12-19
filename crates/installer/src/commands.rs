@@ -1211,6 +1211,7 @@ pub fn parse_args(args: &[&str]) -> Result<String, String> {
             | "update-check"
             | "rollback"
             | "backup-dir"
+            | "last-received"
     ) {
         return Err(format!("不明な引数: {command}"));
     }
@@ -1270,6 +1271,11 @@ pub fn update_history_record_rollback_command(
             &pending_out.display().to_string(),
         ],
     )
+}
+
+/// 所有者の接続で最後の到着を読むサーバ命令（ST64 / D10）。
+pub fn last_received_command(program: &Path) -> SetupCommand {
+    SetupCommand::new(program.display().to_string(), ["last-received"])
 }
 
 pub fn rollback_history_command(
