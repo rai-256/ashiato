@@ -63,6 +63,7 @@
 - 判定: ADDRESSED（re-review 13 @3c6d94380cfa5e90b717987b628a1eb45c3b8dce）
 - 判定: ADDRESSED（re-review 15 @db908834501377f37280b50dd1e6e9d7a0f8bd68）
 - 判定: ADDRESSED（re-review 16 @64a43a50caeafe5069d17bc7d9ef2517df12e190）
+- 判定: ADDRESSED（re-review 17 @89490edd490da564728288b231d39d571335aaeb）
 
 ## R2. 私設網の確かめ・保管庫の id の照合・URL を替えたときの扱いが、送る経路に無い（id の違う保管庫へ送り、状態は `ok`）
 - 成果物: crates/server/src/offsite/target.rs / crates/server/src/offsite/sender.rs:219〜227 / crates/server/src/st31_offsite_tests.rs:203〜340
@@ -622,6 +623,7 @@ rest-server は、この席が起こしたものではない既存の `ashiato-s
 - 判定: ADDRESSED（re-review 13 @3c6d94380cfa5e90b717987b628a1eb45c3b8dce）
 - 判定: ADDRESSED（re-review 15 @db908834501377f37280b50dd1e6e9d7a0f8bd68）
 - 判定: ADDRESSED（re-review 16 @64a43a50caeafe5069d17bc7d9ef2517df12e190）
+- 判定: ADDRESSED（re-review 17 @89490edd490da564728288b231d39d571335aaeb）
 
 ## R26. `[x]` の 2.1・7.1・8.1・9.1・11.1 は、今の木では検証コマンドが rc≠0 になる。直しの commit の後に走らせ直していない
 - 処置: fixed D13
@@ -2234,6 +2236,7 @@ rest-server は検証コマンドの本文どおり `tools/st31-offsite-env.sh u
 - 判定: ADDRESSED（re-review 14 @19b21b4aed1f8a5dc6660aacdf7760e180529319）
 - 判定: ADDRESSED（re-review 15 @db908834501377f37280b50dd1e6e9d7a0f8bd68）
 - 判定: ADDRESSED（re-review 16 @64a43a50caeafe5069d17bc7d9ef2517df12e190）
+- 判定: ADDRESSED（re-review 17 @89490edd490da564728288b231d39d571335aaeb）
 
 ## R105. 11.1 の `cargo test --workspace` が rc=101。Task 16.2 で足した `st31_key_reenter_wrong_paper_stops_sending_and_the_right_paper_restores_it` が落ちる。9 回走らせて 2 回落ち、落ち方は 2 通りだった
 - 成果物: crates/server/src/st31_offsite_tests.rs:179〜190・429〜475
@@ -2409,6 +2412,7 @@ rest-server は検証コマンドの本文どおり `tools/st31-offsite-env.sh u
 - 判定: ADDRESSED（re-review 11 @7d0bb96029f4a6ebcae15a34890f916dae952818）
 - 判定: ADDRESSED（re-review 15 @db908834501377f37280b50dd1e6e9d7a0f8bd68）
 - 判定: ADDRESSED（re-review 16 @64a43a50caeafe5069d17bc7d9ef2517df12e190）
+- 判定: ADDRESSED（re-review 17 @89490edd490da564728288b231d39d571335aaeb）
 
 ## R115. Once status `encrypt_key_missing` is recorded, it is never cleared while the key stays missing, even after the user turns local encryption off. `Sender::new` keeps it whenever the previous status was `encrypt_key_missing` and `local_key` is None, without checking whether encryption is still requested. `run_to` only writes the status, never clears it. Fix: keep `encrypt_key_missing` only when `ASHIATO_BACKUP_ENCRYPT` is still on (pass `local_encryption_requested` into SenderConfig); otherwise fall back to `configuration_status()`.
 - 成果物: crates/server/src/offsite/sender.rs:127
