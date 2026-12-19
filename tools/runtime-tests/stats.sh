@@ -29,7 +29,7 @@ die_usage() {
 
 sqlstate() {
   local file=$1
-  sed -nE 's/.*[^0-9A-Z]([0-9A-Z]{5})$/\1/p' "$file" | head -n 1
+  grep -E '^[0-9A-Z]{5}$' "$file" | head -n 1 || true
 }
 
 fail_stage() {
@@ -75,22 +75,35 @@ start_database() {
 restore_dump() {
   local copy=$1
   if [ -d "$copy/db" ]; then
+    local input_root="$copy" chain name dirs=()
+    if [ -f "$copy/manifest.json" ]; then
+      chain="$(tools/backup-restore-files.sh --chain "$copy")" \
+        || fail_stage "戻し" "$stderr_file"
+      while read -r name; do
+        dirs+=("/sets/$name/db")
+      done <<<"$chain"
+      input_root="$(dirname "$copy")"
+    else
+      dirs=(/sets/$(basename "$copy")/db)
+      input_root="$(dirname "$copy")"
+    fi
     mkdir -p "$work/pgdata"
     docker run --rm --name "ashiato-runtime-stats-combine-$$" \
-      -v "$copy/db:/input:ro" -v "$work:/work" "$image" \
-      pg_combinebackup /input -o /work/pgdata >"$stdout_file" 2>"$stderr_file" \
+      --user "$(id -u):$(id -g)" -v "$input_root:/sets:ro" -v "$work:/work" "$image" \
+      pg_combinebackup "${dirs[@]}" -o /work/pgdata >"$stdout_file" 2>"$stderr_file" \
       || fail_stage "戻し" "$stderr_file"
     docker rm -f "$container" >/dev/null 2>&1 || true
     docker volume rm "$volume" >/dev/null 2>&1 || true
     container=''
     volume=''
     container="ashiato-runtime-stats-$$"
-    docker run -d --name "$container" -v "$work/pgdata:/var/lib/postgresql/data" "$image" >/dev/null \
+    docker run -d --name "$container" --user "$(id -u):$(id -g)" \
+      -v "$work/pgdata:/var/lib/postgresql/data" "$image" >/dev/null \
       2>"$stderr_file" || fail_stage "戻し" "$stderr_file"
     wait_for_db || fail_stage "戻し" "$stderr_file"
     return 0
   fi
-  if [ -f "$copy" ] && file "$copy" | grep -q 'PostgreSQL custom database dump'; then
+  if [ -f "$copy" ] && head -c 5 "$copy" | grep -q '^PGDMP$'; then
     docker cp "$copy" "$container:/tmp/stats.dump" 2>"$stderr_file" || fail_stage "戻し" "$stderr_file"
     docker exec "$container" pg_restore --no-owner --exit-on-error -U postgres -d postgres \
       /tmp/stats.dump >"$stdout_file" 2>"$stderr_file" || fail_stage "戻し" "$stderr_file"
@@ -122,7 +135,7 @@ WITH source_rows AS (
          count(*)::bigint AS event_day_rows,
          sum(octet_length(raw::text))::bigint AS body_bytes
     FROM core.event
-   GROUP BY logical_source, (event_time AT TIME ZONE $$Asia/Tokyo$$)::date
+   GROUP BY logical_source, (event_time::timestamptz AT TIME ZONE $$Asia/Tokyo$$)::date
 ), by_source AS (
   SELECT s.logical_source, s.event_rows, s.body_p50_bytes, s.body_p95_bytes, s.body_max_bytes,
          coalesce(max(d.event_day_rows), 0)::bigint AS day_rows_max,
@@ -142,16 +155,13 @@ SELECT jsonb_build_object(
     $$day_bytes_max$$, day_bytes_max
   )) FROM by_source), jsonb_build_object())
 )::text;'
-  if [ "${STATS_SELF_TEST_BROKEN:-0}" = 1 ]; then
-    sql+=$'\nSELECT (\x27not-a-number-row-value\x27)::integer;'
-  fi
   run_psql "$sql" || fail_stage "集計" "$stderr_file"
   tr -d '\r' <"$stdout_file" | sed '/^$/d' | tail -n 1
 }
 
 run_stats() {
   local copy=$1 json state_dir state_file
-  [ -e "$copy" ] || { echo "戻し: 42P01" >&2; exit 1; }
+  [ -e "$copy" ] || { echo "戻し: 写しが無い" >&2; exit 2; }
   work="$(mktemp -d "${TMPDIR:-/tmp}/ashiato-stats.XXXXXX")"
   stderr_file="$work/stderr"
   stdout_file="$work/stdout"
@@ -185,7 +195,7 @@ check_volumes() {
 }
 
 self_test() {
-  local self_work dump broken out err secret
+  local self_work dump broken chain_root full_dir incr_dir out err secret valid_vol invalid_vol
   self_work="$(mktemp -d "${TMPDIR:-/tmp}/ashiato-stats-self.XXXXXX")"
   work="$self_work"
   stderr_file="$work/self-stderr"
@@ -198,9 +208,35 @@ INSERT INTO core.event VALUES
  ('source-a', '2026-12-17T12:00:00Z', '{\"body\":\"second-secret\",\"lat\":35.6813,\"lon\":139.7672}'),
  ('source-b', '2026-12-18T00:00:00Z', '{\"body\":\"third-secret\",\"lat\":35.6814,\"lon\":139.7673}');" \
     || fail_stage "偽データ" "$stderr_file"
-  dump="$work/fake.dump"
-  docker exec "$container" pg_dump -Fc -U postgres -d postgres -f /tmp/fake.dump >/dev/null 2>"$stderr_file" || fail_stage "偽データ" "$stderr_file"
-  docker cp "$container:/tmp/fake.dump" "$dump" >/dev/null 2>"$stderr_file" || fail_stage "偽データ" "$stderr_file"
+  dump="$work/fake.sql"
+  docker exec "$container" pg_dump -Fp -U postgres -d postgres >"$dump" 2>"$stderr_file" || fail_stage "偽データ" "$stderr_file"
+  chain_root="$work/sets"
+  full_dir="$chain_root/20261217T000000Z-full"
+  incr_dir="$chain_root/20261217T120000Z-incr"
+  mkdir -p "$full_dir" "$incr_dir"
+  docker exec -i "$container" psql -X -q -v ON_ERROR_STOP=1 -U postgres -d postgres \
+    -c "ALTER SYSTEM SET summarize_wal = on" -c "SELECT pg_reload_conf()" \
+    >/dev/null 2>"$stderr_file" || fail_stage "偽データ" "$stderr_file"
+  docker exec "$container" pg_basebackup -U postgres -D /tmp/stats-full -Fp -X stream >/dev/null 2>"$stderr_file" \
+    || fail_stage "偽データ" "$stderr_file"
+  docker cp "$container:/tmp/stats-full/." "$full_dir/db" >/dev/null 2>"$stderr_file" \
+    || fail_stage "偽データ" "$stderr_file"
+  docker exec -i "$container" psql -X -q -v ON_ERROR_STOP=1 -U postgres -d postgres \
+    -c "INSERT INTO core.event VALUES ('source-a', '2026-12-18T00:00:00Z', '{\"body\":\"fourth-secret\"}');" \
+    >/dev/null 2>"$stderr_file" || fail_stage "偽データ" "$stderr_file"
+  docker exec "$container" pg_basebackup -U postgres -D /tmp/stats-incr -Fp -X stream \
+    --incremental=/tmp/stats-full/backup_manifest >/dev/null 2>"$stderr_file" \
+    || fail_stage "偽データ" "$stderr_file"
+  docker cp "$container:/tmp/stats-incr/." "$incr_dir/db" >/dev/null 2>"$stderr_file" \
+    || fail_stage "偽データ" "$stderr_file"
+  python3 - "$incr_dir/manifest.json" "$full_dir" "$incr_dir" <<'PY'
+import json, pathlib, sys
+full, incr = pathlib.Path(sys.argv[2]), pathlib.Path(sys.argv[3])
+for folder, parent in ((full, None), (incr, full.name)):
+    manifest = {"depends_on": parent, "media": {"files": [], "added": [], "removed": []},
+                "archive_copy": {"files": [], "added": [], "removed": []}}
+    (folder / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+PY
   docker rm -f "$container" >/dev/null
   docker volume rm "$volume" >/dev/null
   container=''; volume=''
@@ -220,14 +256,36 @@ for fields in data["sources"].values():
     assert all(isinstance(value, int) and not isinstance(value, bool) for value in fields.values())
 PY
 
-  broken="$work/broken.dump"
-  cp "$dump" "$broken"
+  broken="$work/broken.sql"
+  sed -e 's/timestamp with time zone/text/g' -e "s/'2026-12-17 [^']*'/'not-a-number-row-value'/" \
+    "$dump" >"$broken"
   out="$work/broken.out"; err="$work/broken.err"
-  if HOME="$self_work/home" XDG_STATE_HOME='' STATS_SELF_TEST_BROKEN=1 "$script_path" "$broken" >"$out" 2>"$err"; then
+  if HOME="$self_work/home" XDG_STATE_HOME='' "$script_path" "$broken" >"$out" 2>"$err"; then
     echo "自己試験: 壊れた集計が通った" >&2; exit 1
   fi
   grep -Eq '^集計: [0-9A-Z]{5}$' "$err" || { echo "自己試験: SQLSTATE が無い" >&2; exit 1; }
   ! grep -Eq "$secret|not-a-number-row-value" "$out" "$err" || { echo "自己試験: エラーの値が漏れた" >&2; exit 1; }
+
+  out="$work/chain.out"; err="$work/chain.err"
+  (HOME="$self_work/home" XDG_STATE_HOME='' "$script_path" "$incr_dir" >"$out" 2>"$err") \
+    || { cat "$err" >&2; exit 1; }
+  grep -q '"stats_date"' "$out" || { echo "自己試験: 鎖の復元結果に日付が無い" >&2; exit 1; }
+
+  valid_vol="$work/volumes.valid"
+  cp tools/runtime-tests/volumes.env "$valid_vol"
+  check_volumes "$valid_vol"
+  for invalid_vol in \
+    "$work/volumes-too-many-digits" "$work/volumes-bad-date" "$work/volumes-source-row"; do
+    case "$invalid_vol" in
+      *too-many*) printf 'PC_BACKLOG_ROWS=14500\n' >"$invalid_vol" ;;
+      *bad-date*) printf 'STATS_DATE=2026-2-5\n' >"$invalid_vol" ;;
+      *) printf 'source-a=12\n' >"$invalid_vol" ;;
+    esac
+    if (check_volumes "$invalid_vol" >/dev/null 2>&1); then
+      echo "自己試験: 不正な volumes.env を通した: $invalid_vol" >&2
+      exit 1
+    fi
+  done
   if docker ps -a --format '{{.Names}}' | grep -q '^ashiato-runtime-stats-'; then
     echo "自己試験: コンテナが残った" >&2; exit 1
   fi
