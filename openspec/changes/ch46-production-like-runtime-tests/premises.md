@@ -19,3 +19,4 @@ Q4 が依る「repo は公開」は確かさ 4（`gh` で走らせた）。Q5 �
 | 本番（C:\ProgramData\ashiato）は、試験を走らせるこの PC に入っている | Q11（host_only の試験が本番の置き場や収集アプリに触れうる） | `ls -d /mnt/c/ProgramData/ashiato`（2026-12-18） | ある | 実物 | 5 |
 | 携帯の未送信の古さは壁時計でなく、端末のファイルに書く年齢の控え（AgeClock）で数える。エミュレータの時計を進めても 90 日にならない | Q1（CH33 の当て先）・Q7 | `collector-android/.../AgeClock.kt:71-95`（deep-review R3） | そのとおり。控えを古くして置けば起こした直後から古い | 実物（コード） | 2 |
 | PC の収集アプリは 5 分に 1 束・200 件までしか送らない | Q6・Q7（本物のプロセスで溜まりを流す時間） | `crates/collector-windows/src/runtime.rs:58`・`sender.rs:17`（deep-review R2） | 1 万行を超える溜まりは数時間かかる | 実物（コード） | 2 |
+| 網を切った Sandbox の中でも、CH21 の `install-server.ps1` で入れたサーバへ loopback で HTTP が届く | D5（仮）の反転条件 | Windows Sandbox の `.wsb` に `<Networking>Disable</Networking>` を指定し、`install-server.ps1` 後に `/healthz` を 1 回確認（2026-12-19） | 通った | 実物 | 5 |
