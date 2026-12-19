@@ -34,7 +34,7 @@
 
 ## Task 1: 量の統計のスクリプトと、仮の量（design D7・D8。【Q4】【Q5】【Q6】）
 
-- [ ] 1.1 `tools/runtime-tests/stats.sh <写しの置き場>` を書く。使い捨ての `postgres:17` のコンテナ（`tools/backup-roundtrip.sh` と同じ立て方。名前に `$$` を入れる）に写しを戻し、
+- [x] 1.1 `tools/runtime-tests/stats.sh <写しの置き場>` を書く。使い捨ての `postgres:17` のコンテナ（`tools/backup-roundtrip.sh` と同じ立て方。名前に `$$` を入れる）に写しを戻し、
   決まった SQL でソースごとの件数・1 件の本文の大きさの分布（中央値・95 パーセンタイル・最大）・1 日の件数の最大・1 日の本文の合計の大きさの最大と、統計を取った日の日付 1 つを出し、JSON を `~/.local/state/ashiato2/runtime-tests/stats-<日付>.json` に書く。
   psql は `-X -q -t -A -v VERBOSITY=sqlstate`、標準エラーは `$TMPDIR` の一時のファイルに受けて `^[0-9A-Z]{5}$` の行だけを拾い、読んだら消す。戻しの道具の出力も一時のファイルに受けて終了コードだけを使う。`trap` でコンテナと volume を通っても落ちても消す。
   `--self-test` は、文字列・位置・時刻を持つ偽の記録の写しを自分で作り（`tools/seed.sh` と同じ偽データの形）、(a) 出力の JSON・標準出力・標準エラーに偽の値・記録の日付が現れない、
@@ -42,7 +42,7 @@
   `--check-volumes <ファイル>` は `volumes.env` の各行が `<名前>=<有効数字 2 桁以内の整数>` か `STATS_DATE=YYYY-MM-DD` だけかを見る。
   Scenario: `統計のスクリプトは、数と日付だけを出す`・`集計が落ちると、段の名前とエラーの種類だけを出す`・`使い捨ての DB は、通っても落ちても消える`・`repo に書く量は、丸めた値と統計の日付だけ`
   検証: `scripts/quiet-run stats -- tools/runtime-tests/stats.sh --self-test` rc=0
-- [ ] 1.2 `tools/runtime-tests/volumes.env` を design D8 の仮の値で書く（`PC_BACKLOG_ROWS=14000`・`PC_BODY_P50_BYTES`・`PC_BODY_P95_BYTES`・`PC_BODY_MAX_BYTES`・`PC_DAY_BYTES`・`PHONE_UNSENT_ROWS=20000`・`STATS_DATE`（CH34 の実測の日 `2026-12-05`））。
+- [x] 1.2 `tools/runtime-tests/volumes.env` を design D8 の仮の値で書く（`PC_BACKLOG_ROWS=14000`・`PC_BODY_P50_BYTES`・`PC_BODY_P95_BYTES`・`PC_BODY_MAX_BYTES`・`PC_DAY_BYTES`・`PHONE_UNSENT_ROWS=20000`・`STATS_DATE`（CH34 の実測の日 `2026-12-05`））。
   大きさの値は CH34 の公開の実測（7,013 行・14.5 MB）から D8 の混ぜ方で決め、有効数字 2 桁に丸める。
   検証: `tools/runtime-tests/stats.sh --check-volumes tools/runtime-tests/volumes.env` rc=0
 
