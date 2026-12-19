@@ -69,12 +69,53 @@ download_release_zips() {
 }
 zip_dir_ok() { compgen -G "$1/ashiato-server-*-windows-x86_64.zip" >/dev/null && compgen -G "$1/ashiato-collector-windows-*.zip" >/dev/null; }
 
+# 出力が空でなく、全行が uuid のときだけ識別子の一覧とみなす（エラーの文面を記録の行と数えない）。
+ids_ok() {
+  local line n=0
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    [[ "$line" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] || return 1
+    n=$((n + 1))
+  done <<<"$1"
+  [ "$n" -ge 1 ]
+}
+
+# server.json は利用者（ExistingLogin）からは読めない（ACL）。System で読む台本を共有のフォルダへ置いて走らせる。
 db_ids() {
-  TSUKAU_STATE="$1" "$pc" exec '
-    $s = Get-Content -Raw C:\ProgramData\ashiato\settings\server.json | ConvertFrom-Json
-    $p = (Get-ChildItem "C:\Program Files\ashiato" -Filter psql.exe -Recurse | Select-Object -First 1).FullName
-    & $p $s.DATABASE_URL -Atc "select id from core.event order by id"
-  ' | tr -d '\r'
+  local state=$1 share out
+  share=$(cat "$state/share-dir")
+  { printf '\xEF\xBB\xBF'; cat <<'PS1'; } >"$share/pc/ch46-db-ids.ps1"
+$ErrorActionPreference = 'Stop'
+$s = Get-Content -Raw C:\ProgramData\ashiato\settings\server.json | ConvertFrom-Json
+$p = (Get-ChildItem "C:\Program Files\ashiato" -Filter psql.exe -Recurse | Select-Object -First 1).FullName
+& $p $s.DATABASE_URL -Atc "select id from core.event order by id"
+if ($LASTEXITCODE -ne 0) { throw "psql rc=$LASTEXITCODE" }
+PS1
+  out=$(TSUKAU_STATE="$state" "$pc" run System ch46-db-ids.ps1 | tr -d '\r' | sed -e 's/[[:space:]]*$//' -e '/^$/d') || true
+  ids_ok "$out" || { printf '%s\n' "$out" >"$state/db-ids.err"; return 1; }
+  printf '%s\n' "$out"
+}
+
+# 収集アプリは記録を送り箱に貯めて約 300 秒ごとに送る（2026-12-20 の実測: 起動から 300 秒後に 4 行入った）。
+# 記録の行が DB に入るまで、上限つきで待つ。入れば識別子の一覧を出す。
+wait_ids() {
+  local state=$1 limit=${2:-480} start=$SECONDS out
+  while :; do
+    out=$(db_ids "$state") && { printf '%s\n' "$out"; return 0; }
+    [ $((SECONDS - start)) -lt "$limit" ] || return 1
+    sleep 10
+  done
+}
+
+# 収集アプリを止めた後、送りかけの分が入り終わるのを待つ（行数が 2 回続けて変わらない）。
+wait_rows_settled() {
+  local state=$1 prev=-1 now same=0 i
+  for i in $(seq 1 30); do
+    now=$(db_ids "$state" 2>/dev/null | wc -l) || now=0
+    if [ "$now" -eq "$prev" ]; then same=$((same + 1)); [ "$same" -ge 2 ] && return 0; else same=0; fi
+    prev=$now; sleep 5
+  done
+  return 1
 }
 
 run_sandbox() {
@@ -94,7 +135,7 @@ run_sandbox() {
   grep -q 'collector=running' "$state/collector.out" || { echo "$name: 落ちた（収集アプリの起動）"; rc=1; }
   if [ "$name" = fresh ]; then
     grep -q 'INFO_NET=網を切った' "$state/ready" || { echo "$name: 落ちた（網を切った Sandbox）"; rc=1; }
-    rows=$(db_ids "$state" | sed '/^$/d' | wc -l) || rows=0
+    rows=$(wait_ids "$state" | sed '/^$/d' | wc -l) || rows=0
     fresh_observation_ok "$rows" 2xx "$(TSUKAU_STATE=$state "$pc" exec 'icacls C:\ProgramData\ashiato /T' 2>/dev/null || true)" || rc=1
   else
     [ -s "$state/before.ids" ] && [ -s "$state/after.ids" ] || { echo "$name: 走らなかった（前の版の記録を控えられない）"; rc=2; }
@@ -115,9 +156,18 @@ run_upgrade() {
     kill "$up_pid" 2>/dev/null || true; wait "$up_pid" 2>/dev/null || true
     "$hook" down "$root" "$state" pc >/dev/null 2>&1 || true; return 2
   fi
-  before=$(db_ids "$state" || true); printf '%s\n' "$before" >"$state/before.ids"
+  # 前の版を入れる段は、記録が DB に入るまで（入らなければ前の版の問題で、今の版の不具合ではない）
+  if ! wait_ids "$state" >/dev/null; then
+    echo 'upgrade: 走らなかった（前の版の記録が DB に入らない）'; head -n 5 "$state/db-ids.err" 2>/dev/null || true
+    "$hook" down "$root" "$state" pc >/dev/null 2>&1 || true; wait "$up_pid" 2>/dev/null || true; return 2
+  fi
   TSUKAU_STATE=$state "$pc" exec 'Get-Process -Name ashiato-collector-windows -ErrorAction SilentlyContinue | ForEach-Object { taskkill.exe /T /F /PID $_.Id }' >/dev/null 2>&1 || true
-  sleep 2
+  wait_rows_settled "$state" || true
+  if ! before=$(db_ids "$state"); then
+    echo 'upgrade: 走らなかった（前の版の記録を控えられない）'; head -n 5 "$state/db-ids.err" 2>/dev/null || true
+    "$hook" down "$root" "$state" pc >/dev/null 2>&1 || true; wait "$up_pid" 2>/dev/null || true; return 2
+  fi
+  printf '%s\n' "$before" >"$state/before.ids"
   # 起動時に read-only で map した前版の zip 置き場は、Sandbox 起動後の
   # ホスト側の差し替えが中から見えないことがある。書き込み可能な共有を
   # 経由して現行版を Sandbox 内の C:\tsukau\zips へ明示的に入れる。
@@ -142,14 +192,16 @@ run_upgrade() {
     # 同じセッションで前景の変化を作る。窓ができる前の AppActivate は
     # 例外になるため、Notepad のメイン窓を待って Win32 API で前景化し、
     # CH21 の案内どおり SendKeys を使う。
-    TSUKAU_STATE=$state "$pc" exec '$p = Start-Process notepad.exe -PassThru; for ($i = 0; $i -lt 20; $i++) { $p.Refresh(); if ($p.MainWindowHandle -ne 0) { break }; Start-Sleep -Milliseconds 500 }; if ($p.MainWindowHandle -eq 0) { throw "Notepad の窓ができない" }; Add-Type -TypeDefinition "using System; using System.Runtime.InteropServices; public static class Ch46Window { [DllImport(`"user32.dll`")] public static extern bool SetForegroundWindow(IntPtr hWnd); }"; if (-not [Ch46Window]::SetForegroundWindow($p.MainWindowHandle)) { throw "Notepad を前景にできない" }; Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait("ashiato{ENTER}"); Start-Sleep -Seconds 10' \
+    # Sandbox には notepad.exe が無いことがある（2026-12-20 の実測）。無ければ cmd.exe の窓を使う。
+    TSUKAU_STATE=$state "$pc" exec '$exe = if (Get-Command notepad.exe -ErrorAction SilentlyContinue) { "notepad.exe" } else { "cmd.exe" }; $p = Start-Process $exe -PassThru; for ($i = 0; $i -lt 20; $i++) { $p.Refresh(); if ($p.MainWindowHandle -ne 0) { break }; Start-Sleep -Milliseconds 500 }; if ($p.MainWindowHandle -eq 0) { throw "Notepad の窓ができない" }; Add-Type -TypeDefinition "using System; using System.Runtime.InteropServices; public static class Ch46Window { [DllImport(`"user32.dll`")] public static extern bool SetForegroundWindow(IntPtr hWnd); }"; if (-not [Ch46Window]::SetForegroundWindow($p.MainWindowHandle)) { throw "Notepad を前景にできない" }; Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait("ashiato{ENTER}"); Start-Sleep -Seconds 10' \
       >"$state/upgrade-observation.out" 2>&1 || rc=1
   fi
   after=
   if [ "$rc" -eq 0 ]; then
     # collector の送信周期（300 秒）を超えて更新後の自然観測を待つ。
-    for _ in $(seq 1 72); do
-      sleep 5
+    local start=$SECONDS
+    while [ $((SECONDS - start)) -lt 480 ]; do
+      sleep 10
       after=$(db_ids "$state" || true)
       if upgrade_observation_ok "$before" "$after" >/dev/null 2>&1; then break; fi
     done
@@ -166,21 +218,28 @@ run_upgrade() {
   return "$rc"
 }
 
+# set -e は `!` を付けた失敗で止まらないので、落ちるはずの確かめはこれで書く。
+must_fail() { if "$@" >/dev/null 2>&1; then echo "NG: 落ちるはずが通った: $*" >&2; exit 1; fi; }
+
 self_test() {
   local t m fake_gh; t=$(mktemp -d "$tmp/ashiato-sandbox-self.XXXXXX"); trap 'rm -rf "$t"' RETURN
   m=$t/manifest; printf '%s\n' ashiato-server.exe pgsql/bin/vcruntime140_1.dll >"$m"
   echo '== Scenario: まっさらな Windows に配る zip を入れると、PC の収集アプリの記録がサーバに届く'; fresh_observation_ok 1 2xx 'BUILTIN\Administrators:(F)'
-  echo '== Scenario: DLL の欠けた zip の目録を与えると、DB の初期化の段の判定が落ちる'; manifest_ok "$m"; sed -i '/vcruntime140_1.dll/d' "$m"; ! manifest_ok "$m"; printf '%s\n' vcruntime140_1.dll >>"$m"
+  echo '== Scenario: DLL の欠けた zip の目録を与えると、DB の初期化の段の判定が落ちる'; manifest_ok "$m"; sed -i '/vcruntime140_1.dll/d' "$m"; must_fail manifest_ok "$m"; printf '%s\n' vcruntime140_1.dll >>"$m"
   echo '== Scenario: Sandbox を起こせないときは、通ったと別の終了コードで終わり、受け皿に置く'; echo 'fresh: 通った'; echo 'upgrade: 走らなかった（Sandbox を起こせない）'
   echo '== Scenario: 前の版を入れてから今の版に更新しても、更新する前の記録が残り、更新の後の記録も届く'; upgrade_observation_ok $'a\nb' $'a\nb\nc'
-  echo '== Scenario: 更新する前の記録の行が 1 つでも欠けると、更新する前の記録が残るの判定が落ちる'; ! upgrade_observation_ok $'a\nb' $'a\nc'
-  echo '== Scenario: 更新の後に新しい記録の行が入らないと、更新の後の記録が入るの判定が落ちる'; ! upgrade_observation_ok $'a\nb' $'a\nb'
-  echo '== Scenario: 前の版の配布物を取れないときは、前の版から更新する経路を走らなかったとして、通ったと別の終了コードで終わる'; fake_gh=$t/gh; printf '#!/usr/bin/env bash\nexit 1\n' >"$fake_gh"; chmod +x "$fake_gh"; ! RUNTIME_TESTS_GH="$fake_gh" download_commit_zips dead "$t/nope"
+  echo '== Scenario: 更新する前の記録の行が 1 つでも欠けると、更新する前の記録が残るの判定が落ちる'; must_fail upgrade_observation_ok $'a\nb' $'a\nc'
+  echo '== Scenario: 更新の後に新しい記録の行が入らないと、更新の後の記録が入るの判定が落ちる'; must_fail upgrade_observation_ok $'a\nb' $'a\nb'
+  echo '== Scenario: 前の版の配布物を取れないときは、前の版から更新する経路を走らなかったとして、通ったと別の終了コードで終わる'; fake_gh=$t/gh; printf '#!/usr/bin/env bash\nexit 1\n' >"$fake_gh"; chmod +x "$fake_gh"; RUNTIME_TESTS_GH="$fake_gh" must_fail download_commit_zips dead "$t/nope"
   mkdir "$t/repo"; git -C "$t/repo" init -q; git -C "$t/repo" config user.email test@example.invalid; git -C "$t/repo" config user.name test
   touch "$t/repo/a"; git -C "$t/repo" add a; git -C "$t/repo" commit -qm old; old=$(git -C "$t/repo" rev-parse HEAD)
   touch "$t/repo/b"; git -C "$t/repo" add b; git -C "$t/repo" commit -qm now; now=$(git -C "$t/repo" rev-parse HEAD)
   printf '#!/usr/bin/env bash\nold=%s\nnow=%s\nif [ "$2" = list ]; then printf "build-0.9.0\\nbuild-0.10.0\\nbuild-9.0.0\\nbuild-1.0.0\\n"; else case "$3" in build-0.9.0|build-0.10.0) printf "%%s\\n" "$old" ;; build-1.0.0) printf "%%s\\n" "$now" ;; *) printf "deadbeef\\n" ;; esac; fi\n' "$old" "$now" >"$fake_gh"; chmod +x "$fake_gh"
   chosen=$(cd "$t/repo" && RUNTIME_TESTS_GH="$fake_gh" previous_release "$now"); [ "$chosen" = build-0.10.0 ]
+  # DB の読み取りが断られた文面を記録の行と数えない（2026-12-20: 利用者の権限の Access is denied を行数で数えていた）
+  ids_ok $'0b9e2a4c-1f3d-4c5e-8a7b-6d5c4b3a2f10\n7c1d2e3f-4a5b-4c6d-9e8f-0a1b2c3d4e5f'
+  must_fail ids_ok $'Get-Content : Access is denied\nAt C:\\tsukau\\share\\in\\cmd-4.ps1:2 char:10'
+  must_fail ids_ok ''
   echo 'OK: sandbox-install self-test'
 }
 
