@@ -4,6 +4,7 @@ set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # 観測を出す部品（die・die_seen・ng_report と、命令の記録の包み）。NG の行は部品の口だけが出す（CH16）
 . "$root/tools/release/check-ng-observations.sh"
+. "$root/tools/release/test-label-env.sh"
 PROGRAM='C:/Program Files/ashiato'
 UPDATER="$PROGRAM/ashiato-updater.exe"
 UPDATER_DIR='C:/ProgramData/ashiato-updater'
@@ -203,8 +204,10 @@ extract_zip() {
 
 install_zip() {
   local archive="$1" output="$2" test_url=''
+  use_test_label_key_for "$archive" || die '試験の公開鍵を試験の zip に渡せない'
   extract_zip "$archive" "$WORK/unpacked"
   [[ -f "$WORK/unpacked/ashiato-setup.exe" ]] || die 'zip にインストーラが無い'
+  place_test_label_signature "$archive" "$WORK/unpacked" || die '試験の署名ファイルをインストーラの横に置けない'
   if [[ "$archive" == *package-windows-test* ]]; then test_url="$URL"; fi
   if [[ -n "$test_url" ]]; then
     printf '%s\n%s\n' "$TEST_PASSWORD" "$TEST_PASSWORD" |
@@ -227,6 +230,17 @@ repair_password() {
   fi
 }
 
+# 試験の zip（開発版でないもの）を入れた後、プログラムの置き場にその番号の署名ファイルがあるか（review/code.md R40）。
+# 配る形の zip と開発版の zip は署名ファイルを持たないので見ない
+assert_program_label_signature() {
+  local archive="$1" version
+  [[ "$archive" == *package-windows-test* ]] || return 0
+  [[ "$(basename "$archive")" != *-dev.* ]] || return 0
+  version="$(test_label_archive_version "$archive")"
+  [[ -f "$PROGRAM/ashiato-label-${version}-build.sig" ]] ||
+    die "初めてのインストールの後、プログラムの置き場に署名ファイルが無い: ashiato-label-${version}-build.sig"
+}
+
 check_zip() {
   local archive="$1" out
   [[ "$(uname -s)" == MINGW* || "$(uname -s)" == MSYS* ]] || die '実地の確かめは Windows（Git Bash）でだけ走る'
@@ -241,6 +255,10 @@ check_zip() {
   start_receiver "$WORK/requests"
   echo '=== 更新係（配る zip | 試験の zip）'
   install_zip "$archive" "$out" || { cat "$out" >&2; die '更新係を含むインストールが失敗'; }
+  # 何も入っていない PC へのインストールでも、横の署名ファイルが通ればインストーラがプログラムの置き場へ並べる。
+  # 走らせ直し・repair はプログラムの置き場のインストーラで走るので、ここで手で写さず、置かれたことを確かめる
+  # （手で写すと、初めてのインストールが置かない不具合を隠す。review/code.md R40）
+  assert_program_label_signature "$archive"
 
   echo '== Scenario: 更新係はサービス専用のアカウントで自動で起きる'
   assert_service ashiato-updater
@@ -288,6 +306,27 @@ check_zip() {
     grep -Eq 'unreachable|timeout' "$UPDATER_DIR/checks.jsonl" || die '配布元に届かない記録が無い'
   fi
 
+  # 配る形の zip は何も入っていない段でだけ入れる（ST64 D8）。入っている PC での走らせ直し・repair は、試験の鍵を
+  # 読まない配る形ではラベルの守りで止まるので、その Scenario は試験の zip で見る。配る形では止まることを見る
+  if [[ "$archive" != *package-windows-test* ]]; then
+    local release_settings_sum release_rerun_out="$WORK/release-rerun.out"
+    release_settings_sum="$(sha256sum 'C:/ProgramData/ashiato/settings/server.json' | cut -d' ' -f1)"
+    if repair_password "$archive" | "$PROGRAM/ashiato-setup.exe" install >"$release_rerun_out" 2>&1; then
+      die '入っている PC で配る形の走らせ直しが進んだ（ラベルの守りを通った）'
+    fi
+    grep -Fq 'は入りませんでした' "$release_rerun_out" || { cat "$release_rerun_out" >&2; die '配る形の走らせ直しがラベルの守りでない理由で止まった'; }
+    [[ "$(sha256sum 'C:/ProgramData/ashiato/settings/server.json' | cut -d' ' -f1)" == "$release_settings_sum" ]] ||
+      die '守りで止まった走らせ直しが設定を書き換えた'
+  else
+    check_installed_rerun "$archive"
+  fi
+  echo 'OK: 更新係の Windows CI の実地の確かめ'
+}
+
+# 入っている PC での走らせ直しと repair（試験の zip だけ。プログラムの置き場のインストーラが試験の鍵の署名ファイルで
+# ラベルの守りを通る。ST64 D8・review/code.md R19）
+check_installed_rerun() {
+  local archive="$1"
   echo '== Scenario: 更新係の無いインストールを走らせ直すと、更新係が足される'
   local settings_sum db_sum
   settings_sum="$(sha256sum 'C:/ProgramData/ashiato/settings/server.json' | cut -d' ' -f1)"
@@ -319,7 +358,6 @@ check_zip() {
   assert_disabled_setting "$UPDATER_DIR/settings/check.json"
   assert_disabled_service ashiato-updater
   [[ "$(sha256sum "$UPDATER_DIR/checks.jsonl" | cut -d' ' -f1)" == "$updater_sum" ]] || die 'repair が更新係の記録を変えた'
-  echo 'OK: 更新係の Windows CI の実地の確かめ'
 }
 
 self_test() {

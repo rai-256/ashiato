@@ -6,6 +6,7 @@ shopt -s extglob
 trap 'rc_err=$?; [[ $- != *e* ]] || echo "NG: 予期しない失敗（行 $LINENO・rc=$rc_err）: $BASH_COMMAND" >&2' ERR
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+. "$root/tools/release/test-label-env.sh"
 # 走っている Scenario の置き場（落ちたときに出力と観測の末尾を出す。$work は終わりに消える）
 current_scenario_work=''
 die() {
@@ -263,8 +264,11 @@ extract_zip() {
 
 install_zip() {
   local archive="$1" destination="$2" output="$3" action="${4:-install}"; shift 4
+  use_test_label_key_for "$archive" || die '試験の公開鍵を試験の zip に渡せない'
   extract_zip "$archive" "$destination"
   [[ -x "$destination/ashiato-setup.exe" || -f "$destination/ashiato-setup.exe" ]] || die 'zip にインストーラが無い'
+  # 2 回目からは「入っている」PC へ入れるので、試験の zip の署名ファイルをインストーラの横に置く（review/code.md R19）
+  place_test_label_signature "$archive" "$destination" || die '試験の署名ファイルをインストーラの横に置けない'
   printf '%s\n%s\n' 'st58-test-password-012345' 'st58-test-password-012345' |
     env "$@" "$destination/ashiato-setup.exe" "$action" >"$output" 2>&1
 }

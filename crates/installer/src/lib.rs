@@ -3,6 +3,8 @@ pub mod backup_setup;
 pub mod commands;
 pub mod console;
 pub mod db;
+pub mod install_guard;
+pub mod label_keys;
 pub mod layout;
 pub mod offsite;
 pub mod password;
@@ -14,11 +16,187 @@ pub use ashiato_offsite_key::OffsiteKey;
 #[cfg(test)]
 mod tests {
     use super::commands::SetupCommand;
+    use super::install_guard::{self, InstalledMarkers};
     use super::update_plan::*;
-    use super::{commands, db, layout, password, secrets, state};
+    use super::{commands, db, label_keys, layout, password, secrets, state};
     use std::fs;
     use std::path::Path;
     use tempfile::TempDir;
+
+    fn st64_guard_markers() -> InstalledMarkers {
+        InstalledMarkers {
+            server_settings: false,
+            owner_settings: false,
+            pg_version: false,
+            server_executable: false,
+            collector_directory: false,
+        }
+    }
+
+    #[test]
+    fn st64_guard_server_settings_counts_as_installed() {
+        let mut markers = st64_guard_markers();
+        markers.server_settings = true;
+        assert!(install_guard::release_is_installed(markers));
+    }
+    #[test]
+    fn st64_guard_owner_settings_counts_as_installed() {
+        let mut markers = st64_guard_markers();
+        markers.owner_settings = true;
+        assert!(install_guard::release_is_installed(markers));
+    }
+    #[test]
+    fn st64_guard_pg_version_counts_as_installed() {
+        let mut markers = st64_guard_markers();
+        markers.pg_version = true;
+        assert!(install_guard::release_is_installed(markers));
+    }
+    #[test]
+    fn st64_guard_server_executable_counts_as_installed() {
+        let mut markers = st64_guard_markers();
+        markers.server_executable = true;
+        assert!(install_guard::release_is_installed(markers));
+    }
+    #[test]
+    fn st64_guard_collector_directory_counts_as_installed() {
+        let mut markers = st64_guard_markers();
+        markers.collector_directory = true;
+        assert!(install_guard::release_is_installed(markers));
+    }
+    #[test]
+    fn st64_guard_empty_pc_does_not_require_a_signature() {
+        assert!(!install_guard::release_is_installed(st64_guard_markers()));
+    }
+    #[test]
+    fn st64_guard_development_build_does_not_require_a_signature() {
+        let mut markers = st64_guard_markers();
+        markers.pg_version = true;
+        assert!(!install_guard::should_check(
+            "install",
+            "0.1.0-dev.20261214",
+            markers
+        ));
+    }
+    #[test]
+    fn st64_guard_install_requires_a_signature_on_a_release_pc() {
+        let mut markers = st64_guard_markers();
+        markers.pg_version = true;
+        assert!(install_guard::should_check("install", "0.1.0", markers));
+    }
+    // Scenario: 修復は、実行ファイルを置き換えうるので署名ファイルを確かめる
+    #[test]
+    fn st64_guard_repair_requires_a_signature_on_a_release_pc() {
+        let mut markers = st64_guard_markers();
+        markers.pg_version = true;
+        assert!(install_guard::should_check("repair", "0.1.0", markers));
+        assert!(!install_guard::should_check(
+            "repair",
+            "0.1.0-dev.20261214",
+            markers
+        ));
+    }
+    // 何も入っていない PC の install・repair でも、通る署名ファイルがあればプログラムの置き場へ並べる（review/code.md R40）。
+    // 開発版と、実行ファイルを置かないサブコマンドは並べない
+    #[test]
+    fn st64_guard_fresh_install_places_a_passing_signature() {
+        assert!(install_guard::places_label_on_fresh_install(
+            "install", "0.1.0"
+        ));
+        assert!(install_guard::places_label_on_fresh_install(
+            "repair", "0.1.0"
+        ));
+        assert!(!install_guard::places_label_on_fresh_install(
+            "install",
+            "0.1.0-dev.20261214"
+        ));
+        for command in ["password", "update-check", "rollback", "uninstall"] {
+            assert!(!install_guard::places_label_on_fresh_install(
+                command, "0.1.0"
+            ));
+        }
+    }
+    // Scenario: パスワード・更新の確認のサブコマンドは、署名ファイルを確かめない
+    #[test]
+    fn st64_guard_password_does_not_check_signature() {
+        let mut markers = st64_guard_markers();
+        markers.pg_version = true;
+        assert!(!install_guard::should_check("password", "0.1.0", markers));
+    }
+    #[test]
+    fn st64_guard_update_check_does_not_check_signature() {
+        let mut markers = st64_guard_markers();
+        markers.pg_version = true;
+        assert!(!install_guard::should_check(
+            "update-check",
+            "0.1.0",
+            markers
+        ));
+    }
+    #[test]
+    fn st64_guard_rollback_does_not_check_signature() {
+        let mut markers = st64_guard_markers();
+        markers.pg_version = true;
+        assert!(!install_guard::should_check("rollback", "0.1.0", markers));
+    }
+    #[test]
+    fn st64_guard_uninstall_does_not_check_signature() {
+        let mut markers = st64_guard_markers();
+        markers.pg_version = true;
+        assert!(!install_guard::should_check("uninstall", "0.1.0", markers));
+    }
+    // 読めない・無い・合わないのどれでも、断る文言は D5 の形（版・定型文・理由）（review/code.md R25）
+    #[test]
+    fn st64_guard_refusal_message_has_version_fixed_text_and_reason() {
+        assert_eq!(
+            install_guard::refusal_message("0.1.0", "ashiato-server.exe を読めない: 見つからない"),
+            "正式版 0.1.0 は入りませんでした。ラベルを一度も付けていない組み立ては、正式版の上に入れません。理由: ashiato-server.exe を読めない: 見つからない"
+        );
+    }
+    #[test]
+    fn st64_guard_searches_setup_directory_before_downloads() {
+        let candidates = install_guard::signature_candidates(
+            Path::new(r"C:\setup"),
+            Path::new(r"C:\Downloads"),
+            "0.1.0",
+        );
+        assert_eq!(
+            candidates[0].file_name().and_then(|name| name.to_str()),
+            Some("ashiato-label-0.1.0-build.sig")
+        );
+        assert_eq!(
+            candidates[1].file_name().and_then(|name| name.to_str()),
+            Some("ashiato-label-0.1.0-build.sig")
+        );
+        assert!(candidates[0]
+            .parent()
+            .is_some_and(|path| path.ends_with(r"C:\setup")));
+        assert!(candidates[1]
+            .parent()
+            .is_some_and(|path| path.ends_with(r"C:\Downloads")));
+    }
+
+    #[test]
+    fn st64_keys_empty_build_rejects_every_signature() {
+        // Scenario: 公開鍵の無い commit の配る組み立ても組める
+        let vectors: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../docs/contracts/label-sig-vectors.json"
+        ))
+        .expect("署名材料の JSON");
+        let case = &vectors["cases"][0];
+        assert_eq!(
+            label_keys::verify_label_signature_with_keys(
+                &[],
+                case["signature_file"]
+                    .as_str()
+                    .expect("署名ファイル")
+                    .as_bytes(),
+                case["number"].as_str().expect("番号"),
+                case["executable"].as_str().expect("実行ファイル"),
+                case["sha256"].as_str().expect("SHA-256"),
+            ),
+            Err(ashiato_update_check::LabelVerificationError::UntrustedKey)
+        );
+    }
 
     #[test]
     fn st58_plan_version_decision_distinguishes_rerun_update_and_other_channel() {

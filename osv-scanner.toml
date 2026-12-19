@@ -144,10 +144,6 @@ id = "GHSA-fghv-69vj-qj49"
 ignoreUntil = "2027-02-06"
 reason = "届かない: 携帯の組み立ての道具と計測テストの実行基盤の試験専用"
 [[IgnoredVulns]]
-id = "GHSA-g3hv-75wg-m249"
-ignoreUntil = "2027-02-06"
-reason = "届かない: 画面の開発用依存（試験と組み立て）専用"
-[[IgnoredVulns]]
 id = "GHSA-gcjf-9mgh-3p7g"
 ignoreUntil = "2027-02-06"
 reason = "届かない: 携帯の組み立ての道具と計測テストの実行基盤の試験専用"

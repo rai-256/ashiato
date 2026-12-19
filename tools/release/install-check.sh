@@ -4,6 +4,7 @@ set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # 観測を出す部品（die・die_seen・ng_report と、命令の記録の包み）。NG の行は部品の口だけが出す（CH16）
 . "$root/tools/release/check-ng-observations.sh"
+. "$root/tools/release/test-label-env.sh"
 usage() { echo "使い方: $0 <配布 zip> | --self-test | --list | --probe-console | --check-coverage <change>" >&2; exit 2; }
 
 scenario_names=(
@@ -694,7 +695,12 @@ run_as_other() {
 run_as_admin() {
   local user="$1" password="$2" cmdline="$3" name='ashiato-install-check-admin' script='C:/Users/Public/ashiato-install-check-admin.cmd'
   # タスクの命令の行は長さに上限があるので、走らせる行は .cmd のファイルに置く
-  printf '@echo off\r\n%s\r\n' "$cmdline" >"$script"
+  # 別の利用者のタスクは今の環境を受け継がない。試験の zip の公開鍵（ST64 D4）は .cmd の中で渡す
+  if [[ -n "${ASHIATO_SETUP_TEST_LABEL_PUBKEY:-}" ]]; then
+    printf '@echo off\r\nset "ASHIATO_SETUP_TEST_LABEL_PUBKEY=%s"\r\n%s\r\n' "$ASHIATO_SETUP_TEST_LABEL_PUBKEY" "$cmdline" >"$script"
+  else
+    printf '@echo off\r\n%s\r\n' "$cmdline" >"$script"
+  fi
   schtasks.exe /Create /TN "$name" /TR "$(win "$script")" /RU "$user" /RP "$password" \
     /RL HIGHEST /SC ONCE /ST 23:59 /F >/dev/null
   schtasks.exe /Run /TN "$name" >/dev/null
@@ -744,7 +750,9 @@ remove_users() {
 # 前の回のインストールを消し、まっさらな機械にする（状態の置き場も消す）。
 clean_machine() {
   local service
-  for service in ashiato-server ashiato-db ashiato-updater; do
+  # install-windows の前段 label-guard-install.sh は開発版も起動する。55401 の開発用 DB を
+  # 残すと、この後の正式版 repair の一時待受を検査するときに別の postgres として混ざる。
+  for service in ashiato-server ashiato-db ashiato-updater ashiato-server-dev ashiato-db-dev ashiato-updater-dev; do
     if sc.exe query "$service" >/dev/null 2>&1; then
       sc.exe stop "$service" >/dev/null 2>&1 || true
       local until=$((SECONDS + 120))
@@ -755,13 +763,18 @@ clean_machine() {
   taskkill.exe /F /IM postgres.exe >/dev/null 2>&1 || true
   reg.exe delete 'HKLM\Software\Microsoft\Windows\CurrentVersion\Uninstall\ashiato' /f >/dev/null 2>&1 || true
   rm -rf "$PROGRAM"
+  rm -rf 'C:/Program Files/ashiato-dev'
   rm -rf 'C:/ProgramData/ashiato-updater'
-  if [[ -e "$STATE" ]]; then
-    icacls.exe "$(win "$STATE")" /setowner '*S-1-5-32-544' /T /C /L >/dev/null 2>&1 || true
-    icacls.exe "$(win "$STATE")" /grant '*S-1-5-32-544:(OI)(CI)F' /T /C /L >/dev/null 2>&1 || true
-    rm -rf "$STATE"
-  fi
-  [[ ! -e "$STATE" ]] || die '前の回の状態の置き場を消せない'
+  rm -rf 'C:/ProgramData/ashiato-updater-dev'
+  local state_dir
+  for state_dir in "$STATE" 'C:/ProgramData/ashiato-dev'; do
+    if [[ -e "$state_dir" ]]; then
+      icacls.exe "$(win "$state_dir")" /setowner '*S-1-5-32-544' /T /C /L >/dev/null 2>&1 || true
+      icacls.exe "$(win "$state_dir")" /grant '*S-1-5-32-544:(OI)(CI)F' /T /C /L >/dev/null 2>&1 || true
+      rm -rf "$state_dir"
+    fi
+    [[ ! -e "$state_dir" ]] || die "前の回の状態の置き場を消せない: $state_dir"
+  done
   rm -rf "$PROFILE_U/ashiato"
   icacls.exe "$(win "$DOWNLOADS_U")" /remove:g 'NT SERVICE\ashiato-server' /L >/dev/null 2>&1 || true
 }
@@ -823,6 +836,8 @@ common_setup() {
   WORK="$(mktemp -d "${TMPDIR:-/tmp}/ashiato-install.XXXXXX")"
   ng_inputs
   extract_zip "$archive" "$WORK/unpacked"
+  # 試験の zip は署名ファイルをインストーラの横に置く（入っている PC へ入れ直す回がラベルの守りを通る。review/code.md R19・D8）
+  place_test_label_signature "$archive" "$WORK/unpacked" || die '試験の署名ファイルをインストーラの横に置けない'
   SETUP="$WORK/unpacked/ashiato-setup.exe"
   [[ -f "$SETUP" && -f "$WORK/unpacked/ashiato-server.exe" && -f "$WORK/unpacked/pgsql/bin/postgres.exe" ]] ||
     die 'zip にインストーラ・サーバ・PostgreSQL が揃っていない'
@@ -1368,6 +1383,30 @@ check_release_zip() {
   with_settings_write cp "$WORK/settings.saved" "$SETTINGS"
   start_service ashiato-server; wait_healthz 150
 
+  # 配る形の zip は何も入っていない段でだけ入れる。入っている PC へ入れ直すと、試験の鍵を読まない配る形は
+  # ラベルの守りで止まる（ST64 D8）。走らせ直し・repair・入れ直しの Scenario は試験の zip で見る（check_installed_pc）
+  local guard_settings_sum
+  guard_settings_sum="$(sha256sum <"$SETTINGS")"
+  if install_with '' install >"$out" 2>&1; then die '入っている PC で配る形の走らせ直しが進んだ（ラベルの守りを通った）'; fi
+  grep -Fq 'は入りませんでした' "$out" || { cat "$out" >&2; die '配る形の走らせ直しがラベルの守りでない理由で止まった'; }
+  [[ "$(sha256sum <"$SETTINGS")" == "$guard_settings_sum" ]] || die '守りで止まった走らせ直しが設定を書き換えた'
+
+  "$PROGRAM/ashiato-setup.exe" uninstall >/dev/null 2>&1 || true
+  sleep 5
+  clean_machine
+  echo 'OK: 配る zip の実地の確かめ'
+}
+
+# ---------------------------------------------------------------------------
+# 入っている PC での走らせ直し・repair・入れ直し（試験の zip で走らせる。インストーラの横に試験の鍵の署名ファイルを
+# 置き、試験用の環境変数で公開鍵を渡してラベルの守りを通す。ST64 D8・review/code.md R19）
+# 呼ぶ前に、何も入っていない PC へ $PW1 で入れ、サーバが答える形にしておく
+# ---------------------------------------------------------------------------
+check_installed_pc() {
+  local out="$WORK/out" me lines records
+  me="$(runner_account)"
+  records="$(app_sql 'select count(*) from core.source')"
+
   echo '== Scenario: 走らせ直しても秘密と DB は変わらない'
   local settings_sum db_oid
   local owner_sum
@@ -1543,7 +1582,7 @@ check_release_zip() {
   clean_machine
   rm -rf 'C:/Users/Public/ashiato-install-check-zip' 'C:/Users/Public/ashiato-install-check.in' \
     'C:/Users/Public/ashiato-install-check.out' 'C:/Users/Public/ashiato-install-check-admin.cmd'
-  echo 'OK: 配る zip の実地の確かめ'
+  echo 'OK: 入っている PC での実地の確かめ'
 }
 
 # ---------------------------------------------------------------------------
@@ -1551,6 +1590,7 @@ check_release_zip() {
 # ---------------------------------------------------------------------------
 check_test_zip() {
   common_setup "$1"
+  use_test_label_key_for "$1" || die '試験の公開鍵を試験の zip に渡せない'
   local out="$WORK/out" trace="$WORK/trace"
 
   echo '=== 試験の zip'
@@ -1789,6 +1829,9 @@ check_test_zip() {
   [[ "$(http_code "$URL/healthz")" != 200 ]] || die '移行の失敗の後にサーバが答える'
 
   clean_machine
+  install_with "$PW1" install >"$out" 2>&1 || { cat "$out" >&2; die '入っている PC の確かめの前のインストールが失敗'; }
+  wait_healthz 150
+  check_installed_pc "$1"
   echo 'OK: 試験の zip の実地の確かめ'
 }
 
@@ -1893,6 +1936,15 @@ self_test() {
   work="$(mktemp -d "${TMPDIR:-/tmp}/ashiato-install-self-test.XXXXXX")"
   trap "rm -rf '$work'" EXIT
   expect_fail() { if ( "$@" ) >/dev/null 2>&1; then die "外れた出力で通った: $*"; fi; }
+
+  # label-guard-install.sh は先に開発版を起動する。後続の実地検査をまっさらにする cleanup は、
+  # 正式版だけでなく開発版のサービスと状態も片付ける。
+  local cleanup_body
+  cleanup_body="$(sed -n '/^clean_machine() {/,/^}/p' "$0")"
+  for leftover in ashiato-server-dev ashiato-db-dev ashiato-updater-dev \
+    'C:/Program Files/ashiato-dev' 'C:/ProgramData/ashiato-dev' 'C:/ProgramData/ashiato-updater-dev'; do
+    grep -Fq -- "$leftover" <<<"$cleanup_body" || die "開発版を残さない cleanup に $leftover が無い"
+  done
 
   local -a blocked_remote_ips
   mapfile -t blocked_remote_ips < <(outbound_block_remote_ips)
