@@ -316,9 +316,14 @@ if [ "$1" = down ]; then : >"${FAIL_HOOK_MARKER:?}"; fi
 exit 1
 EOF
   chmod +x "$t/fail-hook"
-  rc=0; output=$(RUNTIME_TESTS_HOOK="$t/fail-hook" RUNTIME_TESTS_PC="$fake_pc" FAIL_HOOK_MARKER="$t/down-called" "$0" --no-report --path fresh --zips "$t/zips" 2>&1) || rc=$?
+  fake_report=$t/fail-report; cat >"$fake_report" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >"${REPORT_MARKER:?}"
+EOF
+  chmod +x "$fake_report"
+  rc=0; output=$(RUNTIME_TESTS_HOOK="$t/fail-hook" RUNTIME_TESTS_PC="$fake_pc" RUNTIME_TESTS_REPORT="$fake_report" FAIL_HOOK_MARKER="$t/down-called" REPORT_MARKER="$t/fail-report-called" "$0" --path fresh --zips "$t/zips" 2>&1) || rc=$?
   [ "$rc" = 2 ]; grep -Fxq 'fresh: 走らなかった（Sandbox を起こせない）' <<<"$output"; [ "$(grep -c '^fresh:' <<<"$output")" = 1 ]
-  [ -f "$t/down-called" ]
+  [ -f "$t/down-called" ]; grep -Fq 'sandbox-install not-run Windows Sandbox' "$t/fail-report-called"
   echo '== Scenario: 前の版を入れてから今の版に更新しても、更新する前の記録が残り、更新の後の記録も届く'; upgrade_observation_ok $'a\nb' $'a\nb\nc'
   echo '== Scenario: 更新する前の記録の行が 1 つでも欠けると、更新する前の記録が残るの判定が落ちる'; must_fail upgrade_observation_ok $'a\nb' $'a\nc'
   echo '== Scenario: 更新の後に新しい記録の行が入らないと、更新の後の記録が入るの判定が落ちる'; must_fail upgrade_observation_ok $'a\nb' $'a\nb'
