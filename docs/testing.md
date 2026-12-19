@@ -172,6 +172,27 @@ deep.md の「本人の答え」にある数値・列挙・する/しないは�
 - サーバの試験の組み立てを自分で組み、`backup run` で組を取って、`docs/backup-restore.md` の手順（`backup-restore-files.sh` と `pg_combinebackup`）で組み直して比べる
 - 走らせ方: `scripts/quiet-run roundtrip -- tools/backup-roundtrip.sh`。`--list` で Scenario の名前、`--only <名前>` で 1 つだけ。要るもの: docker・cargo・curl・jq・python3・zip
 
+## 4.7 使ってみる席の差し込み口（`tools/tsukau/`。CH21）
+
+確認バッチの前に、その回で足した機能を AI の席（`/tsukau`）が利用者として使ってみる。席の本体は harness2 で、ここは差し込み口だけを持つ。
+
+- **何を立てるか**: 画面は開発のスタック、PC は収集アプリ、携帯は収集アプリの APK。席が触るのは立てたものだけ
+  - PC: 私設網と手元の網を塞ぎ、外には（GitHub だけ）つないだ Sandbox。塞いで確かめてから入れる。確かめられなければ `UNAVAILABLE=` で席を起こさない（手で緩めない）
+  - 携帯: 網を切った専用の AVD `ashiato-tsukau-api35` のエミュレータ。網の無い箱の中で起こし、自分の serial だけを操作する。実機とほかのエミュレータには入れない・止めない
+- **既定では確認バッチから席を呼ばない**: 手元のスイッチが入っているときだけ、確認バッチの準備が席を呼ぶ（design D41（仮））。切のあいだ、手順書には「使ってみる席: 回さなかった（確認バッチから席を呼ぶスイッチが切ってある）」の 1 段落だけが足される
+  - 入れ方: `mkdir -p ~/.local/state/ashiato2/tsukau && touch ~/.local/state/ashiato2/tsukau/verify-batch.on`（通常のファイルなら入。symlink は切として扱う。`~/.local` や `~/.local/state` など置き場の途中のフォルダが symlink のときも、dotfiles の管理による正当なものでも切になる —— 置き場は実体のフォルダで作る。中身は読まない）
+  - 切り方: `rm ~/.local/state/ashiato2/tsukau/verify-batch.on`
+  - スイッチは準備を走らせる利用者のホームで見る。確認バッチの木の中のファイルは読まない。PC ごとの設定なので、別の PC で確認バッチを作るときは入れ直す
+  - 入れた後は、確認バッチから席がホストで動く（IMP-05 の残るリスク: 席がホストで `.env` や確認バッチの DB を読み、モデルへの入力にしうる）。入れるかは本人が決める
+  - 確認バッチに入れた PR のコード（ビルド・依存の導入・`tools/verify-prep.sh` 自体の書き換え）が準備の中でホームにスイッチを作れば、切っていても席が回りうる（IMP-05 の残るリスクとして受け入れた。settle の Q-S3）
+- **呼ばれ方**: スイッチが入っているときだけ、確認バッチの準備（`tools/verify-prep.sh`）が `tools/tsukau/verify-batch.sh` を呼ぶ。落ちても準備は止まらず、決まった段落になる。
+  目録は `dist/verify-<tag>/tsukau.json`（git が無視する）。候補の本文と根拠は目録が指す手元の結果で確認し、人間が直す・本人に聞く・違和感の issue にする。公開の文書・issue・commit には候補の本文と根拠を書かない
+- **手で呼ぶとき**: `tools/tsukau/build-pc.sh` で PC の収集アプリを組んでから `/tsukau`。差し込み口は `tools/tsukau/tsukau.json`
+- **確認バッチから呼ぶ席の `PATH` に `adb` を置かない**（design D32）: その席は `adb` を名前で呼べず、携帯は `tools/tsukau/phone.sh` だけで触る。手で呼ぶ `/tsukau` の席は CH21 では `adb` を隠さないが、端末を操作する必要があるときも、その回の端末を名指す `tools/tsukau/phone.sh` だけを使う。差し込み口と `phone.sh` は `$ANDROID_HOME` の下から道具を見つける
+- **結果の置き場**: `~/.local/state/ashiato2/tsukau`（repo の外）。席の `RESULT.md`・候補・ログはここにだけ置く
+- **公開に出るもの**: 止まり方・件数・番号つきの題だけ。題は必ず `tools/tsukau/public-title.sh` を通す。候補の本文・根拠・実行のフォルダのパスは公開の文書・issue・commit に書かない
+- **自己試験**: `tools/tsukau/{public-title,verify-batch,env-hook}.sh --self-test` を CI の `rust` の job が走らせる（偽の命令だけ。本物の Sandbox・エミュレータ・claude は使わない）
+
 ## 5. 実行時テスト（OS を触る部分）
 
 **Windows**（`crates/collector-windows/tests/runtime_windows.rs`、ST07 design D25）
