@@ -76,12 +76,12 @@
 
 ## Task 4: まっさらな Windows の試験（design D2・D5・D14・D15。【Q3】【Q13】）
 
-- [ ] 4.1 `tools/workbox.json` の host_only に `tools/runtime-tests/(sandbox-install|volume-android|evidence-run)\\.sh` を足す（この後の Task の本人の PC の検証が作業箱の外で走るため）。
+- [x] 4.1 `tools/workbox.json` の host_only に `tools/runtime-tests/(sandbox-install|volume-android|evidence-run)\\.sh` を足す（この後の Task の本人の PC の検証が作業箱の外で走るため）。
   網を切った Windows Sandbox（`.wsb` に `<Networking>Disable</Networking>`）の中で、CH21 の `install-server.ps1` で入れたサーバに、Sandbox の中から loopback で HTTP が届くかを 1 回確かめ、結果を `premises.md` に確かさ 5 の行（文頭「網を切った Sandbox」）として足す。
   届かなければ design D5 の反転条件のとおり CH21 の `block.ps1` で外と私設網を塞ぐ形に替え、design D5 の見出しの（仮）を外して理由を書く。
   検証: `bash -c 'python3 -c "import json,sys; d=json.load(open(\"tools/workbox.json\")); sys.exit(0 if any(\"runtime-tests/(sandbox-install\" in x for x in d[\"host_only\"]) else 1)"'` rc=0
   検証: `bash -c 'grep -n "網を切った Sandbox" openspec/changes/ch46-production-like-runtime-tests/premises.md | grep -q "| 5 |"'` rc=0
-- [ ] 4.2 `tools/runtime-tests/sandbox-install.sh [<commit> | --zips <置き場>] [--path fresh|upgrade|both] [--prev-zips <置き場>] [--commit <sha>]` を書く（この項目は新しく入れる経路 `fresh` を作る。前の版から更新する経路 `upgrade` は 4.3。既定の `both` は 4.3 の後に 2 つを順に通す。`--commit` は今の版の commit で、4.3 が前の版を選ぶのに使う）。`<commit>` なら `gh run list --commit` でその commit の CI の run を探して `package-windows-release` の成果物を落とし、`--zips` なら置き場の zip を使う。
+- [x] 4.2 `tools/runtime-tests/sandbox-install.sh [<commit> | --zips <置き場>] [--path fresh|upgrade|both] [--prev-zips <置き場>] [--commit <sha>]` を書く（この項目は新しく入れる経路 `fresh` を作る。前の版から更新する経路 `upgrade` は 4.3。既定の `both` は 4.3 の後に 2 つを順に通す。`--commit` は今の版の commit で、4.3 が前の版を選ぶのに使う）。`<commit>` なら `gh run list --commit` でその commit の CI の run を探して `package-windows-release` の成果物を落とし、`--zips` なら置き場の zip を使う。
   CH21 の `env-hook.sh` の up / down で Sandbox を立てて畳み（網は 4.1 の形）、段を順に走らせる: zip を広げる・インストーラ・DB の初期化・サーバが応える・収集アプリの起動（`wsb connect` で窓を開く）・
   記録が DB に入る（収集アプリが積んだ記録の行が 1 件以上）・原本の受け口が原本を 1 枚受け付ける（2xx）・更新係のアカウントが状態の置き場を読めない（`icacls C:\ProgramData\ashiato /T` に `NT SERVICE\ashiato-updater` が無い）。
   経路ごとの結果の行を必ず 1 行出す（`fresh: 通った`・`fresh: 落ちた（<段の名前>）`・`fresh: 走らなかった（<理由>）`。design D15）。段が通らなければ rc=1。Sandbox を起こせない・結果を回収できない・zip を取れないときは rc=2。最後に `xfail.sh apply` を通し、rc が 1 か 2 なら `report.sh` を呼ぶ（`--no-report` で呼ばない）。
@@ -91,7 +91,7 @@
   検証: `bash -c 'z="$TMPDIR/ch46-zips"; scripts/quiet-run buildpc -- tools/tsukau/build-pc.sh "$z" && scripts/quiet-run sandbox -- tools/runtime-tests/sandbox-install.sh --no-report --path fresh --zips "$z"'` rc=0（本人の PC。host_only）
   絞った検証: `tools/runtime-tests/sandbox-install.sh --self-test` rc=0
 
-- [ ] 4.3 `sandbox-install.sh` に前の版から更新する経路（`--path upgrade`。design D15）を足す。前の版は `--prev-zips` が無ければ、番号の下書き（`gh release list`）のうち、組んだ commit が今の版の commit（`<commit>` か `--commit`）と違い、その祖先にあるもので、
+- [x] 4.3 `sandbox-install.sh` に前の版から更新する経路（`--path upgrade`。design D15）を足す。前の版は `--prev-zips` が無ければ、番号の下書き（`gh release list`）のうち、組んだ commit が今の版の commit（`<commit>` か `--commit`）と違い、その祖先にあるもので、
   番号を 3 つの数字として数で比べて最も大きいものを選び、サーバと PC の収集アプリの Windows の zip を `gh release download` で取る。今の版の commit が分からない（`--zips` で `--commit` が無い）ときは、この経路を走らなかったにする。
   新しく入れる経路とは別の Sandbox を立て（同時に 1 つだけ。新しく入れる経路の Sandbox を畳んでから）、段を順に走らせる:
   前の版を入れる（前の版の zip で、4.2 の zip を広げる〜記録が DB に入るまで）・収集アプリを止める・前の版の収集アプリの送りかけの分が DB に入り終わるのを待つ（行数が 2 回続けて変わらない）・更新する直前に DB の記録の行の識別子を Sandbox の中の一時のファイルに控える・今の版に更新する（今の版の `ashiato-setup.exe`）・
