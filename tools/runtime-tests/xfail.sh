@@ -1,0 +1,101 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+xfail_file="${RUNTIME_TESTS_XFAIL_FILE:-$root/tools/runtime-tests/xfail.txt}"
+
+usage() {
+  echo "使い方: $0 apply <試験の名前> <rc> | list | --check | --self-test" >&2
+  exit 2
+}
+
+entry_for() {
+  local test_name=$1 name issue
+  while IFS=$'\t' read -r name issue || [[ -n "$name" ]]; do
+    [[ "$name" == "$test_name" ]] || continue
+    [[ "$issue" =~ ^#[0-9]+$ ]] || continue
+    printf '%s\n' "${issue#\#}"
+    return 0
+  done <"$xfail_file"
+  return 1
+}
+
+apply_xfail() {
+  local test_name=$1 rc=$2 issue
+  issue="$(entry_for "$test_name" || true)"
+  if [[ -z "$issue" ]]; then
+    return "$rc"
+  fi
+  case "$rc" in
+    1)
+      echo "既知の失敗 #$issue: $test_name"
+      return 0
+      ;;
+    0)
+      echo "印が残っている: $test_name (#$issue)" >&2
+      return 1
+      ;;
+    *)
+      return "$rc"
+      ;;
+  esac
+}
+
+list_xfails() {
+  echo '| 試験の名前 | issue |'
+  echo '| --- | --- |'
+  local name issue
+  while IFS=$'\t' read -r name issue || [[ -n "$name" ]]; do
+    [[ -n "$name" ]] || continue
+    [[ "$issue" =~ ^#[0-9]+$ ]] || continue
+    printf '| %s | %s |\n' "$name" "$issue"
+  done <"$xfail_file"
+}
+
+check_xfails() {
+  local line name issue bad=0
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    [[ -n "$line" ]] || continue
+    IFS=$'\t' read -r name issue <<<"$line"
+    if [[ -z "$name" || ! "$issue" =~ ^#[0-9]+$ ]]; then
+      echo "$line"
+      bad=1
+    fi
+  done <"$xfail_file"
+  return "$bad"
+}
+
+xfail_self_test() {
+  local work output rc
+  work="$(mktemp -d "${TMPDIR:-/tmp}/ashiato-runtime-xfail-self.XXXXXX")"
+  trap 'rm -rf "$work"' RETURN
+  printf '落ちる試験\t#123\n通る試験\t#456\n' >"$work/xfail.txt"
+
+  echo '== Scenario: 印の付いた試験が落ちても、全体は通り、印の一覧が出る'
+  output="$work/list"
+  RUNTIME_TESTS_XFAIL_FILE="$work/xfail.txt" "$0" list >"$output"
+  grep -Fq '| 落ちる試験 | #123 |' "$output"
+  rc=0; RUNTIME_TESTS_XFAIL_FILE="$work/xfail.txt" "$0" apply '落ちる試験' 1 || rc=$?
+  [[ "$rc" == 0 ]]
+
+  echo '== Scenario: 印の付いた試験が通ってしまえば、落とす'
+  rc=0; RUNTIME_TESTS_XFAIL_FILE="$work/xfail.txt" "$0" apply '通る試験' 0 >/dev/null 2>&1 || rc=$?
+  [[ "$rc" == 1 ]]
+  rc=0; RUNTIME_TESTS_XFAIL_FILE="$work/xfail.txt" "$0" apply '通る試験' 2 >/dev/null 2>&1 || rc=$?
+  [[ "$rc" == 2 ]]
+
+  echo '== Scenario: issue の番号の無い印は、表の検査が落とす'
+  printf '番号の無い試験\t#\n' >>"$work/xfail.txt"
+  rc=0; RUNTIME_TESTS_XFAIL_FILE="$work/xfail.txt" "$0" --check >"$work/check" || rc=$?
+  [[ "$rc" == 1 ]]
+  grep -Fxq $'番号の無い試験\t#' "$work/check"
+  echo 'OK: xfail self-test'
+}
+
+case "${1:-}" in
+  apply) [[ $# == 3 ]] || usage; apply_xfail "$2" "$3" ;;
+  list) [[ $# == 1 ]] || usage; list_xfails ;;
+  --check) [[ $# == 1 ]] || usage; check_xfails ;;
+  --self-test) [[ $# == 1 ]] || usage; xfail_self_test ;;
+  *) usage ;;
+esac
