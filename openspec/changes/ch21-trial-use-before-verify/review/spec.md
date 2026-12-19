@@ -782,3 +782,148 @@ R50〜R52 の処置の確かめ（2026-11-22、c8df64b5e の上）: 新しい指
 - R51: 閉じた。残りを偽の `ps` で作る GIVEN になり、正しい実装でも rc≠0 を満たせる
 - R52: 閉じた。APK が入る側の 3 本の GIVEN に 18787 への答えが入り、順の THEN にも問いが入った
 - design.md:270 の句点も直っている
+
+## R53. Task 14.1 が PASS しても、merge gate は 10.1 の最新の FAIL で落ち続ける（14.1 は 10.1 の証跡を PASS にしない）
+- 成果物: openspec/changes/ch21-trial-use-before-verify/tasks.md（Task 14）
+- 根拠:
+  - merge gate は `python3 scripts/evidence.py check openspec/changes/<change> --story` を通す（scripts/merge_gate.sh:250-251）。Story gate は `[x]` の項目ごとに、同じ項目・同じコマンドの**最新の**証跡が PASS かを見る（scripts/evidence.py:746-771。項目の名前で引く）。
+  - いま走らせると `[FAIL] … 10.1: bash -c 'out="$(tools/tsukau/env-hook.sh real-check-android)" … の最新の証跡が FAIL（rc=1・fp=c12655e065）` で落ちる（2026-12-12 の settle の取り直し）。
+  - Task 14.1 は同じ検証を `14.1` の項目として走らせるので、PASS は `item: 14.1` に積まれ、10.1 の最新は FAIL のまま残る。Task 14 が済んでも merge gate は落ち続ける。
+  - 14.1 の本文は「Task 10.1 の `[x]` の行と証跡は書き換えない」とだけ言う。`scripts/verify-run 10.1` を走らせ直すこと（証跡は追記で、前の行は書き換えない）には触れていない。deep.md:220 の Q-S2「下流へ写すもの」は「`scripts/verify-run 10.1` を走らせ直し…PASS を evidence に残してから merge gate へ進む」と書いている。
+- kind: technical
+- 提案:
+  - 14.1 の本文に「PASS したら、同じ木で `scripts/verify-run 10.1` も走らせ、10.1 の最新の証跡を PASS にする（追記。前の行と `[x]` は書き換えない）」を足す。
+  - 14.1 の検証に `python3 scripts/evidence.py check openspec/changes/ch21-trial-use-before-verify --story` rc=0 を足す（14.1 自身は `[ ]` なので見られず、10.1 を含む済んだ項目が全部 PASS であることを確かめる）。
+  - この検査は、10.1 を走らせ直した後でないと通らない。そのため 14.1 の検証の最後に置き、本文にも「10.1 を走らせ直してから `scripts/verify-run 14.1`」の順を書く
+- 処置: fixed 14.1 —— 本文に「通ったら同じ木でまず `scripts/verify-run 10.1` で 10.1 の最新を PASS にし、その後で `scripts/verify-run 14.1`」の順を足し、検証の最後に `python3 scripts/evidence.py check openspec/changes/ch21-trial-use-before-verify --story` rc=0 を足した
+
+## spec --answers Q8,Q11,Q-S1 のレビュー（2026-12-17、2be0fc047 の上）
+
+機械の検査:
+- `openspec validate ch21-trial-use-before-verify --strict` → valid
+- `check_chain.py` → chain: OK（warn 1 件は FR-109 で、この change の外）
+- `check_scenarios.py` → FAIL（担保なし 4 件。どれもスイッチの Requirement の新しい Scenario で、Task 15.1 の実装の前なので想定どおり）
+- `review_triage.py` → FAIL 9 件（code.md R1・R2・R4・R15・R16・R34・R44・R45・R66「判定の後に成果物が変わった（2be0fc0）」。この spec の段の commit が成果物に触れたためで、呼び出し元が判定し直す）
+- `spec_overlap.py candidates` → `[]`
+- `provisional.py check` → D41 だけ FAIL（provisional-review.md はグラフが書く段なので想定どおり）
+- `wording.py` → 新しく書いた行では design.md:269・271 の 2 件（R57）
+
+観点 6（答えの写り）: `review/answers.md` に書いた。
+- Q8・Q11 は 43a1e4216..2be0fc047 で触られていない。D6・D10・D21 と spec の Scenario（spec.md:349・439・489 など）が残っている
+- Q-S1 は spec のスイッチの Requirement（spec.md:312）、Scenario 4 本、「席を呼ぶ」Requirement の WHEN（:77）、Task 15、design D14・Risks・D41（仮）、CH21.md に写った
+- 答えが言っていない置き場と形は D41（仮）の中身として書かれているので、それだけを名指した
+- D14 と Risks の「Task 1〜11 で完了し」を「Task 12 を除いた Task で完了する」にした直しは、Q-S1 で偽になった同じ文の書き直しに含まれ、Task 15 が増えたことを反映したものとみた。決定は変わっていない
+- `docs/testing.md` に書かせる義務は、本人が入れるスイッチを足すことに付随するものとみた
+
+観点 7: 該当なし（spec_overlap.py candidates が 0 件）。
+観点 9: 該当なし（explain.md が無い）。
+
+Task 15 の確かめ:
+- 済んだ Task 5.1・13.1 の `[x]` の行と検証は書き換わっていない（diff は tasks.md の注意書き 1 行、Task 15、人間の確認待ちだけ）
+- 15.1 の検証は 4 つとも実在する形で、書いたまま走る
+  - `tools/tsukau/verify-batch.sh --self-test`
+  - `bash -n tools/verify-prep.sh`
+  - 印の下限 52（いまは 48 で、足す印は 4 本）
+  - 挟んだ部分の `verify-batch.on` の grep（いまは 0 件）
+- 15.1 は 15.2 が作るもの（`docs/testing.md`）を前提にしていない。15.2 の `check_scenarios.py` は 15.1 の印を前提にするが、15.1 の方が前にあるので順は合っている
+- Scenario「木にスイッチの名前のファイルがあっても…」は、HOME を `run_part` の cwd（置き場 `$d`）そのものにすると成り立たない。15.1 の「置き場の下の一時のフォルダ」は `$d` と別のフォルダなので、書いたとおりなら成り立つ
+
+## R54. 完了の判定と人間の確認待ちは、CH21 の回に「頭と『回さなかった』の 3 つ」が載ると言い続けている。既定（スイッチを切った状態）のままでは、その回に載るのは 1 段落だけ
+- 成果物: docs/changes/CH21.md・openspec/changes/ch21-trial-use-before-verify/tasks.md・openspec/changes/ch21-trial-use-before-verify/specs/verify-environment/spec.md
+- 根拠:
+  - docs/changes/CH21.md:72 —「確認バッチの手順書の冒頭に、使ってみる席の段落（頭と『画面: 』『PC: 』『携帯: 』）が載って読める（人間の確認待ち。CH21 だけの回では『回さなかった』の 3 つ）」が残っている。:71 には、既定では「回さなかった（…スイッチが切ってある）」の 1 段落だけと足してある
+  - tasks.md:322（人間の確認待ち）は前半で同じ「CH21 だけの回では『回さなかった』の 3 つ」を言い、後半で「既定の回では…1 段落だけ」を言う
+  - CH21 は既定（スイッチを切った状態）で merge され、その確認バッチは既定の回になる。そのため本人が見られるのは 1 段落の方だけで、前半の「頭と 3 つの段落が載って読める」はスイッチを入れない限り確かめられない
+  - spec.md:208 の Requirement「席の結果は…」も、`manifest.md` の最後に「頭の 1 段落と相手ごとに 1 段落ずつ足させる」と条件なしで言う。スイッチの Requirement（:314-315）は、切のときに 1 段落だけを足すと言う。どちらを優先するかが書かれていない（`:77` の WHEN は絞ったが、:208 は絞っていない）
+- kind: technical
+- 提案:
+  - CH21.md:72 と tasks.md:322 の前半を「スイッチを入れた回では、頭と相手ごとの段落（CH21 だけの回では『回さなかった』の 3 つ）が載って読める」に改める。既定の回の 1 段落と、どちらを人間が確かめるかを分けて書く
+  - spec.md:208 の SHALL に「確認バッチから席を呼ぶスイッチが入っているとき（スイッチの Requirement）」を足す
+- 処置: fixed tasks.md —— （あわせて docs/changes/CH21.md と specs/verify-environment/spec.md も直した）完了の判定と人間の確認待ちの前半を「スイッチを入れた回では」に限り、既定の回の 1 段落と分けた。「席の結果は…」の Requirement の SHALL に、スイッチが入っているときの条件と、切っているときはスイッチの Requirement に依ることを足した
+
+## R55. IMP-05 の「判断し直す」の期日は、合意の記録ではまだ「real-run の journal を見たとき」のままで、この答えに沿って直す道が決まっていない
+- 成果物: openspec/changes/ch21-trial-use-before-verify/deep.md（Q-S1）
+- 根拠:
+  - deep.md の Q-S1「下流へ写すもの」は末尾で「agreement.json の IMP-05 の recheck の材料の差し替えも、この答えに沿って写す」と言う。同じ節の「仕様へ写した」は、「`agreement.json`…は合意の記録（機械が書く）なので手で書き換えていない」とだけ書いている
+  - agreement.json:23 と go.json の IMP-05 の `recheck.due` は「CH21 の merge の前（下流の実地の 1 回 real-run の journal を見たとき）」のままである。この journal はもう出ない（Task 12 は外した）
+  - scripts/agreement.py:350-351 は、この文を「リリースの前に判断し直す: 本人・…」として人間に見せる
+  - 機械が書き直すのか、次の合意（GO）で問い直すのか、どの段で誰が直すかが成果物のどこにも無い。そのため merge gate か次の資料で、出ない journal を期日とする古い約束が本人に出る
+- kind: technical
+- 提案:
+  - deep.md の Q-S1 の「仕様へ写した」に、IMP-05 の期日を「本人がスイッチを入れる前」に移す道を書く。グラフの合意の段で記録し直すのか、確認バッチで本人が見るのかを名指す
+  - 呼び出し元のグラフが合意の記録を書き直せるなら、そこで直す
+- 処置: fixed deep.md —— Q-S1 の「仕様へ写した」に、期日の文は機械が計算し merge gate が突き合わせるのでこの段では書き換えないこと、判断し直す時は「本人がスイッチを入れる前」に移ったと読み替えること、記録の文を直すのは次に合意を聞き直すとき（reading）の IMP-05 の問いであることを書いた
+
+## R56. `docs/testing.md` に書かせる義務は Requirement の本文にだけあり、Scenario が無い。15.2 の終了条件もファイル名の grep だけである
+- 成果物: openspec/changes/ch21-trial-use-before-verify/specs/verify-environment/spec.md・tasks.md（15.2）
+- 根拠:
+  - spec.md:317 の「THE SYSTEM SHALL `docs/testing.md` の使ってみる席の節に、既定では確認バッチから席を呼ばないことと、スイッチの入れ方・切り方を書かせる」を言う Scenario が、:320-338 の 4 本に無い
+  - tasks.md の 15.2 の検証 `grep -q "verify-batch.on" docs/testing.md` は、名前が 1 回出れば通る。「既定では呼ばない」も入れ方・切り方も見ない
+  - CH21.md は spec の段ですでに `verify-batch.on` を含んでいるので、検証の後半は今でも通る
+  - いまの docs/testing.md:182「呼ばれ方: 確認バッチの準備が `tools/tsukau/verify-batch.sh` を呼ぶ」が直っていなくても、15.2 は緑になる
+- kind: technical
+- 提案: 次のどちらかにする。
+  - 文書の義務を spec から外して Task 15.2 の本文だけに置く
+  - 残すなら、15.2 の検証を「使ってみる席の節（§4.7）に『既定』と `touch`・`rm` の行がある」ことを節の範囲で見る grep に強める
+- 処置: fixed 15.2 —— 文書の義務を spec の Requirement から外し、Task 15.2 の本文だけに置いた（`docs/testing.md` の §4.7 の「呼ばれ方」の文の直しも足した）。検証を §4.7 の節の範囲で「既定では確認バッチから席を呼ばない」・`touch …verify-batch.on`・`rm …verify-batch.on` を見る形に強めた（いまの木で rc=1 になることを確かめた）
+- 処置の確かめ（2026-12-17）:
+  - 処置は指摘どおりと確かめた。spec の義務の行は消え、15.2 の検証はいまの木で rc=1 になる。§4.7 に 3 つの文を足した写しでは rc=0 になった（gawk 5.3.2）
+  - 足りない点（低）: 処置で 15.2 の本文に足した「呼ばれ方」の文（docs/testing.md:182）の直しは、検証が見ていない。直さなくても緑になる。検証に「呼ばれ方」の行が `verify-batch.on` かスイッチを含むかの grep を足すとよい
+  - 足りない点への処置: 足さない。「呼ばれ方」の文の直しは 15.2 の本文が求め、Task のレビューが本文に照らして見る。検証の要は「既定では呼ばない」と入れ方・切り方で、それは節の範囲で見ている。いま検証を足すと digest が変わり、答えの確かめ（answers.md）をやり直すことになる
+
+## R57. D41（仮）の新しい文に、日常語の比喩（「口」「道」）が入っている
+- 成果物: openspec/changes/ch21-trial-use-before-verify/design.md
+- 根拠:
+  - `python3 scripts/wording.py …/design.md` → design.md:269「本人の手で切り替える口として重い」・:271「確認バッチの道では生じない」
+  - この 2 行は今回の diff で足した D41（仮）の行である
+- kind: technical
+- 提案: 「本人が手で切り替える手段として重い」「確認バッチから呼ぶ経路では生じない」のように、手段・経路と書く（重大度: 低）
+- 処置: fixed D41 —— 「本人が手で切り替える手段として重い」「確認バッチの経路では生じない」に直した
+
+## spec --answers Q8,Q11,Q-S3 のレビュー（2026-12-18、c21cd6535 の上。spec・design・deep は未コミット）
+
+### 機械の検査
+- `openspec validate ch21-trial-use-before-verify --strict` → `Change 'ch21-trial-use-before-verify' is valid`
+- `python3 scripts/check_chain.py .` → `chain: OK (0 件 / 未回収 0 件 / warn 1 件)`（FR-109 の SHALL 2 つ。この change と関係しない）
+- `python3 scripts/check_scenarios.py . ch21-trial-use-before-verify` → `scenarios: OK`（warn 3 件は `tools/release/version.sh`・`tools/st12_delta_diff.py`・`web/src/__tests__/satellites.test.tsx`。CH21 の外）
+- `python3 scripts/review_triage.py . ch21-trial-use-before-verify` → `triage: FAIL (29 件)`。どれも review/code.md の R（R51・R62・R66 は判定の後に成果物が変わった、R74〜R76 は fixed に re-review の判定が無い）で、settle_review が判定するもの。この段の差分とは関係しない
+- `python3 scripts/spec_overlap.py candidates . ch21-trial-use-before-verify` → `[]`
+- `python3 scripts/agreement.py spec-digest openspec/changes/ch21-trial-use-before-verify` → `6553731379244b811bb52f5d577fc5f02e4776a690831479fb3e6b151bb00079`（review/answers.md に写した）
+- 補助: HEAD の木で `tools/tsukau/verify-batch.sh --self-test` → rc=0（`ok` 170 行。prep8 の `ok: symlink では呼ばれない` を含む）。`grep -c "^ *# Scenario: " tools/tsukau/verify-batch.sh` → 53
+
+### 観点 6: 答えが写ったか
+- Q8: 写ったまま。distribution/spec.md:12・:16 と verify-environment/spec.md:411-412・:421 が「外は GitHub だけ・私設網と手元の網を塞ぐ・`Container: allow outbound` を切る」を言い、Scenario（:443・:448・:466・:545）がある。この段の差分は触れていない
+- Q11: 写ったまま。「確認バッチを作り直したときは、前の回で試していない新しく入ったものだけを範囲にする」の Requirement（spec.md:344）と Scenario 6 本。この段の差分は触れていない
+- Q-S1: 写ったまま。スイッチの Requirement（spec.md:312-）の「既定は呼ばない」と Scenario 5 本。この段は 3 つ目の SHALL の後半だけを狭めた
+- Q-S3: 写った。deep.md の「下流へ写すもの」の 3 つに 1 つずつ当たる:
+  - spec の主張を狭める → spec.md:316 が「木の中の同じ名前のファイル・値から読まず、木の中を指す symlink でも入らない」に狭まり、「PR のコードがホームにスイッチを作る経路は塞がない」を明記。導出元に Q-S3（2026-12-18）を足した。守る範囲は Scenario 2 本（spec.md:329・:339。自己試験 prep6・prep8）が固定し、HEAD で通る（上の補助）
+  - design（D41（仮）か Risks）に残るリスクを書く → design.md:271「守る範囲」・:272 の失わない側の除外・:423 の Risks の行を「本人が受け入れた 2026-12-18」に直した
+  - `docs/changes/CH21.md` の壊してはいけないもの → CH21.md:57 にある（c21cd6535 で書き済み）
+  - harness2 への依頼を出さない・既定は呼ばない（Q-S1）は変わらない → 差分にも依頼の文は無く、Risks に「今回は出さない」とある
+- 答え以外の変更: この段の未コミットの差分（spec.md 1 文と導出元・design.md の D41（仮）2 行と Risks 1 行・deep.md 1 行）は、どれも Q-S3 の「下流へ写すもの」のどれかに当たる。Risks に足した「今の PR はグラフが作るものだけ」「そのコードは席を通さなくても同じものを読める」は、deep-questions-r4.json の Q-S3 の `harm.unknown` と推奨の理由の写しで、新しい決定ではない
+- 参考（この段の外）: 前回の確かめ（c237af263、digest 2508c0eb…）の後、158fb9c18（R73 の処置。spec のスイッチの Requirement に「symlink でない」と Scenario 1 本、D41（仮）の形）と、R74〜R76 の処置（design の Risks）が仕様に入った。symlink の部分は Q-S3 の答えの範囲（「木の中を指す symlink を読まない」）に入る。R74〜R76 は review/code.md の処置で、settle_review の re-review が見る
+
+### tasks.md に Task を足さない判断
+正しい。Q-S3 の答えが求めるのは主張を狭めることで、新しい振る舞いは無い。守る範囲の実装（`tools/verify-prep.sh` の `[[ ! -f "$seat_sw" || -L "$seat_sw" ]]`）と自己試験 prep6・prep8 は 158fb9c18 で入り、HEAD で self-test が通る。15.1 の検証コマンド（`--self-test` と印 ≥52）は prep8 も含めて走らせる形のままで、書き換えは要らない。
+ただし、Task 15 の証跡（evidence.jsonl の task 15）は c237af263 のもので、prep8 を足す前である。`evidence.py check --story` は OK を返すので、merge gate はこれを見ない。review/code.md R74 の re-review（settle_review）で self-test を HEAD で走らせ直す。このレビューで HEAD の self-test が rc=0 なのは確かめた。指摘にはしない。
+
+## R58. docs/testing.md の §4.7 は、symlink のスイッチが切になることと、PR のコードがスイッチを作りうることを書いていない
+- 成果物: docs/testing.md（§4.7 の「既定では確認バッチから席を呼ばない」の項）
+- 根拠:
+  - docs/testing.md:183「（通常のファイルなら入。中身は読まない）」・:185「確認バッチの木の中のファイルは読まない」。symlink の扱いが無い
+  - spec.md:314・design.md:267 は「通常のファイル（symlink でない）としてあれば入、… symlink なら切」と言う（158fb9c18 の R73 の処置で変わった）。`tools/verify-prep.sh` も `-L` で切にしている。ホームの設定を symlink で配る人は、testing.md に従うと入れたつもりで切のままになる
+  - :182「手元のスイッチが入っているときだけ、確認バッチの準備が席を呼ぶ」と :186「入れた後は…」は、本人が入れていなくても PR のコードがホームにスイッチを作れば席が回る（Q-S3 で受け入れた残るリスク。design.md:423・CH21.md:57）ことを書いていない。スイッチを入れるかを本人が決める手引きはここだけで、切っていれば回らないと読める
+- kind: technical
+- 提案: §4.7 のスイッチの項に 2 つ足す。「symlink は切として扱う（通常のファイルを置く）」と、「確認バッチに入れた PR のコードが準備の中でホームにスイッチを作れば、切っていても席が回りうる（IMP-05 の残るリスク。settle の Q-S3）」。15.2 は済んだ Task なので行は書き換えず、文書だけを直す（15.2 の検証は今の 3 つの grep のまま通る）
+- 処置: fixed 16.1 —— この段はコードも文書の実装も書かないので、済んだ 15.2 を書き換えず、tasks.md の末尾に Task 16（`docs/testing.md` §4.7 に symlink は切・PR のコードがスイッチを作りうることを足す。節の範囲の grep を検証にした）を足した。16.1 の検証は後の Task の作るものを前提にしていない
+
+## R59. Q-S3 で足した文に「道」が戻っている（R57 で「経路」に直した語）
+- 成果物: openspec/changes/ch21-trial-use-before-verify/specs/verify-environment/spec.md・design.md（・docs/changes/CH21.md）
+- 根拠:
+  - spec.md:316「PR のコードが準備の中で利用者のホームにスイッチを作る道は、この Requirement では塞がない」
+  - design.md:271「本人のホームにスイッチを作る道は塞がない」
+  - docs/changes/CH21.md:57「本人のホームにスイッチを作る道は塞がず」
+  - 前回の R57 で D41（仮）の「確認バッチの道」を「確認バッチの経路」に直した。同じ D41（仮）と Risks（design.md:423「その経路で」）・deep.md の Q-S3（「経路は…の 1 本」）は「経路」で書いている。このプロジェクトの `scripts/wording.py` は「の道」を URL パスの言い換えとして拾う（design.md:408 など）ので、spec の中の「道」は API のパスとも読める
+- kind: technical
+- 提案: 3 か所とも「スイッチを作る経路」と書く（重大度: 低）。spec と design の直しは spec-digest を変えるので、直した後に answers.md の digest を取り直す
+- 処置: fixed D41 —— spec.md・design.md D41（仮）・docs/changes/CH21.md の 3 か所とも「スイッチを作る経路」に直し、answers.md の spec-digest を取り直した
