@@ -118,9 +118,16 @@ run_upgrade() {
   before=$(db_ids "$state" || true); printf '%s\n' "$before" >"$state/before.ids"
   TSUKAU_STATE=$state "$pc" exec 'Get-Process -Name ashiato-collector-windows -ErrorAction SilentlyContinue | ForEach-Object { taskkill.exe /T /F /PID $_.Id }' >/dev/null 2>&1 || true
   sleep 2
-  zipdir=$(cat "$state/zips-dir")
-  rm -f "$zipdir"/ashiato-server-*.zip "$zipdir"/ashiato-collector-*.zip
-  cp "$current"/ashiato-server-*.zip "$current"/ashiato-collector-windows-*.zip "$zipdir/"
+  # 起動時に read-only で map した前版の zip 置き場は、Sandbox 起動後の
+  # ホスト側の差し替えが中から見えないことがある。書き込み可能な共有を
+  # 経由して現行版を Sandbox 内の C:\tsukau\zips へ明示的に入れる。
+  local share update_zips
+  share=$(cat "$state/share-dir")
+  update_zips="$share/in/update-zips"
+  mkdir -p "$update_zips"
+  cp "$current"/ashiato-server-*.zip "$current"/ashiato-collector-windows-*.zip "$update_zips/"
+  TSUKAU_STATE=$state "$pc" exec 'Copy-Item C:\tsukau\share\in\update-zips\*.zip C:\tsukau\zips\ -Force' \
+    >"$state/upgrade-zips.out" 2>&1 || rc=1
   pw=$(openssl rand -hex 24); printf '%s\n%s\n' "$pw" "$pw" >"$(cat "$state/share-dir")/in/pw.txt"
   TSUKAU_STATE=$state "$pc" run System install-server.ps1 >"$state/upgrade-install.out" 2>&1 || rc=1
   rm -f "$(cat "$state/share-dir")/in/pw.txt"
@@ -130,22 +137,18 @@ run_upgrade() {
     TSUKAU_STATE=$state "$pc" exec '$z = Get-ChildItem C:\tsukau\zips\ashiato-collector-windows-*.zip | Select-Object -First 1; Remove-Item C:\tsukau\collector -Recurse -Force; New-Item -ItemType Directory -Path C:\tsukau\collector | Out-Null; Expand-Archive -LiteralPath $z.FullName -DestinationPath C:\tsukau\collector -Force' \
       >"$state/upgrade-collector-install.out" 2>&1 || rc=1
   fi
-  if [ "$rc" -eq 0 ]; then
-    # 旧 collector の送りかけは上の DB 確認までに空にした。旧ローカル状態を
-    # 退避してから新しい版を起こし、更新後の初回観測を別の DB 行にする。
-    TSUKAU_STATE=$state "$pc" exec '$s = Get-Content C:\tsukau\share\collector-state.txt; if (Test-Path -LiteralPath $s) { Rename-Item -LiteralPath $s -NewName ($s + ".before-update") }' \
-      >"$state/upgrade-state.out" 2>&1 || rc=1
-  fi
   [ "$rc" -eq 0 ] && TSUKAU_STATE=$state "$pc" run ExistingLogin start-collector.ps1 >"$state/upgrade-collector.out" 2>&1 || rc=1
   if [ "$rc" -eq 0 ]; then
-    # 非対話の PowerShell では WaitForInputIdle/AppActivate が例外になるため、
-    # 試験が起こした短時間のコンソールだけで前景変化を作り、自然終了させる。
-    TSUKAU_STATE=$state "$pc" exec 'Start-Process $env:ComSpec -ArgumentList "/c","timeout /t 8 /nobreak"; Start-Sleep -Seconds 10' \
+    # 同じセッションで前景の変化を作る。窓ができる前の AppActivate は
+    # 例外になるため、Notepad のメイン窓を待って Win32 API で前景化し、
+    # CH21 の案内どおり SendKeys を使う。
+    TSUKAU_STATE=$state "$pc" exec '$p = Start-Process notepad.exe -PassThru; for ($i = 0; $i -lt 20; $i++) { $p.Refresh(); if ($p.MainWindowHandle -ne 0) { break }; Start-Sleep -Milliseconds 500 }; if ($p.MainWindowHandle -eq 0) { throw "Notepad の窓ができない" }; Add-Type -TypeDefinition "using System; using System.Runtime.InteropServices; public static class Ch46Window { [DllImport(`"user32.dll`")] public static extern bool SetForegroundWindow(IntPtr hWnd); }"; if (-not [Ch46Window]::SetForegroundWindow($p.MainWindowHandle)) { throw "Notepad を前景にできない" }; Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait("ashiato{ENTER}"); Start-Sleep -Seconds 10' \
       >"$state/upgrade-observation.out" 2>&1 || rc=1
   fi
   after=
   if [ "$rc" -eq 0 ]; then
-    for _ in $(seq 1 36); do
+    # collector の送信周期（300 秒）を超えて更新後の自然観測を待つ。
+    for _ in $(seq 1 72); do
       sleep 5
       after=$(db_ids "$state" || true)
       if upgrade_observation_ok "$before" "$after" >/dev/null 2>&1; then break; fi
