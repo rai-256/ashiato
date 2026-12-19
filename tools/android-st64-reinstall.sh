@@ -69,6 +69,9 @@ EOF
   expect_fail judge_drained 300 240 "$(drain_idle_seconds)"
   expect_pass judge_drained 400 360 "$(drain_idle_seconds)"
   expect_fail judge_drained 90 400 "$(drain_idle_seconds)"
+  expect_pass judge_arrived 1
+  expect_fail judge_arrived 0
+  expect_fail judge_arrived ''
   expect_pass judge_after_reinstall 0 2 2
   expect_fail judge_after_reinstall 1 2 2
   expect_fail judge_after_reinstall 0 2 3
@@ -279,6 +282,24 @@ judge_drained() {
   (( waited >= 120 && idle >= need ))
 }
 
+# 入れ直した後に新しく届いた位置の記録（入れ直しの時刻より後にサーバへ届いたもの）が現れるまで、上限つきで待つ。
+# 配布版は 5 分ごとの束で送るので、判定の時点で最新の記録が 10 分の窓を外れていることがある。窓を広げず、
+# 新しい記録が届いてから判定する（上限は wait_drained と同じ 40 分）
+judge_arrived() { (( ${1:-0} >= 1 )); }
+wait_new_record() {
+  local since="$1" lon="$2" lat="$3" waited=0 n
+  while (( waited < 2400 )); do
+    n="$(sql "SELECT count(*) FROM core.event WHERE logical_source='c01-location' AND ingest_time > '$since'")"
+    if judge_arrived "$n"; then
+      echo "== 入れ直した後の位置の記録が届いた: $(date -u +%H:%M:%SZ)（待った追加 ${waited} 秒）"
+      return 0
+    fi
+    hold_position 30 "$lon" "$lat"
+    waited=$((waited + 30))
+  done
+  die '40 分待っても、入れ直した後の位置の記録が届かない'
+}
+
 rehearse() {
   work="$(mktemp -d "${TMPDIR:-/tmp}/ashiato-st64-reinstall.XXXXXX")"
   export ANDROID_SERIAL="$serial"
@@ -318,6 +339,9 @@ rehearse() {
   judge_overwrite_refused "$overwrite_rc" "$overwrite_out"
   [[ "$(adb -s "$serial" shell dumpsys package "$pkg" | sed -n 's/.*versionCode=\([0-9]*\).*/\1/p' | head -1)" == "$old_code" ]] \
     || die '上書き拒否後に旧版の versionCode が残っていない'
+  local reinstall_at
+  reinstall_at="$(sql "SELECT to_char(now() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"')")"
+  [[ -n "$reinstall_at" ]] || die '入れ直しの時刻が読めない'
   adb -s "$serial" uninstall "$pkg" >/dev/null
   adb -s "$serial" install "$work/official.apk" >/dev/null
   grant_permissions
@@ -326,6 +350,7 @@ rehearse() {
   adb -s "$serial" emu geo fix 139.7672 35.6813 >/dev/null
   wait_drained 139.7672 35.6813
   hold_position "${ASHIATO_ST64_REINSTALL_WAIT_SECONDS:-400}" 139.7672 35.6813
+  wait_new_record "$reinstall_at" 139.7672 35.6813
   report="$(last_received)"
   local new_id=""
   while read -r id; do

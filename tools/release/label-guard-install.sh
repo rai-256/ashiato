@@ -281,7 +281,15 @@ real_test() {
         [[ -f "$(update_state_file)" ]] || die '戻す前に中断した更新の印が無い'
         # 本物の rollback は引数を受け取らない（--profile・--downloads も。commands.rs の parse_args）
         "$setup" rollback <"$input" || die '無署名 rollback が止まった' ;;
-      13) run_setup "$setup" "$profile" "$downloads" "$input" uninstall || die '無署名 uninstall が止まった' ;;
+      13) local un_out="$work/uninstall.out" un_rc=0
+        run_setup "$setup" "$profile" "$downloads" "$input" uninstall >"$un_out" 2>&1 || un_rc=$?
+        if (( un_rc != 0 )); then
+          # 止まった理由（インストーラが出した stdout/stderr と終了コード）を読めるように出す
+          echo "== 無署名 uninstall の出力（終了コード $un_rc）" >&2
+          cat "$un_out" >&2
+          die "無署名 uninstall が止まった（終了コード $un_rc。出力は上）"
+        fi
+        cat "$un_out" ;;
     esac
   done
   if [[ "$emit_scenarios" == 1 ]]; then echo "== Scenario: ${scenario_names[14]}"; fi
