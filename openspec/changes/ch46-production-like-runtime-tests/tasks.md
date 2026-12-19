@@ -62,12 +62,12 @@
 
 ## Task 3: 受け皿への置き方と xfail の印の部品（design D11・D13。【Q9】【Q10】）
 
-- [ ] 3.1 `tools/runtime-tests/report.sh <試験の名前> <failed|not-run> <段の名前> <ログの URL か置き場>` を書く。ラベル `依頼`・`寝かせ中`・`実行時試験` の issue を、表題 `実行時試験: <試験の名前> が<落ちた|走らなかった>` で開く。
+- [x] 3.1 `tools/runtime-tests/report.sh <試験の名前> <failed|not-run> <段の名前> <ログの URL か置き場>` を書く。ラベル `依頼`・`寝かせ中`・`実行時試験` の issue を、表題 `実行時試験: <試験の名前> が<落ちた|走らなかった>` で開く。
   同じ表題の開いた issue があれば `gh issue comment` で追記する。ラベル `実行時試験` が無ければ先に作る。本文は試験の名前・段の名前・結果の種類・ログへのリンクの 4 つの欄だけ。
   `--self-test` は偽の `gh`（命令の記録を取る）で、新しく開く・追記する・ラベルを作る・本文に 4 つの欄しか無い（ログの本文を渡しても写さない）を確かめる。
   Scenario: `夜間の試験が落ちると、受け皿に issue が開く`・`同じ試験がまた落ちると、開いた issue に追記する`・`受け皿の issue の本文に、記録の値を書かない`
   検証: `tools/runtime-tests/report.sh --self-test` rc=0
-- [ ] 3.2 `tools/runtime-tests/xfail.sh` を書く。`xfail.sh apply <試験の名前> <rc>` は `tools/runtime-tests/xfail.txt`（`<試験の名前><TAB>#<番号>`。空のファイルで置く）を読み、
+- [x] 3.2 `tools/runtime-tests/xfail.sh` を書く。`xfail.sh apply <試験の名前> <rc>` は `tools/runtime-tests/xfail.txt`（`<試験の名前><TAB>#<番号>`。空のファイルで置く）を読み、
   印があり rc=1 なら「既知の失敗 #<番号>」を出して 0、印があり rc=0 なら「印が残っている」を出して 1、印が無ければ rc をそのまま返す（2・3 はそのまま）。
   `xfail.sh list` は印の一覧を Markdown の表で出す（job summary に貼る）。`xfail.sh --check` は番号の無い行を出して rc=1。`--self-test` は一時の表で上の全部の分かれ道を確かめる。
   Scenario: `印の付いた試験が落ちても、全体は通り、印の一覧が出る`・`印の付いた試験が通ってしまえば、落とす`・`issue の番号の無い印は、表の検査が落とす`
