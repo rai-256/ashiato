@@ -186,6 +186,18 @@ prepare_test_machine() {
   rm -rf 'C:/Program Files/ashiato' 'C:/ProgramData/ashiato' 'C:/ProgramData/ashiato-uninstall-'*
 }
 
+# uninstall はプログラムの置き場を、写しの終了の 3 秒後に遅れて消す台本で消す（commands.rs の delayed_removal_script）。
+# 消え切る前に入れ直すと、写した後の pgsql を台本が消し、DB のサービスが起きない（CI run 50468375985）。
+# install-check.sh の「消すとサービスとプログラムと登録が消える」と同じく、消えるまで 60 秒を上限に待つ
+wait_program_removed() {
+  [[ "${LABEL_GUARD_SELF_TEST:-0}" == 1 ]] && return 0
+  local deadline=$((SECONDS + 60))
+  while [[ -e 'C:/Program Files/ashiato' ]]; do
+    (( SECONDS < deadline )) || die 'uninstall の後にプログラムの置き場が 60 秒で消えない'
+    sleep 2
+  done
+}
+
 real_test() {
   local release="$1" test="$2" emit_scenarios="${3:-1}" work release_dir test_dir setup old_setup profile downloads input
   work="$(mktemp -d "${TMPDIR:-/tmp}/label-guard-install.XXXXXX")"; trap 'rm -rf "${work:-}"' EXIT
@@ -257,6 +269,7 @@ real_test() {
         expect_refused '署名ファイルの鍵を信じられない' "$setup" "$profile" "$downloads" "$input" install
         if [[ "${LABEL_GUARD_SELF_TEST:-0}" == 1 ]]; then export ASHIATO_SETUP_TEST_LABEL_PUBKEY=self-test-key; fi ;;
       8) run_setup "$setup" "$profile" "$downloads" "$input" uninstall || die '状態を残す uninstall が失敗'
+        wait_program_removed
         rm -f "$downloads/$sig" "$(dirname "$setup")/$sig"
         expect_refused '署名ファイルが無い' "$setup" "$profile" "$downloads" "$input" install ;;
       10) rm -f "$(dirname "$setup")/$sig" "$downloads/$sig"
