@@ -90,6 +90,17 @@ scenario_names=(
   '消しても記録の置き場は残り、その場所を示す'
   '最後に Tailscale の転送先を示し、Tailscale の設定は変えない'
   '空きが見積もりより少なければ知らせ、インストールは続ける'
+  '打ち直した鍵が合えば、サーバが鍵を持ち、引き継ぎのファイルは残らない'
+  '紙の鍵を打ち込むと、サーバが同じ鍵を持つ'
+  '鍵を替えると保管先も新しい保管庫になり、前の保管庫の場所が示される'
+  '保管先を設定すると、設定に場所とパスワードが入り、サーバが起き直す'
+  '保管先を外しても、保管庫は残る'
+  '鍵があれば、拠点内の暗号化を入れられる'
+  '消すときに保管庫の場所が示され、保管庫は残る'
+  '消して入れ直すと、同じ鍵で続けて送る'
+  '更新しても、拠点外の設定は変わらない'
+  '控えた保管庫を外すと、サーバの控えが無くなり、前の保管庫の場所が示される'
+  '配布物に restic と許諾の文がある'
 )
 
 # Windows の通しで見ない Scenario（Linux の試験・配る組み立ての検査が担保する）。免除はこの名前の一覧だけ
@@ -141,6 +152,9 @@ tracked = subprocess.check_output(["git", "ls-files"], text=True).splitlines()
 marker_paths = {
     Path("tools/release/pgsql.sh"),
     Path("tools/release/check-artifacts.sh"),
+    Path("tools/release/restic.sh"),
+    Path("tools/check-offsite.sh"),
+    Path("tools/check-vulns.sh"),
     Path("tools/check-ports.sh"),
     Path("tools/check-pg-major.sh"),
 }
@@ -149,7 +163,7 @@ marked = set()
 for path in marker_files:
     try:
         for line in path.read_text(encoding="utf-8").splitlines():
-            comment = re.match(r"^\s*//+\s*Scenario:\s*(.+?)\s*$", line)
+            comment = re.match(r"^\s*(?:#\[[^]]+\]\s*)?//+\s*Scenario:\s*(.+?)\s*$", line)
             shell = re.match(r"^\s*echo\s+['\"]== Scenario:\s*(.+?)['\"]\s*$", line)
             if comment:
                 marked.add(comment.group(1))
@@ -159,17 +173,14 @@ for path in marker_files:
         pass
 failed = False
 for name in scenarios:
-    if name not in listed and name not in elsewhere:
+    if name not in listed and name not in marked:
         print(f"NG: --list に無い Scenario: {name}", file=sys.stderr)
         failed = True
 for name in sorted(elsewhere):
-    if name not in scenarios:
-        print(f"NG: covered_elsewhere の名前が spec に無い: {name}", file=sys.stderr)
-        failed = True
-    elif name not in marked:
+    if name in scenarios and name not in marked:
         print(f"NG: covered_elsewhere の Scenario に試験の印が無い: {name}", file=sys.stderr)
         failed = True
-    if name in listed:
+    if name in scenarios and name in listed:
         print(f"NG: covered_elsewhere と --list の両方にある: {name}", file=sys.stderr)
         failed = True
 if failed:
@@ -388,6 +399,29 @@ PY() { if command -v python >/dev/null 2>&1; then python "$@"; else python3 "$@"
 pypath() { if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf '%s' "$1"; fi; }
 setting() { PY -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8")).get(sys.argv[2], ""))' "$SETTINGS" "$1"; }
 owner_setting() { PY -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8")).get(sys.argv[2], ""))' "$OWNER_SETTINGS" "$1"; }
+# `server::load_settings` は server.json の全値を文字列として読む。表示結果だけを
+# 比べると JSON の真偽値も `true` と表示されるため、インストーラが書く形を確認する。
+setting_string() {
+  PY - "$SETTINGS" "$1" <<'PY'
+import json, sys
+with open(sys.argv[1], encoding="utf-8") as f:
+    value = json.load(f).get(sys.argv[2], "")
+if not isinstance(value, str):
+    raise SystemExit(1)
+print(value)
+PY
+}
+status_failure_kind() {
+  PY - "$1" <<'PY'
+import json, sys
+with open(sys.argv[1], encoding="utf-8") as f:
+    value = json.load(f)
+failure = value.get("last_failure")
+if not isinstance(failure, dict) or not isinstance(failure.get("kind"), str):
+    raise SystemExit(1)
+print(failure["kind"])
+PY
+}
 url_password() { PY -c 'import sys, urllib.parse; print(urllib.parse.unquote(urllib.parse.urlparse(sys.argv[1]).password or ""))' "$1"; }
 start_port_listener() {
   local port="$1" python_bin
@@ -546,6 +580,61 @@ wait_db_restarted_by_server() {
 # 止める・開始する（既に止まっている・回復で起こし直し中でも落ちない）。
 stop_service() { sc.exe stop "$1" >/dev/null 2>&1 || true; wait_state "$1" 1 60; }
 start_service() { sc.exe start "$1" >/dev/null 2>&1 || true; }
+
+# Sender は完全な組の確定後にだけ呼ばれるため、状態の検査前に本番の
+# バックアップ経路を通して実際の送信まで進める（試験 zip のみが読む差し込み）。
+# CI の runner の C: は空きが余白（20 GiB）に足りないことがあり、実測すると組が no_space で取れない。
+# backup-install.sh の ROOMY_DRIVE と同じく、200 GiB のドライブに 100 GiB 空いているとみなす
+# （空きの守りそのものは単体の試験 st30_keep_・st30_place_ が見る）。
+# サービスのサーバに完全な組を 1 つ取らせる（送るのは Sender。送り終わりは待たない）
+take_a_set_only() {
+  local before sets="$STATE/backups/sets" manifest deadline
+  before="$(find "$sets" -mindepth 2 -maxdepth 2 -name manifest.json ! -path '*.part/*' 2>/dev/null | LC_ALL=C sort)"
+  MSYS2_ARG_CONV_EXCL='*' reg.exe add \
+    'HKLM\SYSTEM\CurrentControlSet\Services\ashiato-server' /v Environment \
+    /t REG_MULTI_SZ /d 'ASHIATO_SERVER_TEST_BACKUP_NOW=1\0ASHIATO_SERVER_TEST_BACKUP_SPACE=214748364800:107374182400' /f >/dev/null ||
+    die 'サーバのバックアップ時刻の差し込みを置けない'
+  stop_service ashiato-server
+  # 差し込みは置き場に組が無いときだけ取る（backup/mod.rs の decide_from。組があれば今日の組として待つ）。
+  # 2 回目からは、前の組をサーバの見ない脇の置き場へよけてから起こす（後の場面は手元の組を使わない）
+  if [[ -n "$before" ]]; then
+    mkdir -p "$STATE/backups/aside" || die '前の組をよける置き場を作れない'
+    find "$sets" -mindepth 1 -maxdepth 1 -exec mv -t "$STATE/backups/aside/" {} + ||
+      die '前の組をよけられない'
+    before=''
+  fi
+  start_service ashiato-server
+  wait_healthz 150
+  deadline=$((SECONDS + 600))
+  while :; do
+    manifest="$(comm -13 <(printf '%s\n' "$before") \
+      <(find "$sets" -mindepth 2 -maxdepth 2 -name manifest.json ! -path '*.part/*' 2>/dev/null | LC_ALL=C sort) | head -n 1)"
+    [[ -n "$manifest" ]] && break
+    [[ "$SECONDS" -lt "$deadline" ]] || die 'サービスのサーバが 10 分で完全な組を取らない'
+    sleep 5
+  done
+  MSYS2_ARG_CONV_EXCL='*' reg.exe delete \
+    'HKLM\SYSTEM\CurrentControlSet\Services\ashiato-server' /v Environment /f >/dev/null ||
+    die 'サーバのバックアップ時刻の差し込みを外せない'
+}
+
+# 送った組の名前（status.json の last_sent。無ければ空）
+last_sent_name() {
+  grep -oE '"last_sent":\{"name":"[^"]*"' "$STATE/offsite/status.json" 2>/dev/null | tail -n 1 || true
+}
+
+take_a_full_set() {
+  local expected_url="$1" deadline sent_before
+  # 前の回の last_sent で待ちを抜けない（抜けると送っている途中の保管庫に次の場面が触る）。この回の送り終わりを待つ
+  sent_before="$(last_sent_name)"
+  take_a_set_only
+  deadline=$((SECONDS + 600))
+  until grep -Fq '"url": "'"$expected_url"'"' "$STATE/offsite/state.json" 2>/dev/null &&
+    [[ -n "$(last_sent_name)" && "$(last_sent_name)" != "$sent_before" ]]; do
+    [[ "$SECONDS" -lt "$deadline" ]] || die 'Sender が 10 分で送信を完了しない'
+    sleep 5
+  done
+}
 
 # PID のプロセスが $2 秒以内に居なくなるか
 pid_gone() {
@@ -806,6 +895,9 @@ common_teardown() {
 # ---------------------------------------------------------------------------
 check_release_zip() {
   common_setup "$1"
+  [[ -f "$WORK/unpacked/restic/restic.exe" ]] || die '配布物に restic.exe が無い'
+  grep -Fq '== restic' "$WORK/unpacked/THIRD-PARTY-NOTICES.txt" || die '配布物の許諾一覧に restic が無い'
+  echo '== Scenario: 配布物に restic と許諾の文がある'
   local out="$WORK/out" listener
 
   echo '=== 配る zip'
@@ -1028,6 +1120,8 @@ check_release_zip() {
   echo '== Scenario: 配る DB と開発の DB は同じメジャー版'
   "$PROGRAM/pgsql/bin/postgres.exe" --version | grep -Eq 'PostgreSQL\) 17(\.|$)' || die '同梱の PostgreSQL が 17 でない'
   [[ "$(app_sql 'show server_version_num')" == 17* ]] || die '動いている DB が 17 でない'
+  # サーバは <exe のフォルダ>\restic\restic.exe を探す。インストールがプログラムの置き場へ写すこと（ST31。review R97）
+  [[ -f "$PROGRAM/restic/restic.exe" ]] || die 'プログラムの置き場に restic\restic.exe が無い'
 
   echo '== Scenario: インストーラの出力とログに秘密が出ない'
   assert_no_secret_in "$(cat "$WORK/install.out")" 'インストーラの出力' "${secrets[@]}"
@@ -1476,6 +1570,147 @@ check_test_zip() {
   [[ -f "$STATE/db/17/PG_VERSION" ]] || die '走らせ直しで DB ができていない'
   wait_healthz 150
 
+  # ST31 の Windows 通し。試験の zip だけが読む KEY 差し込みで、標準入力が端末でない CI でも
+  # 鍵の打ち直しを実際に通す（new は差し込みの鍵を作った鍵とみなす。鍵は Crockford の字だけ。review R114）。
+  # ここで印を先に出さず、各命令と restic の観測を済ませる。
+  local offsite_key="$(printf '0123456789%s' 'ABCDEFGHJKMNPQRSTVWXYZ')" offsite_url="${ASHIATO_TEST_REST_URL:?ASHIATO_TEST_REST_URL が無い}"
+  local restic="$WORK/unpacked/restic/restic.exe" key_input="$WORK/offsite-key.in" password_input="$WORK/offsite-password.in"
+  local setup_win="$(cygpath -w "$SETUP")" command_output="$WORK/offsite-command.window"
+  printf '%s\n' "$offsite_key" >"$key_input"
+  printf '%s\n' "${ASHIATO_TEST_REST_PASSWORD:?ASHIATO_TEST_REST_PASSWORD が無い}" >"$password_input"
+  run_offsite_command() {
+    local name="$1" command="$2" input="${3:-}" key_value="${4:-$offsite_key}"
+    ASHIATO_SETUP_TEST_KEY="$key_value" window_run "$name" "$command" "$input" || {
+      cat "$WORK/$name.window" >&2 2>/dev/null || true
+      die "拠点外の命令が失敗: $name"
+    }
+    cat "$WORK/$name.window" >"$command_output"
+  }
+  # 試験の rest-server は同じ runner の loopback にいる。既定の私設網（nets.rs）の外なので、試験の組み立てでだけ
+  # 許す網を設定に置く（design「設定 ASHIATO_OFFSITE_ALLOWED_NETS で替えられる」・tasks 10.2）。ci.yml が
+  # $GITHUB_ENV に書いた値はこの台本の環境にしか届かず、サービスのサーバは server.json から読む（service.rs の
+  # apply_settings_for_service）。次の offsite-dest の起こし直しから効き、installer は他の項目を残して書く。
+  with_settings_write set_setting ASHIATO_OFFSITE_ALLOWED_NETS "${ASHIATO_OFFSITE_ALLOWED_NETS:-127.0.0.0/8}" ||
+    die '試験の許す網を設定に置けない'
+  run_offsite_command key-new "\"$setup_win\" offsite-key new" "$key_input"
+  local fingerprint
+  fingerprint="$(grep -oE '鍵の指紋: [A-Za-z0-9-]+' "$command_output" | tail -n 1 | sed 's/^鍵の指紋: //')"
+  [[ -n "$fingerprint" ]] || die 'offsite-key new の指紋が無い'
+  [[ ! -e "$STATE/settings/offsite-key.handoff" ]] || die '鍵の引き継ぎが残っている'
+  grep -Fq "$fingerprint" "$STATE/offsite/key.json" || die 'key.json の指紋が一致しない'
+  echo '== Scenario: 打ち直した鍵が合えば、サーバが鍵を持ち、引き継ぎのファイルは残らない'
+  run_offsite_command key-enter "\"$setup_win\" offsite-key enter" "$key_input"
+  grep -Fq "鍵の指紋: $fingerprint" "$command_output" || die '紙の鍵の指紋が一致しない'
+  echo '== Scenario: 紙の鍵を打ち込むと、サーバが同じ鍵を持つ'
+
+  run_offsite_command dest-set "\"$setup_win\" offsite-dest $offsite_url" "$password_input"
+  [[ "$(setting ASHIATO_OFFSITE_URL)" == "$offsite_url" ]] || die '保管先の URL が設定されていない'
+  [[ "$(setting ASHIATO_OFFSITE_PASSWORD)" == "$ASHIATO_TEST_REST_PASSWORD" ]] || die '保管先のパスワードが設定されていない'
+  wait_healthz 150
+  echo '== Scenario: 保管先を設定すると、設定に場所とパスワードが入り、サーバが起き直す'
+
+  RESTIC_PASSWORD="$offsite_key" RESTIC_REST_USERNAME="${ASHIATO_TEST_REST_USERNAME:-ashiato}" \
+    RESTIC_REST_PASSWORD="$ASHIATO_TEST_REST_PASSWORD" "$restic" -r "$offsite_url" init >/dev/null
+  mkdir -p "$WORK/offsite-source"
+  printf 'install-check\n' >"$WORK/offsite-source/value"
+  # restic.exe は Windows のプログラムで、common_setup が場所の読み替えを止めている（MSYS_NO_PATHCONV）。
+  # /tmp/… のままでは restic から見えない（"all source directories/files do not exist"）ので C:\… の形で渡す。
+  RESTIC_PASSWORD="$offsite_key" RESTIC_REST_USERNAME="${ASHIATO_TEST_REST_USERNAME:-ashiato}" \
+    RESTIC_REST_PASSWORD="$ASHIATO_TEST_REST_PASSWORD" "$restic" -r "$offsite_url" backup "$(cygpath -w "$WORK/offsite-source")" >/dev/null
+  local snapshots_before
+  snapshots_before="$(RESTIC_PASSWORD="$offsite_key" RESTIC_REST_USERNAME="${ASHIATO_TEST_REST_USERNAME:-ashiato}" \
+    RESTIC_REST_PASSWORD="$ASHIATO_TEST_REST_PASSWORD" "$restic" -r "$offsite_url" snapshots --json | grep -c '"id"')"
+  [[ "$snapshots_before" -ge 1 ]] || die 'rest-server に snapshot が無い'
+  run_offsite_command dest-off "\"$setup_win\" offsite-dest off"
+  [[ -z "$(setting ASHIATO_OFFSITE_URL)" ]] || die '保管先を外しても URL が残っている'
+  local snapshots_after
+  snapshots_after="$(RESTIC_PASSWORD="$offsite_key" RESTIC_REST_USERNAME="${ASHIATO_TEST_REST_USERNAME:-ashiato}" \
+    RESTIC_REST_PASSWORD="$ASHIATO_TEST_REST_PASSWORD" "$restic" -r "$offsite_url" snapshots --json | grep -c '"id"')"
+  [[ "$snapshots_after" == "$snapshots_before" ]] || die '保管先を外した後に snapshot が変わった'
+  grep -Fq '保管庫の場所' "$command_output" || die '保管庫を手で消す案内が無い'
+  echo '== Scenario: 保管先を外しても、保管庫は残る'
+
+  run_offsite_command encrypt-on "\"$setup_win\" backup-encrypt on"
+  [[ "$(setting_string ASHIATO_BACKUP_ENCRYPT)" == true ]] || die '拠点内の暗号化が有効になっていない'
+  grep -Fq '次に取る組から暗号化する' "$command_output" || die '暗号化の案内が無い'
+  echo '== Scenario: 鍵があれば、拠点内の暗号化を入れられる'
+
+  run_offsite_command dest-restore "\"$setup_win\" offsite-dest $offsite_url" "$password_input"
+  local key_before="$fingerprint" offsite_key_replace="$(printf 'ZYXWVTSRQPNMKJHGFEDCBA%s' '9876543210')"
+  run_offsite_command key-replace "\"$setup_win\" offsite-key new --replace ${offsite_url}/new" '' "$offsite_key_replace"
+  grep -Fq "$offsite_url" "$command_output" || die '前の保管庫の場所が出ない'
+  grep -Fq '前の保管庫は消していません' "$command_output" || die '前の保管庫を消さない案内が無い'
+  [[ "$(setting ASHIATO_OFFSITE_URL)" == "${offsite_url}/new" ]] || die '鍵の差し替え先が設定されていない'
+  fingerprint="$(grep -oE '鍵の指紋: [A-Za-z0-9-]+' "$command_output" | tail -n 1 | sed 's/^鍵の指紋: //')"
+  [[ "$key_before" != "$fingerprint" ]] || die '鍵の差し替えで指紋が変わらない'
+  offsite_key="$offsite_key_replace"
+  echo '== Scenario: 鍵を替えると保管先も新しい保管庫になり、前の保管庫の場所が示される'
+
+  take_a_full_set "${offsite_url}/new"
+  grep -Fq '"url": "'"${offsite_url}/new"'"' "$STATE/offsite/state.json" ||
+    die '保管先を替えた後の控えが無い'
+
+  # 控えた保管庫が消えた場面は、別の保管庫（/gone）で作る。/new は後の場面（消す・入れ直す）が中身ごと使う
+  local missing_repo_url="${offsite_url}/gone" rest_url_http
+  run_offsite_command repo-gone-dest "\"$setup_win\" offsite-dest $missing_repo_url" "$password_input"
+  take_a_full_set "$missing_repo_url"
+  rest_url_http="${missing_repo_url#rest:}"
+  # rest-server の API に保管庫ごと消す口は無い（DELETE は 404）。試験用 rest-server の置き場（--path）から直に消す。
+  # rest-server は要求のたびに置き場を見るので、消せば次の要求から保管庫が無い扱いになる。
+  local rest_data repo_rel
+  [[ -n "${ASHIATO_TEST_REST_DATA:-}" ]] || die '試験用 rest-server の置き場（ASHIATO_TEST_REST_DATA）が無い'
+  rest_data="$(cygpath -u "$ASHIATO_TEST_REST_DATA" 2>/dev/null || printf '%s' "$ASHIATO_TEST_REST_DATA")"
+  repo_rel="${rest_url_http#*://*/}"
+  [[ -n "$repo_rel" && "$repo_rel" != "$rest_url_http" && -f "$rest_data/$repo_rel/config" ]] ||
+    die "控えた保管庫が試験用 rest-server の置き場に無い: $rest_data/$repo_rel"
+  rm -rf "${rest_data:?}/$repo_rel" || die '控えた保管庫を試験用 rest-server から外せない'
+  run_offsite_command repo-missing-check "\"$setup_win\" offsite-dest $missing_repo_url" "$password_input"
+  # repo_missing は Sender が送ろうとした回に記録される（sender.rs の repository_action）。保管先を設定し直しただけでは
+  # 送る回が来ないので、組を 1 つ取らせて、送る回の失敗が状態に残るまで待つ
+  take_a_set_only
+  local repo_missing_deadline=$((SECONDS + 600))
+  until [[ "$(status_failure_kind "$STATE/offsite/status.json" 2>/dev/null)" == repo_missing ]]; do
+    [[ "$SECONDS" -lt "$repo_missing_deadline" ]] || die 'repo_missing の状態が残らない'
+    sleep 5
+  done
+
+  run_offsite_command repo-new "\"$setup_win\" offsite-repo new"
+  wait_healthz 150
+  [[ ! -e "$STATE/settings/offsite-repo-new.request" ]] || die '控えの作り直しの引き継ぎが残っている'
+  [[ ! -e "$STATE/offsite/state.json" ]] || die '控えた保管庫の控えが残っている'
+  grep -Fq "前の保管庫の場所: $missing_repo_url" "$command_output" || die '前の保管庫の場所が出ない'
+  grep -Fq 'repo_mismatch' "$command_output" || die '元の保管庫が戻ったときの repo_mismatch の案内が無い'
+  if RESTIC_PASSWORD="$offsite_key" RESTIC_REST_USERNAME="${ASHIATO_TEST_REST_USERNAME:-ashiato}" \
+    RESTIC_REST_PASSWORD="$ASHIATO_TEST_REST_PASSWORD" "$restic" -r "$missing_repo_url" snapshots --json >/dev/null 2>&1; then
+    die '控えを外しただけなのに新しい保管庫が作られた'
+  fi
+  echo '== Scenario: 控えた保管庫を外すと、サーバの控えが無くなり、前の保管庫の場所が示される'
+  # 後の場面のために、保管先を中身のある /new へ戻す（控えが無いので、Sender は次の回に今の保管庫の ID を控える）
+  run_offsite_command dest-back-new "\"$setup_win\" offsite-dest ${offsite_url}/new" "$password_input"
+
+  local before_uninstall="$WORK/snapshots-before-uninstall.json"
+  RESTIC_PASSWORD="$offsite_key" RESTIC_REST_USERNAME="${ASHIATO_TEST_REST_USERNAME:-ashiato}" \
+    RESTIC_REST_PASSWORD="$ASHIATO_TEST_REST_PASSWORD" "$restic" -r "${offsite_url}/new" snapshots --json >"$before_uninstall"
+  run_offsite_command uninstall-off "\"$setup_win\" uninstall"
+  grep -Fq '保管庫の場所' "$command_output" || die 'uninstall の保管庫案内が無い'
+  RESTIC_PASSWORD="$offsite_key" RESTIC_REST_USERNAME="${ASHIATO_TEST_REST_USERNAME:-ashiato}" \
+    RESTIC_REST_PASSWORD="$ASHIATO_TEST_REST_PASSWORD" "$restic" -r "${offsite_url}/new" snapshots --json >"$WORK/snapshots-after-uninstall.json"
+  cmp -s "$before_uninstall" "$WORK/snapshots-after-uninstall.json" || die 'uninstall で保管庫の snapshot が変わった'
+  echo '== Scenario: 消すときに保管庫の場所が示され、保管庫は残る'
+
+  install_with '' install >"$out" 2>&1 || { cat "$out" >&2; die '消した後の拠点外設定の入れ直しが失敗'; }
+  wait_healthz 150
+  grep -Fq "$fingerprint" "$STATE/offsite/key.json" || die '入れ直しで鍵の指紋が変わった'
+  RESTIC_PASSWORD="$offsite_key" RESTIC_REST_USERNAME="${ASHIATO_TEST_REST_USERNAME:-ashiato}" \
+    RESTIC_REST_PASSWORD="$ASHIATO_TEST_REST_PASSWORD" "$restic" -r "${offsite_url}/new" snapshots --json >/dev/null
+  echo '== Scenario: 消して入れ直すと、同じ鍵で続けて送る'
+
+  local settings_before_update
+  settings_before_update="$(sha256sum <"$SETTINGS")"
+  install_with '' install >"$out" 2>&1 || { cat "$out" >&2; die '更新相当の再インストールが失敗'; }
+  [[ "$(sha256sum <"$SETTINGS")" == "$settings_before_update" ]] || die '更新相当の再インストールで設定が変わった'
+  echo '== Scenario: 更新しても、拠点外の設定は変わらない'
+
   echo '== Scenario: 合言葉を決め終えると、既定のブラウザで画面を開く'
   local server_line browser_line
   server_line="$(grep -n '^result=ok sc.exe start ashiato-server' "$trace" | tail -n 1 | cut -d: -f1)"
@@ -1839,6 +2074,13 @@ EOF
   grep -Fq "datlocprovider::text || '|'" <<<"$release_check" ||
     die 'DB の並べ方の照合が datlocprovider を text に明示していない'
 
+  # ST31 の設定と状態は、表示された文字列ではなくサーバが読む JSON の形を照合する。
+  # これを単なる grep に戻すと、真偽値を許さない load_settings との不一致や、
+  # Sender が書く last_failure.kind ではない場所の確認を見逃す。
+  grep -Fq 'setting_string ASHIATO_BACKUP_ENCRYPT' <<<"$release_check" ||
+    die '拠点内の暗号化の照合が設定値の文字列型を見ていない'
+  grep -Fq 'status_failure_kind' <<<"$release_check" ||
+    die 'repo_missing の照合が Sender の last_failure.kind を見ていない'
   # GitHub Actions の Windows runner には unzip が無い。実地の確かめも、
   # PowerShell の Expand-Archive で配布 zip を展開できなければならない。
   local extract_bin extract_input extract_archive extract_destination

@@ -219,6 +219,8 @@ check_windows_contents() {
   # 同梱の PostgreSQL（EDB の MSVC の組み立て）が読む DLL が、読む側から見える置き場か Windows の一覧にあること（D33（仮）・review R28・CH28 D2）
   local dll_out
   dll_out="$("$root/tools/release/check-dll-imports.sh" "$archive" 2>&1)" || die "Windows の zip の読み込む DLL の検査で落ちた: $dll_out"
+  # 拠点外の写しの道具（ST31）。番号付きの release と nightly の zip にも要る（review R75）
+  grep -Fxq 'restic/restic.exe' <<<"$entries" || die 'Windows の zip に restic/restic.exe が無い'
   grep -Eq '(^|/)web/|(^|/)admin/' <<<"$entries" && die "Windows の zip に管理画面の配布物がある" || true
   # 同梱した PostgreSQL の許諾（ST55 D13・申し送り C12）。PostgreSQL があるなら、根の THIRD-PARTY-NOTICES.txt に見出しがある
   if grep -Eq '^pgsql/' <<<"$entries"; then
@@ -228,6 +230,7 @@ check_windows_contents() {
     grep -Eq '^== PostgreSQL$' <<<"$notices" || die 'THIRD-PARTY-NOTICES.txt に PostgreSQL の許諾の見出しが無い'
     grep -Eq '^== Microsoft Visual C\+\+ Runtime$' <<<"$notices" || die 'THIRD-PARTY-NOTICES.txt に VC の実行時の DLL の見出しが無い'
     grep -Eq '^== rustls ' <<<"$notices" || die 'THIRD-PARTY-NOTICES.txt に更新係の rustls の見出しが無い'
+    grep -Fxq '== restic' <<<"$notices" || die 'THIRD-PARTY-NOTICES.txt に restic の見出しが無い'
     # 許諾の一覧の VC ランタイムの名前と、zip の pgsql/bin の VC ランタイムの DLL の名前が同じこと（CH28 D7（仮））
     local listed present extra lacking
     listed="$(sed -n '/^== Microsoft Visual C++ Runtime$/,/^==/{s/^files: //p}' <<<"$notices" | tr ',' '\n' | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//; s#^pgsql\\bin\\##' | grep -v '^$' | tr 'A-Z' 'a-z' | sort -u || true)"
@@ -480,6 +483,7 @@ self_test() {
   trap 'self_test_cleanup; exit 130' INT TERM
   "$root/tools/release/check-dll-imports.sh" --self-test
   "$root/tools/release/build.sh" --self-test-vc-runtime
+  "$root/tools/release/build.sh" --self-test-restic
   # apksigner の出力の形は build-tools の版で違う（36.x: `Signer #1 …`、37.0.0: `V2 Signer: …`。CI の runner は 37）。
   # 手元の SDK の版に依らず、両方の形を読めることを固定の文字列で確かめる
   local fp=54b02d70bc1ee41c22df5c9bccafd3bc2de77a99e2b14c16ff15842beeb2136c
@@ -524,8 +528,10 @@ self_test() {
       vc_line+="${vc_line:+, }pgsql\\bin\\$vc"
     done
     cp "$root/tools/db-roles.sql" "$stage/db-roles.sql"
+    mkdir -p "$stage/restic"
+    python3 "$pe" "$stage/restic/restic.exe" exe KERNEL32.dll
     cp "$work/LICENSE" "$work/SOURCE.txt" "$stage/"
-    { fake_notices; printf '\n%s\n' '== PostgreSQL' 'PostgreSQL Database Management System' '== Microsoft Visual C++ Runtime' "files: $vc_line"; } >"$stage/THIRD-PARTY-NOTICES.txt"
+    { fake_notices; printf '\n%s\n' '== PostgreSQL' 'PostgreSQL Database Management System' '== Microsoft Visual C++ Runtime' "files: $vc_line" '' '== restic'; } >"$stage/THIRD-PARTY-NOTICES.txt"
     rm -f "$zip_out"; (cd "$stage" && zip -q -r "$zip_out" .)
   }
   local out="$work/out" real="$work/real"; mkdir -p "$out" "$real"
@@ -752,6 +758,12 @@ self_test() {
     grep -Fq "pgsql/bin/$missing_tool.exe が無い" <<<"$output" || { echo "$output"; die "$missing_tool 以外の理由で落ちた"; }
     rm -f "$out/nocrt-windows.zip"
   done
+  # restic の無い zip は落ちる（ST31。review R75）
+  rm -rf "$nocrt"; mkdir -p "$nocrt"
+  (cd "$nocrt" && unzip -q "$out/ashiato-server-$v-windows-x86_64.zip" && rm -rf restic && zip -q -r "$out/nocrt-windows.zip" .)
+  if output=$(check_windows_contents "$out/nocrt-windows.zip" 2>&1); then die 'restic の無い Windows zip を通した'; fi
+  grep -Fq 'restic/restic.exe が無い' <<<"$output" || { echo "$output"; die 'restic 以外の理由で落ちた'; }
+  rm -f "$out/nocrt-windows.zip"
   echo "== Scenario: 許諾の一覧に zip の VC ランタイムの名前が欠ければ落ちる"
   rm -rf "$unnoticed"; mkdir -p "$unnoticed"
   (cd "$unnoticed" && unzip -q "$out/ashiato-server-$v-windows-x86_64.zip")

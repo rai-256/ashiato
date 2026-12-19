@@ -267,3 +267,15 @@ reason = "届かない: 開くのは本人のブラウザが書いた履歴の�
 id = "RUSTSEC-2026-0543"
 ignoreUntil = "2027-02-20"
 reason = "届かない: 保守終了の知らせで、直す版も既知の欠陥も無い"
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0374"
+ignoreUntil = "2027-03-17"
+reason = "届かない: 保守終了の知らせで、直す版も既知の欠陥も無い。age 0.11 の翻訳の組み立て時だけに使う"
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0173"
+ignoreUntil = "2027-03-17"
+reason = "届かない: 保守終了の知らせで、直す版も既知の欠陥も無い。age 0.11 の翻訳のマクロの組み立て時だけに使う"
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0620"
+ignoreUntil = "2027-03-17"
+reason = "届かない: 欠陥は nightly で組んだ AVX-512 の後端だけで、stable で組む。age が使う x25519 の計算は影響外"

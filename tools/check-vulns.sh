@@ -25,6 +25,56 @@ readonly ASSET_URL="https://github.com/google/osv-scanner/releases/download/${VE
 readonly SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 readonly ROOT="${CHECK_VULNS_ROOT:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 
+check_restic_vulnerabilities() {
+  local lock_file="${CHECK_VULNS_RESTIC_LOCK:-$ROOT/tools/release/restic.lock}" version response endpoint ids
+  [[ -f "$lock_file" ]] || { echo 'error: 検査できなかった（restic.lock が無い）' >&2; return 2; }
+  version="$(sed -n 's/^version=//p' "$lock_file" | head -n 1)"
+  [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
+    echo 'error: 検査できなかった（restic.lock の版を読めない）' >&2; return 2;
+  }
+  endpoint="${CHECK_VULNS_RESTIC_OSV_URL:-https://api.osv.dev/v1/query}"
+  response="${CHECK_VULNS_RESTIC_OSV_RESPONSE:-}"
+  if [[ -z "$response" ]]; then
+    response="$(printf '{"package":{"ecosystem":"Go","name":"github.com/restic/restic"},"version":"%s"}' "$version" | curl --fail --location --silent --show-error --max-time 30 --retry 2 --retry-all-errors -H 'Content-Type: application/json' --data-binary @- "$endpoint")" || {
+      echo 'error: 検査できなかった（osv.dev の restic 問い合わせ）' >&2
+      return 2
+    }
+  fi
+  # 例外の表（osv-scanner.toml）に期限内の行がある ID は除く。表の規則は Cargo などと同じ check-vulns.py のもの（review R85）
+  local py_rc
+  ids="$(python3 - "$response" "$SCRIPT_DIR/check-vulns.py" "$ROOT/osv-scanner.toml" <<'PY'
+import importlib.util, json, sys
+from pathlib import Path
+try:
+    data = json.loads(sys.argv[1])
+except json.JSONDecodeError:
+    raise SystemExit(1)
+table = Path(sys.argv[3])
+excepted = set()
+if table.is_file():
+    spec = importlib.util.spec_from_file_location("check_vulns", sys.argv[2])
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    try:
+        excepted = module.exceptions(table)
+    except ValueError as exc:
+        print(exc, file=sys.stderr)
+        raise SystemExit(3)
+for vuln in data.get("vulns", []):
+    if isinstance(vuln, dict) and isinstance(vuln.get("id"), str):
+        names = {vuln["id"], *[a for a in vuln.get("aliases", []) if isinstance(a, str)]}
+        if not names & excepted:
+            print(vuln["id"])
+PY
+  )"; py_rc=$?
+  [[ $py_rc == 3 ]] && { echo 'error: 検査できなかった（例外の表を読めない）' >&2; return 2; }
+  [[ $py_rc == 0 ]] || { echo 'error: 検査できなかった（osv.dev の restic 応答）' >&2; return 2; }
+  if [[ -n "$ids" ]]; then
+    echo "error: 脆弱性がある（github.com/restic/restic $version: $(tr '\n' ',' <<<"$ids" | sed 's/,$//')）" >&2
+    return 1
+  fi
+}
+
 scanner_path() {
   local cache_root="${XDG_CACHE_HOME:-$HOME/.cache}/ashiato2/osv-scanner-${VERSION}"
   local path="${OSV_SCANNER_BIN:-$cache_root/osv-scanner_linux_amd64}"
@@ -132,7 +182,12 @@ self_test() {
   mkdir -p "$tmp/root/web" "$tmp/root/collector-android"
   git -C "$tmp/root" init -q
   cp "$ROOT/osv-scanner.toml" "$tmp/root/osv-scanner.toml"
-  local common=(env CHECK_VULNS_ROOT="$tmp/root" OSV_SCANNER_BIN="$scanner" XDG_CACHE_HOME="$tmp/cache")
+  mkdir -p "$tmp/root/tools/release"
+  cp "$ROOT/tools/release/restic.lock" "$tmp/root/tools/release/restic.lock"
+  export CHECK_VULNS_ROOT="$tmp/root"
+  export CHECK_VULNS_RESTIC_LOCK="$tmp/root/tools/release/restic.lock"
+  export CHECK_VULNS_RESTIC_OSV_RESPONSE='{"vulns":[]}'
+  local common=(env CHECK_VULNS_ROOT="$tmp/root" CHECK_VULNS_RESTIC_OSV_RESPONSE='{"vulns":[]}' OSV_SCANNER_BIN="$scanner" XDG_CACHE_HOME="$tmp/cache")
   safe_tree() {
     mkdir -p "$tmp/root/web" "$tmp/root/collector-android"
     printf 'version = 3\n[[package]]\nname = "ashiato-self-test-safe"\nversion = "1.0.0"\n' > "$tmp/root/Cargo.lock"
@@ -317,6 +372,25 @@ PY
   expect_rc 2 env CHECK_VULNS_ROOT="$tmp/root" XDG_CACHE_HOME="$tmp/fake-cache" MARK="$mark" "$SCRIPT_DIR/check-vulns.sh" || return 1
   grep -Eq 'sha256' "$tmp/actual" || return 1
   [[ ! -e "$mark" ]] || return 1
+  echo "== Scenario: 脆弱性の検査が restic の版を見る"
+  local restic_osv_vulnerable='{"vulns":[{"id":"GHSA-test-restic"}]}'
+  local restic_vuln_output
+  if restic_vuln_output=$(env CHECK_VULNS_ROOT="$tmp/root" OSV_SCANNER_BIN="$scanner" CHECK_VULNS_RESTIC_OSV_RESPONSE="$restic_osv_vulnerable" "$SCRIPT_DIR/check-vulns.sh" 2>&1); then
+    echo 'self-test NG: restic の脆弱性を通した' >&2
+    return 1
+  fi
+  grep -Fq 'github.com/restic/restic 0.18.1' <<<"$restic_vuln_output" || return 1
+  # 例外の表に期限内の行があれば、上げられるまで通す（review R85）
+  cp "$tmp/root/osv-scanner.toml" "$tmp/osv-scanner.toml.keep"
+  printf '[[IgnoredVulns]]\nid = "GHSA-test-restic"\nignoreUntil = "%s"\nreason = "上げる予定: 次の restic の版"\n' \
+    "$(date -u -d '+30 days' +%F)" >> "$tmp/root/osv-scanner.toml"
+  restic_vuln_output="$(env CHECK_VULNS_ROOT="$tmp/root" CHECK_VULNS_RESTIC_OSV_RESPONSE="$restic_osv_vulnerable" "$SCRIPT_DIR/check-vulns.sh" --restic-only 2>&1)" || {
+    echo "self-test NG: 例外の表にある restic の勧告を通さない: $restic_vuln_output" >&2; return 1; }
+  # 例外の表に無い勧告は、例外の表があっても落ちる
+  if restic_vuln_output="$(env CHECK_VULNS_ROOT="$tmp/root" CHECK_VULNS_RESTIC_OSV_RESPONSE='{"vulns":[{"id":"GHSA-test-other"}]}' "$SCRIPT_DIR/check-vulns.sh" --restic-only 2>&1)"; then
+    echo 'self-test NG: 例外の表に無い restic の勧告を通した' >&2; return 1
+  fi
+  cp "$tmp/osv-scanner.toml.keep" "$tmp/root/osv-scanner.toml"
   echo "== Scenario: 見るはずのロックファイルが無ければ、黙って飛ばさない"
   safe_tree
   rm "$tmp/root/web/package-lock.json"
@@ -685,13 +759,18 @@ main() {
     fi
     return $?
   fi
+  # restic の版だけを見る（自己試験が例外の表の道を確かめる口）
+  if [[ "${1:-}" == "--restic-only" ]]; then check_restic_vulnerabilities; return $?; fi
   local scanner
   scanner="$(scanner_path)" || return $?
+  local rc
   case "${1:-}" in
-    "") CHECK_VULNS_ROOT="$ROOT" OSV_SCANNER_BIN="$scanner" python3 "$SCRIPT_DIR/check-vulns.py" ;;
-    --base) [[ $# == 2 ]] || { echo "error: 検査できなかった（使い方）"; return 2; }; CHECK_VULNS_ROOT="$ROOT" OSV_SCANNER_BIN="$scanner" python3 "$SCRIPT_DIR/check-vulns.py" --base "$2" ;;
-    --number) CHECK_VULNS_ROOT="$ROOT" OSV_SCANNER_BIN="$scanner" python3 "$SCRIPT_DIR/check-vulns.py" "$@" ;;
+    "") CHECK_VULNS_ROOT="$ROOT" OSV_SCANNER_BIN="$scanner" python3 "$SCRIPT_DIR/check-vulns.py"; rc=$? ;;
+    --base) [[ $# == 2 ]] || { echo "error: 検査できなかった（使い方）"; return 2; }; CHECK_VULNS_ROOT="$ROOT" OSV_SCANNER_BIN="$scanner" python3 "$SCRIPT_DIR/check-vulns.py" --base "$2"; rc=$? ;;
+    --number) CHECK_VULNS_ROOT="$ROOT" OSV_SCANNER_BIN="$scanner" python3 "$SCRIPT_DIR/check-vulns.py" "$@"; rc=$? ;;
     *) echo "error: 検査できなかった（使い方）"; return 2 ;;
   esac
+  [[ $rc -eq 0 ]] || return "$rc"
+  check_restic_vulnerabilities
 }
 main "$@"
