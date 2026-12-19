@@ -275,6 +275,12 @@ real_test() {
         expect_refused '署名ファイルが無い' "$setup" "$profile" "$downloads" "$input" install
         ;;
       11) [[ -n "$dev_setup" ]] || die '開発版の試験組み立てが無い'
+        # 11 と 13 の GIVEN は「正式版の系統のサーバが入った PC」。8 で消したので、署名ファイルのある組み立てで
+        # 入れ直してから進む（消した後の PC で uninstall を走らせると、無いサービスを停める段で止まる。CI run 50346981814）
+        cp "$signed" "$(dirname "$setup")/$sig"
+        use_test_label_key_for "$test_zip" || die '試験の公開鍵を渡せない'
+        run_setup "$setup" "$profile" "$downloads" "$input" install || die '11・13 の前の正式版の入れ直しが失敗'
+        assert_signature_installed "$profile" "$sig"
         rm -f "$downloads/$sig" "$(dirname "$setup")/$sig"
         run_setup "$dev_setup" "$profile" "$downloads" "$input" install || die '開発版の無署名 install が止まった' ;;
       12) rm -f "$(dirname "$setup")/$sig" "$downloads/$sig"
@@ -328,7 +334,10 @@ case "$0" in */release/*) version=0.0.1 ;; *) version=0.0.3 ;; esac
     [[ -f "$state" ]] || exit 24 # 本物と同じく、中断の印が無ければ「戻すものはありません」
     rm -f "$state"
   elif [[ "$command" == uninstall ]]; then
-    : # uninstall intentionally leaves the state marker for the next guard scenario
+    # 本物と同じく、正式版のサーバのサービスが無い PC では止める（停める命令が無いサービスで終了コード 1。
+    # CI run 50346981814）。状態の印は残す（次の守りの Scenario が使う）
+    [[ -e "${LABEL_GUARD_FAKE_MACHINE:?}/services" ]] || { echo 'アンインストールに失敗した (終了コード Some(1))'; exit 1; }
+    rm -f "$LABEL_GUARD_FAKE_MACHINE/services"
   elif [[ "$command" == install && "$0" != *package-windows-test-dev-new/* ]]; then
     marker="$(dirname "$(dirname "$state")")/installed" # 本物と同じく機械の側の置き場（消しても状態は残る）
   if [[ -e "$marker" || -d "$profile/AppData/Local/ashiato/collector" || -e "$state" ]]; then
@@ -354,6 +363,7 @@ case "$0" in */release/*) version=0.0.1 ;; *) version=0.0.3 ;; esac
     rm -f "$state"
   fi
   mkdir -p "$(dirname "$marker")"; printf '%s' "$version" >"$marker"
+  mkdir -p "$LABEL_GUARD_FAKE_MACHINE"; : >"$LABEL_GUARD_FAKE_MACHINE/services"
 elif [[ "$command" == install ]]; then
   : # 開発版は別の置き場に入り、正式版の印を作らない
 fi

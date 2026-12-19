@@ -69,15 +69,15 @@ EOF
   expect_fail judge_drained 300 240 "$(drain_idle_seconds)"
   expect_pass judge_drained 400 360 "$(drain_idle_seconds)"
   expect_fail judge_drained 90 400 "$(drain_idle_seconds)"
-  expect_pass judge_arrived 1
-  expect_fail judge_arrived 0
-  expect_fail judge_arrived ''
   expect_pass judge_after_reinstall 0 2 2
   expect_fail judge_after_reinstall 1 2 2
   expect_fail judge_after_reinstall 0 2 3
   local report
   report=$'{"kind":"status","device_id":"a","status":"追いついた"}\n{"kind":"status","device_id":"b","status":"まだ"}\n{"kind":"status","device_id":"c","status":"まだ（断った記録が残っている）"}\n{"kind":"record","device_id":"d","status":"追いついた"}'
   [[ "$(caught_up_devices "$report")" == a ]] || die 'self-test: 追いついた端末の読み方が違う'
+  [[ "$(new_caught_up_device $'x\ny' "$report")" == a ]] || die 'self-test: 入れ直した後の端末を選べない'
+  expect_fail new_caught_up_device $'a\nx' "$report"
+  expect_fail new_caught_up_device x ''
   echo OK
 }
 
@@ -282,22 +282,34 @@ judge_drained() {
   (( waited >= 120 && idle >= need ))
 }
 
-# 入れ直した後に新しく届いた位置の記録（入れ直しの時刻より後にサーバへ届いたもの）が現れるまで、上限つきで待つ。
-# 配布版は 5 分ごとの束で送るので、判定の時点で最新の記録が 10 分の窓を外れていることがある。窓を広げず、
-# 新しい記録が届いてから判定する（上限は wait_drained と同じ 40 分）
-judge_arrived() { (( ${1:-0} >= 1 )); }
-wait_new_record() {
-  local since="$1" lon="$2" lat="$3" waited=0 n
+# 入れ直す前の端末に無い、`追いついた` の端末の識別子（純粋。1 件目だけ出す。無ければ落ちる）
+new_caught_up_device() {
+  local before_ids="$1" report="$2" id
+  while read -r id; do
+    [[ -n "$id" ]] || continue
+    if ! grep -Fxq -- "$id" <<<"$before_ids"; then printf '%s\n' "$id"; return 0; fi
+  done < <(caught_up_devices "$report")
+  return 1
+}
+
+# 入れ直した後、別の端末の識別子が `追いついた` になるまで、上限つきで待つ（止まっている間の位置は流し続ける）。
+# 判定の窓（作った時刻も届いた時刻も 10 分以内）は変えない。携帯は 5 分ごとの束で送り、入れ直した直後は読み直しの
+# 後ろに位置が並ぶので、決まった秒数の後の 1 回の読みでは、送った最新の位置が窓を外れ、次の位置が次の束を待つ
+# 合間に当たることがある（CI run 50346981814: 18:53:58 に作った位置が 19:04:08 の読みで 10 分を越え、18:59:52 以降の
+# 位置は 19:04:48 の束を待っていた）。上限は wait_drained と同じ 40 分
+wait_new_caught_up() {
+  local before_ids="$1" lon="$2" lat="$3" waited=0 id
   while (( waited < 2400 )); do
-    n="$(sql "SELECT count(*) FROM core.event WHERE logical_source='c01-location' AND ingest_time > '$since'")"
-    if judge_arrived "$n"; then
-      echo "== 入れ直した後の位置の記録が届いた: $(date -u +%H:%M:%SZ)（待った追加 ${waited} 秒）"
+    report="$(last_received)"
+    if id="$(new_caught_up_device "$before_ids" "$report")"; then
+      new_id="$id"
+      echo "== 別の端末の識別子で追いついた: $(date -u +%H:%M:%SZ)（待った追加 ${waited} 秒）"
       return 0
     fi
     hold_position 30 "$lon" "$lat"
     waited=$((waited + 30))
   done
-  die '40 分待っても、入れ直した後の位置の記録が届かない'
+  return 1
 }
 
 rehearse() {
@@ -339,9 +351,6 @@ rehearse() {
   judge_overwrite_refused "$overwrite_rc" "$overwrite_out"
   [[ "$(adb -s "$serial" shell dumpsys package "$pkg" | sed -n 's/.*versionCode=\([0-9]*\).*/\1/p' | head -1)" == "$old_code" ]] \
     || die '上書き拒否後に旧版の versionCode が残っていない'
-  local reinstall_at
-  reinstall_at="$(sql "SELECT to_char(now() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"')")"
-  [[ -n "$reinstall_at" ]] || die '入れ直しの時刻が読めない'
   adb -s "$serial" uninstall "$pkg" >/dev/null
   adb -s "$serial" install "$work/official.apk" >/dev/null
   grant_permissions
@@ -350,13 +359,8 @@ rehearse() {
   adb -s "$serial" emu geo fix 139.7672 35.6813 >/dev/null
   wait_drained 139.7672 35.6813
   hold_position "${ASHIATO_ST64_REINSTALL_WAIT_SECONDS:-400}" 139.7672 35.6813
-  wait_new_record "$reinstall_at" 139.7672 35.6813
-  report="$(last_received)"
   local new_id=""
-  while read -r id; do
-    [[ -n "$id" ]] || continue
-    if ! grep -Fxq -- "$id" <<<"$before_ids"; then new_id="$id"; break; fi
-  done < <(caught_up_devices "$report")
+  wait_new_caught_up "$before_ids" 139.7672 35.6813 || true
   [[ -n "$new_id" ]] || { printf '%s\n' "$report" >&2; diag; die '入れ直し後に、別の端末の識別子で追いついていない'; }
   echo "== last-received: 別の端末の識別子で追いついた（$debug_device → $new_id）"
   echo '== Scenario: 携帯は追いついたことを確かめてから入れ直すと、記録が届き続ける'
