@@ -10,6 +10,8 @@
   - 右: 携帯の幅（360 px）か PC の幅で描いた節
   固定するもの（ui-direction の下限）: 押せる所は 24 px 以上（ボタンは 44 px）、360 px で横スクロールを出さない、色は意味の担い手にしない（文言で読める）。
   日時・大きさ・ドライブ名は説明用の例。選択肢の中身（頻度・時刻）は深掘り Q4 の推奨。
+  - GO view（window.PROTO_VIEW = "go"、または #view=go）: reading の段が足した。本人が Q1 で選んだ形（タブ・状態は節の先頭に 2 行・
+    いつも開く・タブごとの保存）を初期表示にし、左に状態の一覧を出す。#state=<id> でその状態を開く。目録は id="proto-go"
 -->
 <style>
   :root{--bg:hsl(140 18% 99%);--panel:hsl(140 18% 95%);--ink:hsl(140 18% 14%);--ink2:hsl(140 10% 36%);--line:hsl(140 10% 82%);--acc:hsl(307 42% 36%);--accbg:hsl(307 42% 38%);--warn:#8a5a14;--warnbg:#f6ecd9}
@@ -148,6 +150,203 @@ function render(){
 document.querySelectorAll("input[type=radio]").forEach(r=>r.onchange=render);
 $("#copy").onclick=()=>{navigator.clipboard&&navigator.clipboard.writeText($("#out").value);};
 render();
+</script>
+<script type="application/json" id="proto-go">
+{
+  "chosen": "設定画面の全記録の書き出しの節の次にバックアップの節を置く。節の先頭に拠点内と拠点外の状態を 2 行で出し、その下の「拠点内」「拠点外」のタブで操作する。置き場・暗号化・送り先はたたまずにいつも出し、変えた値はタブごとの「保存」1 つで確定する。切る・暗号化を切る・置き場や送り先を変える保存だけ、その場でログインのパスワードを聞く。",
+  "requirements": ["設定画面にバックアップの節があり、拠点内と拠点外をタブで切り替えて操作する"],
+  "not_screen": [
+    {"name": "拠点内の予定の頻度と時刻と完全の曜日を、本人が画面で選べる", "why": "サーバが予定をどう数えて取るかの Requirement。画面の選択肢と保存は「設定画面にバックアップの節があり…」が持つ"},
+    {"name": "本人は拠点内と拠点外のバックアップを、それぞれ画面から入れ切りできる", "why": "切っている間にサーバが取らない・送らない振る舞い。画面の入切は「設定画面にバックアップの節があり…」が持つ"},
+    {"name": "画面からバックアップの設定を読み、タブごとにまとめて変える口があり、守りの弱まる変更はログインのパスワードを打ち直してから効く", "why": "サーバの API（GET /backup/settings・PUT）の Requirement で、画面の表示は持たない"},
+    {"name": "画面で拠点内の置き場をドライブから選ぶと、サーバが置き場を作り、既定の置き場と同じ権限を付けて読み返す", "why": "サーバがフォルダを作り権限を付ける振る舞い。一覧の見え方は「設定画面にバックアップの節があり…」が持つ"},
+    {"name": "サーバの異常の一覧を、収集アプリの資格情報か画面のログインで読める", "why": "サーバの API の資格情報の Requirement で、画面の表示は持たない"},
+    {"name": "画面で変えたバックアップの設定と、インストーラのサブコマンドは、同じ設定を読み書きし、互いの値を消さない", "why": "設定のファイルの読み書きの Requirement で、画面の表示は持たない"}
+  ],
+  "states": [
+    {"id": "normal", "name": "ふつう（拠点内のタブ）", "hint": "書き出しの節の次。状態 2 行と、拠点内のタブの全部の項目がたたまれずに出る", "scenarios": ["設定画面に、書き出しの次にバックアップの節があり、状態が 2 行で出る"]},
+    {"id": "offsite_tab", "name": "拠点外のタブ", "hint": "保管先の URL・パスワード・鍵の指紋・今すぐ送る。増分の頻度は出ない", "scenarios": ["タブを切り替えると、選んだ側の操作だけが出る", "鍵があれば指紋だけが出て、鍵そのものは出ない"]},
+    {"id": "save_schedule", "name": "予定だけを保存した", "hint": "始まりの時刻を 4:00 にして保存。パスワードは聞かれず、状態の「次」が 4:00 になる", "scenarios": ["予定を変えて保存すると、パスワードを聞かずに保存される"]},
+    {"id": "unsaved", "name": "保存せずにタブを移って戻った", "hint": "始まりの時刻 6:00 が残り、保存のリクエストは送っていない", "scenarios": ["保存せずにタブを切り替えて戻ると、変えた値が残っている"]},
+    {"id": "turn_off", "name": "拠点内を切って保存した", "hint": "パスワードを聞いてから 1 回だけ保存。先頭と帯に切っていることが出て、今すぐ取るは押せない", "scenarios": ["切って保存すると、パスワードを聞いてから保存し、先頭に切っていることが出る"]},
+    {"id": "wrong_pw", "name": "パスワードが違った", "hint": "理由が 1 行出て、パスワードは空に。入切の切りと 5:00 は残り、状態は入れているときのまま", "scenarios": ["パスワードが違えば、保存されずに理由が出て、変えた値は残る"]},
+    {"id": "drives", "name": "置き場の一覧", "hint": "E: は選べ、exFAT の F: は理由つきで押せない。C: には同じドライブの注意。下に backup-dir の案内", "scenarios": ["置き場の一覧で、選べないドライブは理由つきで押せず、同じドライブにはそう出る"]},
+    {"id": "nokey", "name": "鍵が無い（拠点外が未設定）", "hint": "2 行目が「設定されていません」。offsite-key new の案内。今すぐ送るも暗号化の入切も押せない", "scenarios": ["鍵が無ければ、拠点外は設定されていないと出て、鍵を作る命令が出る"]},
+    {"id": "nokey_encrypted", "name": "暗号化を入れたまま鍵を失った", "hint": "暗号化の入切は押せて、切ることだけはできる", "scenarios": ["暗号化を入れたまま鍵を失っても、画面から暗号化を切れる"]},
+    {"id": "pw_saved", "name": "送り先のパスワードを保存した", "hint": "入力は空に戻り「保存済み（変えるときだけ入れる）」。入力は password 型・autocomplete off・名前の欄なし", "scenarios": ["保存した rest-server のパスワードは、入力に戻らず、保存済みと出る"]},
+    {"id": "local_off", "name": "拠点内だけを切っている", "hint": "2 行目が「拠点内を切っているので、送る新しい写しがありません」。帯は 2 行。今すぐ送るは押せない", "scenarios": ["拠点内だけを切っていると、拠点外の行にそう出る"]},
+    {"id": "taking", "name": "今すぐ取るを押した", "hint": "take-now が 1 回送られ、1 行目の末尾に「取っています」。今すぐの 2 つのボタンは押せない", "scenarios": ["今すぐ取るを押すと求めが 1 回送られ、待つ間はボタンが押せない"]},
+    {"id": "leftovers", "name": "前の置き場と元の保管庫が残っている", "hint": "場所・URL と手で消す案内。元の保管庫には「片付けた」", "scenarios": ["前の置き場と元の保管庫が残っていることが節に出る"]}
+  ],
+  "always": ["携帯の幅でもバックアップの節は横にスクロールせず、押せる所は 24 px 以上", "キーボードだけでタブを移り、保存できる"]
+}
+</script>
+<script>
+(function(){
+const GOV = window.PROTO_VIEW === "go" || /(^|[#&])view=go/.test(location.hash);
+if (!GOV) return;
+const MAN = JSON.parse(document.getElementById("proto-go").textContent);
+const PW = "ashiato";   // この proto で正しいログインのパスワード（説明用）
+const DAYS = ["日","月","火","水","木","金","土"];
+const FREQ = {daily:"毎日", every_12h:"12 時間ごと", every_6h:"6 時間ごと"};
+const DRIVES = [
+  {d:"C:", fs:"NTFS", free:212, size:476, ext:false, ok:true, same:true},
+  {d:"E:", fs:"NTFS", free:812, size:931, ext:true, ok:true},
+  {d:"F:", fs:"exFAT", free:58, size:119, ext:true, ok:false, why:"権限を付けられないファイルシステム"},
+  {d:"Z:", fs:"NTFS", free:0, size:0, ext:false, ok:false, why:"ネットワークのドライブ"}
+];
+function base(){ return {
+  tab:"local", local:{on:true, since:"", freq:"daily", hour:2, wd:0, enc:false, place:"default"},
+  off:{on:true, since:"", url:"rest:http://keep-nas:8000/ashiato/", hasPw:true},
+  key:"ab12cd34", last:"12/16 02:00（増分）", sent:"12/14", taking:false, sending:false, pending:false,
+  dirty:{}, ask:null, msg:"", err:"", log:[], left:[] }; }
+const ST = {
+  normal: s=>s,
+  offsite_tab: s=>{s.tab="off";},
+  save_schedule: s=>{s.local.hour=4; s.msg="保存しました。次の回から効きます"; s.log.push("PUT /backup/settings/local を 1 回（パスワードなし。始まりの時刻 4:00）");},
+  unsaved: s=>{s.dirty={local:{hour:6}}; s.log.push("始まりの時刻を 6:00 に変え、拠点外のタブへ移って戻った。保存のリクエストは送っていない");},
+  turn_off: s=>{s.local.on=false; s.local.since="12/17 09:12"; s.msg="保存しました。次の回から効きます"; s.log.push("「この変更にはログインのパスワードが要ります」→ パスワードを添えた PUT /backup/settings/local を 1 回");},
+  wrong_pw: s=>{s.dirty={local:{on:false, hour:5}}; s.ask="local"; s.err="パスワードが違います"; s.log.push("PUT /backup/settings/local → 403 wrong_password。何も変わらない");},
+  drives: s=>{},
+  nokey: s=>{s.key=""; s.tab="off";},
+  nokey_encrypted: s=>{s.key=""; s.local.enc=true;},
+  pw_saved: s=>{s.tab="off"; s.msg="保存しました。次の回から効きます"; s.log.push("パスワードを添えた PUT /backup/settings/offsite を 1 回。応答にも GET にも rest-server のパスワードは出ない");},
+  local_off: s=>{s.local.on=false; s.local.since="12/15 21:40";},
+  taking: s=>{s.taking=true; s.pending=true; s.log.push("POST /backup/take-now を 1 回 → 202");},
+  leftovers: s=>{s.local.place="E:"; s.left=[{kind:"dir", at:"C:\\ProgramData\\ashiato\\backups\\sets"},{kind:"repo", at:"rest:http://old-nas:8000/ashiato/", n:0}];}
+};
+let S, cur, wide=false;
+const esc = t => String(t).replace(/[&<>"]/g, c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const v = (side,k) => (S.dirty[side] && k in S.dirty[side]) ? S.dirty[side][k] : S[side==="local"?"local":"off"][k];
+function next(){ const h=S.local.hour; return S.local.on ? `12/17 ${String(h).padStart(2,"0")}:00` : ""; }
+function lines(){
+  const l1 = !S.local.on ? `拠点内: 切っています（${S.local.since} から）`
+    : `拠点内: 最後に取れた ${S.last}・次 ${next()}${S.taking?"・取っています":""}`;
+  const l2 = !S.key ? "拠点外: 設定されていません"
+    : !S.off.on ? `拠点外: 切っています（${S.off.since} から）`
+    : !S.local.on ? "拠点外: 拠点内を切っているので、送る新しい写しがありません"
+    : `拠点外: 最後に送れた ${S.sent} の完全${S.sending?"・送っています":""}`;
+  return [l1,l2];
+}
+function band(){
+  const b=[];
+  if(!S.local.on) b.push(`拠点内のバックアップを切っています（${S.local.since} から取っていません。設定のバックアップで入れ直せます）`);
+  if(S.key && !S.off.on) b.push(`拠点外へのバックアップを切っています（${S.off.since} から送っていません。設定のバックアップで入れ直せます）`);
+  if(S.key && S.off.on && !S.local.on) b.push(`拠点外へ送る新しい写しがありません（拠点内のバックアップを ${S.local.since} から切っているので、拠点外へ送る写しが増えません）`);
+  return b.length ? `<div class="warn" role="status">${b.map(esc).join("<br>")}</div>` : "";
+}
+function weakens(side){
+  const d=S.dirty[side]||{}, o=side==="local"?S.local:S.off;
+  if("on" in d && o.on && !d.on) return true;
+  if(side==="local") return ("enc" in d && o.enc && !d.enc) || ("place" in d && d.place!==o.place);
+  return ("url" in d && d.url!==o.url) || !!d.pw;
+}
+function sel(side,k,opts){ return `<select data-s="${side}" data-k="${k}">${opts.map(([val,t])=>`<option value="${val}" ${String(v(side,k))===String(val)?"selected":""}>${t}</option>`).join("")}</select>`; }
+function sw(side,k,label,dis){ return `<label class="sw"><input type="checkbox" data-s="${side}" data-k="${k}" ${v(side,k)?"checked":""} ${dis?"disabled":""}>${label}</label>`; }
+function askBox(side){
+  if(S.ask!==side) return "";
+  return `<div class="warn"><div>この変更にはログインのパスワードが要ります</div>
+    <div class="row"><input type="password" id="lp" autocomplete="current-password" aria-label="ログインのパスワード" style="width:11em">
+    <button class="btn" data-act="confirm">保存</button><button class="btn sub" data-act="cancel">やめる</button></div>
+    ${S.err?`<div role="alert">${esc(S.err)}</div>`:""}<div class="small">この proto では ${PW} が正しいパスワード</div></div>`;
+}
+function localTab(){
+  const off=!S.local.on, nokey=!S.key;
+  const encDis = nokey && !S.local.enc;
+  const top = off ? `<p class="warn">切っています（${S.local.since} から）</p>` : "";
+  const drives = [{d:"default"}].concat(DRIVES).map(x=>{
+    if(x.d==="default") return `<label class="sw"><input type="radio" name="pl" data-s="local" data-k="place" value="default" ${v("local","place")==="default"?"checked":""}>既定の置き場</label>`;
+    const t = `${x.d}（${x.fs}・空き ${x.free} GB / ${x.size} GB${x.ext?"・外付け":""}）`;
+    return `<label class="sw"><input type="radio" name="pl" data-s="local" data-k="place" value="${x.d}" ${v("local","place")===x.d?"checked":""} ${x.ok?"":"disabled"}>${t}</label>`
+      + (x.ok? (x.same?`<div class="small">同じドライブです。ドライブの故障は守りません</div>`:"") : `<div class="small">選べません: ${x.why}</div>`);
+  }).join("");
+  return `${top}
+    <div class="row"><span class="k">入切</span>${sw("local","on","入れる")}</div>
+    <div class="row"><span class="k">増分</span>${sel("local","freq",Object.entries(FREQ))}${sel("local","hour",[...Array(24).keys()].map(h=>[h,`${h}:00`]))}</div>
+    <div class="row"><span class="k">完全</span><span>毎週</span>${sel("local","wd",DAYS.map((d,i)=>[i,d+"曜"]))}<span class="small">（始まりの時刻）</span></div>
+    <div class="row"><span class="k">暗号化</span>${sw("local","enc","組を暗号化する",encDis)}</div>
+    ${nokey?`<p class="small">拠点外へ送るには、PC で <code>ashiato-setup.exe offsite-key new</code> を走らせて暗号化の鍵を作ってください</p>`:""}
+    <div class="row"><span class="k">置き場</span><div>${drives}</div></div>
+    <p class="small">フォルダまで選ぶときは、PC で <code>ashiato-setup.exe backup-dir &lt;フォルダ&gt;</code> を走らせてください</p>
+    ${askBox("local")}
+    <div class="row"><button class="btn sub" data-act="save" data-side="local">保存</button>
+    <button class="btn" data-act="take" ${off||S.pending?"disabled":""}>今すぐ取る</button></div>`;
+}
+function offTab(){
+  const off=!S.off.on, nokey=!S.key;
+  const top = off ? `<p class="warn">切っています（${S.off.since} から）</p>` : "";
+  const sendDis = !S.local.on || off || nokey || S.sending || S.pending;
+  return `${top}${nokey?`<p class="warn">拠点外へ送るには、PC で <code>ashiato-setup.exe offsite-key new</code> を走らせて暗号化の鍵を作ってください</p>`:""}
+    <div class="row"><span class="k">入切</span>${sw("off","on","入れる")}</div>
+    <form onsubmit="return false" autocomplete="off">
+    <div class="row"><span class="k">保管先の URL</span><input type="text" data-s="off" data-k="url" value="${esc(v("off","url"))}" style="width:15em"></div>
+    <div class="row"><span class="k">パスワード</span><input type="password" autocomplete="off" data-s="off" data-k="pw" value="" style="width:10em" aria-label="rest-server のパスワード">
+      ${S.off.hasPw?`<span class="small">保存済み（変えるときだけ入れる）</span>`:""}</div></form>
+    <div class="row"><span class="k">鍵の指紋</span><span>${S.key?`<code>${S.key}</code>`:"（無し）"}</span></div>
+    ${askBox("off")}
+    <div class="row"><button class="btn sub" data-act="save" data-side="off">保存</button>
+    <button class="btn" data-act="send" ${sendDis?"disabled":""}>今すぐ送る</button></div>`;
+}
+function leftovers(){
+  if(!S.left.length) return "";
+  return `<div class="sum">${S.left.map((x,i)=> x.kind==="dir"
+    ? `<div>前の置き場 ${esc(x.at)} に組が残っています。要らなければ手で消してください</div>`
+    : `<div>元の保管庫 ${esc(x.at)} が残っています。要らなければ機器で手で消してください <button class="btn sub" data-act="tidy" data-i="${i}">片付けた</button></div>`).join("")}</div>`;
+}
+function draw(){
+  const f=document.getElementById("frame"); f.className="frame "+(wide?"wide":"narrow");
+  const [l1,l2]=lines();
+  f.innerHTML = `${band()}<h2 class="page">設定</h2><div class="grey" title="全記録の書き出しの節など"></div>
+    <section class="bk"><h3>バックアップ</h3><div class="sum">${esc(l1)}<br>${esc(l2)}</div>${leftovers()}
+    <div class="tabs" role="tablist"><button role="tab" class="${S.tab==="local"?"on":""}" data-t="local">拠点内</button><button role="tab" class="${S.tab==="off"?"on":""}" data-t="off">拠点外</button></div>
+    ${S.tab==="local"?localTab():offTab()}
+    ${S.msg?`<p role="status">${esc(S.msg)}</p>`:""}</section><div class="grey"></div>
+    <div class="small" style="margin-top:8px">送ったリクエスト: ${S.log.length?S.log.map(esc).join(" ／ "):"（まだ無い）"}</div>`;
+  f.querySelectorAll("[data-t]").forEach(b=>b.onclick=()=>{S.tab=b.dataset.t; S.ask=null; S.err=""; draw();});
+  f.querySelectorAll("[data-k]").forEach(el=>el.onchange=()=>{
+    const side=el.dataset.s, k=el.dataset.k; S.dirty[side]=S.dirty[side]||{};
+    let val = el.type==="checkbox"?el.checked : el.value;
+    if(k==="hour"||k==="wd") val=Number(val);
+    if(k==="pw" && !val){ delete S.dirty[side].pw; return; }
+    S.dirty[side][k]=val; S.msg="";
+  });
+  f.querySelectorAll("[data-act]").forEach(b=>b.onclick=()=>act(b.dataset.act,b));
+}
+function commit(side,withPw){
+  const d=S.dirty[side]||{}, o=side==="local"?S.local:S.off;
+  if(side==="local" && d.enc && !S.key){ S.err=""; S.msg="暗号化の鍵がありません"; S.log.push("PUT → 409 no_key"); return; }
+  Object.entries(d).forEach(([k,val])=>{ if(k==="pw"){ o.hasPw=true; return; } if(k==="on" && !val && o.on) o.since="12/17 09:30"; o[k]=val; });
+  S.dirty[side]={}; S.ask=null; S.err=""; S.msg="保存しました。次の回から効きます";
+  S.log.push(`PUT /backup/settings/${side==="local"?"local":"offsite"} を 1 回（${withPw?"パスワードつき":"パスワードなし"}）`);
+}
+function act(a,b){
+  if(a==="save"){ const side=b.dataset.side; if(!S.dirty[side]||!Object.keys(S.dirty[side]).length){S.msg="変えた値がありません";}
+    else if(weakens(side)){ S.ask=side; S.err=""; } else commit(side,false); }
+  if(a==="confirm"){ const p=document.getElementById("lp").value; if(p===PW) commit(S.ask,true);
+    else { S.err="パスワードが違います"; S.log.push("PUT → 403 wrong_password。何も変わらない"); } }
+  if(a==="cancel"){ S.ask=null; S.err=""; }
+  if(a==="take"){ S.taking=true; S.pending=true; S.log.push("POST /backup/take-now を 1 回 → 202"); }
+  if(a==="send"){ S.pending=true; S.sending=true; S.log.push("POST /backup/offsite/send-now を 1 回 → 202（新しく完全を取ってから送る）"); }
+  if(a==="tidy"){ S.left.splice(Number(b.dataset.i),1); S.log.push("DELETE /backup/leftovers/repos/0（保管庫には繋がない）"); }
+  draw();
+}
+function show(id){
+  if(!ST[id]) id="normal"; cur=id; S=base(); ST[id](S);
+  document.querySelectorAll("#gostates button").forEach(x=>x.classList.toggle("on", x.dataset.id===id));
+  draw();
+}
+const ctl=document.querySelector(".ctl");
+ctl.innerHTML = `<h1>バックアップの節（決まった形）</h1><p class="small" id="chosen"></p>
+  <fieldset><legend>幅</legend><label><input type="radio" name="gw" value="n" checked>携帯（360 px）</label><label><input type="radio" name="gw" value="w">PC</label></fieldset>
+  <fieldset><legend>状態</legend><div id="gostates"></div></fieldset>
+  <p class="small">日時・ドライブ・URL・指紋は説明用の例。どの状態でもボタンを押せ、下に送ったリクエストが出る。</p>`;
+document.getElementById("chosen").textContent = MAN.chosen;
+document.getElementById("gostates").innerHTML = MAN.states.map(s=>`<button type="button" data-id="${s.id}" style="display:block;width:100%;text-align:left;margin:0 0 4px;min-height:36px">${esc(s.name)}<br><small>${esc(s.hint)}</small></button>`).join("");
+document.querySelectorAll("#gostates button").forEach(b=>b.onclick=()=>{ show(b.dataset.id); history.replaceState(null,"","#view=go&state="+b.dataset.id); });
+document.querySelectorAll("input[name=gw]").forEach(r=>r.onchange=()=>{ wide=r.value==="w"; draw(); });
+const m=location.hash.match(/state=([\w-]+)/);
+show(m?m[1]:"normal");
+})();
 </script>
 </body>
 </html>
