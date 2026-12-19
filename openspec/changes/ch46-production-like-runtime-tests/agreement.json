@@ -1,0 +1,49 @@
+{
+  "status": "accepted",
+  "digest": "dfc92fc31d5c57c83cd306fdd5c6624ba76765a76a76d3cccdd135952233dc94",
+  "head": "4e19d132966c62ef6cf18b82cf173214215ac320",
+  "answers": "deep-answers-1.txt",
+  "picked": "合意する",
+  "notes": [],
+  "at": "2026-12-19T08:49:43Z",
+  "minor_accepted": [
+    {
+      "id": "IMP-01",
+      "severity": "medium",
+      "title": "本人が PC の前にいない・画面がロックされた時の確認バッチの準備で、Sandbox の試験が走るか分からない"
+    },
+    {
+      "id": "IMP-02",
+      "severity": "medium",
+      "title": "異常終了の試験が、組み立てを含めて 1 つの job の 90 分に収まるか分からない"
+    },
+    {
+      "id": "IMP-03",
+      "severity": "low",
+      "title": "手元で走った試験の issue に、手元のログの置き場のパスが載りうる"
+    },
+    {
+      "id": "IMP-04",
+      "severity": "low",
+      "title": "Sandbox の中を System の権限で走る段では、利用者名で Sandbox と見分けられない見込み"
+    },
+    {
+      "id": "IMP-05",
+      "severity": "medium",
+      "title": "本番と同じ置き場を消すほかの Windows の確認用スクリプトは、守りの対象に入らない"
+    }
+  ],
+  "carried": [
+    {
+      "from": "f3f43ba9e7c23b6df2a7b56f613481da6758494c78e7806063f2fe296845ba13",
+      "because": [
+        "D12",
+        "D15",
+        "D5",
+        "D6",
+        "Q13"
+      ],
+      "at": "2026-12-19T09:05:42Z"
+    }
+  ]
+}
