@@ -30,6 +30,9 @@ fake_windows_tree() {
   done
   printf 'https://api.github.com/repos/rai-256/ashiato/releases?per_page=20\n' >>"$d/ashiato-updater.exe"
   : >"$d/db-roles.sql"
+  # 拠点外の写しの道具（ST31。review R75）
+  mkdir -p "$d/restic"
+  python3 "$pe" "$d/restic/restic.exe" exe KERNEL32.dll
 }
 # 偽の zip の許諾の行も build.sh の vc_runtime_dlls から作る（並びは 1 つ。code.md R8）
 VC_FILES_LINE="files: $("$root/tools/release/build.sh" --print-vc-runtime-dlls | sed 's#^#pgsql\\bin\\#' | paste -sd, - | sed 's/,/, /g')"
@@ -150,7 +153,7 @@ NOTICES
   local win="$work/server-windows"
   fake_windows_tree "$win" "$work/stamp"
   cp "$work/LICENSE" "$work/SOURCE.txt" "$win/"
-  { cat "$work/THIRD-PARTY-NOTICES.txt"; printf '\n%s\n' '== PostgreSQL' '== Microsoft Visual C++ Runtime' "$VC_FILES_LINE"; } >"$win/THIRD-PARTY-NOTICES.txt"
+  { cat "$work/THIRD-PARTY-NOTICES.txt"; printf '\n%s\n' '== PostgreSQL' '== Microsoft Visual C++ Runtime' "$VC_FILES_LINE" '' '== restic'; } >"$win/THIRD-PARTY-NOTICES.txt"
   (cd "$win" && zip -qr "$work/server-windows.zip" .)
   cat >"$fake/gh" <<'EOF'
 #!/usr/bin/env bash
@@ -248,7 +251,7 @@ NOTICES
   printf '%s\n' "$stamp" >"$out/server-stamp"
   fake_windows_tree "$out/server-fixture" "$out/server-stamp"
   cp "$out/LICENSE" "$out/SOURCE.txt" "$out/server-fixture/"
-  { cat "$out/THIRD-PARTY-NOTICES.txt"; printf '\n%s\n' '== PostgreSQL' '== Microsoft Visual C++ Runtime' "$VC_FILES_LINE"; } >"$out/server-fixture/THIRD-PARTY-NOTICES.txt"
+  { cat "$out/THIRD-PARTY-NOTICES.txt"; printf '\n%s\n' '== PostgreSQL' '== Microsoft Visual C++ Runtime' "$VC_FILES_LINE" '' '== restic'; } >"$out/server-fixture/THIRD-PARTY-NOTICES.txt"
   (cd "$out/server-fixture" && zip -qr "../ashiato-server-$v-windows-x86_64.zip" .)
   printf 'https://api.github.com/repos/rai-256/ashiato/releases?per_page=20\n' >"$out/ashiato-collector-windows.exe"
   (cd "$out" && zip -q "ashiato-collector-windows-$v-x86_64.zip" stamp LICENSE THIRD-PARTY-NOTICES.txt SOURCE.txt ashiato-collector-windows.exe)
