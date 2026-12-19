@@ -35,8 +35,9 @@ $body = Join-Path $env:TEMP "ch46-original-$PID.bin"
 try {
   [System.IO.File]::WriteAllBytes($body, [byte[]](1,2,3,4))
   $sha = (Get-FileHash -Algorithm SHA256 -LiteralPath $body).Hash.ToLowerInvariant()
-  $uri = "http://127.0.0.1:__CH46_PORT__/media/originals/$sha?user_id=$($s.ASHIATO_ARCHIVE_USER_ID)"
+  $uri = "http://127.0.0.1:__CH46_PORT__/media/originals/${sha}?user_id=$($s.ASHIATO_ARCHIVE_USER_ID)"
   $auth = @{ Authorization = "Bearer $($s.API_TOKEN)" }
+  $step = "record"
   try {
     # 原本は、同じ利用者に同じ sha256 の写真の記録があるときだけ受ける（media.rs の find_record。無ければ 409 record_missing）。
     # 携帯の原本の流れと同じく、記録 → 原本の順で送る（tools/smoke.d の ST09 と同じ記録の形）
@@ -49,15 +50,21 @@ try {
     $json = ConvertTo-Json -InputObject @($record) -Depth 5 -Compress
     Invoke-WebRequest -UseBasicParsing -Method Post -Uri "http://127.0.0.1:__CH46_PORT__/ingest" -Headers $auth `
       -Body ([System.Text.Encoding]::UTF8.GetBytes($json)) -ContentType 'application/json' | Out-Null
+    $step = "original"
     $r = Invoke-WebRequest -UseBasicParsing -Method Put -Uri $uri -Headers $auth -InFile $body -ContentType 'application/octet-stream'
     $r.StatusCode
   } catch {
+    # 断った段（record / original）と本文を先に出し、最後の行に状態番号を出す（呼ぶ側は最後の 3 桁を読む）
+    Write-Output "step=$step body=$($_.ErrorDetails.Message)"
     if ($_.Exception.Response) { $_.Exception.Response.StatusCode.value__ } else { 0 }
   }
 } finally { Remove-Item -LiteralPath $body -Force -ErrorAction SilentlyContinue }
 PS1
   sed -i "s/__CH46_PORT__/$port/" "$share/pc/ch46-original.ps1"
-  out=$(TSUKAU_STATE="$state" "$pc" run System ch46-original.ps1 | tr -d '\r' | sed -n 's/[^0-9]*\([0-9][0-9][0-9]\).*/\1/p' | tail -n 1) || true
+  TSUKAU_STATE="$state" "$pc" run System ch46-original.ps1 >"$state/original.out" 2>&1 || true
+  out=$(tr -d '\r' <"$state/original.out" | sed -n 's/[^0-9]*\([0-9][0-9][0-9]\).*/\1/p' | tail -n 1) || true
+  # 2xx でなければ、断った理由を読めるように中の出力を残す
+  [[ "${out:-0}" =~ ^2[0-9][0-9]$ ]] || tr -d '\r' <"$state/original.out" | sed 's/^/原本の受け口の出力: /' >&2
   printf '%s\n' "${out:-0}"
 }
 
@@ -180,7 +187,7 @@ run_sandbox() {
   if [ "$name" = fresh ]; then
     if [ "$rc" -eq 0 ] && ! grep -q 'INFO_NET=網を切った' "$state/ready"; then rc=1; stage='網を切った Sandbox'; fi
     if [ "$rc" -eq 0 ]; then rows=$(wait_ids "$state" | sed '/^$/d' | wc -l) || rows=0; [ "$rows" -ge 1 ] || { rc=1; stage='記録が DB に入る'; }; fi
-    if [ "$rc" -eq 0 ]; then status=$(original_status "$state"); [[ "$status" =~ ^2[0-9][0-9]$ ]] || { rc=1; stage='原本の受け口'; }; fi
+    if [ "$rc" -eq 0 ]; then status=$(original_status "$state"); [[ "$status" =~ ^2[0-9][0-9]$ ]] || { rc=1; stage="原本の受け口（HTTP $status）"; }; fi
     if [ "$rc" -eq 0 ] && grep -Fq 'NT SERVICE\ashiato-updater' <<<"$(TSUKAU_STATE=$state "$pc" exec 'icacls C:\ProgramData\ashiato /T' 2>/dev/null || true)"; then rc=1; stage='更新係のアカウントが状態の置き場を読めない'; fi
   else
     if [ ! -s "$state/before.ids" ] || [ ! -s "$state/after.ids" ]; then rc=2; stage='前の版の記録を控えられない'; fi
@@ -261,7 +268,7 @@ run_upgrade() {
     done
     printf '%s\n' "$after" >"$state/after.ids"
     upgrade_observation_ok "$before" "$after" >/dev/null 2>&1 || { rc=1; stage='更新する前後の記録'; }
-    if [ "$rc" -eq 0 ]; then status=$(original_status "$state"); [[ "$status" =~ ^2[0-9][0-9]$ ]] || { rc=1; stage='原本の受け口'; }; fi
+    if [ "$rc" -eq 0 ]; then status=$(original_status "$state"); [[ "$status" =~ ^2[0-9][0-9]$ ]] || { rc=1; stage="原本の受け口（HTTP $status）"; }; fi
     if [ "$rc" -eq 0 ] && grep -Fq 'NT SERVICE\ashiato-updater' <<<"$(TSUKAU_STATE=$state "$pc" exec 'icacls C:\ProgramData\ashiato /T' 2>/dev/null || true)"; then rc=1; stage='更新係のアカウントが状態の置き場を読めない'; fi
   fi
   "$hook" down "$root" "$state" pc >/dev/null 2>&1 || down_rc=$?
