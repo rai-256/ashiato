@@ -289,9 +289,16 @@ EOF
   echo '== Scenario: まっさらな Windows に配る zip を入れると、PC の収集アプリの記録がサーバに届く'; fresh_observation_ok 1 2xx 'BUILTIN\Administrators:(F)'
   echo '== Scenario: DLL の欠けた zip の目録を与えると、DB の初期化の段の判定が落ちる'; manifest_ok "$m"; sed -i '/vcruntime140_1.dll/d' "$m"; must_fail manifest_ok "$m"; printf '%s\n' vcruntime140_1.dll >>"$m"
   echo '== Scenario: Sandbox を起こせないときは、通ったと別の終了コードで終わり、受け皿に置く'
-  printf '#!/usr/bin/env bash\nexit 1\n' >"$t/fail-hook"; chmod +x "$t/fail-hook"
-  rc=0; output=$(RUNTIME_TESTS_HOOK="$t/fail-hook" RUNTIME_TESTS_PC="$fake_pc" "$0" --no-report --path fresh --zips "$t/zips" 2>&1) || rc=$?
+  cat >"$t/fail-hook" <<'EOF'
+#!/usr/bin/env bash
+set -Eeuo pipefail
+if [ "$1" = down ]; then : >"${FAIL_HOOK_MARKER:?}"; fi
+exit 1
+EOF
+  chmod +x "$t/fail-hook"
+  rc=0; output=$(RUNTIME_TESTS_HOOK="$t/fail-hook" RUNTIME_TESTS_PC="$fake_pc" FAIL_HOOK_MARKER="$t/down-called" "$0" --no-report --path fresh --zips "$t/zips" 2>&1) || rc=$?
   [ "$rc" = 2 ]; grep -Fxq 'fresh: 走らなかった（Sandbox を起こせない）' <<<"$output"; [ "$(grep -c '^fresh:' <<<"$output")" = 1 ]
+  [ -f "$t/down-called" ]
   echo '== Scenario: 前の版を入れてから今の版に更新しても、更新する前の記録が残り、更新の後の記録も届く'; upgrade_observation_ok $'a\nb' $'a\nb\nc'
   echo '== Scenario: 更新する前の記録の行が 1 つでも欠けると、更新する前の記録が残るの判定が落ちる'; must_fail upgrade_observation_ok $'a\nb' $'a\nc'
   echo '== Scenario: 更新の後に新しい記録の行が入らないと、更新の後の記録が入るの判定が落ちる'; must_fail upgrade_observation_ok $'a\nb' $'a\nb'
@@ -318,10 +325,16 @@ done
 [[ "$path" == fresh || "$path" == upgrade || "$path" == both ]] || usage
 work=$(mktemp -d "$tmp/ashiato-sandbox-install.XXXXXX")
 overall=0
-if [ -z "$zips" ]; then [ -n "$commit" ] || commit=$(git -C "$root" rev-parse HEAD); zips=$work/current; download_commit_zips "$commit" "$zips" || { [ "$path" = upgrade ] || echo 'fresh: 走らなかった（今の版の配布物を取れない）'; [ "$path" = fresh ] || echo 'upgrade: 走らなかった（今の版の配布物を取れない）'; overall=2; }; fi
-if ! zip_dir_ok "$zips"; then
-  [ "$path" = upgrade ] || echo 'fresh: 走らなかった（配布物が無い）'
-  [ "$path" = fresh ] || echo 'upgrade: 走らなかった（配布物が無い）'
+current_reason=
+if [ -z "$zips" ]; then
+  [ -n "$commit" ] || commit=$(git -C "$root" rev-parse HEAD)
+  zips=$work/current
+  download_commit_zips "$commit" "$zips" || current_reason='今の版の配布物を取れない'
+fi
+zip_dir_ok "$zips" || [ -n "$current_reason" ] || current_reason='配布物が無い'
+if [ -n "$current_reason" ]; then
+  [ "$path" = upgrade ] || echo "fresh: 走らなかった（$current_reason）"
+  [ "$path" = fresh ] || echo "upgrade: 走らなかった（$current_reason）"
   overall=2
 elif [ "$path" = fresh ] || [ "$path" = both ]; then
   run_sandbox fresh "$zips" || overall=$?
