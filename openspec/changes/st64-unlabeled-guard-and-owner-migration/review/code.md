@@ -144,6 +144,7 @@
 - 判定: ADDRESSED（re-review 4 @e4293fcb9cd848b548ce8c0d4ffca4ff9dfa05ab）
 - 判定: ADDRESSED（re-review 5 @af8ae2edcadcd3b248ca289d493b2fa1df2ac1a6）
 - 判定: ADDRESSED（re-review 10 @c5097cd4a4503e00522b5ff4a825bd55126835db）
+- 判定: ADDRESSED（re-review 11 @18114da8ac34fb0f9dcdada4548b0bb2e4a28ffd）
 
 ## R9. 共有の署名の材料の「番号違い」「SHA-256 違い」は署名も壊れており、番号と SHA-256 の比較を独立に固定していない
 - 成果物: docs/contracts/label-sig-vectors.json / tools/release/label-key.sh:73-95
