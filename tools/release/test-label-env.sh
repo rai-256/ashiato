@@ -16,15 +16,19 @@ test_label_key_file() {
 }
 
 use_test_label_key_for() {
-  local archive="$1" key encoded
+  local archive="$1" key native_key encoded
   [[ "$archive" == *package-windows-test* ]] || return 0
   # 開発版の試験の zip は署名せず（package.sh）、守りも確かめないので鍵を渡さない（review/code.md R15）
   [[ "$(basename "$archive")" != *-dev.* ]] || return 0
   key="$(test_label_key_file "$archive")" || return 1
   command -v openssl >/dev/null || { echo 'openssl が無い' >&2; return 1; }
+  # MSYS2_ARG_CONV_EXCL='*' の台本では POSIX の道が openssl.exe に自動変換されない。
+  # Windows では明示して渡し、Linux ではそのままにする。
+  native_key="$key"
+  if command -v cygpath >/dev/null 2>&1; then native_key="$(cygpath -w "$key")"; fi
   # 16 進で渡す。base64 は `+/8p…` のような鍵で、Git Bash が道とみなして書き換えてから Windows の実行ファイルへ
   # 渡すので、鍵によって届かない（CI の install-windows が「鍵を信じられない」で落ちた。review/code.md R31）
-  encoded="$(openssl pkey -pubin -in "$key" -outform DER 2>/dev/null | tail -c 32 | od -An -v -tx1 | tr -d ' \n')" || return 1
+  encoded="$(openssl pkey -pubin -in "$native_key" -outform DER 2>/dev/null | tail -c 32 | od -An -v -tx1 | tr -d ' \n')" || return 1
   [[ "$encoded" =~ ^[0-9a-f]{64}$ ]] || { echo "試験の公開鍵を読めない: $key" >&2; return 1; }
   export ASHIATO_SETUP_TEST_LABEL_PUBKEY="$encoded"
   export ASHIATO_COLLECTOR_TEST_LABEL_PUBKEY="$encoded"
@@ -50,7 +54,7 @@ place_test_label_signature() {
 }
 
 test_label_env_self_test() {
-  local here work script raw
+  local here work script raw native_bin cygpath_log
   here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
   work="$(mktemp -d "${TMPDIR:-/tmp}/test-label-env.XXXXXX")"
   trap "rm -rf '$work'" EXIT
@@ -86,12 +90,26 @@ test_label_env_self_test() {
   echo "== 試験の公開鍵は 16 進で渡す（Git Bash が道として書き換える base64 を渡さない。review/code.md R31）"
   "$here/label-key.sh" test "$work/key" >/dev/null || { echo 'NG: 試験の鍵を作れない' >&2; return 1; }
   cp "$work/key/label-test-key.pub" "$work/package-windows-test-new.label-test-key.pub"
+  # soak-install は MSYS2_ARG_CONV_EXCL='*' を設定する。その下でも Windows の openssl.exe には
+  # ネイティブの鍵の道を渡す。
+  native_bin="$work/native-bin"; cygpath_log="$work/cygpath.log"
+  mkdir -p "$native_bin"
+  cat >"$native_bin/cygpath" <<'EOF'
+#!/usr/bin/env bash
+[[ "$1" == -w && $# == 2 ]] || exit 2
+printf '%s\n' "$2" >>"${TEST_LABEL_CYGPATH_LOG:?}"
+printf '%s\n' "$2"
+EOF
+  chmod +x "$native_bin/cygpath"
   ( unset ASHIATO_SETUP_TEST_LABEL_PUBKEY ASHIATO_COLLECTOR_TEST_LABEL_PUBKEY
+    export PATH="$native_bin:$PATH" TEST_LABEL_CYGPATH_LOG="$cygpath_log" MSYS2_ARG_CONV_EXCL='*'
     use_test_label_key_for "$work/package-windows-test-new/ashiato-server-0.0.3-windows-x86_64.zip" || exit 1
     raw="$(openssl pkey -pubin -in "$work/key/label-test-key.pub" -outform DER | tail -c 32 | od -An -v -tx1 | tr -d ' \n')"
     [[ "$ASHIATO_SETUP_TEST_LABEL_PUBKEY" =~ ^[0-9a-f]{64}$ && "$ASHIATO_SETUP_TEST_LABEL_PUBKEY" == "$raw" &&
       "$ASHIATO_COLLECTOR_TEST_LABEL_PUBKEY" == "$raw" ]] ) ||
     { echo 'NG: 試験の公開鍵を 16 進の生の 32 バイトで渡していない' >&2; return 1; }
+  grep -Fxq "$work/package-windows-test-new.label-test-key.pub" "$cygpath_log" ||
+    { echo 'NG: MSYS の path conversion を止めたときに公開鍵を Windows の道へ直していない' >&2; return 1; }
   echo 'OK: 試験の zip の署名ファイル'
 }
 
