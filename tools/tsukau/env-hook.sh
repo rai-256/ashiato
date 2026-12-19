@@ -515,16 +515,24 @@ up_pc() {
     [ "$(probe_val mode "$out")" = allow-external ] || unavailable "ファイアウォールを塞いだ印（mode=allow-external）が無い"
     [ "$(probe_val outbound-allow "$out")" = off ] || unavailable "Container: allow outbound を含む tsukau 以外の外向き Allow 規則を切れた印（outbound-allow=off）が無い"
     probe_all post; out="$PROBE_OUT"
-  fi
-  if [ "${#ranges[@]}" = 0 ] || reached_any "$out"; then
+    if reached_any "$out"; then
+      # 塞げていない: 外向きを全部塞いで確かめ直す。
+      out="$(pcrun System block.ps1 all)" || unavailable "外向きを全部塞ぐ台本が落ちた"
+      [ "$(probe_val mode "$out")" = all ] || unavailable "全部塞いだ印（mode=all）が無い"
+      [ "$(probe_val outbound-allow "$out")" = off ] || unavailable "Container: allow outbound を含む tsukau 以外の外向き Allow 規則を切れた印（outbound-allow=off）が無い"
+      probe_all full; out="$PROBE_OUT"
+      reached_any "$out" && unavailable "外向きを全部塞いでも私設網か手元の網に届く。何も入れない"
+      net="全部塞いだ"
+    elif [ "$(probe_val ext "$out")" != reach ]; then
+      net="外に届かない"
+    fi
+  else
     # 塞げていない（か、外の範囲が無い）: 網を切る側に倒す。外を通す規則も置かず、全部塞いで確かめ直す
     out="$(pcrun System block.ps1 all)" || unavailable "外向きを全部塞ぐ台本が落ちた"
     [ "$(probe_val mode "$out")" = all ] || unavailable "全部塞いだ印（mode=all）が無い"
     [ "$(probe_val outbound-allow "$out")" = off ] || unavailable "Container: allow outbound を含む tsukau 以外の外向き Allow 規則を切れた印（outbound-allow=off）が無い"
     probe_all full; out="$PROBE_OUT"
     if reached_any "$out"; then unavailable "外向きを全部塞いでも私設網か手元の網の口に届く。何も入れない"; fi
-    if [ "${#ranges[@]}" = 0 ]; then net="外に届かない"; else net="全部塞いだ"; fi
-  elif [ "$(probe_val ext "$out")" != reach ]; then
     net="外に届かない"
   fi
   drop_route6

@@ -10,7 +10,7 @@ report=$root/tools/runtime-tests/report.sh
 tmp=$(printenv TMPDIR || true); [ -n "$tmp" ] || tmp=/tmp
 work=
 trap '[ -z "$work" ] || rm -rf "$work"' EXIT
-gh() { local v; v=$(printenv RUNTIME_TESTS_GH || true); [ -n "$v" ] || v=gh; printf '%s' "$v"; }
+gh_bin() { local v; v=$(printenv RUNTIME_TESTS_GH || true); [ -n "$v" ] || v=gh; printf '%s' "$v"; }
 
 usage() { echo "使い方: $0 [<commit>] [--zips <置き場>] [--path fresh|upgrade|both] [--prev-zips <置き場>] [--commit <sha>] [--no-report] | --self-test" >&2; exit 2; }
 manifest_ok() { grep -Fqx 'pgsql/bin/vcruntime140_1.dll' "$1" || grep -Fqx 'vcruntime140_1.dll' "$1"; }
@@ -37,26 +37,35 @@ upgrade_observation_ok() {
 version_key() { sed -E 's/^[^0-9]*([0-9]+)\.([0-9]+)\.([0-9]+).*$/\1 \2 \3/' <<<"$1"; }
 
 previous_release() {
-  local current=$1 tag sha best= bestkey= key g; g=$(gh)
-  while IFS=$'\t' read -r tag sha; do
+  local current=$1 tag sha best= bestkey= key g; g=$(gh_bin)
+  while IFS= read -r tag; do
     [ -n "$tag" ] || continue
-    [[ "$tag" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+$ ]] || continue
+    sha=$("$g" release view "$tag" --json targetCommitish --jq '.targetCommitish') || continue
+    [[ "$tag" =~ ^(build-)?v?[0-9]+\.[0-9]+\.[0-9]+$ ]] || continue
     [ "$sha" != "$current" ] || continue
     git merge-base --is-ancestor "$sha" "$current" 2>/dev/null || continue
     key=$(version_key "$tag")
     if [ -n "$bestkey" ] && [ "$(printf '%s\n%s\n' "$bestkey" "$key" | sort -V | tail -n 1)" != "$key" ]; then continue; fi
     best=$tag; bestkey=$key
-  done < <("$g" release list --limit 100 --json tagName,targetCommitish --jq '.[] | [.tagName,.targetCommitish] | @tsv')
+  done < <("$g" release list --limit 100 --json tagName,isDraft --jq '.[] | select(.isDraft) | .tagName')
   [ -n "$best" ] && printf '%s\n' "$best"
 }
 
 download_commit_zips() {
-  local commit=$1 dest=$2 g run; g=$(gh)
+  local commit=$1 dest=$2 g run; g=$(gh_bin)
   run=$("$g" run list --commit "$commit" --json databaseId,conclusion --jq '.[] | select(.conclusion == "success") | .databaseId' | head -n 1) || return 1
   [ -n "$run" ] || return 1; mkdir -p "$dest"
   "$g" run download "$run" --name package-windows-release --dir "$dest" >/dev/null
   compgen -G "$dest/ashiato-server-*-windows-x86_64.zip" >/dev/null &&
     compgen -G "$dest/ashiato-collector-windows-*.zip" >/dev/null
+}
+download_release_zips() {
+  local tag=$1 dest=$2 g; g=$(gh_bin)
+  mkdir -p "$dest"
+  "$g" release download "$tag" --dir "$dest" \
+    --pattern 'ashiato-server-*-windows-x86_64.zip' \
+    --pattern 'ashiato-collector-windows-*.zip' >/dev/null
+  zip_dir_ok "$dest"
 }
 zip_dir_ok() { compgen -G "$1/ashiato-server-*-windows-x86_64.zip" >/dev/null && compgen -G "$1/ashiato-collector-windows-*.zip" >/dev/null; }
 
@@ -107,18 +116,48 @@ run_upgrade() {
     "$hook" down "$root" "$state" pc >/dev/null 2>&1 || true; return 2
   fi
   before=$(db_ids "$state" || true); printf '%s\n' "$before" >"$state/before.ids"
-  ids=$(TSUKAU_STATE=$state "$pc" exec '(Get-CimInstance Win32_Process -Filter "Name = ''ashiato-collector-windows.exe''" | Where-Object CommandLine -match ''--collect'').ProcessId' | tr -d '\r' | sed '/^$/d' | head -n 1)
-  [ -n "$ids" ] && TSUKAU_STATE=$state "$pc" exec "taskkill.exe /T /F /PID $ids" >/dev/null 2>&1 || true
+  TSUKAU_STATE=$state "$pc" exec 'Get-Process -Name ashiato-collector-windows -ErrorAction SilentlyContinue | ForEach-Object { taskkill.exe /T /F /PID $_.Id }' >/dev/null 2>&1 || true
+  sleep 2
   zipdir=$(cat "$state/zips-dir")
   rm -f "$zipdir"/ashiato-server-*.zip "$zipdir"/ashiato-collector-*.zip
   cp "$current"/ashiato-server-*.zip "$current"/ashiato-collector-windows-*.zip "$zipdir/"
-  pw=$(openssl rand -hex 24); printf '%s\n' "$pw" >"$(cat "$state/share-dir")/in/pw.txt"
+  pw=$(openssl rand -hex 24); printf '%s\n%s\n' "$pw" "$pw" >"$(cat "$state/share-dir")/in/pw.txt"
   TSUKAU_STATE=$state "$pc" run System install-server.ps1 >"$state/upgrade-install.out" 2>&1 || rc=1
   rm -f "$(cat "$state/share-dir")/in/pw.txt"
+  if [ "$rc" -eq 0 ]; then
+    # install-server.ps1 はサーバだけを更新するため、今の版の collector zip を
+    # Sandbox 内の起動場所へ明示的に入れ替える。
+    TSUKAU_STATE=$state "$pc" exec '$z = Get-ChildItem C:\tsukau\zips\ashiato-collector-windows-*.zip | Select-Object -First 1; Remove-Item C:\tsukau\collector -Recurse -Force; New-Item -ItemType Directory -Path C:\tsukau\collector | Out-Null; Expand-Archive -LiteralPath $z.FullName -DestinationPath C:\tsukau\collector -Force' \
+      >"$state/upgrade-collector-install.out" 2>&1 || rc=1
+  fi
+  if [ "$rc" -eq 0 ]; then
+    # 旧 collector の送りかけは上の DB 確認までに空にした。旧ローカル状態を
+    # 退避してから新しい版を起こし、更新後の初回観測を別の DB 行にする。
+    TSUKAU_STATE=$state "$pc" exec '$s = Get-Content C:\tsukau\share\collector-state.txt; if (Test-Path -LiteralPath $s) { Rename-Item -LiteralPath $s -NewName ($s + ".before-update") }' \
+      >"$state/upgrade-state.out" 2>&1 || rc=1
+  fi
   [ "$rc" -eq 0 ] && TSUKAU_STATE=$state "$pc" run ExistingLogin start-collector.ps1 >"$state/upgrade-collector.out" 2>&1 || rc=1
-  sleep 5
-  after=$(db_ids "$state" || true); printf '%s\n' "$after" >"$state/after.ids"
-  [ "$rc" -eq 0 ] && upgrade_observation_ok "$before" "$after" || rc=1
+  if [ "$rc" -eq 0 ]; then
+    # 非対話の PowerShell では WaitForInputIdle/AppActivate が例外になるため、
+    # 試験が起こした短時間のコンソールだけで前景変化を作り、自然終了させる。
+    TSUKAU_STATE=$state "$pc" exec 'Start-Process $env:ComSpec -ArgumentList "/c","timeout /t 8 /nobreak"; Start-Sleep -Seconds 10' \
+      >"$state/upgrade-observation.out" 2>&1 || rc=1
+  fi
+  after=
+  if [ "$rc" -eq 0 ]; then
+    for _ in $(seq 1 36); do
+      sleep 5
+      after=$(db_ids "$state" || true)
+      if upgrade_observation_ok "$before" "$after" >/dev/null 2>&1; then break; fi
+    done
+    printf '%s\n' "$after" >"$state/after.ids"
+    upgrade_observation_ok "$before" "$after" || rc=1
+    fresh_observation_ok "$(sed '/^$/d' <<<"$after" | wc -l)" 2xx "$(TSUKAU_STATE=$state "$pc" exec 'icacls C:\ProgramData\ashiato /T' 2>/dev/null || true)" || rc=1
+  fi
+  if [ "$rc" -eq 1 ]; then
+    tail -n 8 "$state/upgrade-install.out" 2>/dev/null || true
+    tail -n 8 "$state/upgrade-collector.out" 2>/dev/null || true
+  fi
   "$hook" down "$root" "$state" pc >/dev/null 2>&1 || rc=2; wait "$up_pid" 2>/dev/null || true
   [ "$rc" -eq 0 ] && echo 'upgrade: 通った' || { [ "$rc" -eq 1 ] && echo 'upgrade: 落ちた（更新する段）' || echo 'upgrade: 走らなかった（結果を回収できない）'; }
   return "$rc"
@@ -137,8 +176,8 @@ self_test() {
   mkdir "$t/repo"; git -C "$t/repo" init -q; git -C "$t/repo" config user.email test@example.invalid; git -C "$t/repo" config user.name test
   touch "$t/repo/a"; git -C "$t/repo" add a; git -C "$t/repo" commit -qm old; old=$(git -C "$t/repo" rev-parse HEAD)
   touch "$t/repo/b"; git -C "$t/repo" add b; git -C "$t/repo" commit -qm now; now=$(git -C "$t/repo" rev-parse HEAD)
-  printf '#!/usr/bin/env bash\nprintf \"v0.9.0\\t%s\\nv0.10.0\\t%s\\nv9.0.0\\tdeadbeef\\nv1.0.0\\t%s\\n\"\\n' "$old" "$old" "$now" >"$fake_gh"; chmod +x "$fake_gh"
-  chosen=$(cd "$t/repo" && RUNTIME_TESTS_GH="$fake_gh" previous_release "$now"); [ "$chosen" = v0.10.0 ]
+  printf '#!/usr/bin/env bash\nold=%s\nnow=%s\nif [ "$2" = list ]; then printf "build-0.9.0\\nbuild-0.10.0\\nbuild-9.0.0\\nbuild-1.0.0\\n"; else case "$3" in build-0.9.0|build-0.10.0) printf "%%s\\n" "$old" ;; build-1.0.0) printf "%%s\\n" "$now" ;; *) printf "deadbeef\\n" ;; esac; fi\n' "$old" "$now" >"$fake_gh"; chmod +x "$fake_gh"
+  chosen=$(cd "$t/repo" && RUNTIME_TESTS_GH="$fake_gh" previous_release "$now"); [ "$chosen" = build-0.10.0 ]
   echo 'OK: sandbox-install self-test'
 }
 
@@ -156,9 +195,9 @@ if [ "$path" = fresh ] || [ "$path" = both ]; then run_sandbox fresh "$zips" || 
 if [ "$path" = upgrade ] || [ "$path" = both ]; then
   if [ -z "$commit" ]; then echo 'upgrade: 走らなかった（今の版の commit が分からない）'; [ "$overall" -eq 0 ] && overall=2
   else
-    if [ -z "$prev_zips" ]; then tag=$(previous_release "$commit" || true); prev_zips=$work/previous; [ -n "$tag" ] && download_commit_zips "$tag" "$prev_zips" || true; fi
+    if [ -z "$prev_zips" ]; then tag=$(previous_release "$commit" || true); prev_zips=$work/previous; [ -n "$tag" ] && download_release_zips "$tag" "$prev_zips" || true; fi
     if ! zip_dir_ok "$prev_zips"; then echo 'upgrade: 走らなかった（前の版を取れない）'; [ "$overall" -eq 0 ] && overall=2
-    else run_sandbox upgrade "$zips" "$prev_zips" "$commit" || { [ "$overall" -eq 1 ] || overall=$?; }; fi
+    else run_upgrade "$zips" "$prev_zips" || { rc=$?; [ "$overall" -eq 1 ] || overall=$rc; }; fi
   fi
 fi
 if [ "$overall" -ne 0 ] && [ "$no_report" -eq 0 ]; then kind=not-run; [ "$overall" -eq 1 ] && kind=failed; "$xfail" apply sandbox-install "$overall" || true; "$report" sandbox-install "$kind" 'Windows Sandbox' "$work/fresh/up.log" || true; fi
