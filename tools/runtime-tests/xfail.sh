@@ -79,10 +79,22 @@ xfail_self_test() {
   [[ "$rc" == 0 ]]
 
   echo '== Scenario: 印の付いた試験が通ってしまえば、落とす'
-  rc=0; RUNTIME_TESTS_XFAIL_FILE="$work/xfail.txt" "$0" apply '通る試験' 0 >/dev/null 2>&1 || rc=$?
+  output="$work/stale"
+  rc=0; RUNTIME_TESTS_XFAIL_FILE="$work/xfail.txt" "$0" apply '通る試験' 0 >"$output" 2>&1 || rc=$?
   [[ "$rc" == 1 ]]
+  grep -Fq '印が残っている: 通る試験' "$output"
   rc=0; RUNTIME_TESTS_XFAIL_FILE="$work/xfail.txt" "$0" apply '通る試験' 2 >/dev/null 2>&1 || rc=$?
   [[ "$rc" == 2 ]]
+  rc=0; RUNTIME_TESTS_XFAIL_FILE="$work/xfail.txt" "$0" apply '通る試験' 3 >/dev/null 2>&1 || rc=$?
+  [[ "$rc" == 3 ]]
+
+  output="$work/unmarked"
+  rc=0; RUNTIME_TESTS_XFAIL_FILE="$work/xfail.txt" "$0" apply '印の無い試験' 0 >"$output" 2>&1 || rc=$?
+  [[ "$rc" == 0 ]]
+  [[ ! -s "$output" ]]
+  rc=0; RUNTIME_TESTS_XFAIL_FILE="$work/xfail.txt" "$0" apply '印の無い試験' 1 >"$output" 2>&1 || rc=$?
+  [[ "$rc" == 1 ]]
+  [[ ! -s "$output" ]]
 
   echo '== Scenario: issue の番号の無い印は、表の検査が落とす'
   printf '番号の無い試験\t#\n' >>"$work/xfail.txt"
