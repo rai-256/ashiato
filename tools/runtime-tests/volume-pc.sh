@@ -1,0 +1,118 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+root=$(cd "$(dirname "$0")/../.." && pwd)
+test_name=volume-pc
+xfail="$root/tools/runtime-tests/xfail.sh"
+work=
+stack_pid=
+stack_pgid=
+
+stop_stack() {
+  local pid=$stack_pid
+  local pgid=$stack_pgid
+  stack_pid=
+  stack_pgid=
+  [[ -n "$pid" ]] || return 0
+  if [[ -n "$pgid" ]] && kill -0 "$pid" 2>/dev/null; then
+    kill -TERM -- "-$pgid" 2>/dev/null || true
+    sleep 1
+    kill -KILL -- "-$pgid" 2>/dev/null || true
+  fi
+}
+
+cleanup() {
+  stop_stack
+  [[ -z "$work" ]] || rm -rf "$work"
+}
+trap cleanup EXIT
+
+observation_ok() {
+  local expected=$1 rows=$2 duplicates=$3 left=$4 refused=$5
+  [[ "$rows" == "$expected" && "$duplicates" == 0 && "$left" == 0 && "$refused" == 0 ]]
+}
+
+self_test() {
+  local port=$((20000 + ($$ % 10000))) server_pid status work_self
+  work_self=$(mktemp -d "${TMPDIR:-/tmp}/ashiato-volume-pc-self.XXXXXX")
+  trap 'kill "$server_pid" 2>/dev/null || true; wait "$server_pid" 2>/dev/null || true; rm -rf "$work_self"' RETURN
+  python3 -c 'import sys; from http.server import BaseHTTPRequestHandler,HTTPServer; H=type("H",(BaseHTTPRequestHandler,),{"do_POST":lambda s:(s.send_response(413),s.end_headers()),"log_message":lambda s,*a:None}); HTTPServer(("127.0.0.1",int(sys.argv[1])),H).serve_forever()' "$port" &
+  server_pid=$!
+  for _ in $(seq 1 30); do curl -s -o /dev/null -X POST -w '%{http_code}' "http://127.0.0.1:$port/ingest" | grep -qx 413 && break; sleep 0.1; done
+  status=$(curl -s -o /dev/null -X POST -w '%{http_code}' "http://127.0.0.1:$port/ingest")
+  [[ "$status" == 413 ]]
+  echo '== Scenario: 最大の溜まりの 2 倍の PC の未送信が、本物のサーバに欠けも重複も無く届く'
+  observation_ok 4 4 0 0 0
+  ! observation_ok 4 3 0 0 0
+  ! observation_ok 4 4 1 0 0
+  ! observation_ok 4 4 0 1 0
+  ! observation_ok 4 4 0 0 1
+  echo 'OK: volume-pc self-test (413 と DB の各判定を確認)'
+}
+
+run_volume() {
+  local expected device total sent refused left db_rows db_duplicates rc=0 line
+  work=$(mktemp -d "${TMPDIR:-/tmp}/ashiato-volume-pc.XXXXXX")
+  if [[ -f "$root/.env" ]]; then set -a; . "$root/.env"; set +a; fi
+  # shellcheck source=/dev/null
+  . "$root/tools/ports.sh"
+  export DATABASE_URL="$(ashiato_db_url "${DATABASE_URL:?DATABASE_URL が無い}")"
+  export BIND="127.0.0.1:$ASHIATO_HTTP_PORT"
+  export API_TOKEN="${API_TOKEN:?API_TOKEN が無い}"
+  export STACK_RESET=1 HARNESS_VERIFY=1 COMPOSE_PROJECT_NAME="ashiato2-ch46"
+  setsid "$root/tools/stack.sh" up >"$work/stack.log" 2>&1 &
+  stack_pid=$!
+  stack_pgid=$(ps -o pgid= -p "$stack_pid" | tr -d ' ')
+  for _ in $(seq 1 600); do
+    curl -sf "http://$BIND/healthz" >/dev/null && break
+    kill -0 "$stack_pid" 2>/dev/null || break
+    sleep 1
+  done
+  curl -sf "http://$BIND/healthz" >/dev/null || {
+    echo '走らなかった（本物の DB/サーバを起動できない）' >&2
+    sed -n '1,40p' "$work/stack.log" >&2
+    return 2
+  }
+  # shellcheck source=/dev/null
+  . "$root/tools/runtime-tests/volumes.env"
+  expected=${PC_BACKLOG_ROWS:?PC_BACKLOG_ROWS が無い}
+  export PC_BACKLOG_ROWS PC_BODY_P50_BYTES PC_BODY_P95_BYTES PC_BODY_MAX_BYTES
+  if ! cargo build -q -p ashiato-collector-windows --example volume_backlog >"$work/build.log" 2>&1; then
+    echo '落ちた（volume_backlog の build）' >&2
+    sed -n '1,60p' "$work/build.log" >&2
+    return 1
+  fi
+  if ! "$root/target/debug/examples/volume_backlog" "http://$BIND" "$API_TOKEN" >"$work/example.out" 2>"$work/example.err"; then
+    echo '落ちた（PC の送信部品）' >&2
+    sed -n '1,80p' "$work/example.err" >&2
+    return 1
+  fi
+  line=$(tail -n 1 "$work/example.out")
+  [[ "$line" =~ ^device=([^[:space:]]+)[[:space:]]+sent=([0-9]+)[[:space:]]+413=([0-9]+)[[:space:]]+left=([0-9]+)$ ]] || {
+    echo "落ちた（example の 1 行出力: $line）" >&2
+    return 1
+  }
+  device=${BASH_REMATCH[1]}; sent=${BASH_REMATCH[2]}; refused=${BASH_REMATCH[3]}; left=${BASH_REMATCH[4]}
+  db_rows=$(cd "$root" && docker compose exec -T db psql -X -Atqc "SELECT count(*) FROM core.event WHERE logical_source = 'c02-window' AND device_id = '$device'" -U ashiato -d ashiato)
+  db_duplicates=$(cd "$root" && docker compose exec -T db psql -X -Atqc "SELECT count(*) - count(DISTINCT content_hash) FROM core.event WHERE logical_source = 'c02-window' AND device_id = '$device'" -U ashiato -d ashiato)
+  observation_ok "$expected" "$db_rows" "$db_duplicates" "$left" "$refused" || rc=1
+  printf 'sent=%s db_rows=%s duplicate=%s 413=%s left=%s\n' "$sent" "$db_rows" "$db_duplicates" "$refused" "$left"
+  if [[ "$rc" != 0 ]]; then
+    [[ "$db_rows" == "$expected" ]] || echo "外れ: DB の行数（期待 $expected、実際 $db_rows）"
+    [[ "$db_duplicates" == 0 ]] || echo "外れ: 識別子の重複（$db_duplicates）"
+    [[ "$left" == 0 ]] || echo "外れ: 置き場の残り（$left）"
+    [[ "$refused" == 0 ]] || echo "外れ: 413（$refused）"
+  fi
+  stop_stack
+  return "$rc"
+}
+
+rc=0
+if [[ "${1:-}" == --self-test ]]; then
+  [[ $# == 1 ]] || { echo '使い方: volume-pc.sh [--self-test]' >&2; rc=2; }
+  [[ "$rc" != 0 ]] || self_test || rc=$?
+else
+  [[ $# == 0 ]] || { echo '使い方: volume-pc.sh [--self-test]' >&2; rc=2; }
+  [[ "$rc" != 0 ]] || run_volume || rc=$?
+fi
+"$xfail" apply "$test_name" "$rc"
