@@ -23,7 +23,7 @@ readonly LOCK_PATH='tools/release/pgsql.lock'
 die() { echo "pgsql-prev-lock: $*" >&2; exit 2; }
 
 lock_version() { # <lock>: version= の値（行末の CR を落とす）。無ければ空
-  sed -n 's/^version=//p' "$1" | tr -d '\r' | head -n 1
+  sed -n 's/^version=//p' "$1" | tr -d '\r' | awk -v n=1 'NR<=n'
 }
 
 cmd_changed() {
@@ -44,7 +44,7 @@ cmd_decide() {
   [ -f "$1" ] && [ -f "$2" ] || { echo "pgsql-prev-lock: lock が読めない" >&2; return 1; }
   pv="$(lock_version "$1")"; cv="$(lock_version "$2")"
   for v in "$pv" "$cv"; do
-    printf '%s' "$v" | grep -Eq '^[0-9]+\.[0-9]+-[0-9]+$' \
+    printf '%s' "$v" | grep -E '^[0-9]+\.[0-9]+-[0-9]+$' >/dev/null \
       || { echo "pgsql-prev-lock: version= が <大>.<小>-<n> の形でない: '$v'" >&2; return 1; }
   done
   pm="${pv%%.*}"; cm="${cv%%.*}"
@@ -64,7 +64,7 @@ cmd_zip_version() {
   txt="$(unzip -p "$1" THIRD-PARTY-NOTICES.txt)" \
     || { echo "pgsql-prev-lock: $1 から THIRD-PARTY-NOTICES.txt を読めない（unzip の rc=$?）" >&2; return 1; }
   v="$(printf '%s\n' "$txt" | tr -d '\r' \
-    | awk '/^== PostgreSQL[[:space:]]*$/ {f=1; next} /^== / {f=0} f && /^version: / {sub(/^version: /, ""); print; exit}')" || true
+    | awk '_done { next } /^== PostgreSQL[[:space:]]*$/ {f=1; next} /^== / {f=0} f && /^version: / {sub(/^version: /, ""); print; _done = 1; next}')" || true
   [ -n "$v" ] || { echo "pgsql-prev-lock: $1 の許諾の文に PostgreSQL の版が無い" >&2; return 1; }
   printf '%s\n' "$v"
 }
@@ -419,7 +419,7 @@ self_test() {
   echo "== Scenario: 前の lock と大きい版が違えば、古い側を組まずに落ちる"
   mklock "$work/p164.lock" 16.4-1
   rc=0; out="$("$script" decide "$work/p164.lock" "$work/c1712.lock" 2>&1)" || rc=$?
-  [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q 16 && printf '%s' "$out" | grep -q 17 \
+  [ "$rc" -ne 0 ] && printf '%s' "$out" | grep 16 >/dev/null && printf '%s' "$out" | grep 17 >/dev/null \
     || { echo "NG: rc=$rc out='$out'"; return 1; }
   echo "ok: rc=$rc"
 
@@ -438,23 +438,23 @@ self_test() {
   echo "-- zip を読めない（壊れている・許諾の文が無い）ときは、版が無いとは言わずに読めないと報告する（review R9）"
   printf 'not a zip\n' >"$work/broken.zip"
   rc=0; out="$("$script" zip-version "$work/broken.zip" 2>&1)" || rc=$?
-  [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q '読めない' && ! printf '%s' "$out" | grep -q '版が無い' \
+  [ "$rc" -ne 0 ] && printf '%s' "$out" | grep '読めない' >/dev/null && ! printf '%s' "$out" | grep '版が無い' >/dev/null \
     || { echo "NG: rc=$rc out='$out'"; return 1; }
   mkzip "$work/nonotice.zip"
   rc=0; out="$("$script" zip-version "$work/nonotice.zip" 2>&1)" || rc=$?
-  [ "$rc" -ne 0 ] && printf '%s' "$out" | grep -q '読めない' || { echo "NG: rc=$rc out='$out'"; return 1; }
+  [ "$rc" -ne 0 ] && printf '%s' "$out" | grep '読めない' >/dev/null || { echo "NG: rc=$rc out='$out'"; return 1; }
   echo "ok: 読めないと報告した"
 
   echo "== Scenario: 古い側と新しい側の zip が前と今の lock の版なら、確かめは通って版の組を出す"
   mkzip "$work/s1712.zip" "$(notices 17.12-1)"
   out="$("$script" check-zips "$work/p176.lock" "$work/c1712.lock" "$work/s176.zip" "$work/s1712.zip")" || { echo "NG: check-zips が落ちた"; return 1; }
-  printf '%s' "$out" | grep -q '17.6-1 → 17.12-1' || { echo "NG: '$out'"; return 1; }
-  printf '%s' "$out" | grep -q '試していない' && { echo "NG: 版が違うのに、更新を試していないと出た: '$out'"; return 1; }
+  printf '%s' "$out" | grep '17.6-1 → 17.12-1' >/dev/null || { echo "NG: '$out'"; return 1; }
+  printf '%s' "$out" | grep '試していない' >/dev/null && { echo "NG: 版が違うのに、更新を試していないと出た: '$out'"; return 1; }
   echo "ok: $out"
 
   echo "-- 前と今の lock の版が同じなら、確かめは通るが、小さい版の更新を試していないと出す（review R4）"
   out="$("$script" check-zips "$work/c1712.lock" "$work/c1712.lock" "$work/s1712.zip" "$work/s1712.zip")" || { echo "NG: check-zips が落ちた"; return 1; }
-  printf '%s' "$out" | grep -q '::warning::.*小さい版の更新を試していない' || { echo "NG: '$out'"; return 1; }
+  printf '%s' "$out" | grep '::warning::.*小さい版の更新を試していない' >/dev/null || { echo "NG: '$out'"; return 1; }
   echo "ok: 警告を出した"
 
   echo "== Scenario: 古い側の zip が前の lock の版でなければ、確かめは落ちる"

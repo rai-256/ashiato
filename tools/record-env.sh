@@ -41,7 +41,7 @@ free_port() { # $1 から上へ、WSL 側でも REC_AVOID_PORTS（Windows 側）
 archive_prepare() {
   local api="$1" uid admin shape status i
   uid="$ASHIATO_ARCHIVE_USER_ID"
-  admin="$(sed -n 's/^ *POSTGRES_USER: *//p' docker-compose.yml | head -1)"
+  admin="$(sed -n 's/^ *POSTGRES_USER: *//p' docker-compose.yml | awk -v n=1 'NR<=n')"
   q() { docker compose exec -T db psql -qtA -U "$admin" -d ashiato -c "$1" 2>/dev/null; }
   # 取り込み器の見回りの間隔を 1 秒にする（登録簿の値。環境変数では設定できない。ST13 / design D4）
   q "UPDATE core.source SET fetch_interval_sec = 1 WHERE logical_source = 's01-archive-inbox'" >/dev/null
@@ -120,8 +120,8 @@ EOF
     # 画面のログインも無い（実測 2026-10-03: ST05 の木に上の形を渡すと DB の認証で落ちた）。DB は loopback の専用 project。
     # 値はその木の docker-compose.yml から読む（この台本に字面で書かない。ST28 の tools/check-db-secret.sh）
     local old_user old_pw
-    old_user="$(sed -n 's/^ *POSTGRES_USER: *//p' docker-compose.yml | head -1)"
-    old_pw="$(sed -n 's/^ *POSTGRES_PASSWORD: *//p' docker-compose.yml | head -1)"
+    old_user="$(sed -n 's/^ *POSTGRES_USER: *//p' docker-compose.yml | awk -v n=1 'NR<=n')"
+    old_pw="$(sed -n 's/^ *POSTGRES_PASSWORD: *//p' docker-compose.yml | awk -v n=1 'NR<=n')"
     [ -n "$old_user" ] && [ -n "$old_pw" ] || { echo "error: docker-compose.yml から DB の利用者と合言葉を読めない" >&2; exit 1; }
     cat >.env <<EOF || exit 1
 COMPOSE_PROJECT_NAME=$PROJECT
@@ -307,9 +307,9 @@ down() {
     (cd "$WT" && docker compose -p "$PROJECT" down -v --remove-orphans) 2>&1 | tail -3
   fi
   local left=""
-  docker ps -aq --filter "label=com.docker.compose.project=$PROJECT" | grep -q . && left="$left container"
-  docker volume ls -q --filter "label=com.docker.compose.project=$PROJECT" | grep -q . && left="$left volume"
-  docker network ls -q --filter "label=com.docker.compose.project=$PROJECT" | grep -q . && left="$left network"
+  docker ps -aq --filter "label=com.docker.compose.project=$PROJECT" | grep . >/dev/null && left="$left container"
+  docker volume ls -q --filter "label=com.docker.compose.project=$PROJECT" | grep . >/dev/null && left="$left volume"
+  docker network ls -q --filter "label=com.docker.compose.project=$PROJECT" | grep . >/dev/null && left="$left network"
   local port
   local ports=""; ports="$(cat "$STATE/ports" 2>/dev/null)"
   for port in $ports; do

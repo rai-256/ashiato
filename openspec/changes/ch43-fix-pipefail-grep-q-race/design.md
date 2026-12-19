@@ -90,6 +90,11 @@
   pipefail の外で走る部分（`set +o pipefail` の後など）。除外は洗い出しのスクリプトの中の一覧に、ファイル・行の中身・理由を 1 件ずつ書く。
   2026-12-15 の時点で分かっている除外は `tools/release/check-guards.sh:803`（自己試験がわざと作る偽の `ci.yml` の置換文）と、
   `tools/check-api-token-reads.sh` のヒアドキュメントの中の Python の正規表現（`get|head|post…`。シェルのパイプではない）
+- **読み方**（review/code.md R1 で盲点を直した。2026-12-16）: 二重引用符の中の `$( … )` の中身もパイプとして見る。`awk` のプログラムは、引数を字句に分けて
+  オプション（`-F ':'`・`-v`・`-f`）の後の最初の引数として取る。パイプの右に来るのは `|` の直後から次の `&&`・`||`・`;` までの命令だけ。
+  ヒアドキュメントは引用符の外の `<<`（`<<<` を除く）だけを開きとみなし、終わりの語は行をつなぐ前の生の行で探す。中身は読み飛ばすが、
+  中身が自分で pipefail を立てる偽のスクリプト（`tools/test-android-emulator.sh` の偽の adb など）なら見る。
+  単引用符の文字列で渡すわざと踏む自己試験（`tools/release/check-ng-observations.sh` の `sc.exe query | grep -q "^FIRSTLINE$"`）は除外の一覧に置く
 - `tools/load-repeat.sh` は pipefail を立てず、(b) でも読まれないので対象外（単体で走る）
 
 ### D4. 書き換えの規則
@@ -145,6 +150,19 @@ tools/ 全体の「pipefail の下で grep -q を使わない」は、merge の�
 Task agent はその判定を元に戻さず、製品のコード・配布物・install の手順にも触れず、赤の行と観測を添えて A として返す（`escalated`）。
 直し方（別の change で製品を直す／この change に含める）は本人が決める。
 
+起きたこと（2026-12-16）: PR #522 の CI（run 49616288008、`install-windows`）で、`update-check-install.sh:250` の「状態の ACL に更新係がある」が赤になった。
+観測は `C:\ProgramData\ashiato\update NT SERVICE\ashiato-updater:(OI)(CI)(RX)`（ST58 の `update_directory_acl_command` が付ける読み）で、
+正典 distribution の Scenario「更新係のアカウントは状態の置き場を読めない」と食い違う本物の違反。
+
+本人の決定（`deep.md` Q5、2026-12-16。推奨と同じ）: **違反は別の change で直し、CH43 はそれが main に入るまで merge を待つ。**
+- CH43 は CI のスクリプトだけの change のまま。インストーラの ACL（`crates/installer/`）にも正典の Scenario にも触れず、`update-check-install.sh:250` の判定も戻さない
+- 直し方（更新係の読みを外すか、正典の例外にするか）は、直す側の change で決める
+- 直す側の change は本人が操作盤（`hx change`）で起こす。CH43 の段からは起こさない（直し方が未決で、何を作るかの同意がまだ無い）。
+  起こしたら、その `CH<NN>` を `docs/changes/CH43.md` の `requires` に足し、この D6 と tasks 5.1 の「別の change」をその番号で名指す。
+  それまでの間、5.1 は開けたままで、`update-check-install.sh:250` の赤を fix で直しに行かない
+- その change が main に入った後に、CH43 を main に rebase して CI を回し直し、`install-windows` が緑になってから merge する（tasks 5.1）
+- 待っている間、`install-windows` の赤が `update-check-install.sh:250` のこの違反だけなら、CH43 の不具合として直さない。ほかの判定の赤は、今までどおり D6 の上の手順で止めて聞く
+
 ### D7（仮）. 間接の形は洗い出しに入れない
 
 出所: 間接の形の扱いは AI の仮の決定。先に読み終える命令（`head`・`grep -m`・`awk` の `exit`）は `deep.md` Q2 の答えで洗い出しに入れた（D3）。
@@ -169,6 +187,20 @@ Task agent はその判定を元に戻さず、製品のコード・配布物・
 
 反転条件: 書き換えた行の自己試験か CI で、取り出す値が変わった・止まらなくなったと分かったら、その行の形を変数に取って `<<<` で渡す形に替える。
 `_done` が書き換える awk のプログラムで既に使われていたら、別の名前にする。
+
+### D9（仮）. `--self-tests` は CI が走らせる自己試験だけを走らせ、落ちたものの名前と rc を出す
+
+出所: review/code.md R5（kind: daily。2026-12-16）。D5 の表の「`ci.yml` が `<パス> --self-test` で走らせているものを全部走らせ、通らなかったものを出す」に作りを合わせる。
+
+- 対象は、base から変わった `tools/` のスクリプトのうち、`.github/workflows/*.yml` に `<パス> --self-test` の形（`./`・`../` の付いたものを含む。`--self-test-zip-extraction` のような別の指定は含まない）で書かれたもの。
+  前の作りの「本文に `--self-test` の文字列があるもの」は、CI が走らせない自己試験まで走らせ、落ちても CI の判定と関係が無かった
+- 走らせる前に `== self-tests: <パス> --self-test` を、落ちたら `NG: <パス> --self-test rc=<n>` を、最後に落ちたものの一覧を stderr に出す。
+  3.4 が FAIL の後に同じ tree で PASS した回（evidence の 784a5cbe5）は、ログからどのスクリプトが落ちたかが分からなかった
+
+選ばなかった側: design をいまの作り（本文に `--self-test` の文字列があるもの）に合わせる。CI の判定と関係の無い自己試験の揺れで 3.4 が落ちうる。
+
+反転条件: CI が自己試験を `<パス> --self-test` 以外の形（変数・ループ・別の台本からの呼び出し）で走らせるようになり、この拾い方で漏れると分かったら、
+拾い方をその形に合わせる。名前を出しても落ちた理由が分からない揺れが続くなら、落ちたスクリプトの出力の末尾も出す。
 
 ## Risks / Trade-offs
 

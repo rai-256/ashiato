@@ -119,7 +119,7 @@ check_tree() {
     fi
     while IFS= read -r name; do
       [ -n "$name" ] || continue
-      if ! printf '%s\n' "$cur_order" | grep -qxF -- "$name"; then
+      if ! printf '%s\n' "$cur_order" | grep -xF -- "$name" >/dev/null; then
         echo "  NG 移行 $name は印 $tag の版にあるが、今の ORDER に無い（消した・名前を変えた）"
         bad=1
       elif ! git diff --quiet "$tag" HEAD -- "migrations/$name.sql"; then
@@ -211,7 +211,7 @@ check_candidate() {
   for ref in $tags HEAD; do
     label="$ref"; older=no
     if [ "$ref" != HEAD ]; then
-      older="$(printf '%s\n' "$ref" "v$cand_num" | "$ROOT/tools/release/version.sh" order | head -n1)" || {
+      older="$(printf '%s\n' "$ref" "v$cand_num" | "$ROOT/tools/release/version.sh" order | awk -v n=1 'NR<=n')" || {
         echo "  NG 印 $ref と候補の番号 $cand_num の順を決められない"; bad=1; continue; }
       if [ "$older" = "$ref" ] && [ "$ref" != "v$cand_num" ]; then older=yes; else older=no; fi
     fi
@@ -223,7 +223,7 @@ check_candidate() {
     fi
     while IFS= read -r name; do
       [ -n "$name" ] || continue
-      if printf '%s\n' "$other_order" | grep -qxF -- "$name"; then
+      if printf '%s\n' "$other_order" | grep -xF -- "$name" >/dev/null; then
         if [ "$(git rev-parse -q --verify "$cand_commit:migrations/$name.sql" 2>/dev/null)" != "$(git rev-parse -q --verify "$ref:migrations/$name.sql" 2>/dev/null)" ]; then
           echo "  NG 移行 $name の中身が候補（番号 $cand_num）と $label で違う"
           bad=1
@@ -236,7 +236,7 @@ check_candidate() {
     if [ "$older" = yes ]; then
       while IFS= read -r name; do
         [ -n "$name" ] || continue
-        if ! printf '%s\n' "$cand_order" | grep -qxF -- "$name"; then
+        if ! printf '%s\n' "$cand_order" | grep -xF -- "$name" >/dev/null; then
           echo "  NG 移行 $name は前の番号の $label にあるが、候補（番号 $cand_num）に無い"
           bad=1
         fi
@@ -444,7 +444,7 @@ expect_cand() {
   fi
   local want_msg
   for want_msg in "$@"; do
-    if ! printf '%s\n' "$out" | grep -qF -- "$want_msg"; then
+    if ! printf '%s\n' "$out" | grep -F -- "$want_msg" >/dev/null; then
       echo "  FAIL: 出力に「$want_msg」が無い"; printf '%s\n' "$out" | sed 's/^/    /'; fail=1
     fi
   done

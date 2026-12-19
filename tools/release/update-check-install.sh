@@ -59,7 +59,7 @@ block_outbound() {
 }
 
 win() { printf '%s' "${1//\//\\}"; }
-state_code() { windows_sc query "$1" | awk -F ':' 'toupper($1) ~ /STATE/ { split($2,a," "); print a[1]; exit }'; }
+state_code() { windows_sc query "$1" | awk -F ':' '_done { next } toupper($1) ~ /STATE/ { split($2,a," "); print a[1]; _done = 1; next }'; }
 wait_state() {
   # limit は別の local で先に決める。同じ local の中で参照すると、展開が代入より先に起きて set -u で落ちる
   local service="$1" expected="$2" limit="${3:-90}"
@@ -448,7 +448,7 @@ EOF
   body="$(awk '/^check_zip\(\)/,/^self_test\(\)/' "$0")"
   grep -Fq 'repair_password' <<<"$body" || die 'repair に合言葉を渡す経路が無い'
   while IFS= read -r name; do count="$(grep -Fxc -- "  echo '== Scenario: $name'" <<<"$body" || true)"; [[ $count == 1 ]] || die "Scenario の印が不正: $name"; done < <(list_scenarios)
-  ! awk '/^self_test\(\)/{on=1} on' "$0" | grep -v 'grep -Eq' | grep -Eq '^[[:space:]]*echo .== Scenario:' || die 'self-test に Scenario の印がある'
+  ! awk '/^self_test\(\)/{on=1} on' "$0" | grep -v 'grep -Eq' | grep -E '^[[:space:]]*echo .== Scenario:' >/dev/null || die 'self-test に Scenario の印がある'
   # Scenario: 判定が NG になると、NG の行に続けて判定が見た命令の出力が出る
   # 偽の sc.exe（windows_sc が System32 の場所で呼ぶ）で assert_service を外す。この部分殻は観測の入力を渡さない
   # （サービスの観測は走らない）ので、NG の行より後に出る qc の出力は、判定が die_seen に渡した値
@@ -492,7 +492,7 @@ EOF
   local sv
   sv="$(STATE="$work/none"; ng_secret_values)"
   while IFS= read -r v; do
-    grep -Fxq -- "$v" <<<"$sv" || die "伏せる値に無い字面の合言葉がある（$(grep -nF -- "$v" "$0" | head -n 1 | cut -d: -f1) 行目）"
+    grep -Fxq -- "$v" <<<"$sv" || die "伏せる値に無い字面の合言葉がある（$(grep -nF -- "$v" "$0" | awk -v n=1 'NR<=n' | cut -d: -f1) 行目）"
   done < <(grep -oE '(install|update)-check-[a-z-]+-0123[0-9]*' "$0" | sort -u)
 
   # Scenario: 2 つの台本は検査を通る

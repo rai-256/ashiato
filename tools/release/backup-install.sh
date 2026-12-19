@@ -322,7 +322,7 @@ assert_passwords_not_logged() {
   assert_no_password "$text" "$what" "${SEEN_PASSWORDS[@]}"
 }
 
-service_state_code() { sc.exe query "$1" 2>/dev/null | tr -d '\r' | awk -F ':' 'toupper($1) ~ /STATE/ { split($2,a," "); print a[1]; exit }'; }
+service_state_code() { sc.exe query "$1" 2>/dev/null | tr -d '\r' | awk -F ':' '_done { next } toupper($1) ~ /STATE/ { split($2,a," "); print a[1]; _done = 1; next }'; }
 wait_state() {
   local service="$1" code="$2" limit="$3"
   local deadline=$((SECONDS + limit))
@@ -444,7 +444,7 @@ windows_whoami() {
 }
 with_settings_write() {
   local me rc=0
-  me="$(windows_whoami /user /fo csv /nh | tr -d '\r' | grep -Eo 'S-1-[0-9-]+' | head -n 1)"
+  me="$(windows_whoami /user /fo csv /nh | tr -d '\r' | grep -Eo 'S-1-[0-9-]+' | awk -v n=1 'NR<=n')"
   icacls.exe "$(win "$STATE/settings")" /grant "*$me:(OI)(CI)M" /L >/dev/null
   "$@" || rc=$?
   icacls.exe "$(win "$STATE/settings")" /reset /L >/dev/null
@@ -730,7 +730,7 @@ check_update() {
 # ---------------------------------------------------------------------------
 # 書いている途中の組が消えても止まらない
 set_manifests() { { find "$1" -mindepth 2 -maxdepth 2 -name manifest.json ! -path '*.part/*' 2>/dev/null || true; } | LC_ALL=C sort; }
-taken_set() { set_manifests "$SETS" | head -n 1; }
+taken_set() { set_manifests "$SETS" | awk -v n=1 'NR<=n'; }
 
 # 差し込みで、サービスのサーバに予定を待たずに組を取らせる（今の置き場に今の印の組が無いときだけ取る）。
 # $1 = 組の置き場。増える前にあった目録は $2（改行区切り）。取れた目録を TAKEN に置く
@@ -738,7 +738,7 @@ TAKEN=''
 wait_for_a_set() {
   local sets="$1" before="$2" deadline
   deadline=$((SECONDS + 600))
-  until TAKEN="$(LC_ALL=C comm -13 <(printf '%s\n' "$before") <(set_manifests "$sets") | head -n 1)" && [[ -n "$TAKEN" ]]; do
+  until TAKEN="$(LC_ALL=C comm -13 <(printf '%s\n' "$before") <(set_manifests "$sets") | awk -v n=1 'NR<=n')" && [[ -n "$TAKEN" ]]; do
     [[ "$SECONDS" -lt "$deadline" ]] ||
       die_seen 'サービスのサーバが 10 分で組を取らない' \
         "$(cat "$STATE/backups/status.json" 2>/dev/null || true; echo; df -B1 "$sets" 2>&1 || true)"
@@ -890,7 +890,7 @@ sets_fingerprint() {
   (cd "$1" && find . -mindepth 1 ! -path ./place.json | LC_ALL=C sort &&
     find . -type f ! -path ./place.json -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum) | sha256sum
 }
-server_pid() { sc.exe queryex ashiato-server | tr -d '\r' | awk -F ':' 'toupper($1) ~ /PID/ { gsub(/ /, "", $2); print $2; exit }'; }
+server_pid() { sc.exe queryex ashiato-server | tr -d '\r' | awk -F ':' '_done { next } toupper($1) ~ /PID/ { gsub(/ /, "", $2); print $2; _done = 1; next }'; }
 
 # 既定の置き場の組を 2 つにする（2 つ目は取れた組の写し。権限は継いだ形に戻す）
 duplicate_default_set() {
@@ -1028,7 +1028,7 @@ check_backup_dir() {
     x="$DRIVE_X:/keep"
     refuse_choose 'この置き場には権限を付けられない' "$DRIVE_X:\\keep"
     [[ ! -e "$x/ashiato-backups" ]] || die '断った exFAT の置き場に ashiato-backups が残った'
-    echo "記録: exFAT の VHD の置き場は断られた: $(grep -F 'この置き場には権限を付けられない' "$WORK/refused.out" | tr -d '\r' | head -n 1)"
+    echo "記録: exFAT の VHD の置き場は断られた: $(grep -F 'この置き場には権限を付けられない' "$WORK/refused.out" | tr -d '\r' | awk -v n=1 'NR<=n')"
   else
     echo '記録: exFAT の VHD を作れず、確かめていない'
   fi

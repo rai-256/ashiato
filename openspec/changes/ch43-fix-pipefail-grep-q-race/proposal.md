@@ -57,7 +57,9 @@ repo ではこれまで同じ原因を 1 か所ずつ 6 回直しており（`to
   `openspec/changes/ch43-fix-pipefail-grep-q-race/**`（洗い出しのスクリプトを含む）。`lane.json` の申告の範囲の中で、`.github/workflows/**` と `docs/testing.md` は触らない
 - `tools/release/**` に触れるので CI の `windows` の判定が真になり、この PR で `install-windows`（Windows の実地の確かめ）が走る。
   違反を見つける判定（`install-check.sh` の 864・866・955・987・1252・1337-1338・1392・1418・1419・1469 行、`update-check-install.sh:250`）は、
-  いままで競合で見逃していた本物の違反があれば赤になる。そのときはこの change で製品を直さず、止めて本人に聞く（深掘り Q3 の推奨。design D6）
+  いままで競合で見逃していた本物の違反があれば赤になる。そのときはこの change で製品を直さず、止めて本人に聞く（深掘り Q3 の推奨。design D6）。
+  2026-12-16 に `update-check-install.sh:250` が本物の違反（状態の置き場の下の `update` に更新係の読み。ST58 由来）で赤になった。本人の答え（深掘り Q5）で、
+  違反は別の change で直し、CH43 はそれが main に入ってから CI を回し直して merge する（design D6）
   先に読み終える命令のうち `awk` の `exit` の 5 行（`sc.exe query`・`queryex` の状態と PID を読む関数。`install-check.sh:568`・`update-check-install.sh:61`・`update-apply-install.sh:183`・`backup-install.sh:323`・`:866`）も
   Windows でだけ走るので、書き換えが取り出す値を変えていないことは、この PR の `install-windows` の job で確かめる
 - 走っている change との重なり: 同じスクリプトに触れる予定の change がある（2026-12-15 に各 change の tasks.md・proposal.md の名指しで見た。
