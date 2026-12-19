@@ -1630,8 +1630,15 @@ check_test_zip() {
   grep -Fq '"url": "'"$missing_repo_url"'"' "$STATE/offsite/state.json" ||
     die '保管先を替えた後の控えが無い'
   rest_url_http="${missing_repo_url#rest:}"
-  curl --fail --silent --show-error -u "${ASHIATO_TEST_REST_USERNAME:-ashiato}:${ASHIATO_TEST_REST_PASSWORD}" \
-    -X DELETE "$rest_url_http" >/dev/null || die '控えた保管庫を試験用 rest-server から外せない'
+  # rest-server の API に保管庫ごと消す口は無い（DELETE は 404）。試験用 rest-server の置き場（--path）から直に消す。
+  # rest-server は要求のたびに置き場を見るので、消せば次の要求から保管庫が無い扱いになる。
+  local rest_data repo_rel
+  [[ -n "${ASHIATO_TEST_REST_DATA:-}" ]] || die '試験用 rest-server の置き場（ASHIATO_TEST_REST_DATA）が無い'
+  rest_data="$(cygpath -u "$ASHIATO_TEST_REST_DATA" 2>/dev/null || printf '%s' "$ASHIATO_TEST_REST_DATA")"
+  repo_rel="${rest_url_http#*://*/}"
+  [[ -n "$repo_rel" && "$repo_rel" != "$rest_url_http" && -f "$rest_data/$repo_rel/config" ]] ||
+    die "控えた保管庫が試験用 rest-server の置き場に無い: $rest_data/$repo_rel"
+  rm -rf "${rest_data:?}/$repo_rel" || die '控えた保管庫を試験用 rest-server から外せない'
   run_offsite_command repo-missing-check "\"$setup_win\" offsite-dest $missing_repo_url" "$password_input"
   [[ "$(status_failure_kind "$STATE/offsite/status.json")" == repo_missing ]] || die 'repo_missing の状態が残らない'
 
