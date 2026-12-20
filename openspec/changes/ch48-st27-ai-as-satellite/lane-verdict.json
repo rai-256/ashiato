@@ -38,5 +38,33 @@
    "openspec/specs/satellite-platform/spec.md",
    "openspec/specs/ai-access/spec.md"
   ]
+ },
+ "diff": {
+  "ok": true,
+  "why": [],
+  "reason": "same",
+  "base": "ae1d151064a2417c331c71e1199df1ec78295172",
+  "head": "e4625e131fe6bf73a594b495de3fbbffb7cf0dd1",
+  "paths": [
+   "crates/server/src/ch48_ai_satellite_tests.rs",
+   "crates/server/src/lib.rs",
+   "crates/server/src/st45_read_tests.rs"
+  ],
+  "classes": [
+   "server",
+   "tests"
+  ],
+  "code": [
+   "crates/server/src/lib.rs"
+  ],
+  "code_tasks": 1,
+  "seats": {
+   "task_review": "常に",
+   "code_review": "常に",
+   "merge_gate": "常に",
+   "code_verify": "本番のコードに触れる（crates/server/src/lib.rs）"
+  },
+  "grounds": [],
+  "at": "2026-12-20T10:18:37+00:00"
  }
 }
