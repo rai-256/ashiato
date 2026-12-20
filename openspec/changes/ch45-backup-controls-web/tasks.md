@@ -49,7 +49,7 @@
 
 ## Task 4: 今すぐ取る・今すぐ送る
 
-- [ ] 4.1 `POST /backup/take-now`・`POST /backup/offsite/send-now`（D6）: 1 つの枠で待たせる（409 `busy`）、取る種類（予定と同じ・今すぐ送るは完全）、予定の回と同じ規則とロック、目録の `origin`、今すぐの失敗を予定の時刻ごとの回数と「最初の失敗」に数えない、今すぐ送るは確かめが通った組だけを ST31 の送る仕事へ渡す（昼の絞りも同じ）、断る（`backup_off`・`offsite_off`・`not_configured`・401・403・415）。`docs/openapi.json` を作り直す。
+- [x] 4.1 `POST /backup/take-now`・`POST /backup/offsite/send-now`（D6）: 1 つの枠で待たせる（409 `busy`）、取る種類（予定と同じ・今すぐ送るは完全）、予定の回と同じ規則とロック、目録の `origin`、今すぐの失敗を予定の時刻ごとの回数と「最初の失敗」に数えない、今すぐ送るは確かめが通った組だけを ST31 の送る仕事へ渡す（昼の絞りも同じ）、断る（`backup_off`・`offsite_off`・`not_configured`・401・403・415）。`docs/openapi.json` を作り直す。
   試験（印）: 「拠点内の「今すぐ取る」は、その時の予定と同じ種類の組を 1 つ取る」の 6 本 /「拠点外の「今すぐ送る」は、新しく完全を取り、確かめが通ったらそれを送る」の 6 本 /「本人は拠点内と拠点外のバックアップを、それぞれ画面から入れ切りできる」の `拠点内を切っている間は、今すぐ取るも今すぐ送るも断る`
   検証: `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; tools/st31-offsite-env.sh up && set -a && . "$TMPDIR/st31-offsite.env" && set +a && scripts/quiet-run ct -- cargo test -p ashiato-server ch45_now_ ; rc=$?; tools/st31-offsite-env.sh down; [ $rc -eq 0 ] && test "$(cargo test -p ashiato-server ch45_now_ -- --list 2>/dev/null | grep -c ": test$")" -ge 13'` rc=0（`-- --list` で 13 本以上） / `./tools/check-openapi.sh` rc=0
 
