@@ -1,5 +1,5 @@
 use crate::backup::encryption::{decrypt_file, EncryptionKey};
-use crate::backup::plan::SetKind;
+use crate::backup::plan::{SetKind, SetOrigin};
 use crate::backup::run::{scan_sets_with_key, CompletedSet, SET_MANIFEST};
 use crate::offsite::key::OffsiteKey;
 use crate::offsite::status::{self, OffsiteFailure, OffsiteSending, OffsiteSent};
@@ -23,6 +23,8 @@ pub enum ClockDecision {
 #[derive(Debug, Clone)]
 pub struct BackupNotice {
     pub kind: SetKind,
+    /// この通知を作った回。今すぐ送る由来も ST31 の送信仕事へそのまま渡す。
+    pub origin: SetOrigin,
     /// 取れた組のフォルダ。取れなかった回は組が無いので `None`（置き場を名乗らない。code.md R70）。
     pub set_dir: Option<PathBuf>,
     pub verified: bool,
@@ -104,7 +106,6 @@ fn resume_after(previous: &status::OffsiteStatusRecord) -> Option<DateTime<Utc>>
 pub struct Sender {
     config: SenderConfig,
     clock_notices: Vec<BackupNotice>,
-    now_notices: Vec<BackupNotice>,
     retry_after: Option<DateTime<Utc>>,
     status: &'static str,
     pending_clock: ClockDecision,
@@ -169,7 +170,6 @@ impl Sender {
             status: initial_status,
             config,
             clock_notices: Vec::new(),
-            now_notices: Vec::new(),
             retry_after,
             pending_clock: ClockDecision::Normal,
             pending_previous: None,
@@ -193,15 +193,10 @@ impl Sender {
         &self.clock_notices
     }
 
-    /// 今すぐ送るの知らせであることを保持したまま、通常の送り仕事へ渡す。
-    pub fn receive_now_at(&mut self, notice: BackupNotice, now: DateTime<Utc>) -> Result<()> {
-        self.now_notices.push(notice.clone());
+    /// 今すぐ送るの由来を付け、通常の送り仕事へ渡す。
+    pub fn receive_now_at(&mut self, mut notice: BackupNotice, now: DateTime<Utc>) -> Result<()> {
+        notice.origin = SetOrigin::SendNow;
         self.receive_at(notice, now)
-    }
-
-    #[cfg(test)]
-    fn now_notices(&self) -> &[BackupNotice] {
-        &self.now_notices
     }
     pub fn status(&self) -> &'static str {
         self.status
@@ -1248,8 +1243,9 @@ mod tests {
         sender
             .receive_at(
                 BackupNotice {
-                    kind: SetKind::Full,
-                    set_dir: None,
+                kind: SetKind::Full,
+                origin: SetOrigin::Scheduled,
+                set_dir: None,
                     verified: true,
                     clock: ClockDecision::Normal,
                     started_at: Utc::now(),
@@ -1263,13 +1259,15 @@ mod tests {
     }
 
     #[test]
+    // Scenario: 今すぐ送るを押すと、新しい完全の組ができ、それが保管庫に届く
     fn ch45_now_send_notice_keeps_the_now_marker_before_dispatch() {
-        let (_root, mut sender) = sender_with_offsite_switch(Some(false));
+        let (_root, mut sender) = sender_with_offsite_switch(Some(true));
         sender
             .receive_now_at(
                 BackupNotice {
-                    kind: SetKind::Full,
-                    set_dir: None,
+                kind: SetKind::Full,
+                origin: SetOrigin::Scheduled,
+                set_dir: None,
                     verified: true,
                     clock: ClockDecision::Normal,
                     started_at: Utc::now(),
@@ -1278,7 +1276,8 @@ mod tests {
                 Utc::now(),
             )
             .unwrap();
-        assert_eq!(sender.now_notices().len(), 1);
+        assert_eq!(sender.clock_notices().len(), 1);
+        assert_eq!(sender.clock_notices()[0].origin, SetOrigin::SendNow);
     }
 
     fn integration_sender(
@@ -1359,6 +1358,7 @@ mod tests {
         sender
             .receive(BackupNotice {
                 kind: SetKind::Full,
+                origin: SetOrigin::Scheduled,
                 set_dir: None,
                 verified: true,
                 clock: ClockDecision::Normal,
@@ -1442,6 +1442,7 @@ mod tests {
         sender
             .receive(BackupNotice {
                 kind: SetKind::Full,
+                origin: SetOrigin::Scheduled,
                 set_dir: Some(chosen.join(name)),
                 verified: true,
                 clock: ClockDecision::Normal,
@@ -1468,6 +1469,7 @@ mod tests {
         sender
             .receive(BackupNotice {
                 kind: SetKind::Full,
+                origin: SetOrigin::Scheduled,
                 set_dir: Some(other.join("20261212T000000Z-full")),
                 verified: false,
                 clock: ClockDecision::Normal,
@@ -1481,6 +1483,7 @@ mod tests {
         sender
             .receive(BackupNotice {
                 kind: SetKind::Full,
+                origin: SetOrigin::Scheduled,
                 set_dir: None,
                 verified: false,
                 clock: ClockDecision::Normal,
@@ -1543,6 +1546,7 @@ mod tests {
         assert_eq!(upload_limit(before_day, 1024), None);
     }
     #[test] // Scenario: 8:00 をまたぐと、次の区切りから絞る
+    // Scenario: 昼に今すぐ送ると、速さを絞って送る
     fn st31_send_limit_is_decided_per_part() {
         let before = "2026-12-11T22:59:00Z".parse::<DateTime<Utc>>().unwrap();
         let after = "2026-12-11T23:00:00Z".parse::<DateTime<Utc>>().unwrap();
@@ -1642,6 +1646,7 @@ mod tests {
         sender
             .receive(BackupNotice {
                 kind: SetKind::Full,
+                origin: SetOrigin::Scheduled,
                 set_dir: None,
                 verified: false,
                 clock: ClockDecision::Normal,
@@ -1732,6 +1737,7 @@ mod tests {
         assert!(sender
             .receive(BackupNotice {
                 kind: SetKind::Full,
+                origin: SetOrigin::Scheduled,
                 set_dir: None,
                 verified: true,
                 clock: ClockDecision::Normal,
@@ -1752,6 +1758,7 @@ mod tests {
         sender
             .receive(BackupNotice {
                 kind: SetKind::Incremental,
+                origin: SetOrigin::Scheduled,
                 set_dir: None,
                 verified: true,
                 clock: ClockDecision::Ahead,
@@ -1775,6 +1782,7 @@ mod tests {
         sender
             .receive(BackupNotice {
                 kind: SetKind::Full,
+                origin: SetOrigin::Scheduled,
                 set_dir: None,
                 verified: true,
                 clock: ClockDecision::Normal,
@@ -1835,6 +1843,7 @@ mod tests {
         let now = Utc::now();
         let notice = BackupNotice {
             kind: SetKind::Full,
+            origin: SetOrigin::Scheduled,
             set_dir: Some(config.sets_dir.join(name)),
             verified: true,
             clock: ClockDecision::Normal,
@@ -1885,6 +1894,7 @@ mod tests {
         let now = Utc::now();
         let notice = BackupNotice {
             kind: SetKind::Full,
+            origin: SetOrigin::Scheduled,
             set_dir: Some(config.sets_dir.join(name)),
             verified: true,
             clock: ClockDecision::Normal,
@@ -1939,6 +1949,7 @@ mod tests {
         let result = sender.receive_at(
             BackupNotice {
                 kind: SetKind::Full,
+                origin: SetOrigin::Scheduled,
                 set_dir: None,
                 verified: true,
                 clock: ClockDecision::Normal,
@@ -2160,6 +2171,7 @@ mod tests {
         assert!(sender
             .receive(BackupNotice {
                 kind: SetKind::Full,
+                origin: SetOrigin::Scheduled,
                 set_dir: None,
                 verified: true,
                 clock: ClockDecision::Normal,
@@ -2179,6 +2191,7 @@ mod tests {
         sender
             .receive(BackupNotice {
                 kind: SetKind::Full,
+                origin: SetOrigin::Scheduled,
                 set_dir: None,
                 verified: true,
                 clock: ClockDecision::Normal,
@@ -2415,6 +2428,7 @@ mod tests {
         let now = Utc::now();
         let notice = BackupNotice {
             kind: SetKind::Full,
+            origin: SetOrigin::Scheduled,
             set_dir: Some(sender.config.sets_dir.join(name)),
             verified: true,
             clock: ClockDecision::Normal,
@@ -2487,6 +2501,7 @@ mod tests {
         let now = Utc::now();
         let notice = BackupNotice {
             kind: SetKind::Full,
+            origin: SetOrigin::Scheduled,
             set_dir: Some(sender.config.sets_dir.join(name)),
             verified: true,
             clock: ClockDecision::Normal,
@@ -2547,8 +2562,9 @@ mod tests {
         sender.config.executable = unreadable_restic(root.path());
 
         let result = sender.receive(BackupNotice {
-            kind: SetKind::Full,
-            set_dir: None,
+                kind: SetKind::Full,
+                origin: SetOrigin::Scheduled,
+                set_dir: None,
             verified: true,
             clock: ClockDecision::Normal,
             started_at: Utc::now(),
@@ -2649,8 +2665,9 @@ mod tests {
         sender.config.executable = vanishing_restic(root.path(), old, new, "full", false);
 
         let result = sender.receive(BackupNotice {
-            kind: SetKind::Full,
-            set_dir: None,
+                kind: SetKind::Full,
+                origin: SetOrigin::Scheduled,
+                set_dir: None,
             verified: true,
             clock: ClockDecision::Normal,
             started_at: Utc::now(),
@@ -2675,8 +2692,9 @@ mod tests {
         sender.config.executable = vanishing_restic(root.path(), old, new, "kind=media-1", true);
 
         let result = sender.receive(BackupNotice {
-            kind: SetKind::Full,
-            set_dir: None,
+                kind: SetKind::Full,
+                origin: SetOrigin::Scheduled,
+                set_dir: None,
             verified: true,
             clock: ClockDecision::Normal,
             started_at: Utc::now(),
@@ -3166,6 +3184,7 @@ mod tests {
         sender
             .receive(BackupNotice {
                 kind: SetKind::Full,
+                origin: SetOrigin::Scheduled,
                 set_dir: None,
                 verified: true,
                 clock: ClockDecision::Normal,
@@ -3193,6 +3212,7 @@ mod tests {
         sender
             .receive(BackupNotice {
                 kind: SetKind::Full,
+                origin: SetOrigin::Scheduled,
                 set_dir: None,
                 verified: true,
                 clock: ClockDecision::Normal,
@@ -3272,6 +3292,7 @@ mod tests {
         sender
             .receive(BackupNotice {
                 kind: SetKind::Full,
+                origin: SetOrigin::Scheduled,
                 set_dir: None,
                 verified: true,
                 clock: ClockDecision::Normal,

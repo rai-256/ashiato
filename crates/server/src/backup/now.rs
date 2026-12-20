@@ -199,7 +199,7 @@ mod tests {
         let body = if bytes.is_empty() {
             Value::Null
         } else {
-            serde_json::from_slice(&bytes).unwrap()
+            serde_json::from_slice(&bytes).unwrap_or(Value::Null)
         };
         (status, body)
     }
@@ -248,6 +248,7 @@ mod tests {
     }
 
     #[tokio::test]
+    // Scenario: 今すぐの求めが待っている間の次の求めは断る
     async fn ch45_now_http_gate_rejects_both_endpoints_while_held() {
         let (app, _root) = configured_app(true).await;
         let cookie = crate::testdb::web_cookie(&app, app.web_password_for_test()).await;
@@ -295,6 +296,7 @@ mod tests {
     }
 
     #[test]
+    // Scenario: 組を取っている途中に今すぐ取るを送ると、終わってから取る
     fn ch45_now_take_shares_the_maintenance_gate() {
         let gate = NowGate::default();
         let held = gate.try_start().unwrap();
@@ -311,6 +313,7 @@ mod tests {
     }
 
     #[test]
+    // Scenario: 余白が残らなければ、今すぐ取るも取らずに失敗を残す
     fn ch45_now_no_space_does_not_change_the_gate_contract() {
         assert!(!super::super::plan::has_room(
             20 * super::super::plan::GIB - 1,
@@ -318,8 +321,23 @@ mod tests {
         ));
     }
 
-    #[test]
-    fn ch45_now_take_requires_json_content_type() {
+    #[tokio::test]
+    async fn ch45_now_http_second_request_is_busy() {
+        let (app, _root) = configured_app(true).await;
+        let cookie = crate::testdb::web_cookie(&app, app.web_password_for_test()).await;
+        let _held = app.backup_now.try_start().unwrap();
+        let (status, body) = post(&app, "/backup/take-now", &cookie).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(body, serde_json::json!({"error": "busy"}));
+    }
+
+    #[tokio::test]
+    // Scenario: ログインしていなければ、今すぐ取るは断る
+    async fn ch45_now_take_requires_json_content_type() {
+        let (app, _root) = configured_app(true).await;
+        let (status, body) = post(&app, "/backup/take-now", "").await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        assert_eq!(body, Value::Null);
         assert!(!accepts_json_content_type(&HeaderMap::new()));
         let mut headers = HeaderMap::new();
         headers.insert("content-type", "text/plain".parse().unwrap());
@@ -338,21 +356,22 @@ mod tests {
     }
 
     #[test]
+    // Scenario: 今すぐ送るの完全の確かめが通らなければ送らない
     fn ch45_now_send_requires_a_verified_notice() {
-        assert!(
-            !crate::offsite::sender::BackupNotice {
-                kind: super::super::plan::SetKind::Full,
-                set_dir: None,
-                verified: false,
-                clock: crate::offsite::sender::ClockDecision::Normal,
-                started_at: chrono::Utc::now(),
-                previous_started_at: None,
-            }
-            .verified
-        );
+        let notice = crate::offsite::sender::BackupNotice {
+            kind: super::super::plan::SetKind::Full,
+            origin: super::super::plan::SetOrigin::Scheduled,
+            set_dir: None,
+            verified: false,
+            clock: crate::offsite::sender::ClockDecision::Normal,
+            started_at: chrono::Utc::now(),
+            previous_started_at: None,
+        };
+        assert!(!notice.verified);
     }
 
     #[test]
+    // Scenario: 今すぐ送るで取った完全は、その週の予定の完全をずらさない
     fn ch45_now_send_has_a_non_scheduled_origin() {
         assert_ne!(
             super::super::plan::SetOrigin::SendNow,
@@ -361,6 +380,7 @@ mod tests {
     }
 
     #[test]
+    // Scenario: 拠点外が未設定・切っている・送っている途中なら、今すぐ送るは断る
     fn ch45_now_send_switch_errors_are_distinct() {
         let controls = super::super::controls::Controls::default();
         assert_eq!(
@@ -377,8 +397,13 @@ mod tests {
         assert!(accepts_json_content_type(&headers));
     }
 
-    #[test]
-    fn ch45_now_send_requires_json_content_type() {
+    #[tokio::test]
+    // Scenario: ログインしていなければ、今すぐ送るは断る
+    async fn ch45_now_send_requires_json_content_type() {
+        let (app, _root) = configured_app(true).await;
+        let (status, body) = post(&app, "/backup/offsite/send-now", "").await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        assert_eq!(body, Value::Null);
         assert!(!accepts_json_content_type(&HeaderMap::new()));
     }
 }

@@ -144,6 +144,7 @@ pub(crate) async fn run_now(
     let now = clock();
     let notice = crate::offsite::sender::BackupNotice {
         kind: set.manifest.kind,
+        origin: SetOrigin::SendNow,
         set_dir: Some(set_dir),
         verified: true,
         clock: clock_decision(set.manifest.taken_at, previous_started_at),
@@ -666,6 +667,7 @@ impl Schedule {
                 let _ = lock_sender(&sender).receive_at(
                     crate::offsite::sender::BackupNotice {
                         kind,
+                        origin: SetOrigin::Scheduled,
                         set_dir,
                         verified,
                         clock,

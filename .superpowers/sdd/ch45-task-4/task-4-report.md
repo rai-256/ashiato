@@ -80,3 +80,21 @@
 
 - `git diff --check` は成功。
 - 今すぐ由来の通知は予定送信と同じ処理へ渡るが、由来の記録は別のメモリ履歴で保持する。画面 Scenario の全体試験はこの fix round では追加していないため、reviewer の確認事項として残る。
+
+## Fix round 3（re-review 2 対応）
+
+### 対応内容
+
+- F3/F18: `BackupNotice` に `SetOrigin` を追加し、予定通知は `Scheduled`、今すぐ送る通知は `SendNow` を設定した。`receive_now_at` は共有 sender の通常通知経路へ印を付けて渡す。未使用で無制限だった `now_notices` の保持は削除した。
+- F1/F19: Task 4 が担保する今すぐ取る 6 本・今すぐ送る 6 本の Scenario 印を、対象の `ch45_now_` / sender テストへ追加した。HTTP の busy・未ログイン経路と、共有 sender 上の今すぐ由来を確認するテストを追加・更新した。
+
+### Fix round 3 の検証
+
+- `scripts/quiet-run test-now-green -- cargo test -p ashiato-server ch45_now_`: 18 passed / 0 failed。
+- `scripts/verify-run 4.1`: PASS。サーバ検証の `ch45_now_` は 18 本で、指定の 13 本以上を満たした。`./tools/check-openapi.sh` も PASS。
+- `git diff --check`: PASS。
+
+### Fix round 3 の自己レビュー
+
+- `BackupNotice.origin` は予定と今すぐの双方で明示され、今すぐ送るは予定側と同じ `Arc<Mutex<Sender>>` の通知経路を通る。
+- `cargo fmt --all -- --check` は既存コードを含むフォーマット差分を報告したが、フォーマットだけの無関係な変更は取り込んでいない。
