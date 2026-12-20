@@ -24,7 +24,7 @@
 
 ## Task 1: AI の衛星が読む形と、本体に AI の API が無いことを試験で固定する
 
-- [ ] 1.1 `crates/server/src/ch48_ai_satellite_tests.rs` を置き、`lib.rs` に `#[cfg(test)]` と `mod ch48_ai_satellite_tests;` の 2 行を足す。
+- [x] 1.1 `crates/server/src/ch48_ai_satellite_tests.rs` を置き、`lib.rs` に `#[cfg(test)]` と `mod ch48_ai_satellite_tests;` の 2 行を足す。
   DB を使う 4 本（主観を読む・印の記録が返らない・台帳に残る・MCP の URL パスを呼ぶ）は `st45_read_tests.rs` の `World` と同じく使い捨ての DB でサーバの router に投げる。
   「AI の衛星が読んだ記録は、ほかの衛星と同じ台帳に残る」は、`core.satellite_read_request` に増えた 1 行の `satellite_id`（ローカル AI）・`credential_id`（発行した資格情報）・`endpoint`（`/satellite/v1/records`）・種類（`location`）・`result`（`ok`）・`returned`（2）と、`core.satellite_read_record` がそのリクエストの行を指して 2 行増え、返した 2 件の記録の識別子を持つことを見る。
   「AI の資格情報で MCP の URL パスを呼んでも、記録は返らない」は、4 つのリクエスト（`GET /mcp`・`POST /mcp`・`GET /satellite/v1/mcp`・`POST /satellite/v1/mcp`）のそれぞれで、
@@ -32,10 +32,10 @@
   契約を読む 2 本（MCP のエンドポイントが無い・語で探すエンドポイントが無い）は、リポジトリの `docs/openapi.json` と `docs/satellite-api/v1/openapi.json` を読み、
   パス（大文字と小文字を区別しない `mcp`・`search`）とクエリパラメータの名前（`q`・`query`・`search`・`text`・`word`）を見る。どちらの契約も `paths` が 1 つ以上あることも確かめる（読めずに空で通らないように）。
   検証: `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server ch48_ && test "$(cargo test -p ashiato-server ch48_ -- --list 2>/dev/null | grep -c ": test$")" -ge 6'` rc=0
-- [ ] 1.2 衛星の読み出しの API と台帳の既存の試験が今のまま通ることを確かめる（`World::builtin` などを `pub(crate)` にしただけで、ほかは変えていない）。
+- [x] 1.2 衛星の読み出しの API と台帳の既存の試験が今のまま通ることを確かめる（`World::builtin` などを `pub(crate)` にしただけで、ほかは変えていない）。
   検証: `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server st45_ && test "$(cargo test -p ashiato-server st45_ -- --list 2>/dev/null | grep -c ": test$")" -ge 40'` rc=0
   絞った検証: `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server st45_read_ && test "$(cargo test -p ashiato-server st45_read_ -- --list 2>/dev/null | grep -c ": test$")" -ge 21'` rc=0
-- [ ] 1.3 この change の 6 本の Scenario に試験の印があることを、Scenario の照合で確かめる。
+- [x] 1.3 この change の 6 本の Scenario に試験の印があることを、Scenario の照合で確かめる。
   検証: `python3 scripts/check_scenarios.py . ch48-st27-ai-as-satellite` rc=0
 
 ## Task 2: 文書と正典の整合を確かめる
