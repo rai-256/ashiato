@@ -158,7 +158,7 @@
 
 ## Task 9: 夜間の実行時試験の workflow（design D11）
 
-- [ ] 9.1 `.github/workflows/runtime-nightly.yml` を書く。起動は `schedule`（`0 16 * * *`）・`pull_request`（`paths: tools/runtime-tests/**`・`.github/workflows/runtime-nightly.yml`）・`push`（`branches: runtime-check/**`）。
+- [x] 9.1 `.github/workflows/runtime-nightly.yml` を書く。起動は `schedule`（`0 16 * * *`）・`pull_request`（`paths: tools/runtime-tests/**`・`.github/workflows/runtime-nightly.yml`）・`push`（`branches: runtime-check/**`）。
   `permissions: contents: read`（issue の job だけ `issues: write`）。action は既存の workflow と同じ commit で固定する。
   job: `volume-pc`（ubuntu-24.04。`volume-pc.sh`）・`volume-android`（ubuntu-24.04。CI の `android-instrumented` と同じ立て方で `volume-android.sh`）・
   `crash-restart`（windows-latest。同じ job の中で `tools/release/package.sh windows … --test-build` を組み、`crash-restart.sh` を走らせる。`timeout-minutes: 90`）・
