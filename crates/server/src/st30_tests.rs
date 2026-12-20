@@ -1728,6 +1728,7 @@ mod keep {
     use super::run::Site;
     use super::{put, sha, tree};
     use crate::backup::files::{FileEntry, FilesManifest};
+    use crate::backup::plan::SetOrigin;
     use crate::backup::plan::{
         decide, Decision, RetentionSkip, ScheduleInput, SetInfo, SetKind, SetName, GIB,
     };
@@ -1780,6 +1781,7 @@ mod keep {
             taken_at: at,
             db_manifest_sha256: sha(db),
             place: "default".to_owned(),
+            origin: SetOrigin::Scheduled,
             files,
         };
         let dir = site.sets_dir().join(&name);

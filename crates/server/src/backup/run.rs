@@ -37,7 +37,7 @@ use super::plan::{
     clock_skip, count_kept, count_round, destination, estimate_bytes, has_room, japan_date,
     kept_chains, note_unread_places, order_mismatched, places_to_delete, previous_attempt,
     recount_jumps, retention_skip, ChosenProbe, ClockJump, Destination, Place, PlaceSets,
-    RetentionSkip, SetInfo, SetKind, SetName, DEFAULT_MARK,
+    RetentionSkip, SetInfo, SetKind, SetName, SetOrigin, DEFAULT_MARK,
 };
 use crate::purge_compaction::Clock;
 use crate::service::StopSignal;
@@ -363,6 +363,11 @@ impl BackupConfig {
         self.per_channel("status.json", "status-dev.json")
     }
 
+    /// 予定と入切の記録。
+    pub fn controls_file(&self) -> PathBuf {
+        super::controls::path(&self.state_dir, matches!(self.channel, Channel::Dev))
+    }
+
     /// いま書いている `.part` の場所を残すファイル（D54（仮））。
     fn writing_file(&self) -> PathBuf {
         self.per_channel("writing.json", "writing-dev.json")
@@ -511,6 +516,9 @@ pub struct SetManifest {
     /// この組を取った置き場の印（既定の置き場は `default`）。
     #[serde(default = "default_mark")]
     pub place: String,
+    /// この組を始めた理由。古い目録は予定の回として扱う。
+    #[serde(default)]
+    pub origin: SetOrigin,
     #[serde(flatten)]
     pub files: FilesManifest,
 }
@@ -532,6 +540,7 @@ impl CompletedSet {
             taken_at: self.manifest.taken_at,
             // 組の名前でない依り先は組を指さないので、依り先なしと同じに扱う
             depends_on: self.manifest.depends_on.as_deref().and_then(SetName::parse),
+            origin: self.manifest.origin,
         }
     }
 }
@@ -1415,6 +1424,7 @@ async fn write_set(
         taken_at,
         db_manifest_sha256,
         place: target.mark.clone(),
+        origin: SetOrigin::Scheduled,
         files,
     };
     let (at, set_name, written_manifest) = (target.clone(), name.clone(), manifest.clone());

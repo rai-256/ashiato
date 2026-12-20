@@ -7,6 +7,7 @@
 //! 本人が置き場を選んでいれば、見直しのたびに組を書く置き場を決めてから判定する（D35（仮）・D38）。
 
 pub mod alert;
+pub mod controls;
 pub mod files;
 pub mod plan;
 pub mod run;
@@ -21,7 +22,7 @@ use sqlx::PgPool;
 
 use crate::purge_compaction::{Clock, MaintenanceLock, POLL};
 use plan::{
-    decide, japan_date, taken_elsewhere, Decision, Destination, Place, ScheduleInput, SetInfo, Wait,
+    japan_date, taken_elsewhere, Decision, Destination, Place, ScheduleInput, SetInfo, Wait,
 };
 use run::{read_status, run_to, sets_in, BackupConfig, CompletedSet};
 
@@ -499,18 +500,29 @@ impl Schedule {
         destination: Destination,
         failures: &mut Failures,
     ) -> Decision {
-        let decision = decide(&ScheduleInput {
-            now: (self.clock)(),
-            channel: self.config.channel,
-            sets,
-            other_taken,
-            booted_at: self.booted_at,
-            // 見直しは順に 1 つずつなので、見直しの時に走っている回は無い
-            running: false,
-            updating: self.updating(),
-            rewriting: self.lock.try_lock().is_err(),
-            failures: failures.of(destination.place),
-        });
+        let controls = match controls::read_or_default(&self.config.controls_file()) {
+            Ok(value) => value,
+            Err(_) => return Decision::Wait(Wait::Unreadable),
+        };
+        if !controls.local.enabled {
+            return Decision::Wait(Wait::Disabled);
+        }
+        let decision = plan::decide_with_schedule(
+            &ScheduleInput {
+                now: (self.clock)(),
+                channel: self.config.channel,
+                sets,
+                other_taken,
+                booted_at: self.booted_at,
+                // 見直しは順に 1 つずつなので、見直しの時に走っている回は無い
+                running: false,
+                updating: self.updating(),
+                rewriting: self.lock.try_lock().is_err(),
+                failures: failures.of(destination.place),
+            },
+            controls.schedule(),
+            controls.local.enabled_since,
+        );
         // 試験の差し込み（Windows の実地の確かめ）: 組がまだ無ければ、時刻と起動の後の待ちを飛ばして取る
         #[cfg(ashiato_test_build)]
         let decision = match decision {

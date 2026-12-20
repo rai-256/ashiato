@@ -1,0 +1,154 @@
+// SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-ashiato-play-services
+//! バックアップの予定と入切を保存する `controls.json`。
+
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use chrono::{DateTime, Utc, Weekday};
+use serde::{Deserialize, Serialize};
+
+use super::plan::{Frequency, Schedule};
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SwitchState {
+    pub enabled: bool,
+    #[serde(default)]
+    pub off_since: Option<DateTime<Utc>>,
+    #[serde(default)]
+    pub enabled_since: Option<DateTime<Utc>>,
+}
+
+impl Default for SwitchState {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            off_since: None,
+            enabled_since: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RetainedCopy {
+    pub place: String,
+    pub repository: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Controls {
+    pub frequency: Frequency,
+    pub hour: u8,
+    pub full_weekday: Weekday,
+    #[serde(default)]
+    pub local: SwitchState,
+    #[serde(default)]
+    pub offsite: SwitchState,
+    #[serde(default)]
+    pub retained: Vec<RetainedCopy>,
+}
+
+impl Default for Controls {
+    fn default() -> Self {
+        let schedule = Schedule::default();
+        Self {
+            frequency: schedule.frequency,
+            hour: schedule.hour,
+            full_weekday: schedule.full_weekday,
+            local: SwitchState::default(),
+            offsite: SwitchState::default(),
+            retained: Vec::new(),
+        }
+    }
+}
+
+impl Controls {
+    pub fn schedule(&self) -> Schedule {
+        Schedule {
+            frequency: self.frequency,
+            hour: self.hour,
+            full_weekday: self.full_weekday,
+        }
+    }
+
+    pub fn validate(&self) -> Result<(), &'static str> {
+        self.schedule().validate()
+    }
+}
+
+pub fn path(state_dir: &Path, dev: bool) -> PathBuf {
+    state_dir.join(if dev {
+        "controls-dev.json"
+    } else {
+        "controls.json"
+    })
+}
+
+pub fn read(file: &Path) -> io::Result<Controls> {
+    let bytes = fs::read(file)?;
+    let controls: Controls = serde_json::from_slice(&bytes)
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+    controls.validate().map_err(io::Error::other)?;
+    Ok(controls)
+}
+
+pub fn read_or_default(file: &Path) -> io::Result<Controls> {
+    match read(file) {
+        Ok(value) => Ok(value),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Controls::default()),
+        Err(error) => Err(error),
+    }
+}
+
+pub fn write(file: &Path, controls: &Controls) -> io::Result<()> {
+    controls.validate().map_err(io::Error::other)?;
+    if let Some(parent) = file.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let next = file.with_extension("json.tmp");
+    let bytes = serde_json::to_vec_pretty(controls).map_err(io::Error::other)?;
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.mode(0o600);
+    }
+    use std::io::Write as _;
+    let mut target = options.open(&next)?;
+    target.write_all(&bytes)?;
+    target.sync_all()?;
+    fs::rename(next, file)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::TempDir;
+
+    #[test]
+    fn ch45_controls_missing_file_uses_default_schedule() {
+        let dir = TempDir::new().unwrap();
+        let value = read_or_default(&dir.path().join("controls.json")).unwrap();
+        assert_eq!(value.schedule(), Schedule::default());
+        assert!(value.local.enabled);
+    }
+
+    #[test]
+    fn ch45_controls_write_replaces_file_without_tmp_left_behind() {
+        let dir = TempDir::new().unwrap();
+        let file = dir.path().join("controls.json");
+        write(&file, &Controls::default()).unwrap();
+        assert!(file.is_file());
+        assert!(!dir.path().join("controls.json.tmp").exists());
+        assert_eq!(read(&file).unwrap(), Controls::default());
+    }
+
+    #[test]
+    fn ch45_controls_invalid_json_is_an_error() {
+        let dir = TempDir::new().unwrap();
+        let file = dir.path().join("controls.json");
+        fs::write(&file, b"{").unwrap();
+        assert_eq!(read(&file).unwrap_err().kind(), io::ErrorKind::InvalidData);
+    }
+}
