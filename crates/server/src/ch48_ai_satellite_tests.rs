@@ -17,6 +17,8 @@ const SATELLITE_OPENAPI: &str = concat!(
     "/../../docs/satellite-api/v1/openapi.json"
 );
 
+type SatelliteReadRequestRow = (i64, Uuid, Uuid, String, Vec<i16>, String, i32);
+
 // Scenario: ローカル AI は、承認された主観の記録を衛星向けの API から読める
 #[tokio::test]
 async fn ch48_local_ai_reads_approved_subjective_records() {
@@ -93,7 +95,7 @@ async fn ch48_local_ai_read_records_are_in_the_satellite_ledger() {
     let (status, body) = w.day(&local, "location").await;
     assert_eq!(status, StatusCode::OK, "{body}");
 
-    let mut request_rows: Vec<(i64, Uuid, Uuid, String, Vec<i16>, String, i32)> = sqlx::query_as(
+    let mut request_rows: Vec<SatelliteReadRequestRow> = sqlx::query_as(
         "SELECT seq, satellite_id, credential_id, endpoint, kinds, result, returned
            FROM core.satellite_read_request WHERE satellite_id = $1 ORDER BY seq",
     )
@@ -111,7 +113,14 @@ async fn ch48_local_ai_read_records_are_in_the_satellite_ledger() {
             .await
             .unwrap();
     assert_eq!(
-        (satellite_id, credential_id, endpoint, kinds, result, returned),
+        (
+            satellite_id,
+            credential_id,
+            endpoint,
+            kinds,
+            result,
+            returned
+        ),
         (
             local.id,
             local.credential,
