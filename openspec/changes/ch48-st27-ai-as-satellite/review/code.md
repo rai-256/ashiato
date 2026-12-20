@@ -49,12 +49,14 @@
 - 成果物: crates/server/src/ch48_ai_satellite_tests.rs / openspec/changes/ch48-st27-ai-as-satellite/specs/satellite-platform/spec.md
 - 根拠: 実行したもの: M4（`satellite_read.rs` の `insert_request` が 1 回で 2 行書く）を入れて `cargo test -p ashiato-server ch48_local_ai_read_records` を走らせると、rc=0・1 passed だった。tasks 1.1 の「増えた 1 行の…を見る」という申告と合わない。同じ壊し方で `st45_` は rc=101（8 本 FAILED）なので、衛星一般としては既存の試験が担保している。ただ、AI の資格情報で Scenario が言っている「1 行増え」を固定している試験は無い。原因（読んだだけで、壊しては確かめていない）: `ch48_ai_satellite_tests.rs:90` の `fetch_one` は `ORDER BY seq` の最初の行だけを取る。種類は `:86` の `kinds[1]` だけを見ている。記録の行の問い合わせ（`:109` まで）は、衛星の ID で JOIN して数えるだけ
 - kind: technical
+- 処置: fixed 1.1
 - 提案: リクエストの行を `fetch_all` で取り、`len()==1` を assert する。記録の行の `request_seq` がその行の `seq` と同じことも assert する。`kinds` は配列全体（`= ARRAY[location の id]`）を比べる
 
 ## R2. MCP の URL パスの試験は、その道に記録を返すハンドラを付けても落ちない
 - 成果物: crates/server/src/ch48_ai_satellite_tests.rs / openspec/changes/ch48-st27-ai-as-satellite/specs/satellite-platform/spec.md
 - 根拠: M5（`lib.rs` の router に `.route("/satellite/v1/mcp", get(satellite_api::records_get).post(satellite_api::records_get))` を足した）で `cargo test -p ashiato-server ch48_mcp_paths` を走らせると、rc=0・1 passed だった。試験はクエリ無しで呼ぶので、記録を返すハンドラでも 2xx にならずに緑になる。M3 では同じハンドラがクエリ付きで 200 と記録を返した。この壊し方を捕まえたのは既存の `st42_routes_match_both_contracts_health_and_version_catchers`（rc=101）だけ。ch48 の試験そのものは、MCP の道が無いことを見ていない
 - kind: technical
+- 処置: fixed 1.1
 - 提案: 試験に、その資格情報で読める期間のクエリ（`kind`・`from`・`to`）を付けて呼ぶ。または、Scenario の主張を守るものとして st42 の router と契約の突き合わせを名指し、tasks の検証に加える
 
 ## code-verify の結論

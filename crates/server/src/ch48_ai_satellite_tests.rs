@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 use crate::router;
 use crate::satellite_routes_tests::request;
-use crate::st45_read_tests::{ids, json_of, World};
+use crate::st45_read_tests::{day_uri, ids, json_of, World};
 
 const INTERNAL_OPENAPI: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/openapi.json");
 const SATELLITE_OPENAPI: &str = concat!(
@@ -78,30 +78,49 @@ async fn ch48_local_ai_read_records_are_in_the_satellite_ledger() {
         .event(&source, "2026-11-10T10:00:00+09:00", json!({}))
         .await;
 
-    let (status, body) = w.day(&local, "location").await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-
-    let request_row: (Uuid, Uuid, String, String, String, i32) = sqlx::query_as(
-        "SELECT satellite_id, credential_id, endpoint,
-                (SELECT name FROM core.data_kind WHERE id = kinds[1]), result, returned
-           FROM core.satellite_read_request WHERE satellite_id = $1 ORDER BY seq",
+    let requests_before: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM core.satellite_read_request WHERE satellite_id = $1",
     )
     .bind(local.id)
     .fetch_one(&w.db.owner)
     .await
     .unwrap();
+    let records_before: i64 = sqlx::query_scalar("SELECT count(*) FROM core.satellite_read_record")
+        .fetch_one(&w.db.owner)
+        .await
+        .unwrap();
+
+    let (status, body) = w.day(&local, "location").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let mut request_rows: Vec<(i64, Uuid, Uuid, String, Vec<i16>, String, i32)> = sqlx::query_as(
+        "SELECT seq, satellite_id, credential_id, endpoint, kinds, result, returned
+           FROM core.satellite_read_request WHERE satellite_id = $1 ORDER BY seq",
+    )
+    .bind(local.id)
+    .fetch_all(&w.db.owner)
+    .await
+    .unwrap();
+    assert_eq!(request_rows.len(), 1);
+    assert_eq!(requests_before + 1, request_rows.len() as i64);
+    let (request_seq, satellite_id, credential_id, endpoint, kinds, result, returned) =
+        request_rows.pop().unwrap();
+    let location_kind: i16 =
+        sqlx::query_scalar("SELECT id FROM core.data_kind WHERE name = 'location'")
+            .fetch_one(&w.db.owner)
+            .await
+            .unwrap();
     assert_eq!(
-        request_row,
+        (satellite_id, credential_id, endpoint, kinds, result, returned),
         (
             local.id,
             local.credential,
             "/satellite/v1/records".into(),
-            "location".into(),
+            vec![location_kind],
             "ok".into(),
             2
-        )
+        ),
     );
-
     let record_rows: Vec<(i64, Uuid)> = sqlx::query_as(
         "SELECT c.request_seq, c.event_id
            FROM core.satellite_read_record c
@@ -113,6 +132,8 @@ async fn ch48_local_ai_read_records_are_in_the_satellite_ledger() {
     .await
     .unwrap();
     assert_eq!(record_rows.len(), 2);
+    assert_eq!(records_before + 2, record_rows.len() as i64);
+    assert!(record_rows.iter().all(|(seq, _)| *seq == request_seq));
     assert_eq!(
         record_rows.iter().map(|(_, id)| *id).collect::<Vec<_>>(),
         [first, second]
@@ -161,17 +182,15 @@ async fn ch48_mcp_paths_do_not_return_records_or_create_read_records() {
         (Method::GET, "/satellite/v1/mcp"),
         (Method::POST, "/satellite/v1/mcp"),
     ] {
+        let uri = format!("{path}?{}", day_uri("location").split_once('?').unwrap().1);
         let response = router(w.app.clone())
-            .oneshot(request(&method, path, Some(&external.bearer)))
+            .oneshot(request(&method, &uri, Some(&external.bearer)))
             .await
             .unwrap();
         let status = response.status();
         let body = crate::satellite_authn_tests::body_string(response).await;
-        assert!(!status.is_success(), "{method} {path}: {status}");
-        assert!(
-            !body.contains(&event.to_string()),
-            "{method} {path}: {body}"
-        );
+        assert!(!status.is_success(), "{method} {uri}: {status}");
+        assert!(!body.contains(&event.to_string()), "{method} {uri}: {body}");
     }
 
     let after: i64 = sqlx::query_scalar("SELECT count(*) FROM core.satellite_read_record")
