@@ -40,6 +40,9 @@ pub struct Controls {
     pub frequency: Frequency,
     pub hour: u8,
     pub full_weekday: Weekday,
+    /// 予定を最後に変更した時刻。入れ直した時刻とは別に保持する。
+    #[serde(default)]
+    pub schedule_changed_at: Option<DateTime<Utc>>,
     #[serde(default)]
     pub local: SwitchState,
     #[serde(default)]
@@ -55,6 +58,7 @@ impl Default for Controls {
             frequency: schedule.frequency,
             hour: schedule.hour,
             full_weekday: schedule.full_weekday,
+            schedule_changed_at: None,
             local: SwitchState::default(),
             offsite: SwitchState::default(),
             retained: Vec::new(),

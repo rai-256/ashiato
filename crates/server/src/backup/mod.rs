@@ -507,7 +507,7 @@ impl Schedule {
         if !controls.local.enabled {
             return Decision::Wait(Wait::Disabled);
         }
-        let decision = plan::decide_with_schedule(
+        let decision = plan::decide_with_schedule_and_change(
             &ScheduleInput {
                 now: (self.clock)(),
                 channel: self.config.channel,
@@ -522,6 +522,7 @@ impl Schedule {
             },
             controls.schedule(),
             controls.local.enabled_since,
+            controls.schedule_changed_at,
         );
         // 試験の差し込み（Windows の実地の確かめ）: 組がまだ無ければ、時刻と起動の後の待ちを飛ばして取る
         #[cfg(ashiato_test_build)]
@@ -561,6 +562,7 @@ mod tests {
 
     #[tokio::test]
     async fn ch39_progress_chosen_unwritable_with_today_taken_returns_done_today() {
+        // Scenario: 12 時間ごとの予定で外付けが戻ると、次の予定の時刻より前に選んだ置き場へ 1 回だけ取る
         let site = crate::st30_tests::run::Site::new().await;
         let _taken = site.taken(plan::SetKind::Full).await;
         let chosen = site.choose("chosen", "chosen");
@@ -598,5 +600,73 @@ mod tests {
         assert_eq!(seen.write_tested, Some(now));
         fs::set_permissions(&chosen, fs::Permissions::from_mode(0o700))
             .expect("選んだ置き場の書込権を戻す");
+    }
+
+    #[tokio::test]
+    async fn ch45_schedule_disabled_controls_are_wired_to_decision() {
+        // Scenario: 切っている間は予定の時刻に達しても組を取らない
+        let site = crate::st30_tests::run::Site::new().await;
+        let config = site.config();
+        let mut controls = controls::Controls::default();
+        controls.local.enabled = false;
+        controls::write(&config.controls_file(), &controls).unwrap();
+        let now = (site.clock())();
+        let schedule = Schedule {
+            pool: site.pool.clone(),
+            config,
+            lock: MaintenanceLock::default(),
+            clock: site.clock(),
+            booted_at: now - chrono::TimeDelta::hours(3),
+            progress: Arc::new(Mutex::new(BackupProgress::new(now))),
+        };
+        let mut failures = Failures {
+            default: Vec::new(),
+            chosen: Vec::new(),
+        };
+        assert_eq!(
+            schedule.decide_from(
+                &[],
+                &[],
+                Destination {
+                    place: Place::Default,
+                    chosen_unavailable: false,
+                },
+                &mut failures,
+            ),
+            Decision::Wait(Wait::Disabled)
+        );
+    }
+
+    #[tokio::test]
+    async fn ch45_schedule_unreadable_controls_are_wired_to_decision() {
+        let site = crate::st30_tests::run::Site::new().await;
+        let config = site.config();
+        fs::create_dir_all(config.controls_file().parent().unwrap()).unwrap();
+        fs::write(config.controls_file(), b"{").unwrap();
+        let now = (site.clock())();
+        let schedule = Schedule {
+            pool: site.pool.clone(),
+            config,
+            lock: MaintenanceLock::default(),
+            clock: site.clock(),
+            booted_at: now,
+            progress: Arc::new(Mutex::new(BackupProgress::new(now))),
+        };
+        let mut failures = Failures {
+            default: Vec::new(),
+            chosen: Vec::new(),
+        };
+        assert_eq!(
+            schedule.decide_from(
+                &[],
+                &[],
+                Destination {
+                    place: Place::Default,
+                    chosen_unavailable: false,
+                },
+                &mut failures,
+            ),
+            Decision::Wait(Wait::Unreadable)
+        );
     }
 }

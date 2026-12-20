@@ -400,6 +400,15 @@ pub fn decide_with_schedule(
     schedule: Schedule,
     enabled_since: Option<DateTime<Utc>>,
 ) -> Decision {
+    decide_with_schedule_and_change(input, schedule, enabled_since, None)
+}
+
+pub fn decide_with_schedule_and_change(
+    input: &ScheduleInput<'_>,
+    schedule: Schedule,
+    enabled_since: Option<DateTime<Utc>>,
+    schedule_changed_at: Option<DateTime<Utc>>,
+) -> Decision {
     let now = input.now;
     if input.running {
         return Decision::Wait(Wait::Running);
@@ -408,15 +417,13 @@ pub fn decide_with_schedule(
         return Decision::Wait(Wait::NotYetDue);
     };
     let local_now = now.with_timezone(&japan());
-    let first_today = local_now.hour() * 60 + local_now.minute()
-        < schedule.hour as u32 * 60 + u32::from(matches!(input.channel, Channel::Dev)) * 30;
-    let wraps = schedule.frequency != Frequency::Daily
-        && schedule.hour as u32 + schedule.frequency.hours() >= 24;
-    let wrapped_due = wraps
-        && local_now.hour() * 60 + local_now.minute()
-            >= ((schedule.hour as u32 + schedule.frequency.hours()) % 24) * 60
-                + u32::from(matches!(input.channel, Channel::Dev)) * 30;
-    if first_today && !wrapped_due {
+    let start_minute =
+        schedule.hour as u32 * 60 + u32::from(matches!(input.channel, Channel::Dev)) * 30;
+    // 日次だけは、始まりの時刻より前に前日の回を取り直さない。間隔予定は
+    // `last_due` が返す「最後に過ぎた予定」をそのまま使う。
+    if schedule.frequency == Frequency::Daily
+        && local_now.hour() * 60 + local_now.minute() < start_minute
+    {
         return Decision::Wait(Wait::NotYetDue);
     }
     if enabled_since.is_some_and(|enabled| due < enabled) {
@@ -463,7 +470,7 @@ pub fn decide_with_schedule(
     // 変更時刻より後の完全を逃していれば、通常の曜日判定（完全）を優先する。
     let kind = if kind == SetKind::Full
         && due.with_timezone(&japan()).weekday() != schedule.full_weekday
-        && enabled_since.is_some_and(|changed| {
+        && schedule_changed_at.is_some_and(|changed| {
             input.sets.iter().any(|set| {
                 set.kind == SetKind::Full
                     && set.origin == SetOrigin::Scheduled
@@ -972,18 +979,20 @@ mod tests {
         };
         let changed = jst("2026-11-30T01:00:00");
         assert_eq!(
-            decide_with_schedule(
+            decide_with_schedule_and_change(
                 &input("2026-11-30T03:59:59", &sets),
                 schedule,
-                Some(changed)
+                None,
+                Some(changed),
             ),
             Decision::Wait(Wait::NotYetDue)
         );
         assert_eq!(
-            decide_with_schedule(
+            decide_with_schedule_and_change(
                 &input("2026-11-30T04:01:00", &sets),
                 schedule,
-                Some(changed)
+                None,
+                Some(changed),
             ),
             TAKE_INCR
         );
@@ -1042,59 +1051,93 @@ mod tests {
 
     #[test]
     fn ch45_plan_twelve_hour_schedule_has_two_due_times() {
+        // Scenario: 12 時間ごとの予定では、平日に増分の組が 2 つ取れる
         let schedule = Schedule {
             frequency: Frequency::Every12h,
             hour: 3,
             ..Schedule::default()
         };
+        let mut sets = Vec::new();
         assert_eq!(
-            last_due(jst("2026-11-30T02:59:59"), schedule, Channel::Official),
-            Some(jst("2026-11-29T15:00:00"))
+            decide_with_schedule(&input("2026-11-30T03:01:00", &sets), schedule, None),
+            TAKE_FULL
         );
+        sets.push(set(1, "2026-11-30T03:00:00", SetKind::Full, None));
         assert_eq!(
-            last_due(jst("2026-11-30T03:00:00"), schedule, Channel::Official),
-            Some(jst("2026-11-30T03:00:00"))
+            decide_with_schedule(&input("2026-11-30T15:01:00", &sets), schedule, None),
+            TAKE_INCR
+        );
+        sets.push(set(
+            2,
+            "2026-11-30T15:00:00",
+            SetKind::Incremental,
+            sets.last(),
+        ));
+        assert_eq!(
+            decide_with_schedule(&input("2026-12-01T02:59:59", &sets), schedule, None),
+            Decision::Wait(Wait::DoneToday)
         );
     }
 
     #[test]
     fn ch45_plan_six_hour_schedule_wraps_to_the_next_day() {
+        // Scenario: 6 時間ごとの予定では、完全の曜日の始まりの時刻に完全、ほかの時刻に増分が取れる
         let schedule = Schedule {
             frequency: Frequency::Every6h,
-            hour: 20,
+            hour: 2,
+            full_weekday: Weekday::Wed,
             ..Schedule::default()
         };
+        let mut sets = Vec::new();
         assert_eq!(
-            last_due(jst("2026-12-01T01:59:59"), schedule, Channel::Official),
-            Some(jst("2026-11-30T20:00:00"))
+            decide_with_schedule(&input("2026-12-02T02:01:00", &sets), schedule, None),
+            TAKE_FULL
         );
-        assert_eq!(
-            last_due(jst("2026-12-01T02:00:00"), schedule, Channel::Official),
-            Some(jst("2026-12-01T02:00:00"))
-        );
+        sets.push(set(1, "2026-12-02T02:00:00", SetKind::Full, None));
+        for (seq, at, after) in [
+            (2, "2026-12-02T08:00:00", "2026-12-02T08:01:00"),
+            (3, "2026-12-02T14:00:00", "2026-12-02T14:01:00"),
+            (4, "2026-12-02T20:00:00", "2026-12-02T20:01:00"),
+        ] {
+            assert_eq!(
+                decide_with_schedule(&input(after, &sets), schedule, None),
+                TAKE_INCR
+            );
+            sets.push(set(seq, at, SetKind::Incremental, sets.last()));
+        }
     }
 
     #[test]
     fn ch45_plan_counts_failures_per_due_time() {
+        // Scenario: 6 時間ごとの予定で 3 回失敗したら、次の予定の時刻まで取らない
         let schedule = Schedule {
-            frequency: Frequency::Every12h,
-            hour: 3,
+            frequency: Frequency::Every6h,
+            hour: 2,
             ..Schedule::default()
         };
         let failures = [
-            jst("2026-11-30T03:00:00"),
-            jst("2026-11-30T04:00:00"),
-            jst("2026-11-30T05:00:00"),
+            jst("2026-11-30T08:00:00"),
+            jst("2026-11-30T09:00:00"),
+            jst("2026-11-30T10:00:00"),
         ];
         let value = ScheduleInput {
             failures: &failures,
-            ..input("2026-11-30T15:01:00", &[])
+            ..input("2026-11-30T13:59:00", &[])
+        };
+        assert_eq!(
+            decide_with_schedule(&value, schedule, None),
+            Decision::Wait(Wait::DailyLimit)
+        );
+        let value = ScheduleInput {
+            now: jst("2026-11-30T14:01:00"),
+            ..value
         };
         assert_eq!(decide_with_schedule(&value, schedule, None), TAKE_FULL);
     }
 
     #[test]
     fn ch45_plan_now_origin_does_not_complete_a_scheduled_due() {
+        // Scenario: 今すぐ取った組があっても、その後の予定の時刻には組を取る
         let mut now = set(1, "2026-11-30T03:00:00", SetKind::Full, None);
         now.origin = SetOrigin::Now;
         let sets = [now];
@@ -1107,6 +1150,7 @@ mod tests {
 
     #[test]
     fn ch45_plan_scheduled_origin_completes_a_due() {
+        // Scenario: 予定の時刻の後に今すぐ取った組は、その予定の時刻の組に数えない
         let scheduled = set(1, "2026-11-30T02:00:00", SetKind::Full, None);
         let sets = [scheduled];
         let value = input("2026-11-30T02:01:00", &sets);
@@ -1151,6 +1195,8 @@ mod tests {
 
     #[test]
     fn ch45_plan_six_hour_kind_after_full_is_incremental() {
+        // Scenario: 今すぐ取るの失敗は、予定の時刻の試みの回数に数えない
+
         let schedule = Schedule {
             frequency: Frequency::Every6h,
             ..Schedule::default()
@@ -1160,6 +1206,34 @@ mod tests {
         assert_eq!(
             decide_with_schedule(&input("2026-11-29T08:01:00", &sets), schedule, None),
             TAKE_INCR
+        );
+    }
+
+    #[test]
+    fn ch45_plan_reenabled_before_missed_full_keeps_full_kind() {
+        // Scenario: 入れ直した後は、切っていた間の予定を取り直さない
+        let prior_full = set(1, "2026-11-22T02:00:00", SetKind::Full, None);
+        let schedule = Schedule::default();
+        assert_eq!(
+            decide_with_schedule(
+                &input("2026-12-03T02:01:00", &[prior_full]),
+                schedule,
+                Some(jst("2026-12-02T10:00:00")),
+            ),
+            TAKE_FULL
+        );
+    }
+
+    #[test]
+    fn ch45_plan_interval_uses_the_last_due_across_midnight() {
+        let schedule = Schedule {
+            frequency: Frequency::Every12h,
+            hour: 3,
+            ..Schedule::default()
+        };
+        assert_eq!(
+            decide_with_schedule(&input("2026-11-30T00:30:00", &[]), schedule, None,),
+            TAKE_FULL
         );
     }
 
