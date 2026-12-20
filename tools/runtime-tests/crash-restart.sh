@@ -74,6 +74,19 @@ extract_zip() {
   fi
 }
 
+native_path() {
+  local path=$1
+  if command -v cygpath >/dev/null 2>&1; then
+    cygpath -w "$path"
+  else
+    printf '%s\n' "$path"
+  fi
+}
+
+ps_quote() {
+  printf "%s" "$1" | sed "s/'/''/g"
+}
+
 find_exe() {
   local name=$1 dir=$2
   find "$dir" -type f -iname "$name" -print -quit
@@ -86,8 +99,21 @@ service_pid() {
 
 start_collector() {
   local exe=$1 log=$2
+  local native_exe native_log native_err
+  native_exe=$(native_path "$exe")
+  native_log=$(native_path "$log")
+  native_err=$(native_path "$log.err")
   powershell.exe -NoProfile -NonInteractive -Command \
-    "(Start-Process -FilePath '$exe' -RedirectStandardOutput '$log' -RedirectStandardError '$log.err' -PassThru).Id" |
+    "(Start-Process -FilePath '$(ps_quote "$native_exe")' -RedirectStandardOutput '$(ps_quote "$native_log")' -RedirectStandardError '$(ps_quote "$native_err")' -PassThru).Id" |
+    tr -d '\r\n'
+}
+
+start_unredirected_collector() {
+  local exe=$1
+  local native_exe
+  native_exe=$(native_path "$exe")
+  powershell.exe -NoProfile -NonInteractive -Command \
+    "(Start-Process -FilePath '$(ps_quote "$native_exe")' -PassThru).Id" |
     tr -d '\r\n'
 }
 
@@ -97,9 +123,103 @@ process_alive() {
     "if (Get-Process -Id $pid -ErrorAction SilentlyContinue) { exit 0 } else { exit 1 }" >/dev/null 2>&1
 }
 
+db_query() {
+  local sql=$1 psql=${ASHIATO_CRASH_RESTART_PSQL:-psql.exe}
+  local url=${ASHIATO_CRASH_RESTART_DATABASE_URL:-}
+  [[ -n "$url" ]] || return 2
+  command -v "$psql" >/dev/null 2>&1 || return 2
+  "$psql" "$url" -X -q -t -A -v ON_ERROR_STOP=1 -c "$sql"
+}
+
+db_ids() {
+  local device=${ASHIATO_CRASH_RESTART_DEVICE_ID:-}
+  [[ -n "$device" ]] || return 2
+  db_query "SELECT id::text FROM core.event WHERE logical_source = 'c02-window' AND device_id = '$device' ORDER BY event_time, id"
+}
+
+db_duplicates() {
+  local device=${ASHIATO_CRASH_RESTART_DEVICE_ID:-}
+  [[ -n "$device" ]] || return 2
+  db_query "SELECT count(*) - count(DISTINCT content_hash) FROM core.event WHERE logical_source = 'c02-window' AND device_id = '$device'"
+}
+
+db_downtime() {
+  local device=${ASHIATO_CRASH_RESTART_DEVICE_ID:-}
+  [[ -n "$device" ]] || return 2
+  db_query "SELECT count(*) FROM core.coverage_span c JOIN core.source s ON s.logical_source = c.logical_source WHERE s.device_id = '$device' AND c.kind = 'stopped' AND c.started_at >= now() - interval '10 minutes'"
+}
+
+db_row_count() {
+  local device=${ASHIATO_CRASH_RESTART_DEVICE_ID:-}
+  [[ -n "$device" ]] || return 2
+  db_query "SELECT count(*) FROM core.event WHERE logical_source = 'c02-window' AND device_id = '$device'"
+}
+
+wait_for_rows_to_grow() {
+  local before=$1 count
+  for _ in $(seq 1 60); do
+    count=$(db_row_count) || return 2
+    [[ "$count" =~ ^[0-9]+$ ]] || return 2
+    (( count > before )) && return 0
+    sleep 1
+  done
+  return 1
+}
+
+seed_backlog() {
+  local state_dir=$1 rows=$2 template=${ASHIATO_CRASH_RESTART_BACKLOG_TEMPLATE:-}
+  [[ -n "$state_dir" && -n "$template" && -r "$template" ]] || return 2
+  mkdir -p "$state_dir"
+  cp "$template" "$state_dir/outbox.jsonl"
+  local count
+  count=$(wc -l <"$state_dir/outbox.jsonl")
+  [[ "$count" =~ ^[0-9]+$ && "$count" -gt 0 && "$count" -le "$rows" ]] || return 1
+  : >"$state_dir/outbox.enq.jsonl"
+  if command -v python3 >/dev/null 2>&1; then
+    python3 - "$state_dir/outbox.jsonl" "$state_dir/outbox.enq.jsonl" <<'PY'
+import json, sys
+from datetime import datetime, timezone
+now = datetime.now(timezone.utc).isoformat().replace('+00:00', 'Z')
+with open(sys.argv[1], encoding='utf-8') as src, open(sys.argv[2], 'w', encoding='utf-8') as dst:
+    for line in src:
+        if line.strip():
+            dst.write(json.dumps({'id': json.loads(line)['id'], 'at': now}) + '\n')
+PY
+  else
+    return 2
+  fi
+}
+
+outbox_ids() {
+  local state_dir=$1
+  python3 - "$state_dir/outbox.jsonl" <<'PY'
+import json, sys
+with open(sys.argv[1], encoding='utf-8') as src:
+    for line in src:
+        if line.strip():
+            print(json.loads(line)['id'])
+PY
+}
+
+age_enqueue_ledger() {
+  local state_dir=$1
+  local native_dir
+  native_dir=$(native_path "$state_dir")
+  powershell.exe -NoProfile -NonInteractive -Command \
+    "\$path = '$(ps_quote "$(native_path "$state_dir/outbox.enq.jsonl")")'; \$at = (Get-Date).ToUniversalTime().AddHours(-7).ToString('o'); \$lines = @(Get-Content -LiteralPath \$path | ForEach-Object { \$e = \$_ | ConvertFrom-Json; \$e.at = \$at; \$e | ConvertTo-Json -Compress }); [IO.File]::WriteAllLines(\$path, \$lines, (New-Object Text.UTF8Encoding(\$false)))" \
+    >/dev/null
+  [[ -n "$native_dir" ]]
+}
+
 run_windows() {
-  local server_zip=$1 collector_zip=$2 server_dir collector_dir collector exe other_exe
+  local server_zip=$1 collector_zip=$2 server_dir collector_dir collector exe other_exe state_dir
   local owned_pid server_pid before after after_late duplicate downtime toast status backlog_rows other_state rc=0
+  local scenario_fast='送信の最中に PC の収集アプリを強制終了し、すぐ起こしても記録が続く'
+  local scenario_late='数分おいて起こしても記録が続き、止まっていた期間が残る'
+  local scenario_server='取り込みの最中にサーバを強制終了して起こし直しても、欠けも重複も無く届く'
+  local scenario_notice='サーバが止まったまま未送信が 6 時間を超えると、PC が届いていないことを知らせる'
+  local scenario_pid='強制終了は、試験が起こしたプロセスにだけ向く'
+  fail_scenario() { echo "$1" >&2; rc=1; }
   . "$root/tools/runtime-tests/guard.sh"
   runtime_guard || return $?
   work=$(mktemp -d "${TMPDIR:-/tmp}/ashiato-crash-restart.XXXXXX")
@@ -117,66 +237,78 @@ run_windows() {
   other_exe="$work/other/ashiato-collector-windows.exe"
   mkdir -p "${other_exe%/*}"; cp "$collector" "$other_exe"
   powershell.exe -NoProfile -NonInteractive -Command \
-    "(Start-Process -FilePath '$other_exe' -PassThru).Id" >"$work/other.pid"
+    "(Start-Process -FilePath '$(ps_quote "$(native_path "$other_exe")")' -PassThru).Id" >"$work/other.pid"
   local other_pid; other_pid=$(tr -d '\r\n' <"$work/other.pid")
-  [[ "$other_pid" =~ ^[0-9]+$ ]] || { echo '落ちた（別プロセスを起こせない）' >&2; return 1; }
+  [[ "$other_pid" =~ ^[0-9]+$ ]] || { echo "$scenario_pid" >&2; return 1; }
 
-  # 実行時の観測は test-build の DB/ログ差し込みが出すファイルを読む。
-  # runner 側の台本が各段の開始と控えを作るため、ここでは判定と PID の境界だけを持つ。
-  status=started
+  state_dir=${ASHIATO_CRASH_RESTART_STATE_DIR:-}
   backlog_rows=${ASHIATO_CRASH_RESTART_BACKLOG_ROWS:-400}
   [[ "$backlog_rows" =~ ^[0-9]+$ && "$backlog_rows" -le 400 ]] || {
     echo '走らなかった（場面ごとの未送信が 400 件を超える）' >&2
     return 2
   }
-  before="${ASHIATO_CRASH_RESTART_BEFORE_IDS:-}"
-  after="${ASHIATO_CRASH_RESTART_AFTER_IDS:-$before}"
-  duplicate="${ASHIATO_CRASH_RESTART_DUPLICATES:-0}"
-  downtime="${ASHIATO_CRASH_RESTART_DOWNTIME:-1}"
-  toast="${ASHIATO_COLLECTOR_TEST_TOAST_LOG:-$work/toast.log}"
-  : >"$toast"
-  [[ -n "$before" ]] || { echo '落ちた（送信前の識別子を控えられない）' >&2; rc=1; }
+  seed_backlog "$state_dir" "$backlog_rows" || { echo '走らなかった（未送信を積むための試験用控えが無い）' >&2; return 2; }
+  before=$(outbox_ids "$state_dir") || { echo '走らなかった（未送信の識別子を控えられない）' >&2; return 2; }
+  [[ -n "$before" ]] || { echo '走らなかった（未送信の識別子を控えられない）' >&2; return 2; }
 
   # (1) 送信中の収集アプリを 25 秒後、さらに 5 分後に PID で終了する。
   owned_pid=$(start_collector "$collector" "$work/collector-first.out")
-  kill_owned_pid "$owned_pid" || { echo '落ちた（収集アプリを PID で終了できない）' >&2; rc=1; }
+  wait_for_rows_to_grow "$(db_row_count)" || fail_scenario "$scenario_fast"
+  kill_owned_pid "$owned_pid" || fail_scenario "$scenario_fast"
   sleep 25
   owned_pid=$(start_collector "$collector" "$work/collector-fast-restart.out")
-  collector_started_ok "$([[ "$owned_pid" =~ ^[0-9]+$ ]] && echo started || echo refused)" || {
-    echo '起こした収集アプリが断った' >&2; rc=1;
-  }
+  collector_started_ok "$([[ "$owned_pid" =~ ^[0-9]+$ ]] && echo started || echo refused)" || fail_scenario "$scenario_fast"
+  after=$(db_ids) || fail_scenario "$scenario_fast"
+  duplicate=$(db_duplicates) || fail_scenario "$scenario_fast"
+  collector_restart_ok "$before" "$after" "$duplicate" 0 0 || fail_scenario "$scenario_fast"
   kill_owned_pid "$owned_pid" || true
+  seed_backlog "$state_dir" "$backlog_rows" || fail_scenario "$scenario_late"
+  before=$(outbox_ids "$state_dir") || fail_scenario "$scenario_late"
+  owned_pid=$(start_collector "$collector" "$work/collector-second.out")
+  wait_for_rows_to_grow "$(db_row_count)" || fail_scenario "$scenario_late"
+  kill_owned_pid "$owned_pid" || fail_scenario "$scenario_late"
   sleep 300
   owned_pid=$(start_collector "$collector" "$work/collector-late-restart.out")
-  after_late="${ASHIATO_CRASH_RESTART_AFTER_LATE_IDS:-$after}"
-  collector_restart_ok "$before" "$after" "$duplicate" "$downtime" 0 || { echo '落ちた（収集アプリ再起動後の記録）' >&2; rc=1; }
-  collector_restart_ok "$before" "$after_late" "$duplicate" "$downtime" 1 || { echo '落ちた（停止期間の記録）' >&2; rc=1; }
+  after_late=$(db_ids) || fail_scenario "$scenario_late"
+  duplicate=$(db_duplicates) || fail_scenario "$scenario_late"
+  downtime=$(db_downtime) || fail_scenario "$scenario_late"
+  collector_restart_ok "$before" "$after_late" "$duplicate" "$downtime" 1 || fail_scenario "$scenario_late"
   kill_owned_pid "$owned_pid" || true
 
   # (2) 取り込み中のサーバをサービスの PID で終了し、サービスを起こし直す。
+  seed_backlog "$state_dir" "$backlog_rows" || fail_scenario "$scenario_server"
+  before=$(outbox_ids "$state_dir") || fail_scenario "$scenario_server"
+  wait_for_rows_to_grow "$(db_row_count)" || fail_scenario "$scenario_server"
   server_pid=$(service_pid)
-  [[ "$server_pid" =~ ^[0-9]+$ && "$server_pid" != 0 ]] || { echo '落ちた（サーバの PID を控えられない）' >&2; rc=1; }
-  [[ "$rc" != 0 ]] || kill_owned_pid "$server_pid" || { echo '落ちた（サーバを PID で終了できない）' >&2; rc=1; }
-  [[ "$rc" != 0 ]] || sc.exe start ashiato-server >/dev/null || { echo '落ちた（サーバサービスを起こせない）' >&2; rc=1; }
-  server_restart_ok "$before" "$after" "$duplicate" || { echo '落ちた（サーバ再起動後の記録）' >&2; rc=1; }
+  [[ "$server_pid" =~ ^[0-9]+$ && "$server_pid" != 0 ]] || fail_scenario "$scenario_server"
+  [[ "$rc" != 0 ]] || kill_owned_pid "$server_pid" || fail_scenario "$scenario_server"
+  [[ "$rc" != 0 ]] || sc.exe start ashiato-server >/dev/null || fail_scenario "$scenario_server"
+  after=$(db_ids) || fail_scenario "$scenario_server"
+  duplicate=$(db_duplicates) || fail_scenario "$scenario_server"
+  server_restart_ok "$before" "$after" "$duplicate" || fail_scenario "$scenario_server"
 
   # (3) 7 時間前の未送信を起こした試験用プロセスに読ませ、通知ログを判定する。
-  ASHIATO_COLLECTOR_TEST_TOAST_LOG="$toast" "$collector" >/dev/null 2>&1 &
-  local toast_pid=$!
+  toast="${ASHIATO_COLLECTOR_TEST_TOAST_LOG:-$work/toast.log}"
+  : >"$toast"
+  sc.exe stop ashiato-server >/dev/null || fail_scenario "$scenario_notice"
+  seed_backlog "$state_dir" "$backlog_rows" || fail_scenario "$scenario_notice"
+  age_enqueue_ledger "$state_dir" || fail_scenario "$scenario_notice"
+  local toast_pid
+  toast_pid=$(ASHIATO_COLLECTOR_TEST_TOAST_LOG="$toast" start_unredirected_collector "$collector") || fail_scenario "$scenario_notice"
   sleep 2
-  notification_ok "$toast" || { echo '落ちた（記録が届いていない通知）' >&2; rc=1; }
+  notification_ok "$toast" || fail_scenario "$scenario_notice"
   kill_owned_pid "$toast_pid" || true
   other_state=alive
   process_alive "$other_pid" || other_state=gone
-  other_process_ok stopped "$other_state" || { echo '落ちた（別の収集アプリまで終了した）' >&2; rc=1; }
+  other_process_ok stopped "$other_state" || fail_scenario "$scenario_pid"
   if ! taskkill.exe /F /PID "$other_pid" >/dev/null 2>&1; then :; fi
   return "$rc"
 }
 
-self_test() {
+self_test() (
   local self_work fake_bin calls rc
   self_work=$(mktemp -d "${TMPDIR:-/tmp}/ashiato-crash-restart-self.XXXXXX")
-  trap 'rm -rf "$self_work"' RETURN
+  trap 'rm -rf "$self_work"' EXIT
   fake_bin="$self_work/bin"; calls="$self_work/calls"
   mkdir -p "$fake_bin"; : >"$calls"
   cat >"$fake_bin/taskkill.exe" <<'EOF'
@@ -187,28 +319,30 @@ EOF
   chmod +x "$fake_bin/taskkill.exe"
   echo '== Scenario: 送信の最中に PC の収集アプリを強制終了し、すぐ起こしても記録が続く'
   collector_restart_ok $'a\nb\nc' $'a\nb\nc\nd' 0 0 0 || return 1
-  ! collector_restart_ok $'a\nb\nc' $'a\nb' 0 0 0
+  if collector_restart_ok $'a\nb\nc' $'a\nb' 0 0 0; then return 1; fi
+  if collector_restart_ok $'a\nb\nc' $'a\nb\nc' 1 0 0; then return 1; fi
   echo '== Scenario: 数分おいて起こしても記録が続き、止まっていた期間が残る'
   collector_restart_ok $'a\nb\nc' $'a\nb\nc\nd' 0 1 1 || return 1
-  ! collector_restart_ok $'a\nb\nc' $'a\nb\nc\nd' 0 0 1
+  if collector_restart_ok $'a\nb\nc' $'a\nb\nc\nd' 0 0 1; then return 1; fi
   echo '== Scenario: 取り込みの最中にサーバを強制終了して起こし直しても、欠けも重複も無く届く'
   server_restart_ok $'a\nb\nc' $'a\nb\nc' 0 || return 1
-  ! server_restart_ok $'a\nb\nc' $'a\nb\nc' 1
+  if server_restart_ok $'a\nb\nc' $'a\nb\nc' 1; then return 1; fi
+  if server_restart_ok $'a\nb\nc' $'a\nb' 0; then return 1; fi
   echo '== Scenario: サーバが止まったまま未送信が 6 時間を超えると、PC が届いていないことを知らせる'
   printf '%s\n' '記録が届いていない' >"$self_work/toast.log"
   notification_ok "$self_work/toast.log" || return 1
   : >"$self_work/toast.log"
-  ! notification_ok "$self_work/toast.log"
+  if notification_ok "$self_work/toast.log"; then return 1; fi
   echo '== Scenario: 強制終了は、試験が起こしたプロセスにだけ向く'
   collector_started_ok started || return 1
-  ! collector_started_ok refused
+  if collector_started_ok refused; then return 1; fi
   other_process_ok stopped alive || return 1
-  ! other_process_ok stopped gone
+  if other_process_ok stopped gone; then return 1; fi
   CRASH_RESTART_CALLS="$calls" PATH="$fake_bin:$PATH" kill_owned_pid 123 || return 1
   grep -Fxq '/F /PID 123' "$calls" || return 1
-  ! grep -q '/IM' "$calls" || return 1
+  if grep -q '/IM' "$calls"; then return 1; fi
   echo 'OK: crash-restart self-test'
-}
+)
 
 rc=0
 if [[ "${1:-}" == --self-test ]]; then
