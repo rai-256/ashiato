@@ -153,7 +153,7 @@ pub(crate) async fn run_now(
     let state_dir = config.offsite.state_dir.clone();
     match tokio::task::spawn_blocking(move || {
         let mut sender = lock_sender(&sender);
-        sender.receive_at(notice, now)
+        sender.receive_now_at(notice, now)
     })
     .await {
         Ok(Ok(())) => {}

@@ -104,6 +104,7 @@ fn resume_after(previous: &status::OffsiteStatusRecord) -> Option<DateTime<Utc>>
 pub struct Sender {
     config: SenderConfig,
     clock_notices: Vec<BackupNotice>,
+    now_notices: Vec<BackupNotice>,
     retry_after: Option<DateTime<Utc>>,
     status: &'static str,
     pending_clock: ClockDecision,
@@ -168,6 +169,7 @@ impl Sender {
             status: initial_status,
             config,
             clock_notices: Vec::new(),
+            now_notices: Vec::new(),
             retry_after,
             pending_clock: ClockDecision::Normal,
             pending_previous: None,
@@ -189,6 +191,17 @@ impl Sender {
     }
     pub fn clock_notices(&self) -> &[BackupNotice] {
         &self.clock_notices
+    }
+
+    /// 今すぐ送るの知らせであることを保持したまま、通常の送り仕事へ渡す。
+    pub fn receive_now_at(&mut self, notice: BackupNotice, now: DateTime<Utc>) -> Result<()> {
+        self.now_notices.push(notice.clone());
+        self.receive_at(notice, now)
+    }
+
+    #[cfg(test)]
+    fn now_notices(&self) -> &[BackupNotice] {
+        &self.now_notices
     }
     pub fn status(&self) -> &'static str {
         self.status
@@ -1247,6 +1260,25 @@ mod tests {
             .unwrap();
         assert!(sender.clock_notices().is_empty());
         assert_eq!(status::read(&sender.config.state_dir).last_sent, None);
+    }
+
+    #[test]
+    fn ch45_now_send_notice_keeps_the_now_marker_before_dispatch() {
+        let (_root, mut sender) = sender_with_offsite_switch(Some(false));
+        sender
+            .receive_now_at(
+                BackupNotice {
+                    kind: SetKind::Full,
+                    set_dir: None,
+                    verified: true,
+                    clock: ClockDecision::Normal,
+                    started_at: Utc::now(),
+                    previous_started_at: None,
+                },
+                Utc::now(),
+            )
+            .unwrap();
+        assert_eq!(sender.now_notices().len(), 1);
     }
 
     fn integration_sender(

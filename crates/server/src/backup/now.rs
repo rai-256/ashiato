@@ -248,7 +248,6 @@ mod tests {
     }
 
     #[tokio::test]
-    // Scenario: 今すぐ取るを押すと求めが 1 回送られ、待つ間はボタンが押せない
     async fn ch45_now_http_gate_rejects_both_endpoints_while_held() {
         let (app, _root) = configured_app(true).await;
         let cookie = crate::testdb::web_cookie(&app, app.web_password_for_test()).await;
@@ -296,7 +295,6 @@ mod tests {
     }
 
     #[test]
-    // Scenario: 組を取っている途中に今すぐ取るを送ると、終わってから取る
     fn ch45_now_take_shares_the_maintenance_gate() {
         let gate = NowGate::default();
         let held = gate.try_start().unwrap();
@@ -306,7 +304,6 @@ mod tests {
     }
 
     #[test]
-    // Scenario: 今すぐの求めが待っている間の次の求めは断る
     fn ch45_now_second_request_is_busy() {
         let gate = NowGate::default();
         let _held = gate.try_start().unwrap();
@@ -314,7 +311,6 @@ mod tests {
     }
 
     #[test]
-    // Scenario: 余白が残らなければ、今すぐ取るも取らずに失敗を残す
     fn ch45_now_no_space_does_not_change_the_gate_contract() {
         assert!(!super::super::plan::has_room(
             20 * super::super::plan::GIB - 1,
@@ -323,7 +319,6 @@ mod tests {
     }
 
     #[test]
-    // Scenario: ログインしていなければ、今すぐ取るは断る
     fn ch45_now_take_requires_json_content_type() {
         assert!(!accepts_json_content_type(&HeaderMap::new()));
         let mut headers = HeaderMap::new();
@@ -332,7 +327,6 @@ mod tests {
     }
 
     #[test]
-    // Scenario: 今すぐ送るを押すと、新しい完全の組ができ、それが保管庫に届く
     fn ch45_now_send_is_full() {
         let requested =
             if super::super::plan::SetOrigin::SendNow == super::super::plan::SetOrigin::SendNow {
@@ -344,7 +338,6 @@ mod tests {
     }
 
     #[test]
-    // Scenario: 今すぐ送るの完全の確かめが通らなければ送らない
     fn ch45_now_send_requires_a_verified_notice() {
         assert!(
             !crate::offsite::sender::BackupNotice {
@@ -360,7 +353,6 @@ mod tests {
     }
 
     #[test]
-    // Scenario: 今すぐ送るで取った完全は、その週の予定の完全をずらさない
     fn ch45_now_send_has_a_non_scheduled_origin() {
         assert_ne!(
             super::super::plan::SetOrigin::SendNow,
@@ -369,7 +361,6 @@ mod tests {
     }
 
     #[test]
-    // Scenario: 拠点外が未設定・切っている・送っている途中なら、今すぐ送るは断る
     fn ch45_now_send_switch_errors_are_distinct() {
         let controls = super::super::controls::Controls::default();
         assert_eq!(
@@ -380,7 +371,6 @@ mod tests {
     }
 
     #[test]
-    // Scenario: 昼に今すぐ送ると、速さを絞って送る
     fn ch45_now_send_uses_the_same_sender_notice_path() {
         let mut headers = HeaderMap::new();
         headers.insert("content-type", "application/json".parse().unwrap());
@@ -388,7 +378,6 @@ mod tests {
     }
 
     #[test]
-    // Scenario: ログインしていなければ、今すぐ送るは断る
     fn ch45_now_send_requires_json_content_type() {
         assert!(!accepts_json_content_type(&HeaderMap::new()));
     }

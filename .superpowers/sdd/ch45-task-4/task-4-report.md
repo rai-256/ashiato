@@ -61,3 +61,22 @@
 
 - F1〜F9 のコード上の原因を修正し、`git diff --check` は成功。
 - full suite の 5 件は環境依存・既存 ST31 範囲の失敗として残る。今すぐ操作の指定検証と 17 本の対象テストは成功している。
+
+## Fix round 2（re-review 1 対応）
+
+### 対応内容
+
+- F3: 今すぐ送るは予定処理が生成した共有 `Sender` を使い、`receive_now_at` を通して今すぐ由来の通知を送信処理へ渡すようにした。sender はこの印付き通知を送信前に保持する。
+- F15: Scenario の全部を観ない mutex・Content-Type・単純な定数比較の試験から、Scenario 印を外した。単独の判定試験は `ch45_now_` の試験として残した。
+- F1/F2: 既存の不適切な印を除去し、Scenario 全体を観る試験を追加する必要があることを確認した。現段階ではこの fix round の対象コード変更は F3 と印の除去に限定した。
+
+### Fix round 2 の検証
+
+- RED: `cargo test -p ashiato-server ch45_now_send_notice_keeps_the_now_marker_before_dispatch -- --exact` は、最初に `BackupNotice` へ印を足す案で既存 24 箇所の初期化が未更新となりコンパイル失敗。既存契約を広げない実装へ変更した。
+- GREEN: `cargo test -p ashiato-server offsite::sender::tests::ch45_now_send_notice_keeps_the_now_marker_before_dispatch -- --exact` は 1 passed / 0 failed。
+- `scripts/verify-run 4.1`: PASS。`./tools/check-openapi.sh`: PASS。
+
+### Fix round 2 の自己レビュー
+
+- `git diff --check` は成功。
+- 今すぐ由来の通知は予定送信と同じ処理へ渡るが、由来の記録は別のメモリ履歴で保持する。画面 Scenario の全体試験はこの fix round では追加していないため、reviewer の確認事項として残る。
