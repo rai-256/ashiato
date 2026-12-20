@@ -233,6 +233,8 @@ THE SYSTEM SHALL 3 種の試験それぞれについて、当てた過去の不�
 
 THE SYSTEM SHALL 実行時試験の xfail の印を 1 つの表（`tools/runtime-tests/xfail.txt`。1 行に試験の名前と受け皿の issue の番号）に持つ。
 印の付いた試験は、落ちれば「既知の失敗」として全体を通し、通ってしまえば「印が残っている」として落とす。印の付いた試験の一覧は job summary に出す。
+ときどきしか起きない不具合には、行の 3 つ目の欄に `flaky` を置いた揺れる印を付ける。揺れる印の付いた試験は、落ちれば「既知の失敗」、通れば「再現しなかった（#<番号> は開いたまま）」を出して、どちらも全体を通す。
+通ったことは不具合が直った根拠にしない。揺れる印は、不具合を直す change がその直しで印を外すまで残し、受け皿の issue も開いたままにする。
 issue の番号の無い印は、表の検査（`tools/runtime-tests/xfail.sh --check`）が落とす。
 導出元: CH46
 
@@ -243,6 +245,10 @@ issue の番号の無い印は、表の検査（`tools/runtime-tests/xfail.sh --
 #### Scenario: 印の付いた試験が通ってしまえば、落とす
 - **WHEN** 印がある試験が rc=0 で終わる
 - **THEN** 実行時試験の全体は「印が残っている」と試験の名前を出して rc=1 で終わる
+
+#### Scenario: 揺れる印の付いた試験が通っても、全体は通り、不具合は開いたまま残る
+- **WHEN** 受け皿の issue の番号と `flaky` のある印がある試験が rc=0 で終わる
+- **THEN** 実行時試験の全体は rc=0 で終わり、「再現しなかった」と試験の名前と issue の番号を出し、印は表に残る
 
 #### Scenario: issue の番号の無い印は、表の検査が落とす
 - **WHEN** `tools/runtime-tests/xfail.txt` に issue の番号の無い行がある状態で `tools/runtime-tests/xfail.sh --check` を走らせる

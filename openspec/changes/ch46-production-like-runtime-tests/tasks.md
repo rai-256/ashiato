@@ -73,6 +73,11 @@
   Scenario: `印の付いた試験が落ちても、全体は通り、印の一覧が出る`・`印の付いた試験が通ってしまえば、落とす`・`issue の番号の無い印は、表の検査が落とす`
   検証: `tools/runtime-tests/xfail.sh --self-test` rc=0
   検証: `tools/runtime-tests/xfail.sh --check` rc=0
+- [ ] 3.3 `xfail.sh` に揺れる印を足す（design D13 の追記）。`xfail.txt` の行に 3 つ目の欄 `flaky` があれば、`apply` は rc=1 で「既知の失敗 #<番号>」、rc=0 で「再現しなかった（#<番号> は開いたまま）」を出して、どちらも 0 を返す（2・3 はそのまま）。
+  3 つ目の欄が `flaky` 以外の語なら `--check` が落とす。`list` の表に種類（`ふつう`・`揺れる`）の列を足す。`--self-test` に、揺れる印の rc=0・rc=1、知らない種類の語の `--check` を足す。
+  Scenario: `揺れる印の付いた試験が通っても、全体は通り、不具合は開いたまま残る`
+  検証: `tools/runtime-tests/xfail.sh --self-test` rc=0
+  検証: `tools/runtime-tests/xfail.sh --check` rc=0
 
 ## Task 4: まっさらな Windows の試験（design D2・D5・D14・D15。【Q3】【Q13】）
 
@@ -149,6 +154,7 @@
   `tools/runtime-tests/report.sh volume-android failed 起動 <ログの置き場>` で受け皿に issue を開き（同じ表題の issue が開いていれば追記になる。その番号を使う）、`tools/runtime-tests/xfail.txt` に `volume-android<TAB>#<その番号>` の 1 行を足す。
   ログは `$TMPDIR` に置き、repo に入れない。製品のコード（`collector-android/app/src/main`）は直さない（Global Constraints）。
   通ったなら（落ちなかったなら）印を足さずに、通ったことを ledger に書く。
+  2026-12-20 追記: 2 回落ちて #553 の印を付けた後、3 回目は通った。不具合はときどき起きるので、`xfail.txt` の `volume-android` の行を揺れる印（`volume-android<TAB>#553<TAB>flaky`。3.3）に替える。#553 は閉じない。通った回を直った根拠にしない。
   検証: `scripts/quiet-run emu -- tools/runtime-tests/volume-android.sh` rc=0（本人の PC。host_only。印があれば既知の失敗として rc=0）
   検証: `tools/runtime-tests/xfail.sh --check` rc=0
   検証: `bash -c 'tools/runtime-tests/volume-android.sh --self-test && tools/runtime-tests/volume-pc.sh --self-test && tools/runtime-tests/crash-restart.sh --self-test'` rc=0（印を足した後も自己試験が通る）
