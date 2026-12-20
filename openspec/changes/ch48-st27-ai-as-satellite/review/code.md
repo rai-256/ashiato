@@ -61,3 +61,9 @@
 - 結論: 不一致（2 件。R1・R2）。検証コマンドは 7/7 rc=0。R1: 台帳の試験は、1 回の読み出しで 2 行書いても緑（tasks 1.1 の申告と合わない。衛星一般としては st45_ が担保）。R2: MCP の道の試験は、その道に記録を返すハンドラを付けても緑（st42 だけが捕まえる）
 - 確かめた範囲: 1.1〜2.4 の検証コマンドをすべて実行した。M1〜M5 と契約の写しの 4 通り（a〜d）をわざと壊して、ch48_・st45_・satellite_・st42_・collector_scope_・check-satellite-contract.sh・check-openapi.sh を走らせ、元に戻した。最初の承認を migration から別に読んだ。requirements・handoff・stories の印と requires を grep で確かめた
 - 見ていない範囲: 実機と本物の AI の衛星（ST27 で作るもの）、CI の全体の job（cargo test の全体・web・Android）、`check_scenarios.py` の warn 3 件（CH48 の外）
+
+## /code-review（ae1d151..8c5cebf）
+
+見た: Claude Code の組み込みの `/code-review`（0 件）。写しは scripts/code_review_record.py
+
+指摘なし
