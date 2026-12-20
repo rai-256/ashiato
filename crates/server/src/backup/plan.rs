@@ -17,7 +17,9 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "snake_case")]
 pub enum Frequency {
     Daily,
+    #[serde(rename = "every_12h")]
     Every12h,
+    #[serde(rename = "every_6h")]
     Every6h,
 }
 

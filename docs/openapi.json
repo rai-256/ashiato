@@ -236,6 +236,105 @@
         }
       }
     },
+    "/backup/settings": {
+      "get": {
+        "tags": [
+          "backup::settings"
+        ],
+        "operationId": "getBackupSettings",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackupSettings"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "API の合言葉では通らない"
+          }
+        }
+      }
+    },
+    "/backup/settings/local": {
+      "put": {
+        "tags": [
+          "backup::settings"
+        ],
+        "operationId": "putBackupLocalSettings",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LocalSettingsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          },
+          "400": {
+            "description": ""
+          },
+          "403": {
+            "description": ""
+          },
+          "409": {
+            "description": ""
+          },
+          "415": {
+            "description": ""
+          },
+          "500": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/backup/settings/offsite": {
+      "put": {
+        "tags": [
+          "backup::settings"
+        ],
+        "operationId": "putBackupOffsiteSettings",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OffsiteSettingsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          },
+          "400": {
+            "description": ""
+          },
+          "403": {
+            "description": ""
+          },
+          "409": {
+            "description": ""
+          },
+          "415": {
+            "description": ""
+          },
+          "500": {
+            "description": ""
+          }
+        }
+      }
+    },
     "/backup/take-now": {
       "post": {
         "tags": [
@@ -3248,6 +3347,32 @@
           }
         }
       },
+      "BackupSettings": {
+        "type": "object",
+        "required": [
+          "local",
+          "offsite",
+          "retained",
+          "settings_changeable"
+        ],
+        "properties": {
+          "local": {
+            "$ref": "#/components/schemas/LocalSettings"
+          },
+          "offsite": {
+            "$ref": "#/components/schemas/OffsiteSettings"
+          },
+          "retained": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RetainedCopyView"
+            }
+          },
+          "settings_changeable": {
+            "type": "boolean"
+          }
+        }
+      },
       "BackupStatus": {
         "type": "object",
         "description": "状態の口の応答（欄と語は spec「バックアップの状態を、画面のログインが要る口とログで読める」）。",
@@ -5765,6 +5890,95 @@
           }
         }
       },
+      "LocalSettings": {
+        "type": "object",
+        "required": [
+          "enabled",
+          "frequency",
+          "hour",
+          "full_weekday",
+          "encrypt",
+          "place"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "encrypt": {
+            "type": "boolean"
+          },
+          "frequency": {
+            "type": "string"
+          },
+          "full_weekday": {
+            "type": "string"
+          },
+          "hour": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "off_since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "place": {
+            "type": "string"
+          }
+        }
+      },
+      "LocalSettingsRequest": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "encrypt": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "frequency": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "full_weekday": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "hour": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "password": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "place": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "LoginRequest": {
         "type": "object",
         "description": "`POST /session` の本文。",
@@ -6168,6 +6382,63 @@
           "started_at": {
             "type": "string",
             "format": "date-time"
+          }
+        }
+      },
+      "OffsiteSettings": {
+        "type": "object",
+        "required": [
+          "enabled",
+          "password_set"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "key_fingerprint": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "off_since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "password_set": {
+            "type": "boolean"
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "OffsiteSettingsRequest": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "password": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -7162,6 +7433,21 @@
             "type": "integer",
             "format": "int64",
             "minimum": 0
+          }
+        }
+      },
+      "RetainedCopyView": {
+        "type": "object",
+        "required": [
+          "place",
+          "repository"
+        ],
+        "properties": {
+          "place": {
+            "type": "string"
+          },
+          "repository": {
+            "type": "string"
           }
         }
       },

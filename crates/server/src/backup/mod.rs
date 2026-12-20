@@ -14,6 +14,7 @@ pub mod now;
 pub mod plan;
 pub mod run;
 pub mod status;
+pub mod settings;
 
 #[cfg(test)]
 mod encryption_tests;

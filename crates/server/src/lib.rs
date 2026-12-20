@@ -378,6 +378,8 @@ mod st58_tests;
 #[cfg(test)]
 mod st59_tests;
 #[cfg(test)]
+mod ch45_settings_tests;
+#[cfg(test)]
 mod st64_rejected_tests;
 #[cfg(test)]
 mod st64_tests;
@@ -5405,6 +5407,9 @@ fn api_router(app: App) -> Router {
         .route("/web-password", post(web_session::web_password_post))
         .route("/update-status", get(update_status::get))
         .route("/backup-status", get(backup::status::get))
+        .route("/backup/settings", get(backup::settings::get))
+        .route("/backup/settings/local", put(backup::settings::put_local))
+        .route("/backup/settings/offsite", put(backup::settings::put_offsite))
         .route("/backup/take-now", post(backup::now::take_now))
         .route("/backup/offsite/send-now", post(backup::now::send_now))
         // 衛星向けの口（ST42）。契約は `satellite_api::SatelliteApiDoc` が持ち、内部の口の契約に載せない
@@ -5887,6 +5892,9 @@ pub(crate) async fn run_inner() -> anyhow::Result<()> {
         place_candidates_get,
         update_status::get,
         backup::status::get,
+        backup::settings::get,
+        backup::settings::put_local,
+        backup::settings::put_offsite,
         backup::now::take_now,
         backup::now::send_now
     ),
@@ -6055,6 +6063,11 @@ pub(crate) async fn run_inner() -> anyhow::Result<()> {
         backup::status::BackupSets,
         backup::status::BackupChosenUnavailable,
         backup::status::OffsiteStatus,
+        backup::settings::BackupSettings,
+        backup::settings::LocalSettings,
+        backup::settings::OffsiteSettings,
+        backup::settings::LocalSettingsRequest,
+        backup::settings::OffsiteSettingsRequest,
         offsite::status::OffsiteFailureKind,
         offsite::status::OffsiteFailure,
         offsite::status::OffsiteSent,
