@@ -159,9 +159,9 @@ OpenSpec の capability は `openspec/specs/<名前>/spec.md` に残り続ける
 >   ST24 は 4 段階の列と既定の値をそのまま残し（深掘り C1）、印を新しい列に持つので、`derived-records` と `desktop-collection` には delta を置かない（4 段階の値を固定した Scenario は今も正しい）。
 >   delta を置くのは `data-sensitivity`（ADDED）・`browsing-views`（ADDED。1 日の画面の印の操作。前倒しではない）・`data-durability`（ADDED）・`record-envelope` / `subjective-log` / `personal-entities`（錠と束ねた形の MODIFIED）。
 >   capability の表の `browsing-views` に ST24 を足し、`derived-records` と `desktop-collection` の行から ST24 を外した。4 段階の感度の値の扱い（承認へ写す・列を消す）は ST38・ST27 が持つ。C27（「第三者製プラグイン」）は `record-envelope` の MODIFIED で直した
-> - ★ 2026-12-20 CH48（`openspec/changes/ch48-st27-ai-as-satellite/proposal.md`。本人の決定 2026-12-20）: ST27 を「AI は本体の外の衛星の 1 つとして、ほかの衛星と同じ衛星向けの口・承認・台帳で読む」形に直し（`docs/brief.md` の構成の方針 2026-12-10）、
->   requires から ST26 を外した（語で探す口は AI の衛星にも出さない。出すなら ST26 の後に衛星向けの契約の版を上げる change として本人が決める）。ST36 の requires の ST26 は変えない。
->   本体の側の要求（AI もほかの衛星と同じ口で読む・本体に AI の問い合わせの口を持たない）は CH48 が `satellite-platform` に ADDED で置いた。表の `ai-access` の行は残す（名前は変えられず、正典もまだ無い）。ST27 が自分の要求をどの capability に置くかは ST27 の上流が決める
+> - ★ 2026-12-20 CH48（`openspec/changes/ch48-st27-ai-as-satellite/proposal.md`。本人の決定 2026-12-20）: ST27 を「AI は本体の外の衛星の 1 つとして、ほかの衛星と同じ衛星向けの API・承認・台帳で読む」形に直し（`docs/brief.md` の構成の方針 2026-12-10）、
+>   requires から ST26 を外した（語で探すエンドポイントは AI の衛星にも出さない。出すなら ST26 の後に衛星向けの契約の版を上げる change として本人が決める）。ST36 の requires の ST26 は変えない。
+>   本体の側の要求（AI もほかの衛星と同じ API で読む・本体に AI の問い合わせの API を持たない）は CH48 が `satellite-platform` に ADDED で置いた。表の `ai-access` の行は残す（名前は変えられず、正典もまだ無い）。ST27 が自分の要求をどの capability に置くかは ST27 の上流が決める
 
 > **訂正（2026-09-08、ST01 の上流工程と実装後の検証で判明）**
 >
