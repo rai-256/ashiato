@@ -1899,12 +1899,19 @@ mod keep {
     async fn ch45_retain_disabled_local_keeps_the_latest_chain() {
         let site = Site::new().await;
         let today = day("2026-12-04");
-        let laid = daily(&site, before(today, 60), before(today, 60));
+        let laid = daily(&site, before(today, 60), before(today, 59));
         disable_local(&site);
+        put(
+            &site.path("state/backups"),
+            "status.json",
+            serde_json::json!({ "last_attempt": at_two(before(today, 1)) })
+                .to_string()
+                .as_bytes(),
+        );
 
         retention_only(&site, at_two(today)).await;
 
-        assert_present(&site, &names(&laid, |d| d >= before(today, 60)));
+        assert_present(&site, &names(&laid, |_| true));
     }
 
     // Scenario: 切っている間の保持だけの回が毎日続いても、時計が先へ進んだとはみなさない
@@ -1928,8 +1935,15 @@ mod keep {
     async fn ch45_retain_clock_ahead_keeps_sets_and_records_reason() {
         let site = Site::new().await;
         let today = day("2026-12-04");
-        let laid = daily(&site, before(today, 60), before(today, 60));
+        let laid = daily(&site, before(today, 60), before(today, 59));
         disable_local(&site);
+        put(
+            &site.path("state/backups"),
+            "status.json",
+            serde_json::json!({ "last_attempt": at_two(before(today, 1)) })
+                .to_string()
+                .as_bytes(),
+        );
         retention_only(&site, at_two(today)).await;
         let before_jump = site.folders();
 
@@ -1938,6 +1952,35 @@ mod keep {
         assert_eq!(site.folders(), before_jump);
         assert_eq!(skipped(&site), Some(RetentionSkip::ClockAhead));
         assert_present(&site, &names(&laid, |_| true));
+    }
+
+    #[tokio::test]
+    async fn ch45_retain_disabled_chosen_place_removes_old_chains() {
+        let site = Site::new().await;
+        let today = day("2026-12-04");
+        let chosen = site.choose("keep", "chosen-retention");
+        let laid = daily(&site, before(today, 40), before(today, 1));
+        for (_, name) in &laid {
+            let from = site.sets_dir().join(name);
+            let to = chosen.join(name);
+            fs::rename(&from, &to).unwrap();
+            let manifest = fs::read_to_string(to.join("manifest.json")).unwrap();
+            fs::write(
+                to.join("manifest.json"),
+                manifest.replace("\"place\":\"default\"", "\"place\":\"chosen-retention\""),
+            )
+            .unwrap();
+        }
+        disable_local(&site);
+
+        retention_only(&site, at_two(today)).await;
+
+        for name in names(&laid, |d| d < before(today, 33)) {
+            assert!(!chosen.join(&name).exists(), "{name} が残っている");
+        }
+        for name in names(&laid, |d| d >= before(today, 33)) {
+            assert!(chosen.join(&name).is_dir(), "{name} が消えている");
+        }
     }
 
     // Scenario: 保持だけの回は、取れていないの数え始めにならない

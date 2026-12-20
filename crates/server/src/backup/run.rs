@@ -839,17 +839,13 @@ pub async fn run_retention_only(config: &BackupConfig, started: DateTime<Utc>) -
     }
 
     let mut status = read_status(config);
-    let default = config.default_place();
-    let scanned = blocking(move || scan_place(&default)).await;
-    let scanned = Some(vec![(
-        config.default_place(),
-        scanned.unwrap_or_else(|| Err(io::Error::other("保持の置き場を読めない"))),
-    )]);
+    let owned = config.clone();
+    let scanned = blocking(move || scan_places(&owned)).await;
     let doomed = retention(
         config,
         &mut status,
         scanned,
-        Place::Default,
+        config.destination(false).place,
         started,
         None,
         true,

@@ -289,7 +289,9 @@ impl Schedule {
                 progress.begin_run((self.clock)());
             }
             let started = (self.clock)();
-            let _ = run::run_retention_only(&self.config, started).await;
+            if let Err(_error) = run::run_retention_only(&self.config, started).await {
+                tracing::warn!(kind = "backup_retention_failed", "保持だけの回に失敗");
+            }
             if let Ok(mut progress) = self.progress.lock() {
                 progress.finish_run();
             }
