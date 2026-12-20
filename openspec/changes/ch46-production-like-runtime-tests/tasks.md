@@ -120,7 +120,7 @@
 
 ## Task 6: PC の送信とサーバの取り込みを本物の量で通す（design D8・D9。【Q6】【Q7】）
 
-- [ ] 6.1 `crates/collector-windows/examples/volume_backlog.rs` を書く（`send_byte_limit_smoke` と同じ形で、製品の送信の部品を直に回す）。`volumes.env` の件数と大きさで D8 の混ぜ方の未送信を、
+- [x] 6.1 `crates/collector-windows/examples/volume_backlog.rs` を書く（`send_byte_limit_smoke` と同じ形で、製品の送信の部品を直に回す）。`volumes.env` の件数と大きさで D8 の混ぜ方の未送信を、
   一時の置き場（本物の未送信の置き場の JSONL と `.enq.jsonl`）に積み、送信の部品で流しきって、送った件数・413 の応答の数・置き場に残った件数を 1 行で出す。
   `tools/runtime-tests/volume-pc.sh` を書く: `tools/stack.sh` と同じ形で本物の DB とサーバを立て、例を走らせ、DB の行数が積んだ件数と同じ・識別子の重複が 0・置き場に残った件数が 0・413 が 0 なら rc=0、どれかが外れたら外れた項目を出して rc=1。最後に `xfail.sh apply`。
   `--self-test` は 413 を返す偽の受け口（スクリプトの中で立てる小さな HTTP の受け口）と、重複・欠けのある偽の DB の観測で、判定がそれぞれ落ちることを確かめる。
