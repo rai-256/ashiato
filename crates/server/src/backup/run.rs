@@ -697,6 +697,14 @@ pub struct RetentionSkipped {
     pub reason: RetentionSkip,
 }
 
+/// 最後に走った保持だけの回（D5）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct RetentionOnly {
+    pub at: DateTime<Utc>,
+    pub deleted: u64,
+    pub reason: Option<RetentionSkip>,
+}
+
 /// 選んだ置き場で最初に取りにいった回。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChosenFirstAttempt {
@@ -721,6 +729,7 @@ pub struct StatusRecord {
     /// この通し番号より前の組には増分を積まない（戻した後の最初の組の番号。D11）。
     pub extend_floor: u64,
     pub retention_skipped: Option<RetentionSkipped>,
+    pub last_retention_only: Option<RetentionOnly>,
     /// 最後に取りにいった回（取れた回も失敗した回も）の始まりの時刻。時計の守りの前回（D18）。
     pub last_attempt: Option<DateTime<Utc>>,
     /// 時計が先へ進んだ回のうち、30 日を数え終えていないもの（D50（仮））。
@@ -819,6 +828,59 @@ pub async fn run_once(
             chosen_unavailable: config.chosen.is_some(),
         });
     run_to(pool, config, destination, requested, clock).await
+}
+
+/// 拠点内を切っている間に、組を取らず保持だけを走らせる（D5）。
+/// 設定が読めないときは、入切が分からないため何もしない（D18）。
+pub async fn run_retention_only(config: &BackupConfig, started: DateTime<Utc>) -> io::Result<()> {
+    let controls = super::controls::read_or_default(&config.controls_file())?;
+    if controls.local.enabled {
+        return Ok(());
+    }
+
+    let mut status = read_status(config);
+    let default = config.default_place();
+    let scanned = blocking(move || scan_place(&default)).await;
+    let scanned = Some(vec![(
+        config.default_place(),
+        scanned.unwrap_or_else(|| Err(io::Error::other("保持の置き場を読めない"))),
+    )]);
+    let doomed = retention(
+        config,
+        &mut status,
+        scanned,
+        Place::Default,
+        started,
+        None,
+        true,
+    );
+    let reason = status
+        .retention_skipped
+        .as_ref()
+        .filter(|skipped| skipped.at == started)
+        .map(|skipped| skipped.reason);
+    let mut deleted = 0;
+    for (sets_dir, names) in doomed {
+        let count = names.len() as u64;
+        match blocking(move || delete_sets(&sets_dir, &names)).await {
+            Some(Ok(())) => deleted += count,
+            _ => tracing::warn!(kind = "backup_retention_failed", "古い組を消し切れない"),
+        }
+    }
+    status.last_retention_only = Some(RetentionOnly {
+        at: started,
+        deleted,
+        reason,
+    });
+    write_status(config, &status)?;
+    tracing::info!(
+        kind = "retention_only",
+        at = %started,
+        count = deleted,
+        reason = reason.map(RetentionSkip::as_str).unwrap_or("none"),
+        "保持だけの回"
+    );
+    Ok(())
 }
 
 /// 決めた置き場に 1 回の組を書き、状態の記録を書き直す。`requested` が増分でも、

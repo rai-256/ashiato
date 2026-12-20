@@ -281,6 +281,20 @@ async fn survey(config: BackupConfig) -> Option<Survey> {
 impl Schedule {
     /// 今取るかを決め、取るなら 1 回取る。
     async fn review(&self, failures: &mut Failures, seen: &mut Seen) {
+        if self.retention_only_due().await {
+            let Ok(_held) = self.lock.try_lock() else {
+                return;
+            };
+            if let Ok(mut progress) = self.progress.lock() {
+                progress.begin_run((self.clock)());
+            }
+            let started = (self.clock)();
+            let _ = run::run_retention_only(&self.config, started).await;
+            if let Ok(mut progress) = self.progress.lock() {
+                progress.finish_run();
+            }
+            return;
+        }
         if let Some(wait) = self.nothing_to_do(failures, seen).await {
             if settles_boot(wait) {
                 self.settle_boot_if_idle();
@@ -359,6 +373,40 @@ impl Schedule {
             failures.retain(|f| japan_date(*f) == japan_date(at));
             failures.push(at);
         }
+    }
+
+    /// 切っている拠点内の、始まりの時刻に 1 日 1 回の保持だけの回（D5）。
+    /// `controls.json` が壊れていれば、入切を決めずに何もしない（D18）。
+    async fn retention_only_due(&self) -> bool {
+        let controls = match controls::read_or_default(&self.config.controls_file()) {
+            Ok(value) => value,
+            Err(_) => return false,
+        };
+        if controls.local.enabled {
+            return false;
+        }
+        let now = (self.clock)();
+        let daily = plan::Schedule {
+            frequency: plan::Frequency::Daily,
+            hour: controls.hour,
+            full_weekday: controls.full_weekday,
+        };
+        let Some(due) = plan::last_due(now, daily, self.config.channel) else {
+            return false;
+        };
+        if japan_date(due) != japan_date(now) {
+            return false;
+        }
+        tokio::task::spawn_blocking({
+            let config = self.config.clone();
+            move || {
+                read_status(&config)
+                    .last_attempt
+                    .is_none_or(|last| last < due)
+            }
+        })
+        .await
+        .unwrap_or(false)
     }
 
     fn settle_boot_if_idle(&self) {
@@ -599,6 +647,38 @@ mod tests {
         assert_eq!(seen.write_tested, Some(now));
         fs::set_permissions(&chosen, fs::Permissions::from_mode(0o700))
             .expect("選んだ置き場の書込権を戻す");
+    }
+
+    #[tokio::test]
+    async fn ch45_schedule_runs_local_retention_only_at_the_daily_start_time() {
+        let site = crate::st30_tests::run::Site::new().await;
+        std::fs::create_dir_all(site.path("state/backups/sets")).unwrap();
+        let config = site.config();
+        let mut controls = controls::Controls::default();
+        controls.local.enabled = false;
+        controls::write(&config.controls_file(), &controls).unwrap();
+        let now = (site.clock())();
+        let schedule = Schedule {
+            pool: site.pool.clone(),
+            config,
+            lock: MaintenanceLock::default(),
+            clock: site.clock(),
+            booted_at: now - chrono::TimeDelta::hours(3),
+            progress: Arc::new(Mutex::new(BackupProgress::new(now))),
+        };
+
+        schedule
+            .review(
+                &mut Failures {
+                    default: Vec::new(),
+                    chosen: Vec::new(),
+                },
+                &mut Seen::default(),
+            )
+            .await;
+
+        assert_eq!(site.status().last_attempt, Some(now));
+        assert_eq!(site.status().last_retention_only.unwrap().at, now);
     }
 
     #[tokio::test]

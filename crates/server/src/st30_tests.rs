@@ -1865,6 +1865,98 @@ mod keep {
         site.status().retention_skipped.map(|s| s.reason)
     }
 
+    fn disable_local(site: &Site) {
+        let config = site.config();
+        let mut controls = crate::backup::controls::Controls::default();
+        controls.local.enabled = false;
+        crate::backup::controls::write(&config.controls_file(), &controls).unwrap();
+    }
+
+    async fn retention_only(site: &Site, at: DateTime<Utc>) {
+        site.set_now(at);
+        crate::backup::run::run_retention_only(&site.config(), at)
+            .await
+            .unwrap();
+    }
+
+    // Scenario: 拠点内を切っている間も、30 日より古い鎖は消える
+    #[tokio::test]
+    async fn ch45_retain_disabled_local_removes_old_chains_without_taking_a_set() {
+        let site = Site::new().await;
+        let today = day("2026-12-04");
+        let laid = daily(&site, before(today, 40), before(today, 1));
+        disable_local(&site);
+
+        retention_only(&site, at_two(today)).await;
+
+        assert_absent(&site, &names(&laid, |d| d < before(today, 33)));
+        assert_present(&site, &names(&laid, |d| d >= before(today, 33)));
+        assert!(site.status().last_retention_only.unwrap().deleted > 0);
+    }
+
+    // Scenario: 拠点内を 60 日切っていても、最新の鎖は消えない
+    #[tokio::test]
+    async fn ch45_retain_disabled_local_keeps_the_latest_chain() {
+        let site = Site::new().await;
+        let today = day("2026-12-04");
+        let laid = daily(&site, before(today, 60), before(today, 60));
+        disable_local(&site);
+
+        retention_only(&site, at_two(today)).await;
+
+        assert_present(&site, &names(&laid, |d| d >= before(today, 60)));
+    }
+
+    // Scenario: 切っている間の保持だけの回が毎日続いても、時計が先へ進んだとはみなさない
+    #[tokio::test]
+    async fn ch45_retain_daily_rounds_do_not_change_the_last_skip() {
+        let site = Site::new().await;
+        let today = day("2026-12-04");
+        let laid = daily(&site, before(today, 40), before(today, 10));
+        disable_local(&site);
+
+        for offset in 0..=10 {
+            retention_only(&site, at_two(after(before(today, 10), offset))).await;
+        }
+
+        assert_absent(&site, &names(&laid, |d| d < before(today, 33)));
+        assert_eq!(site.status().retention_skipped, None);
+    }
+
+    // Scenario: 切っている間に時計が 40 日進んだ保持だけの回は、古い組を消さない
+    #[tokio::test]
+    async fn ch45_retain_clock_ahead_keeps_sets_and_records_reason() {
+        let site = Site::new().await;
+        let today = day("2026-12-04");
+        let laid = daily(&site, before(today, 60), before(today, 60));
+        disable_local(&site);
+        retention_only(&site, at_two(today)).await;
+        let before_jump = site.folders();
+
+        retention_only(&site, at_two(after(today, 40))).await;
+
+        assert_eq!(site.folders(), before_jump);
+        assert_eq!(skipped(&site), Some(RetentionSkip::ClockAhead));
+        assert_present(&site, &names(&laid, |_| true));
+    }
+
+    // Scenario: 保持だけの回は、取れていないの数え始めにならない
+    #[tokio::test]
+    async fn ch45_retain_rounds_do_not_start_failure_counters() {
+        let site = Site::new().await;
+        let today = day("2026-12-04");
+        daily(&site, before(today, 40), before(today, 1));
+        disable_local(&site);
+
+        for offset in 0..3 {
+            retention_only(&site, at_two(after(today, offset))).await;
+        }
+
+        let status = site.status();
+        assert_eq!(status.first_attempt, None);
+        assert_eq!(status.failing_since, None);
+    }
+
     /// 空きが全く無いドライブにする。
     fn fill_drive(site: &Site) {
         *site.space.lock().unwrap() = DriveSpace {
