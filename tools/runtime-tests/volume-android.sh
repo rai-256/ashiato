@@ -53,9 +53,13 @@ run_volume() {
   fi
 
   serial=${SERIAL:-emulator-5554}
-  emu_start "$avd" -wipe-data -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot
-  emu_wait_device "$serial" || return 2
-  emu_wait_boot "$serial" || return 2
+  if adb -s "$serial" get-state >/dev/null 2>&1; then
+    : # android-emulator-runner が起こした端末を再利用する。
+  else
+    emu_start "$avd" -wipe-data -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot
+    emu_wait_device "$serial" || return 2
+    emu_wait_boot "$serial" || return 2
+  fi
   adb -s "$serial" shell settings put global window_animation_scale 0
   adb -s "$serial" shell settings put global transition_animation_scale 0
   adb -s "$serial" shell settings put global animator_duration_scale 0

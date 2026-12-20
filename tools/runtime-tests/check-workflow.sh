@@ -24,17 +24,30 @@ check_workflow() {
   for job in volume-pc volume-android crash-restart issues; do
     grep -Eq "^  ${job}:$" "$workflow" || die "job が無い: $job"
   done
-  grep -Fq 'runs-on: ubuntu-24.04' "$workflow" || die 'ubuntu-24.04 の job が無い'
-  grep -Fq 'runs-on: windows-latest' "$workflow" || die 'windows-latest の job が無い'
-  grep -Fq '  crash-restart:' "$workflow" && grep -A8 -E '^  crash-restart:$' "$workflow" | grep -Fq 'timeout-minutes: 90' || die 'crash-restart の timeout が 90 分でない'
-  grep -Eq 'timeout-minutes: 60' "$workflow" || die '60 分 timeout の job が無い'
-  ! grep -Eq 'needs: *\[?plan|needs: plan' "$workflow" || die 'nightly の plan に依存している'
+  job_block() {
+    local job=$1
+    awk -v job="^  ${job}:$" '
+      $0 ~ job { found=1; print; next }
+      found && /^  [A-Za-z0-9_-]+:$/ { exit }
+      found { print }
+    ' "$workflow"
+  }
+  job_block volume-pc | grep -Fq 'runs-on: ubuntu-24.04' || die 'volume-pc が ubuntu-24.04 でない'
+  job_block volume-android | grep -Fq 'runs-on: ubuntu-24.04' || die 'volume-android が ubuntu-24.04 でない'
+  job_block crash-restart | grep -Fq 'runs-on: windows-latest' || die 'crash-restart が windows-latest でない'
+  job_block crash-restart | grep -Fq 'timeout-minutes: 90' || die 'crash-restart の timeout が 90 分でない'
+  for job in volume-pc volume-android issues; do
+    job_block "$job" | grep -Fq 'timeout-minutes: 60' || die "$job の timeout が 60 分でない"
+  done
+  ! job_block volume-pc | grep -Eq 'needs: *\[?plan|needs: plan' || die 'volume-pc が nightly の plan に依存している'
+  ! job_block volume-android | grep -Eq 'needs: *\[?plan|needs: plan' || die 'volume-android が nightly の plan に依存している'
+  ! job_block crash-restart | grep -Eq 'needs: *\[?plan|needs: plan' || die 'crash-restart が nightly の plan に依存している'
 
-  grep -Fq 'tools/runtime-tests/volume-pc.sh' "$workflow" || die 'volume-pc.sh が無い'
-  grep -Fq 'tools/runtime-tests/volume-android.sh' "$workflow" || die 'volume-android.sh が無い'
-  grep -Fq 'tools/release/package.sh windows' "$workflow" || die 'Windows の test-build が無い'
-  grep -Fq -- '--test-build' "$workflow" || die 'Windows の --test-build が無い'
-  grep -Fq 'tools/runtime-tests/crash-restart.sh' "$workflow" || die 'crash-restart.sh が無い'
+  job_block volume-pc | grep -Fq 'tools/runtime-tests/volume-pc.sh' || die 'volume-pc.sh が無い'
+  job_block volume-android | grep -Fq 'tools/runtime-tests/volume-android.sh' || die 'volume-android.sh が無い'
+  job_block crash-restart | grep -Fq 'tools/release/package.sh windows' || die 'Windows の test-build が無い'
+  job_block crash-restart | grep -Fq -- '--test-build' || die 'Windows の --test-build が無い'
+  job_block crash-restart | grep -Fq 'tools/runtime-tests/crash-restart.sh' || die 'crash-restart.sh が無い'
   [[ "$(grep -c 'GITHUB_STEP_SUMMARY' "$workflow")" -ge 3 ]] || die '各試験の job summary が無い'
   [[ "$(grep -c 'tools/runtime-tests/xfail.sh list' "$workflow")" -ge 3 ]] || die '各試験の xfail 表が無い'
   [[ "$(grep -c 'actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02' "$workflow")" -ge 3 ]] || die '結果 artifact の action 固定が無い'
@@ -42,15 +55,14 @@ check_workflow() {
 
   grep -Fq "needs: [volume-pc, volume-android, crash-restart]" "$workflow" || die 'issues の needs が違う'
   grep -Fq "if: always() && github.event_name == 'schedule'" "$workflow" || die 'issues の schedule 条件が無い'
-  grep -A8 -E '^  issues:$' "$workflow" | grep -Fq 'issues: write' || die 'issues job の権限が無い'
-  if awk '/^  issues:/{seen=1; next} seen && /^[^ ]/{exit} !seen && /issues: write/{exit 1}' "$workflow"; then
-    :
-  else
-    die 'issues: write が issues job 以外にある'
-  fi
-  grep -Fq 'report.sh' "$workflow" || die 'report.sh が無い'
-  grep -Fq "failed" "$workflow" || die 'failed の報告が無い'
-  grep -Fq "not-run" "$workflow" || die 'not-run の報告が無い'
+  job_block issues | grep -Fq 'issues: write' || die 'issues job の権限が無い'
+  for job in volume-pc volume-android crash-restart; do
+    ! job_block "$job" | grep -Fq 'issues: write' || die "$job に issues: write がある"
+  done
+  job_block issues | grep -Fq "if: always() && github.event_name == 'schedule'" || die 'issues job の schedule 条件が無い'
+  job_block issues | grep -Fq 'report.sh' || die 'issues job に report.sh が無い'
+  job_block issues | grep -Fq "failed" || die 'issues job に failed の報告が無い'
+  job_block issues | grep -Fq "not-run" || die 'issues job に not-run の報告が無い'
 }
 
 self_test() {
