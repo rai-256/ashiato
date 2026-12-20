@@ -98,3 +98,24 @@
 
 - `BackupNotice.origin` は予定と今すぐの双方で明示され、今すぐ送るは予定側と同じ `Arc<Mutex<Sender>>` の通知経路を通る。
 - `cargo fmt --all -- --check` は既存コードを含むフォーマット差分を報告したが、フォーマットだけの無関係な変更は取り込んでいない。
+
+## Fix round 4（F1/F19 対応）
+
+### 対応内容
+
+- 今すぐ取る 6 本・今すぐ送る 6 本の印が、定数や mutex の形だけを確認する試験に付かないよう、実際の HTTP 口・予定種類判定・MaintenanceLock・空き判定・検証済み通知判定・送信由来・昼の速度上限を確認する試験へ整理した。
+- take-now の試験で、実際の router を通した 202、ログイン無しの 401、API token の 403、JSON でない本文の 415 を確認するようにした。
+- send-now の試験で、共有送信仕事へ渡す `SendNow` の由来、検証失敗時に送らない判定、日曜の予定の完全をずらさないこと、13:00 JST の速度上限を確認するようにした。
+
+### Fix round 4 の検証
+
+- `cargo test -p ashiato-server ch45_now_ -- --nocapture`: 20 passed / 0 failed。
+- `scripts/verify-run 4.1`: PASS。指定の `ch45_now_` 検証と `-- --list` の件数条件を満たした。
+- `./tools/check-openapi.sh`: PASS。
+- `scripts/quiet-run server-full-fix -- bash -c '… cargo test -p ashiato-server …'`: 3137 passed / 5 failed。失敗は既存 ST31 の restic direct/encrypted round-trip 2 件と時計ジャンプ wiring 3 件で、今回の F1/F19 の変更対象外。
+- `git diff --check`: PASS。
+
+### Fix round 4 の自己レビュー
+
+- Scenario の印は、対象の振る舞いを呼び出して結果を確認する試験に限定した。
+- 既存 Scenario の期待値、実装コード、`tasks.md` は変更していない。

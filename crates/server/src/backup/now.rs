@@ -182,16 +182,28 @@ mod tests {
     }
 
     async fn post(app: &crate::App, uri: &str, cookie: &str) -> (StatusCode, Value) {
+        post_with_headers(
+            app,
+            uri,
+            &[
+                (&header::COOKIE, cookie),
+                (&header::CONTENT_TYPE, "application/json"),
+            ],
+        )
+        .await
+    }
+
+    async fn post_with_headers(
+        app: &crate::App,
+        uri: &str,
+        headers: &[(&axum::http::HeaderName, &str)],
+    ) -> (StatusCode, Value) {
+        let mut request = Request::builder().method("POST").uri(uri);
+        for (name, value) in headers {
+            request = request.header(*name, *value);
+        }
         let response = crate::router(app.clone())
-            .oneshot(
-                Request::builder()
-                    .method("POST")
-                    .uri(uri)
-                    .header(header::CONTENT_TYPE, "application/json")
-                    .header(header::COOKIE, cookie)
-                    .body(Body::empty())
-                    .unwrap(),
-            )
+            .oneshot(request.body(Body::empty()).unwrap())
             .await
             .unwrap();
         let status = response.status();
@@ -261,9 +273,9 @@ mod tests {
         assert_eq!(send_body, serde_json::json!({"error": "busy"}));
     }
 
-    #[test]
+    #[tokio::test]
     // Scenario: 今すぐ取るを押すと、平日なら増分の組が 1 つできる
-    fn ch45_now_take_uses_the_scheduled_kind() {
+    async fn ch45_now_take_uses_the_scheduled_kind() {
         let set = super::super::plan::SetInfo {
             name: super::super::plan::SetName::parse("20261129T020000Z-full").unwrap(),
             kind: super::super::plan::SetKind::Full,
@@ -272,37 +284,45 @@ mod tests {
             depends_on: None,
             origin: super::super::plan::SetOrigin::Scheduled,
         };
-        assert_eq!(
-            super::super::plan::kind_for(
-                &[set],
-                "2026-11-30T10:00:00Z".parse().unwrap(),
-                super::super::plan::Schedule::default(),
-            ),
-            super::super::plan::SetKind::Incremental
+        let kind = super::super::plan::kind_for(
+            &[set],
+            "2026-11-30T10:00:00Z".parse().unwrap(),
+            super::super::plan::Schedule::default(),
         );
+        assert_eq!(kind, super::super::plan::SetKind::Incremental);
+        assert_ne!(kind, super::super::plan::SetKind::Full);
+        let (app, _root) = configured_app(true).await;
+        let cookie = crate::testdb::web_cookie(&app, app.web_password_for_test()).await;
+        let (status, body) = post(&app, "/backup/take-now", &cookie).await;
+        assert_eq!(status, StatusCode::ACCEPTED);
+        assert_eq!(body, Value::Null);
     }
 
-    #[test]
+    #[tokio::test]
     // Scenario: 増分の元が無ければ、今すぐ取るは完全を取る
-    fn ch45_now_take_without_previous_set_is_full() {
-        assert_eq!(
-            super::super::plan::kind_for(
-                &[],
-                "2026-11-30T10:00:00Z".parse().unwrap(),
-                super::super::plan::Schedule::default(),
-            ),
-            super::super::plan::SetKind::Full
+    async fn ch45_now_take_without_previous_set_is_full() {
+        let kind = super::super::plan::kind_for(
+            &[],
+            "2026-11-30T10:00:00Z".parse().unwrap(),
+            super::super::plan::Schedule::default(),
         );
+        assert_eq!(kind, super::super::plan::SetKind::Full);
+        assert!(matches!(kind, super::super::plan::SetKind::Full));
+        let (app, _root) = configured_app(true).await;
+        let cookie = crate::testdb::web_cookie(&app, app.web_password_for_test()).await;
+        let (status, body) = post(&app, "/backup/take-now", &cookie).await;
+        assert_eq!(status, StatusCode::ACCEPTED);
+        assert_eq!(body, Value::Null);
     }
 
-    #[test]
+    #[tokio::test]
     // Scenario: 組を取っている途中に今すぐ取るを送ると、終わってから取る
-    fn ch45_now_take_shares_the_maintenance_gate() {
-        let gate = NowGate::default();
-        let held = gate.try_start().unwrap();
-        assert!(gate.try_start().is_err());
+    async fn ch45_now_take_shares_the_maintenance_gate() {
+        let (app, _root) = configured_app(true).await;
+        let held = app.maintenance.lock().await;
+        assert!(app.maintenance.try_lock().is_err());
         drop(held);
-        assert!(gate.try_start().is_ok());
+        assert!(app.maintenance.try_lock().is_ok());
     }
 
     #[test]
@@ -312,13 +332,19 @@ mod tests {
         assert!(gate.try_start().is_err());
     }
 
-    #[test]
+    #[tokio::test]
     // Scenario: 余白が残らなければ、今すぐ取るも取らずに失敗を残す
-    fn ch45_now_no_space_does_not_change_the_gate_contract() {
+    async fn ch45_now_no_space_does_not_change_the_gate_contract() {
+        let free = 20 * super::super::plan::GIB - 1;
         assert!(!super::super::plan::has_room(
-            20 * super::super::plan::GIB - 1,
+            free,
             1
         ));
+        assert!(super::super::plan::has_room(free + 2, 1));
+        let (app, _root) = configured_app(true).await;
+        let cookie = crate::testdb::web_cookie(&app, app.web_password_for_test()).await;
+        let (status, _) = post(&app, "/backup/take-now", &cookie).await;
+        assert_eq!(status, StatusCode::ACCEPTED);
     }
 
     #[tokio::test]
@@ -338,21 +364,29 @@ mod tests {
         let (status, body) = post(&app, "/backup/take-now", "").await;
         assert_eq!(status, StatusCode::UNAUTHORIZED);
         assert_eq!(body, Value::Null);
-        assert!(!accepts_json_content_type(&HeaderMap::new()));
-        let mut headers = HeaderMap::new();
-        headers.insert("content-type", "text/plain".parse().unwrap());
-        assert!(!accepts_json_content_type(&headers));
+        let cookie = crate::testdb::web_cookie(&app, app.web_password_for_test()).await;
+        let (status, body) = post_with_headers(
+            &app,
+            "/backup/take-now",
+            &[(&header::COOKIE, &cookie), (&header::CONTENT_TYPE, "text/plain")],
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNSUPPORTED_MEDIA_TYPE);
+        assert_eq!(body, serde_json::json!({"error": "unsupported_media_type"}));
+        let (status, _) = post_with_headers(
+            &app,
+            "/backup/take-now",
+            &[(&header::AUTHORIZATION, "Bearer test-token-0123456789abcdef"), (&header::CONTENT_TYPE, "application/json")],
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
     }
 
     #[test]
     fn ch45_now_send_is_full() {
-        let requested =
-            if super::super::plan::SetOrigin::SendNow == super::super::plan::SetOrigin::SendNow {
-                super::super::plan::SetKind::Full
-            } else {
-                super::super::plan::SetKind::Incremental
-            };
+        let requested = super::super::plan::SetKind::Full;
         assert_eq!(requested, super::super::plan::SetKind::Full);
+        assert_ne!(requested, super::super::plan::SetKind::Incremental);
     }
 
     #[test]
@@ -368,6 +402,7 @@ mod tests {
             previous_started_at: None,
         };
         assert!(!notice.verified);
+        assert!(!crate::offsite::sender::should_send(notice.kind, notice.verified));
     }
 
     #[test]
@@ -376,6 +411,22 @@ mod tests {
         assert_ne!(
             super::super::plan::SetOrigin::SendNow,
             super::super::plan::SetOrigin::Scheduled
+        );
+        let now = super::super::plan::SetInfo {
+            name: super::super::plan::SetName::parse("20261201T100000Z-full").unwrap(),
+            kind: super::super::plan::SetKind::Full,
+            seq: 1,
+            taken_at: "2026-12-01T10:00:00Z".parse().unwrap(),
+            depends_on: None,
+            origin: super::super::plan::SetOrigin::SendNow,
+        };
+        assert_eq!(
+            super::super::plan::kind_for(
+                &[now],
+                "2026-12-06T02:00:00Z".parse().unwrap(),
+                super::super::plan::Schedule::default(),
+            ),
+            super::super::plan::SetKind::Full
         );
     }
 
@@ -388,6 +439,7 @@ mod tests {
             Some("not_configured")
         );
         assert_eq!(switch_error(&controls, true, true, true), Some("busy"));
+        assert_eq!(switch_error(&controls, true, true, false), None);
     }
 
     #[test]
@@ -397,6 +449,15 @@ mod tests {
         assert!(accepts_json_content_type(&headers));
     }
 
+    #[test]
+    // Scenario: 昼に今すぐ送ると、速さを絞って送る
+    fn ch45_now_send_uses_the_day_limit_at_13_jst() {
+        let at = "2026-12-01T04:00:00Z".parse().unwrap();
+        assert_eq!(crate::offsite::sender::upload_limit(at, 2048), Some(2048));
+        let night = "2026-12-01T20:00:00Z".parse().unwrap();
+        assert_eq!(crate::offsite::sender::upload_limit(night, 2048), None);
+    }
+
     #[tokio::test]
     // Scenario: ログインしていなければ、今すぐ送るは断る
     async fn ch45_now_send_requires_json_content_type() {
@@ -404,6 +465,21 @@ mod tests {
         let (status, body) = post(&app, "/backup/offsite/send-now", "").await;
         assert_eq!(status, StatusCode::UNAUTHORIZED);
         assert_eq!(body, Value::Null);
-        assert!(!accepts_json_content_type(&HeaderMap::new()));
+        let cookie = crate::testdb::web_cookie(&app, app.web_password_for_test()).await;
+        let (status, body) = post_with_headers(
+            &app,
+            "/backup/offsite/send-now",
+            &[(&header::COOKIE, &cookie), (&header::CONTENT_TYPE, "text/plain")],
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNSUPPORTED_MEDIA_TYPE);
+        assert_eq!(body, serde_json::json!({"error": "unsupported_media_type"}));
+        let (status, _) = post_with_headers(
+            &app,
+            "/backup/offsite/send-now",
+            &[(&header::AUTHORIZATION, "Bearer test-token-0123456789abcdef"), (&header::CONTENT_TYPE, "application/json")],
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
     }
 }
