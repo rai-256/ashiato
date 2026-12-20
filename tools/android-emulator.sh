@@ -152,7 +152,7 @@ fi
 # 採寸専用テストは usage access の許可とイベント生成を `tools/usage-volume.sh` が準備して明示実行する。
 (cd collector-android && ./gradlew -q :app:connectedDebugAndroidTest -Pashiato.baseUrl=http://127.0.0.1:18787 \
    -Pandroid.testInstrumentationRunnerArguments.notAnnotation="$A" \
-   -Pandroid.testInstrumentationRunnerArguments.notClass="dev.ashiato.collector.St56BackupTest,dev.ashiato.collector.UsageVolumeInstrumentedTest,dev.ashiato.collector.St58PackageReplacedInstrumentedTest")
+   -Pandroid.testInstrumentationRunnerArguments.notClass="dev.ashiato.collector.St56BackupTest,dev.ashiato.collector.UsageVolumeInstrumentedTest,dev.ashiato.collector.Ch46VolumeInstrumentedTest,dev.ashiato.collector.St58PackageReplacedInstrumentedTest")
 keep_stage
 # St56BackupTest は instrumentation が対象プロセス内で動くため、データ消去と restore は
 # テストプロセスの外で行う。Gradle の connected task は invocation 後に APK を外すので、
