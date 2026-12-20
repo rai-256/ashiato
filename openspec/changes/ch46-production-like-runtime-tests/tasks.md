@@ -73,7 +73,7 @@
   Scenario: `印の付いた試験が落ちても、全体は通り、印の一覧が出る`・`印の付いた試験が通ってしまえば、落とす`・`issue の番号の無い印は、表の検査が落とす`
   検証: `tools/runtime-tests/xfail.sh --self-test` rc=0
   検証: `tools/runtime-tests/xfail.sh --check` rc=0
-- [ ] 3.3 `xfail.sh` に揺れる印を足す（design D13 の追記）。`xfail.txt` の行に 3 つ目の欄 `flaky` があれば、`apply` は rc=1 で「既知の失敗 #<番号>」、rc=0 で「再現しなかった（#<番号> は開いたまま）」を出して、どちらも 0 を返す（2・3 はそのまま）。
+- [x] 3.3 `xfail.sh` に揺れる印を足す（design D13 の追記）。`xfail.txt` の行に 3 つ目の欄 `flaky` があれば、`apply` は rc=1 で「既知の失敗 #<番号>」、rc=0 で「再現しなかった（#<番号> は開いたまま）」を出して、どちらも 0 を返す（2・3 はそのまま）。
   3 つ目の欄が `flaky` 以外の語なら `--check` が落とす。`list` の表に種類（`ふつう`・`揺れる`）の列を足す。`--self-test` に、揺れる印の rc=0・rc=1、知らない種類の語の `--check` を足す。
   Scenario: `揺れる印の付いた試験が通っても、全体は通り、不具合は開いたまま残る`
   検証: `tools/runtime-tests/xfail.sh --self-test` rc=0
