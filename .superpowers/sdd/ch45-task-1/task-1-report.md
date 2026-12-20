@@ -61,3 +61,23 @@
 
 - `schedule_changed_at` は後続の設定保存処理が予定変更時に記録し、`enabled_since` は入れ直し時刻だけを表す形にした。旧 controls JSON は `serde(default)` で読める。
 - `cargo fmt --all` と全 lib テスト後に差分を確認し、Task 1 の指摘以外の機能変更は加えていない。
+
+## Fix round 2
+
+- F1/F11: Scenario の印を該当する試験へ移し、「今すぐ取るの失敗」は予定の失敗回数を増やさない回帰試験、「外付けが戻る」は既定置き場への先行取得・9:00 の選択置き場への 1 回取得・14:59 までの再取得なしを確認する試験にした。
+- F3: 予定変更後の完全から増分への一時的な上書きは、変更後の新しい予定の完全が目録に現れた時点で終了するようにした。
+- F4/F12: `controls::write` が既存の予定との差分を保存時刻つきで記録し、`enabled_since` と独立した `schedule_changed_at` を本番の書き込み経路で生成するようにした。
+
+### Fix round 2 TDD Evidence
+
+- RED: `cargo test -p ashiato-server --lib ch45_plan_` の初回実行は、新規の外付け復帰試験で `sets_in` の引数型が合わずコンパイル失敗した。試験の実装が誤っていたため修正した。
+- GREEN: `scripts/quiet-run ch45-plan-focused -- cargo test -p ashiato-server --lib ch45_plan_` — 16 passed, 0 failed。
+- GREEN: `scripts/quiet-run ch45-writer-focused -- cargo test -p ashiato-server --lib ch45_controls_write_records_schedule_change_time` — 1 passed, 0 failed。
+- GREEN: `scripts/quiet-run ch45-recovery-focused -- cargo test -p ashiato-server --lib ch45_schedule_recovered_chosen_place_takes_once_before_next_due` — 1 passed, 0 failed。
+- 全体: `scripts/quiet-run server-lib-fix-round -- cargo test -p ashiato-server --lib` — 2879 passed, 0 failed, 4 ignored。
+- 項目検証: `scripts/verify-run 1.1` PASS、`scripts/verify-run 1.2` PASS。証跡は `openspec/changes/ch45-backup-controls-web/evidence.jsonl` に追記された。
+
+### Fix round 2 self-review
+
+- `cargo fmt --all -- --check` と `git diff --check` は通過した。
+- `python3 scripts/check_scenarios.py .` は後続 Task が担保する CH45 Scenario 113 件不足で FAIL した。今回移動した Task 1 の印ではなく、Task 2 以降の未実装 Scenario が原因である。
