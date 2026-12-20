@@ -225,6 +225,22 @@ deep.md の「本人の答え」にある数値・列挙・する/しないは�
 - `soak-install.sh` も観測の部品を使い、`--self-test` は `rust` の job で走らせる
 - `backup-install.sh --self-test`（`rust` の job）は、判定が壊れた値で落ちること・合言葉を psql の引数に載せないこと・`--list` と実地の印の一致を偽の道具で見て、観測の検査も呼ぶ
 
+## 5.5 本番相当の実行時試験（CH46）
+
+CH46 の実行時試験は `tools/runtime-tests/` に置く。製品のコードや配布物は変更せず、次の置き場と入口で走らせる。
+
+| 試験の種類 | 置き場 | 走らせ方 |
+|---|---|---|
+| まっさらな Windows への導入 | 本人の Windows 側の Windows Sandbox（網を切ったもの）。確認バッチの準備では PR の入口から走る | `tools/runtime-tests/sandbox-install.sh --path fresh --zips <置き場>`。更新経路は `--path upgrade`（前の版の zip も渡す）。Sandbox と `gh` が必要な入口は `tools/workbox.json` の `host_only` で作業箱の外へ出す |
+| 本物の大きさのデータ | 夜間の `runtime-nightly.yml`。PC は Linux の本物の DB、携帯は Android エミュレータ | `tools/runtime-tests/volume-pc.sh` と `tools/runtime-tests/volume-android.sh`。後者は `am instrument -e ashiatoVolumeRows <量>` で専用の計測テストを呼ぶ。自己試験は各スクリプトの `--self-test` |
+| 異常終了と再起動 | 夜間の `runtime-nightly.yml` の Windows runner（PR と `runtime-check/**` の push でも起動） | `tools/runtime-tests/crash-restart.sh <サーバの zip> <収集アプリの zip>`。収集アプリを 25 秒後・5 分後に起こす場面、サーバの再起動、6 時間超の未送信通知を確かめる |
+
+全スクリプトの終了コードは、`0` = 通った、`1` = 試験が落ちた、`2` = 前提を満たせず走らなかった、`3` = 本番の守りで断った、で統一する。夜間 workflow は rc とログを成果物に保存し、`xfail.sh apply` に渡す。既知の失敗は `tools/runtime-tests/xfail.txt` に `<試験の名前><TAB>#<issue番号>` で置き、`xfail.sh list` の Markdown 表を job summary に出す。印のある rc=1 は既知の失敗として 0 にし、印のある rc=0 は印が古いとして 1 にする。rc=2・3 は置き換えない。
+
+rc=1 または rc=2 の結果は `tools/runtime-tests/report.sh <試験の名前> <failed|not-run> <段の名前> <ログの URL か置き場>` で受け皿へ送る。同じ表題の開いた issue があれば追記し、無ければラベル `依頼`・`寝かせ中`・`実行時試験` を付けて開く。issue 本文には試験名・段名・結果の種類・ログへのリンクだけを書く。
+
+本番の守りは、入れる・止める処理の前に `runtime_guard` を呼ぶ。Windows Sandbox の `WDAGUtilityAccount` と GitHub Actions runner 以外では、`ashiato-server`・`ashiato-db`・`ashiato-server-dev`・`ashiato-db-dev` の登録を検査し、登録があれば何も変更せず rc=3 で断る。本人の PC の `C:\ProgramData\ashiato`・`C:\Program Files\ashiato`・サービス・動いている収集アプリには触れず、強制終了は試験が起こした PID にだけ `/PID` で向ける。
+
 ## 6. tasks の検証コマンドは実在し、rc=0 になる
 
 - 各タスクの本文に検証を書く。「動いた」ではなく**コマンドと終了コード**
