@@ -119,6 +119,18 @@ fn place_from_config(config: Option<&super::run::BackupConfig>) -> String {
         .unwrap_or_else(|| "default".to_owned())
 }
 
+fn weekday_name(day: chrono::Weekday) -> &'static str {
+    match day {
+        chrono::Weekday::Mon => "mon",
+        chrono::Weekday::Tue => "tue",
+        chrono::Weekday::Wed => "wed",
+        chrono::Weekday::Thu => "thu",
+        chrono::Weekday::Fri => "fri",
+        chrono::Weekday::Sat => "sat",
+        chrono::Weekday::Sun => "sun",
+    }
+}
+
 fn place_from_values(
     config: Option<&super::run::BackupConfig>,
     values: &BTreeMap<String, String>,
@@ -144,14 +156,15 @@ fn place_from_values(
 }
 
 fn response_settings(app: &crate::App) -> Result<BackupSettings, StatusCode> {
-    let config = app.backup.as_ref();
     let values = load_server(settings_path().as_deref())?;
-    let controls = match config {
+    let config = refreshed_config(app, &values);
+    let config_ref = config.as_deref();
+    let controls = match config_ref {
         Some(c) => controls::read_or_default(&c.controls_file())
             .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
         None => Controls::default(),
     };
-    let key_fingerprint = config
+    let key_fingerprint = config_ref
         .and_then(|c| crate::offsite::key::read_stored(&c.state_dir).ok().flatten())
         .map(|key| key.fingerprint());
     Ok(BackupSettings {
@@ -164,15 +177,11 @@ fn response_settings(app: &crate::App) -> Result<BackupSettings, StatusCode> {
                 .unwrap()
                 .to_owned(),
             hour: controls.hour,
-            full_weekday: serde_json::to_value(controls.full_weekday)
-                .unwrap()
-                .as_str()
-                .unwrap()
-                .to_owned(),
+            full_weekday: weekday_name(controls.full_weekday).to_owned(),
             encrypt: values
                 .get("ASHIATO_BACKUP_ENCRYPT")
                 .is_some_and(|v| v == "true"),
-            place: place_from_values(config, &values),
+            place: place_from_values(config_ref, &values),
         },
         offsite: OffsiteSettings {
             enabled: controls.offsite.enabled,
@@ -193,6 +202,26 @@ fn response_settings(app: &crate::App) -> Result<BackupSettings, StatusCode> {
             .collect(),
         settings_changeable: settings_path().is_some(),
     })
+}
+
+/// `server.json` は設定口が書き換えるため、表示のたびに起動時の値を再利用しない。
+/// 破損した途中の設定は表示を 500 にせず、従来の起動時設定で既存の状態を読めるようにする。
+fn refreshed_config<'a>(
+    app: &'a crate::App,
+    server_values: &BTreeMap<String, String>,
+) -> Option<std::borrow::Cow<'a, super::run::BackupConfig>> {
+    let Some(started) = app.backup.as_ref() else {
+        return None;
+    };
+    if settings_path().is_none() {
+        return Some(std::borrow::Cow::Borrowed(started));
+    }
+    let mut values: BTreeMap<String, String> = std::env::vars().collect();
+    values.extend(server_values.clone());
+    match super::run::BackupConfig::from_values(app.channel, &values) {
+        Ok(config) => Some(std::borrow::Cow::Owned(config)),
+        Err(_) => Some(std::borrow::Cow::Borrowed(started)),
+    }
 }
 
 async fn authorize_web(app: &crate::App, headers: &HeaderMap) -> Result<(), Response> {

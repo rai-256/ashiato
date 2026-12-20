@@ -63,3 +63,28 @@
 ### 残る懸念
 
 - レビュー F4 の「12 Scenario すべてを HTTP 経路で担保する」要求は、認証境界の HTTP 試験を追加したが、12 本すべての完全な経路試験まではこの fix round では追加できていない。後続 Task の画面・置き場の責務を先取りしないため、ここは DONE_WITH_CONCERNS とする。
+
+## Fix round 2（レビュー指摘 F2 / F4 / F8）
+
+### 対応
+
+- F2: `GET /backup/settings` の応答ごとに環境値と現在の `server.json` を合成して `BackupConfig` を再構成し、起動し直さずに場所・鍵の状態・暗号化設定を読み直すようにした。壊れた設定を表示時に起動時設定へ戻すフォールバックも残した。
+- F4: `GET` と両方の `PUT` を実際の router 経由で通すラウンドトリップ試験を追加した。既定値、無効な予定、予定の保存、秘密値を含む offsite 設定の保存と再表示を確認する。
+- F8: 設定ファイルに実際の rest-server パスワードを置いた HTTP 応答と保存後の再読込で、その文字列が返らないことを確認する試験にした。
+- 曜日の応答を仕様の小文字（`sun`〜`sat`）で返す変換を追加した。
+
+### 検証
+
+- `scripts/verify-run 5.1 --focused` — PASS。
+- `scripts/verify-run 5.1` — PASS。実行ログでは設定テスト 25 本が `25 passed`、OpenAPI 検査も PASS。
+- `scripts/verify-run 5.2` — PASS。実行ログでは ST59 テスト 41 本が `41 passed`。
+- `git diff --check` — PASS。
+
+### TDD Evidence
+
+- RED: HTTP ラウンドトリップ試験を追加後、初回実行で応答曜日が `Sun` のため `sun` 期待に失敗した。仕様の小文字形式を確認できる実装上の失敗だった。
+- GREEN: `scripts/quiet-run ch45-http4 -- cargo test -p ashiato-server ch45_settings_http_round_trip_reads_and_writes_all_setting_` — rc=0。
+
+### 残る懸念
+
+- F4 の「12 本すべての Scenario を HTTP 経路で完全に担保する」は、今回の変更範囲では代表的な router 試験を追加した段階で、12 本すべてを個別の完全経路試験にはしていない。後続 Task の置き場・画面責務を先取りしていない。
