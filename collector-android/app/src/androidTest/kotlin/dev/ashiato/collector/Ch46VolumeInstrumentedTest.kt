@@ -72,6 +72,7 @@ class Ch46VolumeInstrumentedTest {
         )
 
         skipHealthPermissionStep(context)
+        // MainActivity 経路は大量控えで input dispatch timeout になったため、UI の揺らぎを除いて送信量を測る。
         context.startForegroundService(
             Intent(context, LocationService::class.java)
                 .putExtra(MainActivity.EXTRA_STARTED_FROM_FOREGROUND, true),
