@@ -88,6 +88,10 @@ run_volume() {
     return 1
   }
   printf '%s\n' "$output"
+  if grep -q 'Input dispatching timed out' <<<"$output"; then
+    echo '落ちた（MainActivity が Input dispatching timed out で応答しない）' >&2
+    return 1
+  fi
   if ! grep -q '^OK (1 test)' <<<"$output"; then
     echo '落ちた（携帯の未送信の件数または捨てた件数が期待と違う）' >&2
     return 1
