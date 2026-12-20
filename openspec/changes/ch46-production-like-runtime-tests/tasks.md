@@ -143,7 +143,7 @@
 
 ## Task 8: 異常終了と再起動の試験（design D10。【Q12】）
 
-- [ ] 8.1 `tools/runtime-tests/crash-restart.sh <サーバの zip> <収集アプリの zip>` を書く（Windows の CI の runner で走る。入口で `guard.sh`。zip は試験の組み立て `package.sh windows … --test-build`）。配る形で入れ、
+- [x] 8.1 `tools/runtime-tests/crash-restart.sh <サーバの zip> <収集アプリの zip>` を書く（Windows の CI の runner で走る。入口で `guard.sh`。zip は試験の組み立て `package.sh windows … --test-build`）。配る形で入れ、
   まず同じ名前の別のプロセス（収集アプリの exe を別の置き場に写して起こす）を立てて番号を控え、spec の 3 つの場面を順に走らせる（各場面で積む未送信は 400 件まで）:
   (1) 未送信を積んで収集アプリを起こし、DB の行数が増え始めたら起こしたプロセスの番号で強制終了 → 25 秒後に起こす／同じく強制終了 → 5 分後に起こす。止める前の識別子が全部 1 行ずつ DB にある・起こした後の記録がある・5 分の方で止まっていた期間の記録が 1 件ある。
   (2) 束を送っている最中にサーバのプロセス（`sc.exe queryex ashiato-server` の番号）を強制終了し、サービスを起こし直す。止める前の識別子が全部 1 行ずつ DB にある。
