@@ -33,20 +33,81 @@ observation_ok() {
 }
 
 self_test() {
-  local port=$((20000 + ($$ % 10000))) server_pid status work_self
+  local port=$((20000 + ($$ % 10000))) server_pid= work_self line sent refused left
   work_self=$(mktemp -d "${TMPDIR:-/tmp}/ashiato-volume-pc-self.XXXXXX")
   trap 'kill "$server_pid" 2>/dev/null || true; wait "$server_pid" 2>/dev/null || true; rm -rf "$work_self"' RETURN
-  python3 -c 'import sys; from http.server import BaseHTTPRequestHandler,HTTPServer; H=type("H",(BaseHTTPRequestHandler,),{"do_POST":lambda s:(s.send_response(413),s.end_headers()),"log_message":lambda s,*a:None}); HTTPServer(("127.0.0.1",int(sys.argv[1])),H).serve_forever()' "$port" &
+  python3 - "$port" <<'PY' >"$work_self/server.log" 2>&1 &
+import json
+import sys
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+class Handler(BaseHTTPRequestHandler):
+    post_count = 0
+
+    def do_GET(self):
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        self.wfile.write(b'{"contract_version":1}')
+
+    def do_POST(self):
+        type(self).post_count += 1
+        if type(self).post_count == 1:
+            self.send_response(413)
+            self.end_headers()
+            return
+        length = int(self.headers.get("Content-Length", "0"))
+        rows = json.loads(self.rfile.read(length))
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        self.wfile.write(json.dumps([{"accepted": True} for _ in rows]).encode())
+
+    def log_message(self, *_args):
+        pass
+
+HTTPServer(("127.0.0.1", int(sys.argv[1])), Handler).serve_forever()
+PY
   server_pid=$!
-  for _ in $(seq 1 30); do curl -s -o /dev/null -X POST -w '%{http_code}' "http://127.0.0.1:$port/ingest" | grep -qx 413 && break; sleep 0.1; done
-  status=$(curl -s -o /dev/null -X POST -w '%{http_code}' "http://127.0.0.1:$port/ingest")
-  [[ "$status" == 413 ]]
+  for _ in $(seq 1 30); do curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/contract" | grep -qx 200 && break; sleep 0.1; done
+  status=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/contract")
+  if [[ "$status" != 200 ]]; then
+    echo "self-test: 偽の受け口の /contract が 200 を返さない（$status）" >&2
+    return 1
+  fi
   echo '== Scenario: 最大の溜まりの 2 倍の PC の未送信が、本物のサーバに欠けも重複も無く届く'
-  observation_ok 4 4 0 0 0
-  ! observation_ok 4 3 0 0 0
-  ! observation_ok 4 4 1 0 0
-  ! observation_ok 4 4 0 1 0
-  ! observation_ok 4 4 0 0 1
+  if ! observation_ok 4 4 0 0 0; then
+    echo 'self-test: 正常な観測を通せない' >&2
+    return 1
+  fi
+  if observation_ok 4 3 0 0 0; then return 1; fi
+  if observation_ok 4 4 1 0 0; then return 1; fi
+  if observation_ok 4 4 0 1 0; then return 1; fi
+  if observation_ok 4 4 0 0 1; then return 1; fi
+  if [[ ! -x "$root/target/debug/examples/volume_backlog" ]]; then
+    echo 'self-test: volume_backlog の build が無い' >&2
+    return 1
+  fi
+  if ! PC_BACKLOG_ROWS=4 PC_BODY_P50_BYTES=20 PC_BODY_P95_BYTES=20 PC_BODY_MAX_BYTES=20 \
+    "$root/target/debug/examples/volume_backlog" "http://127.0.0.1:$port" self-test >"$work_self/example.out" 2>"$work_self/example.err"; then
+    echo 'self-test: 偽の受け口への example 実行に失敗' >&2
+    sed -n '1,40p' "$work_self/example.err" >&2
+    return 1
+  fi
+  line=$(tail -n 1 "$work_self/example.out")
+  if [[ ! "$line" =~ ^device=([^[:space:]]+)[[:space:]]+sent=([0-9]+)[[:space:]]+413=([0-9]+)[[:space:]]+left=([0-9]+)$ ]]; then
+    echo "self-test: example の 1 行出力を読めない（$line）" >&2
+    return 1
+  fi
+  sent=${BASH_REMATCH[2]}; refused=${BASH_REMATCH[3]}; left=${BASH_REMATCH[4]}
+  if [[ "$sent" != 4 || "$refused" == 0 ]]; then
+    echo "self-test: 偽の 413 が example の出力に反映されない（$line）" >&2
+    return 1
+  fi
+  if observation_ok 4 "$sent" 0 "$left" "$refused"; then
+    echo 'self-test: 413 を含む偽の観測を正常と判定した' >&2
+    return 1
+  fi
   echo 'OK: volume-pc self-test (413 と DB の各判定を確認)'
 }
 
@@ -59,7 +120,7 @@ run_volume() {
   export DATABASE_URL="$(ashiato_db_url "${DATABASE_URL:?DATABASE_URL が無い}")"
   export BIND="127.0.0.1:$ASHIATO_HTTP_PORT"
   export API_TOKEN="${API_TOKEN:?API_TOKEN が無い}"
-  export STACK_RESET=1 HARNESS_VERIFY=1 COMPOSE_PROJECT_NAME="ashiato2-ch46"
+  export STACK_RESET=1 HARNESS_VERIFY=1
   setsid "$root/tools/stack.sh" up >"$work/stack.log" 2>&1 &
   stack_pid=$!
   stack_pgid=$(ps -o pgid= -p "$stack_pid" | tr -d ' ')
