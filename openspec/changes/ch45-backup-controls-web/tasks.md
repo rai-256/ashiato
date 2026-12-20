@@ -28,11 +28,11 @@
 
 ## Task 1: 予定の値と `controls.json`、予定の並びの判定
 
-- [ ] 1.1 `crates/server/src/backup/controls.rs`（D1・D18）: `controls.json` の読み書き（書きかけを残さない名前の替え・無ければ既定・読めなければ誤り）、予定の値の検査（`invalid_schedule`）、入切と切った時刻・入れ直した時刻・残っている写しの一覧の型。`plan.rs`（D2）: `due_at`・`kind_for` を予定の値から作る予定の時刻の並びに作り直し、`decide` の「今日」を「最後に過ぎた予定の時刻」に、失敗の回数を予定の時刻ごとに、今すぐの組（目録の `origin`）を数えない形にし、拠点内を切っている間は取らず、入れ直した時刻より前の予定を取り直さない。開発版は 30 分ずらす。
+- [x] 1.1 `crates/server/src/backup/controls.rs`（D1・D18）: `controls.json` の読み書き（書きかけを残さない名前の替え・無ければ既定・読めなければ誤り）、予定の値の検査（`invalid_schedule`）、入切と切った時刻・入れ直した時刻・残っている写しの一覧の型。`plan.rs`（D2）: `due_at`・`kind_for` を予定の値から作る予定の時刻の並びに作り直し、`decide` の「今日」を「最後に過ぎた予定の時刻」に、失敗の回数を予定の時刻ごとに、今すぐの組（目録の `origin`）を数えない形にし、拠点内を切っている間は取らず、入れ直した時刻より前の予定を取り直さない。開発版は 30 分ずらす。
   試験（印）: 「拠点内の予定の頻度と時刻と完全の曜日を、本人が画面で選べる」の `始まりの時刻を 4:00 に変えると、次の組は 4:00 に取る`・`完全の曜日を水曜に変えると、水曜に完全を取り、日曜は増分を取る`・`開発版の予定は 30 分ずれる` /「サーバは毎日の増分と毎週の完全のバックアップを自動で取る」で足した 3 本 /「取る時刻を逃したら、起動の後に取り直す」で足した 5 本 /「拠点内の組は状態の置き場の決まった場所に置き、系統で分ける」で足した `12 時間ごとの予定で外付けが戻ると、次の予定の時刻より前に選んだ置き場へ 1 回だけ取る`（ここでは `GET /backup/settings`・状態の欄・異常の種類で観る Scenario に印を置かない。それは Task 5・7。review/spec.md R4）
   検証: `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server ch45_plan_ && test "$(cargo test -p ashiato-server ch45_plan_ -- --list 2>/dev/null | grep -c ": test$")" -ge 12'` rc=0（`-- --list` で 12 本以上）
   絞った検証: `bash -c 'scripts/quiet-run ct -- cargo test -p ashiato-server --lib ch45_plan_'` rc=0
-- [ ] 1.2 既定の予定で ST30 の振る舞いが変わらないことを確かめる（作り直しの直後に見る）
+- [x] 1.2 既定の予定で ST30 の振る舞いが変わらないことを確かめる（作り直しの直後に見る）
   検証: `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server st30_ && test "$(cargo test -p ashiato-server st30_ -- --list 2>/dev/null | grep -c ": test$")" -ge 250'` rc=0（`-- --list` で 250 本以上）
 
 ## Task 2: 拠点内の切っている間の保持だけの回と、時計の守り
