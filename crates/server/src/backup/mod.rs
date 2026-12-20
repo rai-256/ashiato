@@ -378,12 +378,12 @@ impl Schedule {
                 tracing::warn!(kind = "backup_retention_failed", "保持だけの回に失敗");
             }
             if let Some(sender) = self.sender.clone() {
-                let state_dir = self.config.state_dir.clone();
+                let offsite_state_dir = self.config.offsite.state_dir.clone();
                 let _ = tokio::task::spawn_blocking(move || {
                     let mut sender = lock_sender(&sender);
                     if let Err(error) = sender.retain_only(started) {
                         crate::offsite::status::record_retention_failure(
-                            &state_dir, started, &error,
+                            &offsite_state_dir, started, &error,
                         );
                     }
                 })
