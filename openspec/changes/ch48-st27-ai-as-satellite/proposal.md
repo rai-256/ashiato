@@ -24,7 +24,7 @@ ST26 を前提に持つ理由は、AI の MCP のエンドポイントに語の�
   - 「外部 AI とローカル AI は、ほかの衛星と同じ衛星向けの API・承認・台帳で記録を読む」
   - 「本体は AI の問い合わせの API を持たず、衛星向けの API に語で探すエンドポイントを持たない」
 - 2 つの要求の Scenario をサーバの試験（新しいファイル）で固定する
-- 旧要件（凍結中）の FR-59・FR-60 と、FR-58 の ★ 2026-12-02 の最後の文に、CH48 で正典へ置き換えた印を 1 行ずつ置く（本文は書き換えない。design D2）
+- 旧要件（凍結中）の FR-59・FR-60 と、FR-58 の ★ 2026-12-02 の最後の文に、CH48 で正典へ置き換えた印を 1 行ずつ置く。整合の確認の C1 を受けて、記号の表の A-01・P-xx（表の直後）・FR-77 の ★・NFR-14 の「渡し方（A-01）」にも置く（計 6 行。本文は書き換えない。design D2）
 - ST27 を新しい形に直す: `docs/stories/stories.json` の ST27 の題・価値・壊してはいけないもの・完了の判定と requires（`[ST45]`）を直し、
   `scripts/make_story.py` で `docs/stories/ST27.md` を作り直す。`docs/stories/INDEX.md` の ST27 の行と capability の表の注記を直す（design D3）
 - `docs/handoff/ST27.md` に CH48 の節を足す（C6 の決着・C3／C4 の読み替え。design D4）
@@ -47,11 +47,11 @@ capability の前倒しは無い。INDEX の `ai-access`（AI からの問い合
 
 ## Impact
 
-- 触れるパス: `openspec/changes/ch48-st27-ai-as-satellite/**`・`docs/changes/CH48.md`・`docs/requirements.md`（置き換えの印 3 行）・
+- 触れるパス: `openspec/changes/ch48-st27-ai-as-satellite/**`・`docs/changes/CH48.md`・`docs/requirements.md`（置き換えの印 6 行）・`docs/audit/2026-12-20-ch48-fr59-fr60-consistency.md`（整合の確認）・
   `docs/stories/stories.json`・`docs/stories/ST27.md`・`docs/stories/INDEX.md`・`docs/handoff/ST27.md`・
   `crates/server/src/ch48_ai_satellite_tests.rs`（新規の試験）と `crates/server/src/lib.rs`（試験のモジュールの宣言 1 行）、
   `crates/server/src/st45_read_tests.rs`（試験の補助を `pub(crate)` にするだけ。必要なときだけ）。
-  `docs/stories/stories.json` と試験のファイルは申告（`lane.json`）に無いが、どちらも振る舞いの契約（API・送信の契約・移行）に触れない
+  `docs/stories/stories.json` と試験のファイルは申告（`lane.json`）に無いが、どちらも振る舞いの契約（API・送信の契約・移行）に触れない。`lib.rs` の試験のモジュールの宣言は分類の上では本番のコード（server）に数えられるので、実装の後の裏取りで code_verify の席が立つ（契約には触れないので路は外れない）。申告は機械の記録なので書き換えない
 - 正典 `openspec/specs/satellite-platform/spec.md` は archive で足される（この change の中で直接書かない）
 - 走っている change との重なり: 正典 `satellite-platform` と `docs/stories/INDEX.md` を同時に直している change は無い（2026-12-20。`openspec/changes/` の
   ch21・ch45・ch46・ch47・st31 は satellite-platform に delta を持たない）
