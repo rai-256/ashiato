@@ -42,6 +42,13 @@ printf '%s\n' "$*" >> "${PACKAGE_CALLS:?}"
 [[ "${PACKAGE_FAIL_KIND:-}" != "$1" ]] || { echo "fake build failure: $1" >&2; exit 23; }
 mkdir -p "$2"
 touch "$2/$1.ok"
+if [[ "$1" == server-windows ]]; then
+  mkdir -p "$2/fake-stage"
+  printf 'base license\n' >"$2/fake-stage/LICENSE"
+  printf 'base notices\n' >"$2/fake-stage/THIRD-PARTY-NOTICES.txt"
+  (cd "$2/fake-stage" && zip -q -r "$2/ashiato-server-test-windows-x86_64.zip" .)
+  rm -rf "$2/fake-stage"
+fi
 EOF
   chmod +x "$fake"
   echo "== Scenario: 配る形を壊した PR は、その PR の CI で落ちる"
@@ -61,6 +68,7 @@ EOF
   PACKAGE_CALLS="$calls" ASHIATO_BUILD_VERSION=wrong ASHIATO_PACKAGE_BUILD="$fake" "$0" windows "$work/windows" ||
     die 'Windows の配る経路が ASHIATO_BUILD_VERSION を持ち込んだ'
   grep -q '^server-windows ' "$calls" && grep -q '^collector-windows ' "$calls" || die 'Windows の build が走っていない'
+  # restic は build.sh server-windows が足す（番号付きの release と nightly も通る経路。review R75）。自己試験は build.sh --self-test-restic
   echo "OK: package の build 失敗を伝播した"
 }
 

@@ -73,6 +73,8 @@ impl Places {
             }),
             link,
             stop: &NEVER_STOPS,
+            encryption: None,
+            previous_full_fingerprint: None,
         })?;
         Ok(Taken { dir, manifest })
     }
@@ -399,6 +401,8 @@ fn st30_media_stops_when_the_server_stops() {
         previous_full: None,
         link: hard_link,
         stop: &stop,
+        encryption: None,
+        previous_full_fingerprint: None,
     };
     assert!(copy_files(&stage).is_ok());
     stop.request();
@@ -626,11 +630,11 @@ pub(crate) mod run {
     pub(crate) struct Site {
         root: TempDir,
         pub(crate) pool: sqlx::PgPool,
-        pub(super) now: Arc<Mutex<DateTime<Utc>>>,
+        pub(crate) now: Arc<Mutex<DateTime<Utc>>>,
         /// 差し込むドライブの大きさと空き（既定は余白を気にしない大きさ）。
-        pub(super) space: Arc<Mutex<DriveSpace>>,
+        pub(crate) space: Arc<Mutex<DriveSpace>>,
         /// 選んだ置き場（選んだフォルダと印）。`None` は選んでいない。
-        pub(super) chosen: Mutex<Option<(PathBuf, String)>>,
+        pub(crate) chosen: Mutex<Option<(PathBuf, String)>>,
     }
 
     impl Site {
@@ -672,7 +676,7 @@ pub(crate) mod run {
             sets
         }
 
-        pub(super) fn tool_file(&self, name: &str, body: &str) {
+        pub(crate) fn tool_file(&self, name: &str, body: &str) {
             fs::write(self.path("tools").join(name), body).unwrap();
         }
 
@@ -686,7 +690,7 @@ pub(crate) mod run {
         }
 
         /// 設定のファイル（`server.json`）の中身。
-        pub(super) fn settings(&self) -> BTreeMap<String, String> {
+        pub(crate) fn settings(&self) -> BTreeMap<String, String> {
             let url = |role: &str, pw: &str| {
                 let scheme = "postgres";
                 format!("{scheme}://{role}:{pw}@127.0.0.1:5999/ashiato")
@@ -745,7 +749,7 @@ pub(crate) mod run {
             self.config_for(Channel::Official, settings)
         }
 
-        pub(super) fn config_for(
+        pub(crate) fn config_for(
             &self,
             channel: Channel,
             settings: &BTreeMap<String, String>,
@@ -782,7 +786,7 @@ pub(crate) mod run {
 
         /// 置いた組の最後のものを、その置き場の最後に取れた組として状態の記録に残す
         /// （記録に無い置き場には増分を積まない。code.md R43）。
-        pub(super) fn remember(&self, sets_dir: &Path) {
+        pub(crate) fn remember(&self, sets_dir: &Path) {
             let mut record = self.status();
             let set = scan_sets(sets_dir).unwrap().sets.pop().unwrap();
             record.place_success.insert(
@@ -802,12 +806,12 @@ pub(crate) mod run {
             );
         }
 
-        pub(super) fn sets_dir(&self) -> PathBuf {
+        pub(crate) fn sets_dir(&self) -> PathBuf {
             self.path("state/backups/sets")
         }
 
         /// 置き場の直下の名前（並べ済み）。
-        pub(super) fn folders(&self) -> Vec<String> {
+        pub(crate) fn folders(&self) -> Vec<String> {
             let mut names: Vec<String> = fs::read_dir(self.sets_dir())
                 .unwrap()
                 .map(|e| e.unwrap().file_name().into_string().unwrap())
@@ -821,7 +825,7 @@ pub(crate) mod run {
         }
 
         /// サーバがこの `.part` を書き始めた記録（D54（仮））。
-        pub(super) fn record_writing(&self, part: &Path) {
+        pub(crate) fn record_writing(&self, part: &Path) {
             put(
                 &self.path("state/backups"),
                 "writing.json",
@@ -2976,7 +2980,7 @@ pub(crate) mod sched {
     use crate::purge_compaction_tests::{erase_body, filenodes, settle};
 
     /// 日本時間の時刻。2026-11-29 は日曜、11-30 は月曜。
-    pub(super) fn jst(text: &str) -> DateTime<Utc> {
+    pub(crate) fn jst(text: &str) -> DateTime<Utc> {
         format!("{text}+09:00").parse().unwrap()
     }
 
@@ -3000,7 +3004,7 @@ pub(crate) mod sched {
 
     /// `tokio` の時計を止め、`advance` だけで進むようにする。返した値を持つ間は、DB や道具を待っていても
     /// 時計が勝手に飛ばない（走っている別スレッドの仕事がある間、`tokio` は時計を自動で進めない）。
-    pub(super) fn freeze() -> mpsc::Sender<()> {
+    pub(crate) fn freeze() -> mpsc::Sender<()> {
         tokio::time::pause();
         let (hold, released) = mpsc::channel::<()>();
         drop(tokio::task::spawn_blocking(move || released.recv()));
@@ -3013,7 +3017,7 @@ pub(crate) mod sched {
     }
 
     /// 起きているサーバの予定の仕事。落とすと止まる。
-    pub(super) struct Server<'a> {
+    pub(crate) struct Server<'a> {
         site: &'a Site,
         reviews: watch::Receiver<u64>,
         task: tokio::task::JoinHandle<()>,
@@ -3045,11 +3049,11 @@ pub(crate) mod sched {
         }
 
         /// 起こして、最初の見直しが終わるまで待つ。
-        pub(super) async fn boot(site: &'a Site, at: &str) -> Server<'a> {
+        pub(crate) async fn boot(site: &'a Site, at: &str) -> Server<'a> {
             Self::boot_with(site, at, site.config(), MaintenanceLock::default()).await
         }
 
-        async fn boot_with(
+        pub(crate) async fn boot_with(
             site: &'a Site,
             at: &str,
             config: BackupConfig,
@@ -3067,7 +3071,7 @@ pub(crate) mod sched {
         }
 
         /// 壁時計を `at` にして、`tokio` の時計を見直し 1 回分進める。
-        pub(super) async fn tick(&mut self, at: DateTime<Utc>) {
+        pub(crate) async fn tick(&mut self, at: DateTime<Utc>) {
             self.tick_after(at, POLL).await;
         }
 
@@ -3080,7 +3084,7 @@ pub(crate) mod sched {
         }
 
         /// 壁時計を 1 分ずつ `until` まで進める。
-        pub(super) async fn run_until(&mut self, until: &str) {
+        pub(crate) async fn run_until(&mut self, until: &str) {
             let until = jst(until);
             loop {
                 let now = *self.site.now.lock().unwrap();
@@ -5464,7 +5468,7 @@ mod place {
         // 原本の段は、替わった方にもフォルダを作って書く
         put(&part, "media/a.jpg", b"a");
 
-        finish(&at, &part, &name, &set.manifest).unwrap_err();
+        finish(&at, &part, &name, &set.manifest, None).unwrap_err();
 
         assert!(names_in(&at.dir).is_empty());
     }

@@ -12,6 +12,9 @@ die() {
   local file
   echo "NG: $*" >&2
   if [[ -n "$current_scenario_work" ]]; then
+    # ディスクが尽きて落ちた回（os error 112）に、どこが埋まっていたかを次の CI で見る
+    echo "== 空き（$current_scenario_work と C:）:" >&2
+    df -h "$current_scenario_work" /c 2>&1 | tr -d '\r' >&2 || true
     for file in install.out prior.out retry.out trace; do
       [[ -s "$current_scenario_work/$file" ]] || continue
       echo "== $file の末尾（$current_scenario_work）:" >&2
@@ -764,6 +767,17 @@ run_scenario() {
   append_install_output "$output" "$trace"
   assert_scenario_result "$name" "$output" "$trace" "$rc" "$old_version" "$new_version"
   echo "== Scenario: $name"
+  drop_scenario_extracts "$work"
+}
+
+# 通った Scenario の展開した配布物（old・new・prior・retry）を、job の終わりを待たずに消す。出力と観測（*.out・trace）は残す。
+# 配布物は 1 つ約 180 MB に解け、1 Scenario で 2〜3 個、全部で 36 Scenario ある。終わりまで溜めると 13 GB を越え、
+# ST31 が restic（約 33 MB）を配布物に足した後の束ねた木で、runner の C: が尽きた（run 50454087504。os error 112）
+drop_scenario_extracts() {
+  local dir
+  for dir in old new prior retry; do
+    rm -rf -- "${1:?}/$dir" 2>/dev/null || echo "記録: 展開した配布物を消せない: $1/$dir" >&2
+  done
 }
 
 run_windows_check() {
@@ -1086,6 +1100,15 @@ EOF
   printf '%s\n' "$observe_log" >>"$stale_trace"
   stale_fail_log="$( (assert_scenario_result "$stale_name" "$evidence_output" "$stale_trace" 0 0.0.2 0.0.3) 2>&1 || true)"
   grep -Fq '走らせた後の権限を読めない' <<<"$stale_fail_log" || die 'ずっと落ちる観測の trace が、読めない理由で落ちていない'
+  # 通った Scenario の展開した配布物は消し、出力と観測は残す（run 50454087504 で C: が尽きた）
+  local extracts="$work/extracts" dir
+  for dir in old new prior retry; do mkdir -p "$extracts/$dir"; printf x >"$extracts/$dir/ashiato-setup.exe"; done
+  printf x >"$extracts/install.out"; printf x >"$extracts/trace"
+  drop_scenario_extracts "$extracts"
+  for dir in old new prior retry; do [[ ! -e "$extracts/$dir" ]] || die "展開した配布物が残った: $dir"; done
+  [[ -s "$extracts/install.out" && -s "$extracts/trace" ]] || die '展開した配布物と一緒に出力か観測を消した'
+  awk '/^run_scenario\(\)/,/^}/' "$0" | grep -Fx '  drop_scenario_extracts "$work"' >/dev/null ||
+    die 'run_scenario が通った Scenario の展開した配布物を消さない'
   echo 'OK: update-apply-install の自己試験'
 }
 
