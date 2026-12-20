@@ -45,7 +45,7 @@ echo "== CH30. 起動した本物のサーバが、状態の置き場の storage
 # 状態の置き場は tools/smoke.sh が一時の場所（$ARCHIVE_ROOT/state）に向けている（開発者の本物の置き場に書かない。code.md R31）
 ch30_state="${ASHIATO_STATE_DIR:?tools/smoke.sh が ASHIATO_STATE_DIR を一時の場所に向ける}"
 case "$ch30_state" in "$ARCHIVE_ROOT"/*) ;; *) echo "縦串の状態の置き場が一時の場所でない"; exit 1 ;; esac
-ch30_history=$(ls -t "$ch30_state"/storage/free-history*.json 2>/dev/null | head -1)
+ch30_history=$(ls -t "$ch30_state"/storage/free-history*.json 2>/dev/null | awk -v n=1 'NR<=n')
 [ -n "$ch30_history" ] || { echo "空きの記録のファイルが $ch30_state/storage に無い（起動時の監視が配線されていない）"; exit 1; }
 # 前の回のファイルが残っていても通らないように、このサーバの起動より後に測った行があることを見る
 ch30_started=$(stat -c %Y "/proc/$SRV")

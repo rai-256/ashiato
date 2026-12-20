@@ -6,6 +6,8 @@ const INPUTS: &[&str] = &[
     "crates/installer",
     "crates/build-stamp",
     "tools/db-roles.sql",
+    // 焼き込むラベルの公開鍵。commit していない鍵を焼き込んだら `.dirty` を付ける（ST64 review/code.md R20）
+    "tools/release/label-keys",
     "Cargo.toml",
     "Cargo.lock",
 ];
@@ -28,6 +30,8 @@ fn main() {
     ashiato_build_stamp::emit_rerun(&repo, INPUTS);
     println!("cargo:rustc-env=ASHIATO_BUILD_STAMP={stamp}");
     println!("cargo:rustc-env=ASHIATO_VERSION={version}");
+    ashiato_build_stamp::emit_label_public_keys(&repo)
+        .unwrap_or_else(|error| panic!("ラベル公開鍵を読めない: {error}"));
     // 同梱する PostgreSQL の大きい版（D5）。入っている DB の `PG_VERSION` と比べる
     let lock = repo.join("tools/release/pgsql.lock");
     println!("cargo:rerun-if-changed={}", lock.display());

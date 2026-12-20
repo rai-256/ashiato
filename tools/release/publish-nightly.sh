@@ -42,7 +42,7 @@ publish_nightly() (
   done
   gh release edit nightly --notes-file "$root/tools/release/nightly-notes.md"
   local first_line
-  first_line="$(gh release view nightly --json body --jq '.body' | head -n1)"
+  first_line="$(gh release view nightly --json body --jq '.body' | awk -v n=1 'NR<=n')"
   [[ "$first_line" == この開発版はサポートしません。* ]] || die '開発版の説明文の先頭が正しくない'
   git push --force origin "$target:refs/tags/nightly"
 )
@@ -90,7 +90,7 @@ EOF
   "$root/tools/release/make-key.sh" dev "$work/dev.jks" <<<"$password" >/dev/null
   local b64 cert
   b64="$(base64 -w0 "$work/dev.jks")"
-  cert="$(keytool -J-Duser.language=en -J-Duser.country=US -list -v -keystore "$work/dev.jks" -storepass "$password" 2>/dev/null | sed -n 's/^\s*SHA256: //p' | tr -d ':' | tr 'A-F' 'a-f' | head -n1)"
+  cert="$(keytool -J-Duser.language=en -J-Duser.country=US -list -v -keystore "$work/dev.jks" -storepass "$password" 2>/dev/null | sed -n 's/^\s*SHA256: //p' | tr -d ':' | tr 'A-F' 'a-f' | awk -v n=1 'NR<=n')"
   local unsigned="$work/ashiato-collector-$version.apk"
   GRADLE_OPTS="${GRADLE_OPTS:-} -Dkotlin.compiler.execution.strategy=in-process" ASHIATO_BUILD_VERSION="$version" ASHIATO_APK_UNSIGNED=1 \
     "$root/tools/release/build.sh" apk "$work/out" >/dev/null 2>&1
@@ -101,7 +101,7 @@ EOF
   done
   local other_password=self-test-other-password other_cert dir
   "$root/tools/release/make-key.sh" dev "$work/other.jks" <<<"$other_password" >/dev/null
-  other_cert="$(keytool -J-Duser.language=en -J-Duser.country=US -list -v -keystore "$work/other.jks" -storepass "$other_password" 2>/dev/null | sed -n 's/^\s*SHA256: //p' | tr -d ':' | tr 'A-F' 'a-f' | head -n1)"
+  other_cert="$(keytool -J-Duser.language=en -J-Duser.country=US -list -v -keystore "$work/other.jks" -storepass "$other_password" 2>/dev/null | sed -n 's/^\s*SHA256: //p' | tr -d ':' | tr 'A-F' 'a-f' | awk -v n=1 'NR<=n')"
   local fingerprint_missing="$work/fingerprint-missing" fingerprint_wrong="$work/fingerprint-wrong"
   mkdir -p "$fingerprint_missing" "$fingerprint_wrong"
   for dir in "$fingerprint_missing" "$fingerprint_wrong"; do

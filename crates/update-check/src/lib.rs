@@ -1,8 +1,190 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-ashiato-play-services
 
+use base64::{engine::general_purpose::STANDARD, Engine as _};
 use chrono::{DateTime, Duration, Utc};
+use ring::signature::{UnparsedPublicKey, ED25519};
 use semver::Version;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+/// 署名ファイルの検証に失敗した理由。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LabelVerificationError {
+    Missing(&'static str),
+    UnknownLine,
+    Duplicate(&'static str),
+    Mismatch(&'static str),
+    UntrustedKey,
+    InvalidSignature,
+}
+
+impl std::fmt::Display for LabelVerificationError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Missing(name) => write!(f, "署名ファイルに {name} が無い"),
+            Self::UnknownLine => f.write_str("署名ファイルに知らない行がある"),
+            Self::Duplicate(name) => write!(f, "署名ファイルに {name} が 2 つある"),
+            Self::Mismatch(name) => write!(f, "署名ファイルの {name} が合わない"),
+            Self::UntrustedKey => f.write_str("署名ファイルの鍵を信じられない"),
+            Self::InvalidSignature => f.write_str("署名が合わない"),
+        }
+    }
+}
+
+impl std::error::Error for LabelVerificationError {}
+
+/// ネットワークに接続せず、署名ファイルと対象実行ファイルの組を検証する。
+pub fn verify_label_signature(
+    input: &[u8],
+    trusted_public_keys: &[&[u8]],
+    expected_number: &str,
+    executable_name: &str,
+    executable_sha256: &str,
+) -> Result<(), LabelVerificationError> {
+    let text = std::str::from_utf8(input).map_err(|_| LabelVerificationError::UnknownLine)?;
+    let mut seen_header = false;
+    let mut number = None;
+    let mut commit = None;
+    let mut hashes = Vec::new();
+    let mut key_fingerprint = None;
+    let mut signature = None;
+    let mut signed_end = None;
+
+    for (offset, line_with_newline) in text.split_inclusive('\n').enumerate() {
+        // 署名の行の後に行を置かない（署名の外の行を受け付けない）。どの行も改行で終える
+        // （シェルの確かめ `label-key.sh verify` と同じファイルだけを通す。review/code.md R18）
+        if signature.is_some() {
+            return Err(LabelVerificationError::UnknownLine);
+        }
+        let Some(line) = line_with_newline.strip_suffix('\n') else {
+            return Err(LabelVerificationError::UnknownLine);
+        };
+        if line == "ashiato-label 1" {
+            if offset != 0 {
+                return Err(LabelVerificationError::UnknownLine);
+            }
+            if seen_header {
+                return Err(LabelVerificationError::Duplicate("ashiato-label"));
+            }
+            seen_header = true;
+        } else if let Some(value) = line.strip_prefix("number ") {
+            if number.replace(value).is_some() {
+                return Err(LabelVerificationError::Duplicate("number"));
+            }
+        } else if let Some(value) = line.strip_prefix("commit ") {
+            if commit.replace(value).is_some() {
+                return Err(LabelVerificationError::Duplicate("commit"));
+            }
+        } else if let Some(value) = line.strip_prefix("sha256 ") {
+            let Some((hash, name)) = value.split_once(' ') else {
+                return Err(LabelVerificationError::UnknownLine);
+            };
+            if hashes.iter().any(|(_, existing)| *existing == name) {
+                return Err(LabelVerificationError::Duplicate("sha256"));
+            }
+            if !LABEL_EXECUTABLES.contains(&name) {
+                return Err(LabelVerificationError::UnknownLine);
+            }
+            hashes.push((hash, name));
+        } else if let Some(value) = line.strip_prefix("key ") {
+            if key_fingerprint.replace(value).is_some() {
+                return Err(LabelVerificationError::Duplicate("key"));
+            }
+        } else if let Some(value) = line.strip_prefix("signature ") {
+            if signature.replace(value).is_some() {
+                return Err(LabelVerificationError::Duplicate("signature"));
+            }
+            signed_end = Some(
+                text[..text
+                    .split_inclusive('\n')
+                    .take(offset)
+                    .map(str::len)
+                    .sum::<usize>()]
+                    .len(),
+            );
+        } else {
+            return Err(LabelVerificationError::UnknownLine);
+        }
+    }
+
+    if !seen_header {
+        return Err(LabelVerificationError::Missing("ashiato-label"));
+    }
+    let number = number.ok_or(LabelVerificationError::Missing("number"))?;
+    if number != expected_number {
+        return Err(LabelVerificationError::Mismatch("number"));
+    }
+    let commit = commit.ok_or(LabelVerificationError::Missing("commit"))?;
+    if commit.len() != 40 || !commit.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err(LabelVerificationError::Mismatch("commit"));
+    }
+    for name in LABEL_EXECUTABLES {
+        if !hashes.iter().any(|(_, existing)| *existing == name) {
+            return Err(LabelVerificationError::Missing("sha256"));
+        }
+    }
+    let hash = hashes
+        .iter()
+        .find(|(_, name)| *name == executable_name)
+        .map(|(hash, _)| *hash)
+        .ok_or(LabelVerificationError::Mismatch("実行ファイル"))?;
+    if hash != executable_sha256 {
+        return Err(LabelVerificationError::Mismatch("sha256"));
+    }
+    let key_fingerprint = key_fingerprint.ok_or(LabelVerificationError::Missing("key"))?;
+    let trusted_key = trusted_public_keys
+        .iter()
+        .find(|key| {
+            let digest = Sha256::digest(key);
+            let fingerprint = hex_prefix(&digest);
+            fingerprint == key_fingerprint
+        })
+        .copied()
+        .ok_or(LabelVerificationError::UntrustedKey)?;
+    let signature = signature.ok_or(LabelVerificationError::Missing("signature"))?;
+    let signature = STANDARD
+        .decode(signature)
+        .map_err(|_| LabelVerificationError::InvalidSignature)?;
+    let signed_end = signed_end.ok_or(LabelVerificationError::Missing("signature"))?;
+    UnparsedPublicKey::new(&ED25519, trusted_key)
+        .verify(&input[..signed_end], &signature)
+        .map_err(|_| LabelVerificationError::InvalidSignature)
+}
+
+/// 所有者ごとの組み込み鍵の表現を、署名判定の共通入口へ渡す。
+pub fn verify_label_signature_owned(
+    signature: &[u8],
+    trusted_public_keys: &[Vec<u8>],
+    expected_number: &str,
+    executable_name: &str,
+    executable_sha256: &str,
+) -> Result<(), LabelVerificationError> {
+    let refs: Vec<&[u8]> = trusted_public_keys.iter().map(Vec::as_slice).collect();
+    verify_label_signature(
+        signature,
+        &refs,
+        expected_number,
+        executable_name,
+        executable_sha256,
+    )
+}
+
+const LABEL_EXECUTABLES: [&str; 4] = [
+    "ashiato-setup.exe",
+    "ashiato-server.exe",
+    "ashiato-updater.exe",
+    "ashiato-collector-windows.exe",
+];
+
+fn hex_prefix(bytes: &[u8]) -> String {
+    use std::fmt::Write as _;
+
+    let mut result = String::with_capacity(16);
+    for byte in &bytes[..8] {
+        let _ = write!(result, "{byte:02x}");
+    }
+    result
+}
 
 /// GitHub release に許される入力の最大サイズ。
 pub const MAX_RELEASES_JSON_BYTES: usize = 64 * 1024;
@@ -101,6 +283,26 @@ pub fn select_asset(component: Component, release: &Release) -> Option<Asset> {
                     .as_deref()
                     .is_some_and(|url| url.starts_with(RELEASE_DOWNLOAD_URL_PREFIX))
                 && asset.digest.as_deref().is_some_and(is_sha256_digest)
+        })
+        .cloned()
+}
+
+/// 公開リリースから、指定した版のラベル署名ファイルを選ぶ。
+/// 署名ファイルは通常の更新配布物ではないため、`select_asset` とは分ける。
+pub fn select_label_signature_asset(release: &Release, version: &str) -> Option<Asset> {
+    if release.draft {
+        return None;
+    }
+    let expected = format!("ashiato-label-{version}-build.sig");
+    release
+        .assets
+        .iter()
+        .find(|asset| {
+            asset.name == expected
+                && asset
+                    .browser_download_url
+                    .as_deref()
+                    .is_some_and(|url| url.starts_with(RELEASE_DOWNLOAD_URL_PREFIX))
         })
         .cloned()
 }
@@ -315,6 +517,10 @@ fn asset_version(component: Component, name: &str, dev: bool) -> Option<Version>
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+    use base64::engine::general_purpose::STANDARD;
+    use ring::rand::SystemRandom;
+    use ring::signature::{Ed25519KeyPair, KeyPair};
+    use sha2::{Digest, Sha256};
 
     fn release(tag_name: &str, assets: &[&str]) -> Release {
         Release {
@@ -329,6 +535,286 @@ mod tests {
                 })
                 .collect(),
         }
+    }
+
+    fn st64_label_fixture() -> (Vec<u8>, Vec<u8>, String) {
+        let rng = SystemRandom::new();
+        let pkcs8 = Ed25519KeyPair::generate_pkcs8(&rng).unwrap();
+        let pair = Ed25519KeyPair::from_pkcs8(pkcs8.as_ref()).unwrap();
+        let public_key = pair.public_key().as_ref().to_vec();
+        let fingerprint = Sha256::digest(&public_key);
+        let unsigned = format!(
+            "ashiato-label 1\nnumber 0.2.5\ncommit {}\nsha256 {} ashiato-setup.exe\nsha256 {} ashiato-server.exe\nsha256 {} ashiato-updater.exe\nsha256 {} ashiato-collector-windows.exe\nkey {}\n",
+            "a".repeat(40),
+            "1".repeat(64),
+            "2".repeat(64),
+            "3".repeat(64),
+            "4".repeat(64),
+            hex_prefix(&fingerprint[..8]),
+        );
+        let signature = pair.sign(unsigned.as_bytes());
+        let file = format!("{unsigned}signature {}\n", STANDARD.encode(signature));
+        (file.into_bytes(), public_key, unsigned)
+    }
+
+    fn st64_signed_label(unsigned: &str, pkcs8: &[u8]) -> Vec<u8> {
+        let pair = Ed25519KeyPair::from_pkcs8(pkcs8).unwrap();
+        let signature = pair.sign(unsigned.as_bytes());
+        format!("{unsigned}signature {}\n", STANDARD.encode(signature)).into_bytes()
+    }
+
+    #[test]
+    fn st64_label_accepts_valid_signature_file() {
+        let (file, key, _) = st64_label_fixture();
+        assert!(verify_label_signature(
+            &file,
+            &[key.as_slice()],
+            "0.2.5",
+            "ashiato-setup.exe",
+            &"1".repeat(64),
+        )
+        .is_ok());
+    }
+
+    #[test]
+    fn st64_label_vectors() {
+        let vectors: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../docs/contracts/label-sig-vectors.json"
+        ))
+        .unwrap();
+        let public_key_pem = vectors["public_key"].as_str().unwrap();
+        let public_key = public_key_pem
+            .lines()
+            .filter(|line| !line.starts_with("-----"))
+            .collect::<String>();
+        let public_key = STANDARD.decode(public_key).unwrap();
+        let public_key = public_key.split_last_chunk::<32>().unwrap().1.to_vec();
+        for case in vectors["cases"].as_array().unwrap() {
+            let result = verify_label_signature(
+                case["signature_file"].as_str().unwrap().as_bytes(),
+                &[public_key.as_slice()],
+                case["number"].as_str().unwrap(),
+                case["executable"].as_str().unwrap(),
+                case["sha256"].as_str().unwrap(),
+            );
+            assert_eq!(
+                result.is_ok(),
+                case["expected"].as_bool().unwrap(),
+                "{}",
+                case["name"]
+            );
+        }
+    }
+
+    #[test]
+    fn st64_label_rejects_missing_line() {
+        let (file, key, _) = st64_label_fixture();
+        let file = String::from_utf8(file)
+            .unwrap()
+            .split_inclusive('\n')
+            .filter(|line| !line.starts_with("key "))
+            .collect::<String>()
+            .into_bytes();
+        assert!(matches!(
+            verify_label_signature(
+                &file,
+                &[&key],
+                "0.2.5",
+                "ashiato-setup.exe",
+                &"1".repeat(64)
+            ),
+            Err(LabelVerificationError::Missing(_))
+        ));
+    }
+
+    #[test]
+    fn st64_label_rejects_line_after_signature() {
+        let (file, key, _) = st64_label_fixture();
+        for extra in [&b"number 0.2.5\n"[..], b"future-field x\n", b"\n"] {
+            let mut file = file.clone();
+            file.extend_from_slice(extra);
+            assert!(matches!(
+                verify_label_signature(
+                    &file,
+                    &[&key],
+                    "0.2.5",
+                    "ashiato-setup.exe",
+                    &"1".repeat(64)
+                ),
+                Err(LabelVerificationError::UnknownLine)
+            ));
+        }
+    }
+
+    #[test]
+    fn st64_label_rejects_missing_final_newline() {
+        let (mut file, key, _) = st64_label_fixture();
+        assert_eq!(file.pop(), Some(b'\n'));
+        assert!(matches!(
+            verify_label_signature(
+                &file,
+                &[&key],
+                "0.2.5",
+                "ashiato-setup.exe",
+                &"1".repeat(64)
+            ),
+            Err(LabelVerificationError::UnknownLine)
+        ));
+    }
+
+    #[test]
+    fn st64_label_rejects_extra_line() {
+        let (mut file, key, _) = st64_label_fixture();
+        file.splice(0..0, b"extra nope\n".iter().copied());
+        assert!(matches!(
+            verify_label_signature(
+                &file,
+                &[&key],
+                "0.2.5",
+                "ashiato-setup.exe",
+                &"1".repeat(64)
+            ),
+            Err(LabelVerificationError::UnknownLine)
+        ));
+    }
+
+    #[test]
+    fn st64_label_rejects_duplicate_line() {
+        let (mut file, key, _) = st64_label_fixture();
+        let header_end = file.iter().position(|byte| *byte == b'\n').unwrap() + 1;
+        file.splice(header_end..header_end, b"number 0.2.5\n".iter().copied());
+        assert!(matches!(
+            verify_label_signature(
+                &file,
+                &[&key],
+                "0.2.5",
+                "ashiato-setup.exe",
+                &"1".repeat(64)
+            ),
+            Err(LabelVerificationError::Duplicate(_))
+        ));
+    }
+
+    #[test]
+    fn st64_label_rejects_wrong_number() {
+        let (file, key, _) = st64_label_fixture();
+        assert!(matches!(
+            verify_label_signature(
+                &file,
+                &[&key],
+                "0.2.6",
+                "ashiato-setup.exe",
+                &"1".repeat(64)
+            ),
+            Err(LabelVerificationError::Mismatch("number"))
+        ));
+    }
+
+    #[test]
+    fn st64_label_rejects_wrong_sha256() {
+        let (file, key, _) = st64_label_fixture();
+        assert!(matches!(
+            verify_label_signature(
+                &file,
+                &[&key],
+                "0.2.5",
+                "ashiato-setup.exe",
+                &"9".repeat(64)
+            ),
+            Err(LabelVerificationError::Mismatch("sha256"))
+        ));
+    }
+
+    #[test]
+    fn st64_label_rejects_untrusted_key() {
+        let (file, _, _) = st64_label_fixture();
+        assert!(matches!(
+            verify_label_signature(&file, &[], "0.2.5", "ashiato-setup.exe", &"1".repeat(64)),
+            Err(LabelVerificationError::UntrustedKey)
+        ));
+    }
+
+    #[test]
+    fn st64_label_rejects_changed_signature() {
+        let (file, key, _) = st64_label_fixture();
+        let mut lines = String::from_utf8(file)
+            .unwrap()
+            .lines()
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        let signature = lines.pop().unwrap();
+        let mut signature_bytes = STANDARD
+            .decode(signature.strip_prefix("signature ").unwrap())
+            .unwrap();
+        signature_bytes[0] ^= 1;
+        lines.push(format!("signature {}", STANDARD.encode(signature_bytes)));
+        let file = format!("{}\n", lines.join("\n")).into_bytes();
+        assert!(matches!(
+            verify_label_signature(
+                &file,
+                &[&key],
+                "0.2.5",
+                "ashiato-setup.exe",
+                &"1".repeat(64)
+            ),
+            Err(LabelVerificationError::InvalidSignature)
+        ));
+    }
+
+    #[test]
+    fn st64_label_rejects_changed_signed_sha256() {
+        let (file, key, _) = st64_label_fixture();
+        let file = String::from_utf8(file).unwrap().replace(
+            &format!("sha256 {} ashiato-setup.exe", "1".repeat(64)),
+            &format!("sha256 {} ashiato-setup.exe", "9".repeat(64)),
+        );
+        assert!(matches!(
+            verify_label_signature(
+                file.as_bytes(),
+                &[&key],
+                "0.2.5",
+                "ashiato-setup.exe",
+                &"9".repeat(64)
+            ),
+            Err(LabelVerificationError::InvalidSignature)
+        ));
+    }
+
+    #[test]
+    fn st64_label_rejects_header_after_first_line() {
+        let rng = SystemRandom::new();
+        let pkcs8 = Ed25519KeyPair::generate_pkcs8(&rng).unwrap();
+        let pair = Ed25519KeyPair::from_pkcs8(pkcs8.as_ref()).unwrap();
+        let public_key = pair.public_key().as_ref().to_vec();
+        let fingerprint = Sha256::digest(&public_key);
+        let unsigned = format!(
+            "number 0.2.5\nashiato-label 1\ncommit {}\nsha256 {} ashiato-setup.exe\nsha256 {} ashiato-server.exe\nsha256 {} ashiato-updater.exe\nsha256 {} ashiato-collector-windows.exe\nkey {}\n",
+            "a".repeat(40),
+            "1".repeat(64),
+            "2".repeat(64),
+            "3".repeat(64),
+            "4".repeat(64),
+            hex_prefix(&fingerprint[..8]),
+        );
+        let file = st64_signed_label(&unsigned, pkcs8.as_ref());
+        assert!(matches!(
+            verify_label_signature(
+                &file,
+                &[&public_key],
+                "0.2.5",
+                "ashiato-setup.exe",
+                &"1".repeat(64)
+            ),
+            Err(LabelVerificationError::UnknownLine)
+        ));
+    }
+
+    #[test]
+    fn st64_label_rejects_empty_file() {
+        assert!(matches!(
+            verify_label_signature(b"", &[], "0.2.5", "ashiato-setup.exe", &"1".repeat(64)),
+            Err(LabelVerificationError::Missing(_))
+        ));
     }
 
     // Scenario: 正式版の部品は、より新しい正式版だけを更新ありにする
@@ -585,6 +1071,50 @@ mod tests {
         assert!(is_allowed_redirect_destination(
             "https://release-assets.githubusercontent.com/github-production-release-asset/1"
         ));
+    }
+
+    // Scenario: 今の更新の確認と入れ替えは、署名ファイルを配布物に選ばない
+    #[test]
+    fn st64_asset_selects_component_asset_from_release_with_signature() {
+        // de49710d1 と同じく、部品ごとの名前規則だけで候補を選ぶ。
+        let release = Release {
+            tag_name: "v0.4.1".into(),
+            draft: false,
+            assets: [
+                "ashiato-label-0.4.1-build.sig",
+                "ashiato-server-0.4.1-windows-x86_64.zip",
+                "ashiato-collector-windows-0.4.1-x86_64.zip",
+                "ashiato-collector-0.4.1.apk",
+            ]
+            .into_iter()
+            .map(|name| Asset {
+                name: name.into(),
+                browser_download_url: Some(
+                    "https://github.com/rai-256/ashiato/releases/download/v0.4.1/asset".into(),
+                ),
+                digest: Some(
+                    "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+                        .into(),
+                ),
+            })
+            .collect(),
+        };
+        for (component, expected) in [
+            (Component::Server, "ashiato-server-0.4.1-windows-x86_64.zip"),
+            (
+                Component::CollectorWindows,
+                "ashiato-collector-windows-0.4.1-x86_64.zip",
+            ),
+            (Component::Android, "ashiato-collector-0.4.1.apk"),
+        ] {
+            assert_eq!(select_asset(component, &release).unwrap().name, expected);
+        }
+        assert_eq!(
+            select_label_signature_asset(&release, "0.4.1")
+                .unwrap()
+                .name,
+            "ashiato-label-0.4.1-build.sig"
+        );
     }
 
     #[test]

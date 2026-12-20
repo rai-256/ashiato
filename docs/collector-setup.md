@@ -75,6 +75,8 @@ ashiato-collector-windows.exe update-check on
 
 PC の更新は、管理者のコマンドプロンプトで次を実行します。
 
+`update` は更新に使う zip と対応する `ashiato-label-<番号>-build.sig` を自分で取得し、新しい版の置き場に並べて置きます。署名ファイルが無い公開リリースでは入れ替えず、理由を表示して前の版のまま動きます。署名ファイルが合うかは新しい版が起動のときに自分で確かめ、合わなければ新しい版は動き出さず、`update` が前の版へ戻して起こし直します（今動いている版の鍵では確かめないので、鍵を替えた後の版へも入れ替えられます）。開発版は署名ファイルを求めません。
+
 ```text
 ashiato-collector-windows.exe update
 ```
@@ -87,6 +89,8 @@ ashiato-collector-windows.exe update
 （Tailscale の HTTPS の URL など）だと記録を送れず、配布元へ繋ぐ `update` と更新の確認も使えません。
 送り先が `http://127.0.0.1` などの平文なら記録は送れますが、`update` では直った版へ上げられないので、
 収集アプリを止めてから 0.1.1 以降の zip の `ashiato-collector-windows.exe` に手で置き換えます。
+ラベル付きの版は、zip と一緒に対応する `ashiato-label-<番号>-build.sig` も取得し、実行ファイルと同じフォルダに置いてください。
+署名ファイルが無い、または実行ファイルと対応しない場合、収集アプリは起動しません（`--install-autostart` も断ります）。署名ファイルと zip を取り直して置き直すか、前の版の実行ファイルへ戻します。戻すときは、前の版の実行ファイルで `--install-autostart` を実行して自動起動を前の版へ向け直し、前の版の収集アプリを起こします。
 
 ### 携帯
 

@@ -8,7 +8,12 @@ quiet_build() {
   "$@" >"$log" 2>&1 || { tail -n 40 "$log" >&2; return 1; }
 }
 . "$root/tools/release/android-tools.sh"
-usage() { echo "使い方: $0 <置き場> [--channel <release|beta|nightly>] [--allow-debug-key] [--expect-version <版番号>] [--asset-version <名前の版>] [--expect-commit <commit>] [--expect-license <ファイル>] | check <置き場> [...] | apk-same <署名した APK> <署名していない APK> | apk-version --expect-version <版番号> <apk...> | apk-build <版番号> | apk-label <apk> | apk-manifest <apk> | --self-test | --self-test-android" >&2; exit 2; }
+usage() { echo "使い方: $0 <置き場> [--channel <release|beta|nightly>] [--allow-debug-key] [--expect-version <版番号>] [--asset-version <名前の版>] [--expect-commit <commit>] [--expect-license <ファイル>] | check <置き場> [...] | label-verify <署名ファイル> <公開鍵> <サーバの zip> <PC の収集アプリの zip> | apk-same <署名した APK> <署名していない APK> | apk-version --expect-version <版番号> <apk...> | apk-build <版番号> | apk-label <apk> | apk-manifest <apk> | --self-test | --self-test-android" >&2; exit 2; }
+
+label_verify() {
+  [[ $# == 4 ]] || usage
+  "$root/tools/release/label-key.sh" verify "$1" "$2" "$3" "$4"
+}
 
 apk_dump() {
   local apk="$1"; [ -f "$apk" ] || die "APK が無い: $apk"
@@ -69,7 +74,7 @@ apk_version() {
   [ -n "$aapt_cmd" ] || die "aapt が無い"
   dump="$($aapt_cmd dump badging "$apk")"
   local line version_code version_name expected_code
-  line="$(grep -Eo "versionCode='[0-9]+' versionName='[^']+'" <<<"$dump" | head -n1)"
+  line="$(grep -Eo "versionCode='[0-9]+' versionName='[^']+'" <<<"$dump" | awk -v n=1 'NR<=n')"
   [ -n "$line" ] || die "APK の版番号が読めない: $apk"
   version_code="${line#versionCode=\'}"; version_code="${version_code%%\'*}"
   version_name="${line#*versionName=\'}"; version_name="${version_name%\'}"
@@ -262,7 +267,7 @@ check_windows_contents() {
   # 根の 2 つが VCRUNTIME140.dll を読むと、まっさらな Windows ではインストーラが起きない（D33（仮）・review N1）
   local exe
   for exe in ashiato-server.exe ashiato-setup.exe ashiato-updater.exe; do
-    /usr/bin/unzip -p "$archive" "$exe" 2>/dev/null | strings | grep -Eiq '(vcruntime|msvcp)1[0-9]{2}[_0-9]*\.dll' &&
+    /usr/bin/unzip -p "$archive" "$exe" 2>/dev/null | strings | grep -Ei '(vcruntime|msvcp)1[0-9]{2}[_0-9]*\.dll' >/dev/null &&
       die "Windows の zip の $exe が VC の実行時の DLL を読む（crt-static で組んでいない）"
   done
   return 0
@@ -280,6 +285,7 @@ check_collector_windows_contents() {
   grep -Fq 'ASHIATO_COLLECTOR_TEST_TASK_NAME' <<<"$text" && die '配る PC の収集アプリに試験差し込みがある'
   grep -Fq 'ASHIATO_COLLECTOR_TEST_TOAST_LOG' <<<"$text" && die '配る PC の収集アプリに試験差し込みがある'
   grep -Fq 'ASHIATO_COLLECTOR_TEST_VERSION' <<<"$text" && die '配る PC の収集アプリに試験差し込みがある'
+  grep -Fq 'ASHIATO_COLLECTOR_TEST_LABEL_PUBKEY' <<<"$text" && die '配る PC の収集アプリに試験用のラベル鍵がある'
   grep -Fq 'https://api.github.com/repos/rai-256/ashiato/releases?per_page=20' <<<"$text" || die '配る PC の収集アプリに GitHub releases の宛先が無い'
   return 0
 }
@@ -318,7 +324,7 @@ for i in zipfile.ZipFile(sys.argv[1]).infolist():
   want="$(entries_without_signature "$unsigned")" || die "$unsigned を読めない"
   got="$(entries_without_signature "$signed")" || die "$signed を読めない"
   [[ -n "$want" && -n "$got" ]] || die "APK の項目を読めない"
-  [[ "$want" == "$got" ]] || die "署名のファイル以外の項目が違う: $(diff <(printf '%s\n' "$want") <(printf '%s\n' "$got") | head -n 6 | tr '\n' ' ')"
+  [[ "$want" == "$got" ]] || die "署名のファイル以外の項目が違う: $(diff <(printf '%s\n' "$want") <(printf '%s\n' "$got") | awk -v n=6 'NR<=n' | tr '\n' ' ')"
   echo "OK: 署名のファイル以外の項目が同じ"
 }
 
@@ -348,7 +354,7 @@ check_artifacts() {
       -e 's/^ashiato-server-(.*)-windows-x86_64\.zip$/\1/p' \
       -e 's/^ashiato-collector-windows-(.*)-x86_64\.zip$/\1/p' \
       -e 's/^ashiato-collector-dev-(.*)\.apk$/\1/p' \
-      -e 's/^ashiato-collector-(.*)\.apk$/\1/p' | head -n1)"
+      -e 's/^ashiato-collector-(.*)\.apk$/\1/p' | awk -v n=1 'NR<=n')"
   fi
   if [[ -z "$expected_version" && -n "$asset_version" ]]; then expected_version="${asset_version%-build}"; fi
   [[ -n "$expected_version" ]] || die "版番号を名前から読めない"
@@ -404,6 +410,7 @@ check_artifacts() {
   [[ "$server_stamp" == "$updater_stamp" ]] || die 'Windows のサーバと更新係の版印が違う'
   windows_text="$(/usr/bin/unzip -p "$windows_archive" ashiato-server.exe ashiato-setup.exe ashiato-updater.exe 2>/dev/null | strings || true)"
   grep -Fq 'ASHIATO_SETUP_TEST_' <<<"$windows_text" && die '配るインストーラに試験差し込みがある'
+  grep -Fq 'ASHIATO_SETUP_TEST_LABEL_PUBKEY' <<<"$windows_text" && die '配るインストーラに試験用のラベル鍵がある'
   grep -Fq 'ASHIATO_SERVICE_TEST_' <<<"$windows_text" && die '配るサーバに試験差し込みがある'
   grep -Fq 'ASHIATO_SERVER_TEST_' <<<"$windows_text" && die '配るサーバに試験差し込みがある'
   grep -Fq 'backup run [--full]' <<<"$windows_text" && die '配るサーバに試験の組み立てだけの口 backup run がある'
@@ -476,6 +483,7 @@ self_test_cleanup() {
 }
 
 self_test() {
+  echo "== Scenario: 配る形の実行ファイルは、試験の鍵の環境変数の名前を持たない"
   echo "== Scenario: 携帯の配る APK の宛先は配布元である"
   local work; work="$(mktemp -d "${TMPDIR:-/tmp}/artifact-self-test.XXXXXX")"
   SELF_TEST_WORK="$work"
@@ -541,7 +549,7 @@ self_test() {
   printf 'Commit: 0000000000000000000000000000000000000000\n' >"$work/SOURCE.txt"
   tar -czf "$out/ashiato-server-$v-linux-x86_64.tar.gz" -C "$work" missing-stamp LICENSE SOURCE.txt THIRD-PARTY-NOTICES.txt
   win_fixture "$work/windows" "$work/missing-stamp" "$out/ashiato-server-$v-windows-x86_64.zip"
-  /usr/bin/unzip -l "$out/ashiato-server-$v-windows-x86_64.zip" | grep -Eq '[[:space:]]ashiato-updater\.exe$' || die '偽の Windows zip に更新係が無い'
+  /usr/bin/unzip -l "$out/ashiato-server-$v-windows-x86_64.zip" | grep -E '[[:space:]]ashiato-updater\.exe$' >/dev/null || die '偽の Windows zip に更新係が無い'
   mkdir -p "$work/assets/licenses"
   cp "$work/LICENSE" "$work/assets/licenses/LICENSE"
   cp "$work/SOURCE.txt" "$work/assets/licenses/SOURCE.txt"
@@ -958,7 +966,7 @@ self_test() {
   printf '%s\n' "$dev_password" | "$root/tools/release/make-key.sh" dev "$dev_key" >/dev/null
   dev_b64="$(base64 -w0 "$dev_key")"
   GRADLE_OPTS="${GRADLE_OPTS:-} -Dkotlin.compiler.execution.strategy=in-process" ASHIATO_BUILD_VERSION="$nightly_version" ASHIATO_APK_UNSIGNED=1 quiet_build "$work/build-nightly.log" "$root/tools/release/build.sh" apk "$work/nightly-build"
-  dev_cert="$(keytool -J-Duser.language=en -J-Duser.country=US -list -v -keystore "$dev_key" -storepass "$dev_password" 2>/dev/null | sed -n 's/^\s*SHA256: //p' | tr -d ':' | tr 'A-F' 'a-f' | head -n1)"
+  dev_cert="$(keytool -J-Duser.language=en -J-Duser.country=US -list -v -keystore "$dev_key" -storepass "$dev_password" 2>/dev/null | sed -n 's/^\s*SHA256: //p' | tr -d ':' | tr 'A-F' 'a-f' | awk -v n=1 'NR<=n')"
   ASHIATO_EXPECT_DEV_CERT_SHA256="$dev_cert" ASHIATO_SIGNING_KEYSTORE_B64="$dev_b64" ASHIATO_SIGNING_STORE_PASSWORD="$dev_password" ASHIATO_SIGNING_KEY_ALIAS=ashiato-dev ASHIATO_SIGNING_KEY_PASSWORD="$dev_password" \
     "$root/tools/release/sign-apk.sh" "$work/nightly-build/ashiato-collector-$nightly_version.apk" dev "$nightly/ashiato-collector-dev-$nightly_version.apk" >/dev/null
   ASHIATO_EXPECT_CERT_SHA256="$dev_cert" check_artifacts "$nightly" --channel nightly --expect-version "$nightly_version" >/dev/null
@@ -1023,7 +1031,7 @@ self_test() {
   mkdir -p "$lab"
   printf '%s\n' "$key_password" | "$root/tools/release/make-key.sh" official "$official_key" >/dev/null
   official_b64="$(base64 -w0 "$official_key")"
-  official_cert="$(keytool -J-Duser.language=en -J-Duser.country=US -list -v -keystore "$official_key" -storepass "$key_password" 2>/dev/null | sed -n 's/^\s*SHA256: //p' | tr -d ':' | tr 'A-F' 'a-f' | head -n1)"
+  official_cert="$(keytool -J-Duser.language=en -J-Duser.country=US -list -v -keystore "$official_key" -storepass "$key_password" 2>/dev/null | sed -n 's/^\s*SHA256: //p' | tr -d ':' | tr 'A-F' 'a-f' | awk -v n=1 'NR<=n')"
   [[ -n "$official_cert" ]] || die '使い捨ての正式な鍵の指紋を読めない'
   cp "$num/ashiato-server-$nb-linux-x86_64.tar.gz" "$num/ashiato-server-$nb-windows-x86_64.zip" "$num/ashiato-collector-windows-$nb-x86_64.zip" "$lab/"
   ASHIATO_EXPECT_CERT_SHA256="$official_cert" ASHIATO_SIGNING_KEYSTORE_B64="$official_b64" ASHIATO_SIGNING_STORE_PASSWORD="$key_password" \
@@ -1074,6 +1082,7 @@ self_test() {
 }
 
 case "${1:-}" in
+  label-verify) shift; label_verify "$@" ;;
   apk-version) shift
     [ "${1:-}" = --expect-version ] && [ "$#" -ge 2 ] || usage
     want="$2"; shift 2

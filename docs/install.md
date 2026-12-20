@@ -49,6 +49,9 @@ sc.exe delete ashiato-updater
 
 ## サーバの更新
 
+公開リリースの更新では、`ashiato-server-<番号>-build-windows-x86_64.zip` と同じ場所にある
+`ashiato-label-<番号>-build.sig` も一緒にダウンロードしてください。署名ファイルが無い、または zip と対応しない場合は、インストーラは更新を止め、何も替えません。
+
 サーバを更新するときは、新しい版の配布 zip を展開し、その zip に同梱された
 `ashiato-setup.exe` を管理者として実行します。更新の間は `ashiato-server` を停止するため、
 画面と収集アプリからサーバへ接続できません。更新が終わると新しい版でサービスを起こします。

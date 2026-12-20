@@ -2,7 +2,11 @@
 
 use ashiato_setup::commands::{self, SetupCommand};
 use ashiato_setup::update_plan::{self, VersionAction};
-use ashiato_setup::{backup_dir, backup_setup, console, db, layout, offsite, secrets, state};
+use ashiato_setup::{
+    backup_dir, backup_setup, console, db, install_guard, label_keys, layout, offsite, secrets,
+    state,
+};
+use sha2::{Digest as _, Sha256};
 use std::fs;
 use std::io::{BufRead as _, IsTerminal as _, Write as _};
 use std::path::{Path, PathBuf};
@@ -2680,6 +2684,109 @@ fn append_outcome(
     }
 }
 
+fn install_guard_markers(
+    layout: &layout::Layout,
+    profile: &str,
+) -> install_guard::InstalledMarkers {
+    install_guard::InstalledMarkers {
+        server_settings: present(&commands::settings_path(layout)),
+        owner_settings: present(&commands::owner_settings_path(layout)),
+        pg_version: present(&PathBuf::from(layout.db_dir).join("PG_VERSION")),
+        server_executable: present(&commands::server_executable(layout)),
+        collector_directory: PathBuf::from(profile)
+            .join("AppData")
+            .join("Local")
+            .join("ashiato")
+            .join("collector")
+            .is_dir(),
+    }
+}
+
+fn executable_sha256(path: &Path) -> Result<String, String> {
+    let bytes =
+        fs::read(path).map_err(|error| format!("{} を読めない: {error}", path.display()))?;
+    Ok(format!("{:x}", Sha256::digest(bytes)))
+}
+
+fn verify_install_label(
+    layout: &layout::Layout,
+    profile: &str,
+    downloads: &str,
+    command: &str,
+) -> Result<Option<PathBuf>, String> {
+    let version = env!("ASHIATO_VERSION");
+    if !install_guard::should_check(command, version, install_guard_markers(layout, profile)) {
+        // 正式版の系統が何も入っていない PC（初めてのインストール）は確かめずに進む（D5）。それでも横かダウンロードに
+        // 通る署名ファイルがあれば、入れ終えた後にプログラムの置き場へ並べる。置かないと、後でプログラムの置き場の
+        // ashiato-setup.exe から走らせた入れ直し・repair が「署名ファイルが無い」で断られる（review/code.md R40）。
+        // 無い・通らないときは今までどおり何も置かずに進む（初めての PC では断らない）
+        if install_guard::places_label_on_fresh_install(command, version) {
+            return Ok(find_verified_label(downloads, version).ok());
+        }
+        return Ok(None);
+    }
+    find_verified_label(downloads, version).map(Some)
+}
+
+/// インストーラと同じフォルダ → 呼んだ人のダウンロードの順に自分の番号の署名ファイルを探し、
+/// 3 つの実行ファイルの SHA-256 と組み込みの鍵で確かめる（D5）。断るときは D5 の形の文言を返す。
+fn find_verified_label(downloads: &str, version: &str) -> Result<PathBuf, String> {
+    let source = std::env::current_exe()
+        .map_err(|error| format!("インストーラの場所を読めない: {error}"))?
+        .parent()
+        .map(Path::to_path_buf)
+        .ok_or("インストーラの置き場を読めない")?;
+    let candidates = install_guard::signature_candidates(&source, Path::new(downloads), version);
+    let signature = candidates
+        .iter()
+        .find(|path| path.is_file())
+        .cloned()
+        .ok_or_else(|| {
+            install_guard::refusal_message(
+                version,
+                &format!(
+                    "署名ファイルが無い（{}）。配布元から zip と一緒に {} を落としてください",
+                    install_guard::signature_name(version),
+                    install_guard::signature_name(version),
+                ),
+            )
+        })?;
+    let signature_bytes = fs::read(&signature).map_err(|error| {
+        install_guard::refusal_message(version, &format!("署名ファイルを読めない: {error}"))
+    })?;
+    for name in [
+        "ashiato-setup.exe",
+        "ashiato-server.exe",
+        "ashiato-updater.exe",
+    ] {
+        // 読めないときも D5 の形（版・定型文・理由）で断る（review/code.md R25）
+        let digest = executable_sha256(&source.join(name))
+            .map_err(|error| install_guard::refusal_message(version, &error))?;
+        if let Err(error) =
+            label_keys::verify_label_signature(&signature_bytes, version, name, &digest)
+        {
+            return Err(install_guard::refusal_message(
+                version,
+                &format!("合わない（{name}: {error}）"),
+            ));
+        }
+    }
+    Ok(signature)
+}
+
+fn install_label_after_success(
+    signature: Option<&Path>,
+    layout: &layout::Layout,
+) -> Result<(), String> {
+    let Some(signature) = signature else {
+        return Ok(());
+    };
+    let target = PathBuf::from(layout.program_dir)
+        .join(install_guard::signature_name(env!("ASHIATO_VERSION")));
+    copy_atomically(signature, &target)
+        .map_err(|error| format!("署名ファイルをプログラムの置き場へ置けない: {error}"))
+}
+
 /// インストールの段（D10・D29（仮））。各段は「既にあるか」を見て、あれば触らない。
 fn install(
     layout: &layout::Layout,
@@ -2688,7 +2795,9 @@ fn install(
     downloads: &str,
     trace: bool,
     setup_updater: bool,
+    command: &str,
 ) -> Result<(), String> {
+    let signature = verify_install_label(layout, profile, downloads, command)?;
     ensure_ports_available(layout)?;
     let state_root = PathBuf::from(layout.state_dir);
     if update_stage_path(layout).exists() {
@@ -2719,7 +2828,13 @@ fn install(
     if !fresh && present(&commands::server_executable(layout)) {
         let installed = installed_version(layout)?;
         match update_plan::version_action(&installed, env!("ASHIATO_VERSION")) {
-            VersionAction::Update => return update_install(layout, &installed, identity, trace),
+            VersionAction::Update => {
+                let result = update_install(layout, &installed, identity, trace);
+                if result.is_ok() {
+                    install_label_after_success(signature.as_deref(), layout)?;
+                }
+                return result;
+            }
             VersionAction::LeaveAlone => {
                 return Err(commands::program_version_mismatch_message(&installed));
             }
@@ -3080,6 +3195,7 @@ fn install(
     {
         let _ = ensure_running(layout.updater_service, trace);
     }
+    install_label_after_success(signature.as_deref(), layout)?;
     Ok(())
 }
 
@@ -3612,7 +3728,7 @@ fn repair(
     let state_root = PathBuf::from(layout.state_dir);
     let settings = commands::settings_path(layout);
     let owner_settings = commands::owner_settings_path(layout);
-    if !state::repair_allowed(
+    let allowed = state::repair_allowed(
         present(&Path::new(layout.db_dir).join("PG_VERSION")),
         present(&settings) && present(&owner_settings),
         present(
@@ -3620,11 +3736,42 @@ fn repair(
                 .join("settings")
                 .join(".installer-roles-complete"),
         ),
-    ) {
+    );
+    repair_in_order(
+        allowed,
+        || verify_install_label(layout, profile, downloads, "repair").map(|_| ()),
+        || repair_rewrite(layout, profile, downloads, trace),
+    )
+}
+
+/// repair の入口の順（review/code.md R23。design D26（仮））。要るかを見て、署名ファイルを確かめ、
+/// 通ったときだけサービスを止めて秘密を作り直す（`rewrite`）。repair は最後に install を呼び実行ファイルを
+/// 置き換えうるので、確かめは何かを書き換える前に置く。
+fn repair_in_order(
+    allowed: bool,
+    verify: impl FnOnce() -> Result<(), String>,
+    rewrite: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    if !allowed {
         return Err(
             "repair は要りません。インストールを走らせ直すか password を使ってください。".into(),
         );
     }
+    verify()?;
+    rewrite()
+}
+
+/// repair の書き換えの段（サービスの停止・秘密の作り直し・役割の作り直し・install）。
+/// `repair_in_order` が確かめの後にだけ呼ぶ。
+fn repair_rewrite(
+    layout: &layout::Layout,
+    profile: &str,
+    downloads: &str,
+    trace: bool,
+) -> Result<(), String> {
+    let state_root = PathBuf::from(layout.state_dir);
+    let settings = commands::settings_path(layout);
+    let owner_settings = commands::owner_settings_path(layout);
     // PostgreSQL は SSPI の利用者名を ANSI のコード頁のバイト列で受け取る（D9）。表せない名前なら、
     // サービスを止める・一時の書きを足す前に止まる（review/code.md R2）
     let ident_bytes = temporary_ident_bytes()?;
@@ -3707,6 +3854,7 @@ fn repair(
         downloads,
         trace,
         false,
+        "repair",
     )?;
     terminal_line(state::repair_completion_message(), false);
     terminal_line(backup_dir::REPAIR_NOTICE, false);
@@ -4017,6 +4165,33 @@ fn main() {
     }
 }
 
+/// 管理者として起こし直す式をサブコマンドごとに組む（純粋。review/code.md R10: last-received の昇格を試験で見る）。
+fn elevation_script_for(
+    command: &str,
+    executable: &str,
+    invoking: &str,
+    profile: &str,
+    downloads: &str,
+    refs: &[&str],
+) -> String {
+    match command {
+        "install" => commands::elevation_command(executable, invoking, profile, downloads),
+        "password" => commands::password_elevation_command(executable),
+        "repair" => commands::repair_elevation_command(executable, profile, downloads),
+        "update-check" => commands::update_check_elevation_command(
+            executable,
+            refs.get(1).is_some_and(|arg| *arg == "on"),
+        ),
+        "rollback" => commands::elevation_script(executable, &["rollback", "--elevated"]),
+        "backup-dir" => commands::backup_dir_elevation_command(
+            executable,
+            refs.get(1).copied().unwrap_or_default(),
+        ),
+        "last-received" => commands::elevation_script(executable, &["last-received", "--elevated"]),
+        _ => commands::uninstall_elevation_command(executable),
+    }
+}
+
 fn run_command(command: &str, refs: &[&str]) -> Result<(), String> {
     let version = env!("ASHIATO_VERSION");
     let selected = layout::for_version(version);
@@ -4050,18 +4225,6 @@ fn run_command(command: &str, refs: &[&str]) -> Result<(), String> {
     }
     if commands::elevation_count(is_elevated()) == 1 {
         let script = match command {
-            "install" => commands::elevation_command(&executable, &invoking, &profile, &downloads),
-            "password" => commands::password_elevation_command(&executable),
-            "repair" => commands::repair_elevation_command(&executable, &profile, &downloads),
-            "update-check" => commands::update_check_elevation_command(
-                &executable,
-                refs.get(1).is_some_and(|arg| *arg == "on"),
-            ),
-            "rollback" => commands::elevation_script(&executable, &["rollback", "--elevated"]),
-            "backup-dir" => commands::backup_dir_elevation_command(
-                &executable,
-                refs.get(1).copied().unwrap_or_default(),
-            ),
             "offsite-key" | "offsite-dest" | "offsite-repo" | "backup-encrypt" => {
                 let mut elevated_args = refs.to_vec();
                 elevated_args.push("--elevated");
@@ -4080,9 +4243,38 @@ fn run_command(command: &str, refs: &[&str]) -> Result<(), String> {
                 elevated_args.push("--elevated");
                 commands::elevation_script(&executable, &elevated_args)
             }
-            _ => commands::uninstall_elevation_command(&executable),
+            _ => elevation_script_for(command, &executable, &invoking, &profile, &downloads, refs),
         };
         return relaunch_elevated(&script);
+    }
+    if command == "last-received" {
+        let settings = read_settings(&commands::settings_path(&selected))?;
+        let owner = read_settings(&commands::owner_settings_path(&selected))?;
+        let generated = secrets::InstallSecrets::from_settings(
+            &settings,
+            &owner,
+            secrets::new_admin_password(),
+        )?;
+        let command = commands::last_received_command(&commands::server_executable(&selected));
+        let output = Command::new(&command.program)
+            .args(&command.args)
+            .env("DATABASE_OWNER_URL", generated.owner_url(&selected))
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|error| format!("{} を起こせない: {error}", command.program))?;
+        if !output.status.success() {
+            return Err(format!(
+                "{} が失敗した: {}",
+                command.line(),
+                output_tail(&output)
+            ));
+        }
+        std::io::stdout()
+            // サーバは Rust の子で、窓のコード頁に依らず UTF-8 で書く。窓のコード頁を先に見ると、`まだ` の行が
+            // cp932 として読めてしまい化ける（review/code.md R41）。UTF-8 を先に見る読みを使う
+            .write_all(console::decode_tail_output(&output.stdout).as_bytes())
+            .map_err(|error| format!("結果を表示できない: {error}"))?;
+        return Ok(());
     }
     match command {
         "repair" => repair(&selected, &profile, &downloads, trace),
@@ -4102,6 +4294,7 @@ fn run_command(command: &str, refs: &[&str]) -> Result<(), String> {
             &downloads,
             trace,
             true,
+            "install",
         ),
         "password" => password(&selected, trace),
         "uninstall" => uninstall(&selected, trace),
@@ -4138,6 +4331,59 @@ fn run_command(command: &str, refs: &[&str]) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+    // Scenario: 修復は、実行ファイルを置き換えうるので署名ファイルを確かめる
+    // 確かめが落ちたら、サービスの停止・秘密の作り直し（rewrite）を呼ばずに止まる（review/code.md R23。D26（仮））
+    #[test]
+    fn st64_guard_repair_stops_before_rewriting_when_signature_fails() {
+        let mut rewritten = false;
+        let result = super::repair_in_order(
+            true,
+            || {
+                Err(super::install_guard::refusal_message(
+                    "0.1.0",
+                    "署名ファイルが無い",
+                ))
+            },
+            || {
+                rewritten = true;
+                Ok(())
+            },
+        );
+        let error = result.expect_err("確かめが落ちたら repair は止まる");
+        assert!(
+            error.starts_with("正式版 0.1.0 は入りませんでした。"),
+            "{error}"
+        );
+        assert!(!rewritten, "確かめが落ちたのに秘密を作り直した");
+    }
+    #[test]
+    fn st64_guard_repair_rewrites_after_signature_passes() {
+        let order = std::cell::RefCell::new(Vec::new());
+        super::repair_in_order(
+            true,
+            || {
+                order.borrow_mut().push("verify");
+                Ok(())
+            },
+            || {
+                order.borrow_mut().push("rewrite");
+                Ok(())
+            },
+        )
+        .expect("確かめが通れば repair は進む");
+        assert_eq!(order.into_inner(), ["verify", "rewrite"]);
+    }
+    #[test]
+    fn st64_guard_repair_not_needed_checks_nothing() {
+        let result = super::repair_in_order(
+            false,
+            || panic!("要らない repair は確かめない"),
+            || panic!("要らない repair は書き換えない"),
+        );
+        assert!(result
+            .expect_err("要らない")
+            .starts_with("repair は要りません"));
+    }
     use super::{
         expand_downloads_shell_folder, postgres_url_role, reg_query_value, run_detached, Duration,
         Instant, SetupCommand,
@@ -4646,5 +4892,31 @@ mod tests {
             Some(r"%USERPROFILE%\Downloads")
         );
         assert_eq!(reg_query_value("nothing", "{374DE290}"), None);
+    }
+
+    #[test]
+    // Scenario: インストーラの last-received は昇格後にサーバの同じサブコマンドを組む
+    fn st64_setup_last_received_builds_server_command() {
+        use ashiato_setup::commands;
+        use std::path::Path;
+        let command = commands::last_received_command(Path::new(r"C:\ashiato\ashiato-server.exe"));
+        assert_eq!(command.args, vec!["last-received"]);
+        assert!(command.program.ends_with("ashiato-server.exe"));
+        // 昇格の命令: 自分を last-received --elevated で起こし直す（削除や他のサブコマンドに替わると落ちる。review/code.md R10）
+        let exe = r"C:\setup\ashiato-setup.exe";
+        let script = super::elevation_script_for(
+            "last-received",
+            exe,
+            "S-1-5-21-1",
+            r"C:\Users\u",
+            r"C:\Users\u\Downloads",
+            &["last-received"],
+        );
+        assert_eq!(
+            script,
+            commands::elevation_script(exe, &["last-received", "--elevated"])
+        );
+        assert!(script.contains("-Verb RunAs"), "{script}");
+        assert!(!script.contains("uninstall"), "{script}");
     }
 }

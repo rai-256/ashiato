@@ -278,14 +278,15 @@ extract_zip() {
 }
 
 build_collector() {
-  local target="${1:-}" binary="ashiato-collector-windows"
+  local target="${1:-}" binary="ashiato-collector-windows" collector_release=1
+  [[ "${ASHIATO_PACKAGE_TEST_BUILD:-}" == 1 ]] && collector_release=0
   if [[ -n "$target" && "$target" != native ]]; then
     cargo_args=(--target "$target")
   else
     cargo_args=()
   fi
   [[ -n "$target" ]] && binary+=".exe"
-  (cd "$root" && ASHIATO_BUILD_VERSION="$version" cargo build --release -p ashiato-collector-windows "${cargo_args[@]}")
+  (cd "$root" && ASHIATO_BUILD_VERSION="$version" ASHIATO_RELEASE="$collector_release" cargo build --release -p ashiato-collector-windows "${cargo_args[@]}")
   mkdir -p "$out"
   local target_dir="${CARGO_TARGET_DIR:-$root/target}"
   local target_dir_name="${target:+$target/}"
@@ -416,6 +417,8 @@ build_one() {
 }
 
 self_test() {
+  echo "== Scenario: 公開鍵の無い commit の配る組み立ても組める"
+  [[ ! -e "$root/tools/release/label-keys/label-test-key.pub" ]] || die '試験鍵がリポジトリにある'
   local work internal_cache external_cache fakebin archive extracted
   work="$(mktemp -d "${TMPDIR:-/tmp}/release-build.XXXXXX")"
   trap "rm -rf '$work'" EXIT
@@ -475,9 +478,9 @@ EOF
   local fake="$work/ashiato-collector-windows.exe"
   printf 'fake' >"$fake"
   ASHIATO_BUILD_VERSION="0.4.0-dev.20261102" version="0.4.0-dev.20261102" archive_collector "$work/dev.zip" "$fake"
-  zipinfo -1 "$work/dev.zip" | grep -Fxq ashiato-collector-windows-dev.exe
+  zipinfo -1 "$work/dev.zip" | grep -Fx ashiato-collector-windows-dev.exe >/dev/null
   ASHIATO_BUILD_VERSION="0.4.0" version="0.4.0" archive_collector "$work/official.zip" "$work/ashiato-collector-windows.exe"
-  zipinfo -1 "$work/official.zip" | grep -Fxq ashiato-collector-windows.exe
+  zipinfo -1 "$work/official.zip" | grep -Fx ashiato-collector-windows.exe >/dev/null
 }
 
 # 重い --self-test とは別。組み立てはせず、VC ランタイムの写しと許諾の行だけを見る（CH28 D1）
@@ -518,7 +521,7 @@ self_test_zip_extraction() {
   local work fake archive destination calls previous_path
   # Git Bash では、同じ local 文で先に初期化した変数を後ろの初期値から参照できない。
   # ここへ戻すと Windows の package-windows だけが止まるため、実装の形も自己試験する。
-  if declare -f extract_zip | grep -Fq 'local archive="$1" destination="$2" ps_archive="$archive" ps_destination="$destination"'; then
+  if declare -f extract_zip | grep -F 'local archive="$1" destination="$2" ps_archive="$archive" ps_destination="$destination"' >/dev/null; then
     die 'zip 展開の引数と PowerShell 用の値を同じ local 文で初期化している'
   fi
   work="$(mktemp -d "${TMPDIR:-/tmp}/release-zip-extraction.XXXXXX")"

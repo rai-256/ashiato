@@ -48,7 +48,7 @@
 | [ST24](ST24.md) | 記録ごとに「どの衛星にも出さない」の印を付けられる | 3 | PERM-2, PERM-9 | ST22 | 15 |
 | [ST25](ST25.md) | 1 日を時刻順に見る | 3 | FR-56, NFR-17, NFR-18, NFR-19, NFR-20, NFR-21, NFR-22, NFR-23 | ST01, ST22 | — |
 | [ST26](ST26.md) | 語で探す | 5 | FR-58, NFR-4 | ST17 | — |
-| [ST27](ST27.md) | AI（外部 AI・ローカル AI の 2 つの衛星）から MCP で問い合わせる | 6 | FR-59, FR-60, NFR-14, PERM-3, PERM-4, PERM-5, PERM-6 | ST45, ST26 | 4, 15, 26 |
+| [ST27](ST27.md) | AI（外部 AI・ローカル AI の 2 つの衛星）が、衛星向けの API から記録を読んで問いに答える | 6 | FR-59, FR-60, NFR-14, PERM-3, PERM-4, PERM-5, PERM-6 | ST45 | 4, 15, 26 |
 | [ST28](ST28.md) | 外からは許可した私設網の内側でしか届かない | 1 | PERM-7, NFR-15 | ST01 | 23 |
 | [ST29](ST29.md) | 衛星を登録すると、衛星ごとの資格情報が発行される（まだ何も読み書きできない） | 2 | FR-77, FR-90, FR-101, PERM-8, PERM-10, PERM-14 | ST28 | 13, 15, 30 |
 | [ST30](ST30.md) | 毎日と毎週のバックアップが回る | 4 | FR-66, FR-67, FR-70, FR-109, NFR-5 | ST09 | 20, 23 |
@@ -159,6 +159,9 @@ OpenSpec の capability は `openspec/specs/<名前>/spec.md` に残り続ける
 >   ST24 は 4 段階の列と既定の値をそのまま残し（深掘り C1）、印を新しい列に持つので、`derived-records` と `desktop-collection` には delta を置かない（4 段階の値を固定した Scenario は今も正しい）。
 >   delta を置くのは `data-sensitivity`（ADDED）・`browsing-views`（ADDED。1 日の画面の印の操作。前倒しではない）・`data-durability`（ADDED）・`record-envelope` / `subjective-log` / `personal-entities`（錠と束ねた形の MODIFIED）。
 >   capability の表の `browsing-views` に ST24 を足し、`derived-records` と `desktop-collection` の行から ST24 を外した。4 段階の感度の値の扱い（承認へ写す・列を消す）は ST38・ST27 が持つ。C27（「第三者製プラグイン」）は `record-envelope` の MODIFIED で直した
+> - ★ 2026-12-20 CH48（`openspec/changes/ch48-st27-ai-as-satellite/proposal.md`。本人の決定 2026-12-20）: ST27 を「AI は本体の外の衛星の 1 つとして、ほかの衛星と同じ衛星向けの API・承認・台帳で読む」形に直し（`docs/brief.md` の構成の方針 2026-12-10）、
+>   requires から ST26 を外した（語で探すエンドポイントは AI の衛星にも出さない。出すなら ST26 の後に衛星向けの契約の版を上げる change として本人が決める）。ST36 の requires の ST26 は変えない。
+>   本体の側の要求（AI もほかの衛星と同じ API で読む・本体に AI の問い合わせの API を持たない）は CH48 が `satellite-platform` に ADDED で置いた。表の `ai-access` の行は残す（名前は変えられず、正典もまだ無い）。ST27 が自分の要求をどの capability に置くかは ST27 の上流が決める
 
 > **訂正（2026-09-08、ST01 の上流工程と実装後の検証で判明）**
 >

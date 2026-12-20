@@ -9,6 +9,8 @@ license = "AGPL-3.0-only WITH AdditionRef-ashiato-play-services"
 
 [workspace.dependencies]
 anyhow = "1"
+base64 = "0.22"
+ring = "0.17"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 semver = "1"
