@@ -1,0 +1,2 @@
+=== CH46 の深掘り（第 1 回） の回答 ===
+Q14 [大量の未送信を MainActivity 経由で起こせるか] -> MainActivity の timeout を製品問題として扱う

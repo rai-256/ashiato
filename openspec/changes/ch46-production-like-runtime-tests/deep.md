@@ -85,7 +85,10 @@
 ### Q14. 大量の未送信を MainActivity 経由で起こせるか
 
 - 問い: 本物の量の未送信を置いた携帯で、MainActivity 経由の起動を受け入れるか
-- 答え: (未回答)
+- 答え: MainActivity の timeout を製品問題として扱う（本人の選択。推奨の選択肢と同じで、補足は無い。`deep-answers-2.txt`）
+- これで決まること: 本物の量の受け入れ条件は MainActivity 経由の通常の起動のままにし、`LocationService` を直接起こす試験へ逃がさない。
+  直しはこの change では作らない（依頼の「どこまで」の範囲外）。見つかった不具合は Q10 の答えのとおり、受け皿の issue の番号を
+  xfail の印に付けて試験を入れる。
 - 出所: Task 7 の実 emulator 再実行。20,000 件の未送信を置いて MainActivity を起こすと `Input dispatching timed out` で計測試験が失敗した（2026-12-20）。
 - 問題: これは一時的な emulator の揺らぎではなく、収集アプリの UI 起動経路が大量の未送信で応答しない製品問題の可能性がある。直接 `LocationService` を起こす試験に逃がすと、CH46 が見つけるべき問題を失う。
 
