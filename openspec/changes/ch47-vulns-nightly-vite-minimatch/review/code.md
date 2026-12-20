@@ -99,3 +99,18 @@ tasks.md の base からの差分は `[ ]`→`[x]` の 5 行だけ（検証コ�
 - 結論: 申告と実測が一致（指摘 0 件）
 - 確かめた範囲: tasks 1.1〜1.5 の検証 7 本をこの作業ツリーで全部走らせた（e2e 416 本・vitest 599 本を含む）。lock の変わった 16 項目を npm registry の integrity と osv.dev で照合し、base から `npm update vite typescript-eslint` で同じバイト列になることを再現。check-vulns・1.1・1.4・1.5 を clone で 10 通りに壊して全部 rc≠0、lint が新しい `typescript-eslint` の規則で実際に落ちることを stdin で確認。許諾の検査が新しい依存を数えていること、`npm ci` の npm audit の 3 件が base からある既存の例外の行であることを確認。ST64 との衝突の形を `git merge-tree` で確認
 - 見ていない範囲: GitHub 上の PR の CI（merge gate が見る）、PR がまだ無いので閉じる語で #526・#399 が実際に閉じるかどうか（前例の PR #514 の形で代わりに確かめた）、vite の上限（8 系）を 1.1 で壊す試験、`tools/stack.sh` が e2e 用の画面をどう組み立てるかの中身
+
+## security review（a3d99c6..f4ffcd8）
+
+見た経路:
+- `web/package-lock.json` の変わった 16 項目 → `npm ci` で開発機・CI に入る: 全部 `dev: true`、`resolved` は `https://registry.npmjs.org/`、`hasInstallScript` 無し、integrity は 16/16 が `npm view <名前>@<版> dist.integrity` と一致（4）
+- 新しく入る `@isaacs/nonrecursive-glob-match@1.1.9`（minimatch 11 の依存）: 依存 0、保守者は minimatch と同じ `isaacs`、repo は `github.com/isaacs/nonrecursive-glob-match`、install/preinstall/postinstall の script 無し —— 名前の取り違えではない（4）
+- 配る画面の実行時の依存（`dev` でない項目）: `react` `react-dom` `scheduler` の 3 つだけで、差分に入っていない（4）
+- vite 7.3.7 → 7.3.8 → 待ち受け: `web/vite.config.ts` と `web/package.json` は差分に無く、`server`/`preview` の proxy・`allowedHosts` は不変。`tools/stack.sh:148` の `vite preview --host 127.0.0.1` も不変（2）
+- `osv-scanner.toml` から `GHSA-g3hv-75wg-m249` の 1 項目を削除 → 例外が消えるだけで検査が厳しくなる方向。lock の minimatch は `11.0.19`（typescript-estree の下）と `3.1.5`（最上位）で、勧告の範囲（7.0.0 以上 11.0.1 未満）の外。`tools/check-vulns.sh --base a3d99c648` → `新しく持ち込んだ: 0 件` / `例外の表で足した・変えた行 なし` / rc=0（4）
+- 記録の中身（URL・題名・位置・本文）に触れるコード・ログ・テストの出力の差分: 無い（`git diff --stat` が lock・toml・openspec の文書だけ）（2）
+
+安全の決め手: 差分が変えるのは開発用の依存の版だけで、それは全部 npm registry の正規の tarball（integrity 一致・install script 無し）であり、配る画面の実行時の依存と待ち受けの設定は 1 行も変わらない —— 確かさ 4。base の lock と新しい lock を node で突き合わせ、変わった項目ごとに `dev`/`resolved`/`hasInstallScript` を出し、`npm view` の integrity と比べた（`match 16 mismatch 0`、`non-dev: react react-dom scheduler`）。
+見ていない範囲: 上がった版の tarball の中身そのもの（registry の integrity と保守者の一致までで、ソースの差分は読んでいない）、GitHub 上の CI
+
+指摘なし
