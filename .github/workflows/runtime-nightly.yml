@@ -76,16 +76,8 @@ jobs:
           disable-animations: true
           disk-size: 6000M
           working-directory: collector-android
-          script: |
-            mkdir -p "$RUNNER_TEMP/runtime-volume-android"
-            set +e
-            ../tools/runtime-tests/volume-android.sh >"$RUNNER_TEMP/runtime-volume-android/log" 2>&1
-            rc=$?
-            set -e
-            printf '%s\n' "$rc" >"$RUNNER_TEMP/runtime-volume-android/rc"
-            echo "| volume-android | $rc |" >>"$GITHUB_STEP_SUMMARY"
-            echo >>"$GITHUB_STEP_SUMMARY"
-            ../tools/runtime-tests/xfail.sh list >>"$GITHUB_STEP_SUMMARY"
+          script: >-
+            bash -c 'mkdir -p "$RUNNER_TEMP/runtime-volume-android"; set +e; ../tools/runtime-tests/volume-android.sh >"$RUNNER_TEMP/runtime-volume-android/log" 2>&1; rc=$?; set -e; printf "%s\n" "$rc" >"$RUNNER_TEMP/runtime-volume-android/rc"; echo "| volume-android | $rc |" >>"$GITHUB_STEP_SUMMARY"; echo >>"$GITHUB_STEP_SUMMARY"; ../tools/runtime-tests/xfail.sh list >>"$GITHUB_STEP_SUMMARY"'
       - id: test
         if: always()
         shell: bash
