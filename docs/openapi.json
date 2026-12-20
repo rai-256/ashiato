@@ -5977,7 +5977,8 @@
               "null"
             ]
           }
-        }
+        },
+        "additionalProperties": false
       },
       "LoginRequest": {
         "type": "object",
@@ -6440,7 +6441,8 @@
               "null"
             ]
           }
-        }
+        },
+        "additionalProperties": false
       },
       "OffsiteStatus": {
         "type": "object",

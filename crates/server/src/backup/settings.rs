@@ -51,6 +51,7 @@ pub struct OffsiteSettings {
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct LocalSettingsRequest {
     pub enabled: Option<bool>,
     pub frequency: Option<String>,
@@ -62,6 +63,7 @@ pub struct LocalSettingsRequest {
 }
 
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct OffsiteSettingsRequest {
     pub enabled: Option<bool>,
     pub url: Option<String>,
@@ -117,6 +119,30 @@ fn place_from_config(config: Option<&super::run::BackupConfig>) -> String {
         .unwrap_or_else(|| "default".to_owned())
 }
 
+fn place_from_values(
+    config: Option<&super::run::BackupConfig>,
+    values: &BTreeMap<String, String>,
+) -> String {
+    let Some(config) = config else { return "default".to_owned() };
+    let Some(root) = values.get("ASHIATO_BACKUP_CHOSEN_DIR") else {
+        return if settings_path().is_some() {
+            "default".to_owned()
+        } else {
+            place_from_config(Some(config))
+        };
+    };
+    let name = config
+        .sets_dir
+        .file_name()
+        .map(|name| name.to_owned())
+        .unwrap_or_default();
+    Path::new(root)
+        .join("ashiato-backups")
+        .join(name)
+        .display()
+        .to_string()
+}
+
 fn response_settings(app: &crate::App) -> Result<BackupSettings, StatusCode> {
     let config = app.backup.as_ref();
     let values = load_server(settings_path().as_deref())?;
@@ -126,7 +152,7 @@ fn response_settings(app: &crate::App) -> Result<BackupSettings, StatusCode> {
         None => Controls::default(),
     };
     let key_fingerprint = config
-        .and_then(|c| c.offsite.offsite_key.as_ref())
+        .and_then(|c| crate::offsite::key::read_stored(&c.state_dir).ok().flatten())
         .map(|key| key.fingerprint());
     Ok(BackupSettings {
         local: LocalSettings {
@@ -146,7 +172,7 @@ fn response_settings(app: &crate::App) -> Result<BackupSettings, StatusCode> {
             encrypt: values
                 .get("ASHIATO_BACKUP_ENCRYPT")
                 .is_some_and(|v| v == "true"),
-            place: place_from_config(config),
+            place: place_from_values(config, &values),
         },
         offsite: OffsiteSettings {
             enabled: controls.offsite.enabled,
@@ -244,9 +270,22 @@ fn apply_local(current: &mut Controls, request: &LocalSettingsRequest) -> Result
     current.validate()
 }
 
+fn apply_offsite(current: &mut Controls, request: &OffsiteSettingsRequest) {
+    if let Some(enabled) = request.enabled {
+        if enabled != current.offsite.enabled {
+            current.offsite.enabled = enabled;
+            if enabled {
+                current.offsite.enabled_since = Some(Utc::now());
+            } else {
+                current.offsite.off_since = Some(Utc::now());
+            }
+        }
+    }
+}
+
 fn write_controls_and_settings(
     config: Option<&super::run::BackupConfig>,
-    old_controls: &[u8],
+    old_server: Option<&[u8]>,
     controls: &Controls,
     replacements: &BTreeMap<String, String>,
 ) -> Result<(), ()> {
@@ -258,12 +297,39 @@ fn write_controls_and_settings(
         return Err(());
     }
     if let Err(_) = controls::write(&controls_path, controls) {
-        if let Some(path) = settings_path() {
-            let _ = std::fs::write(path, old_controls);
+        if let (Some(path), Some(old_server)) = (settings_path(), old_server) {
+            let _ = restore_bytes(&path, old_server);
         }
         return Err(());
     }
     Ok(())
+}
+
+fn restore_bytes(path: &Path, bytes: &[u8]) -> Result<(), ()> {
+    let temporary = path.with_file_name("server.json.restore");
+    let result = (|| {
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(true)
+            .write(true)
+            .open(&temporary)
+            .map_err(|_| ())?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(path).map_err(|_| ())?.permissions().mode();
+            file.set_permissions(std::fs::Permissions::from_mode(mode))
+                .map_err(|_| ())?;
+        }
+        use std::io::Write as _;
+        file.write_all(bytes).map_err(|_| ())?;
+        file.sync_all().map_err(|_| ())?;
+        std::fs::rename(&temporary, path).map_err(|_| ())
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(temporary);
+    }
+    result
 }
 
 #[utoipa::path(get, path = "/backup/settings", operation_id = "getBackupSettings", responses((status = 200, body = BackupSettings)))]
@@ -285,9 +351,13 @@ pub async fn put_local(State(app): State<crate::App>, headers: HeaderMap, body: 
     if !json_content_type(&headers) {
         return error(StatusCode::UNSUPPORTED_MEDIA_TYPE, "unsupported_media_type");
     }
-    let request: LocalSettingsRequest = match serde_json::from_slice(&body) {
+    let json_body: serde_json::Value = match serde_json::from_slice(&body) {
         Ok(v) => v,
         Err(_) => return error(StatusCode::UNSUPPORTED_MEDIA_TYPE, "unsupported_media_type"),
+    };
+    let request: LocalSettingsRequest = match serde_json::from_value(json_body) {
+        Ok(v) => v,
+        Err(_) => return error(StatusCode::BAD_REQUEST, "invalid_schedule"),
     };
     let current = match response_settings(&app) {
         Ok(v) => v,
@@ -302,11 +372,11 @@ pub async fn put_local(State(app): State<crate::App>, headers: HeaderMap, body: 
     } else {
         None
     };
-    if request.place.as_deref().is_some_and(|p| p != "default") {
-        return error(StatusCode::BAD_REQUEST, "place_unusable");
-    }
     if (!replacements_for_local(&request).is_empty()) && settings_path().is_none() {
         return error(StatusCode::CONFLICT, "not_changeable");
+    }
+    if request.place.as_deref().is_some_and(|p| p != "default") {
+        return error(StatusCode::BAD_REQUEST, "place_unusable");
     }
     if request.encrypt == Some(true)
         && app
@@ -320,13 +390,16 @@ pub async fn put_local(State(app): State<crate::App>, headers: HeaderMap, body: 
     let Some(config) = app.backup.as_ref() else {
         return error(StatusCode::CONFLICT, "not_configured");
     };
-    let old = std::fs::read(config.controls_file()).unwrap_or_default();
-    let mut next = controls::read_or_default(&config.controls_file()).unwrap_or_default();
+    let old_server = settings_path().and_then(|path| std::fs::read(path).ok());
+    let mut next = match controls::read_or_default(&config.controls_file()) {
+        Ok(value) => value,
+        Err(_) => return error(StatusCode::INTERNAL_SERVER_ERROR, "not_saved"),
+    };
     if apply_local(&mut next, &request).is_err() {
         return error(StatusCode::BAD_REQUEST, "invalid_schedule");
     }
     let replacements = replacements_for_local(&request);
-    if write_controls_and_settings(Some(config), &old, &next, &replacements).is_err() {
+    if write_controls_and_settings(Some(config), old_server.as_deref(), &next, &replacements).is_err() {
         return error(StatusCode::INTERNAL_SERVER_ERROR, "not_saved");
     }
     let mut changed = Vec::new();
@@ -371,19 +444,23 @@ pub async fn put_offsite(
             return r;
         }
     }
-    if request.url.as_deref().is_some_and(|u| !valid_url(u)) {
-        return error(StatusCode::BAD_REQUEST, "invalid_url");
-    }
     if (request.url.is_some() || request.password.as_deref().is_some_and(|p| !p.is_empty()))
         && settings_path().is_none()
     {
         return error(StatusCode::CONFLICT, "not_changeable");
     }
+    if request.url.as_deref().is_some_and(|u| !valid_url(u)) {
+        return error(StatusCode::BAD_REQUEST, "invalid_url");
+    }
     let Some(config) = app.backup.as_ref() else {
         return error(StatusCode::CONFLICT, "not_configured");
     };
-    let old = std::fs::read(config.controls_file()).unwrap_or_default();
-    let controls = controls::read_or_default(&config.controls_file()).unwrap_or_default();
+    let old_server = settings_path().and_then(|path| std::fs::read(path).ok());
+    let mut controls = match controls::read_or_default(&config.controls_file()) {
+        Ok(value) => value,
+        Err(_) => return error(StatusCode::INTERNAL_SERVER_ERROR, "not_saved"),
+    };
+    apply_offsite(&mut controls, &request);
     let mut replacements = BTreeMap::new();
     if let Some(url) = request.url.clone() {
         replacements.insert("ASHIATO_OFFSITE_URL".into(), url);
@@ -391,7 +468,7 @@ pub async fn put_offsite(
     if let Some(password) = request.password.clone().filter(|p| !p.is_empty()) {
         replacements.insert("ASHIATO_OFFSITE_PASSWORD".into(), password);
     }
-    if write_controls_and_settings(Some(config), &old, &controls, &replacements).is_err() {
+    if write_controls_and_settings(Some(config), old_server.as_deref(), &controls, &replacements).is_err() {
         return error(StatusCode::INTERNAL_SERVER_ERROR, "not_saved");
     }
     let mut changed = Vec::new();
@@ -462,14 +539,12 @@ mod tests {
         assert!(!valid_url("rest:http://host:8000"));
     }
     #[test]
-    // Scenario: 予定を選んでいなければ、毎日 2:00・日曜に完全の予定を使う
     fn ch45_settings_schedule_defaults_to_daily_at_two() {
         let c = Controls::default();
         assert_eq!(c.frequency, Frequency::Daily);
         assert_eq!(c.hour, 2);
     }
     #[test]
-    // Scenario: 毎日より少ない頻度と、選択肢の外の値は受けない
     fn ch45_settings_rejects_hour_twenty_four() {
         let mut c = Controls::default();
         c.hour = 24;
@@ -493,7 +568,6 @@ mod tests {
         .is_err());
     }
     #[test]
-    // Scenario: 取っている途中に予定を変えても、その組は止まらない
     fn ch45_settings_accepts_every_six_hours() {
         let mut c = Controls::default();
         apply_local(
@@ -547,7 +621,6 @@ mod tests {
         assert_eq!(c.full_weekday, Weekday::Sat);
     }
     #[test]
-    // Scenario: 予定は起こし直しても repair の後も変わらない
     fn ch45_settings_default_place_has_default_name() {
         assert_eq!(place_from_config(None), "default");
     }
@@ -584,7 +657,6 @@ mod tests {
         ));
     }
     #[test]
-    // Scenario: 入切は起こし直しても repair の後も変わらない
     fn ch45_settings_disabling_local_requires_password() {
         let current = BackupSettings {
             local: LocalSettings {
@@ -620,7 +692,6 @@ mod tests {
         ));
     }
     #[test]
-    // Scenario: 既定では拠点内も拠点外も入れている
     fn ch45_settings_enabling_local_does_not_require_password() {
         let current = BackupSettings {
             local: LocalSettings {
@@ -682,7 +753,6 @@ mod tests {
         assert_eq!(values.get("ASHIATO_BACKUP_ENCRYPT"), Some(&"true".into()));
     }
     #[test]
-    // Scenario: 設定を変えるとログに項目の名前だけが残る
     fn ch45_settings_password_is_not_returned() {
         let json = serde_json::to_string(&OffsiteSettings {
             enabled: true,
@@ -693,5 +763,36 @@ mod tests {
         })
         .unwrap();
         assert!(!json.contains("pw-ch45-probe"));
+    }
+
+    #[test]
+    fn ch45_settings_offsite_enabled_is_applied_to_controls() {
+        let mut controls = Controls::default();
+        apply_offsite(
+            &mut controls,
+            &OffsiteSettingsRequest {
+                enabled: Some(false),
+                url: None,
+                password: None,
+            },
+        );
+        assert!(!controls.offsite.enabled);
+        assert!(controls.offsite.off_since.is_some());
+    }
+
+    #[test]
+    fn ch45_settings_restores_exact_server_bytes() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("server.json");
+        let original = br#"{\n  \"SECRET\": \"keep-byte-for-byte\",\n  \"x\": 1\n}\n"#;
+        std::fs::write(&path, original).unwrap();
+        restore_bytes(&path, original).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), original);
+    }
+
+    #[test]
+    fn ch45_settings_unknown_local_field_is_invalid_schedule() {
+        let value = serde_json::json!({"minute": 30});
+        assert!(serde_json::from_value::<LocalSettingsRequest>(value).is_err());
     }
 }
