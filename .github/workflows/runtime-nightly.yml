@@ -1,0 +1,190 @@
+name: runtime-nightly
+on:
+  schedule:
+    - cron: "0 16 * * *"
+  pull_request:
+    paths:
+      - tools/runtime-tests/**
+      - .github/workflows/runtime-nightly.yml
+  push:
+    branches:
+      - runtime-check/**
+permissions:
+  contents: read
+
+jobs:
+  volume-pc:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with: { persist-credentials: false }
+      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
+      - run: ./tools/ci-db-env.sh
+      - run: docker compose up -d --wait db
+      - run: ./tools/db-roles.sh
+      - id: test
+        continue-on-error: true
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/runtime-volume-pc"
+          set +e
+          tools/runtime-tests/volume-pc.sh >"$RUNNER_TEMP/runtime-volume-pc/log" 2>&1
+          rc=$?
+          set -e
+          printf '%s\n' "$rc" >"$RUNNER_TEMP/runtime-volume-pc/rc"
+          echo "| volume-pc | $rc |" >>"$GITHUB_STEP_SUMMARY"
+          echo >>"$GITHUB_STEP_SUMMARY"
+          tools/runtime-tests/xfail.sh list >>"$GITHUB_STEP_SUMMARY"
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: runtime-volume-pc
+          path: ${{ runner.temp }}/runtime-volume-pc
+      - if: always()
+        shell: bash
+        run: exit "$(cat "$RUNNER_TEMP/runtime-volume-pc/rc" 2>/dev/null || echo 2)"
+
+  volume-android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with: { persist-credentials: false }
+      - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+          cache-dependency-path: |
+            collector-android/**/*.gradle.kts
+            collector-android/**/*.lockfile
+            collector-android/gradle/wrapper/gradle-wrapper.properties
+      - name: KVM を使えるようにする
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - id: test
+        continue-on-error: true
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/runtime-volume-android"
+          set +e
+          tools/runtime-tests/volume-android.sh >"$RUNNER_TEMP/runtime-volume-android/log" 2>&1
+          rc=$?
+          set -e
+          printf '%s\n' "$rc" >"$RUNNER_TEMP/runtime-volume-android/rc"
+          echo "| volume-android | $rc |" >>"$GITHUB_STEP_SUMMARY"
+          echo >>"$GITHUB_STEP_SUMMARY"
+          tools/runtime-tests/xfail.sh list >>"$GITHUB_STEP_SUMMARY"
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: runtime-volume-android
+          path: ${{ runner.temp }}/runtime-volume-android
+      - if: always()
+        shell: bash
+        run: exit "$(cat "$RUNNER_TEMP/runtime-volume-android/rc" 2>/dev/null || echo 2)"
+
+  crash-restart:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with: { persist-credentials: false }
+      - run: tools/release/windows-unzip.sh
+        shell: bash
+      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with: { node-version: "24" }
+      - id: test
+        continue-on-error: true
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/runtime-crash-restart"
+          set +e
+          version=$(tools/release/version.sh source)
+          ASHIATO_BUILD_VERSION="$version" tools/release/package.sh windows "$RUNNER_TEMP/runtime-package" --test-build
+          package_rc=$?
+          if [ "$package_rc" -eq 0 ]; then
+            ASHIATO_BUILD_VERSION="$version" tools/release/build.sh collector-windows "$RUNNER_TEMP/runtime-package"
+            package_rc=$?
+          fi
+          if [ "$package_rc" -eq 0 ]; then
+            server_zip=$(find "$RUNNER_TEMP/runtime-package" -maxdepth 1 -name 'ashiato-server-*.zip' -print -quit)
+            collector_zip=$(find "$RUNNER_TEMP/runtime-package" -maxdepth 1 -name 'ashiato-collector-windows-*.zip' -print -quit)
+            tools/runtime-tests/crash-restart.sh "$server_zip" "$collector_zip"
+            rc=$?
+          else
+            rc=$package_rc
+          fi
+          set -e
+          printf '%s\n' "$rc" >"$RUNNER_TEMP/runtime-crash-restart/rc"
+          echo "| crash-restart | $rc |" >>"$GITHUB_STEP_SUMMARY"
+          echo >>"$GITHUB_STEP_SUMMARY"
+          tools/runtime-tests/xfail.sh list >>"$GITHUB_STEP_SUMMARY"
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: runtime-crash-restart
+          path: ${{ runner.temp }}/runtime-crash-restart
+      - if: always()
+        shell: bash
+        run: exit "$(cat "$RUNNER_TEMP/runtime-crash-restart/rc" 2>/dev/null || echo 2)"
+
+  issues:
+    needs: [volume-pc, volume-android, crash-restart]
+    if: always() && github.event_name == 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with: { persist-credentials: false }
+      - name: volume-pc の結果を取得
+        if: always()
+        continue-on-error: true
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: runtime-volume-pc
+          path: ${{ runner.temp }}/runtime-results/volume-pc
+      - name: volume-android の結果を取得
+        if: always()
+        continue-on-error: true
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: runtime-volume-android
+          path: ${{ runner.temp }}/runtime-results/volume-android
+      - name: crash-restart の結果を取得
+        if: always()
+        continue-on-error: true
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: runtime-crash-restart
+          path: ${{ runner.temp }}/runtime-results/crash-restart
+      - name: 失敗と未実行を issue にする
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VOLUME_PC_RESULT: ${{ needs.volume-pc.result }}
+          VOLUME_ANDROID_RESULT: ${{ needs.volume-android.result }}
+          CRASH_RESTART_RESULT: ${{ needs.crash-restart.result }}
+        run: |
+          set -Eeuo pipefail
+          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          for spec in \
+            "volume-pc|$VOLUME_PC_RESULT|$RUNNER_TEMP/runtime-results/volume-pc/rc" \
+            "volume-android|$VOLUME_ANDROID_RESULT|$RUNNER_TEMP/runtime-results/volume-android/rc" \
+            "crash-restart|$CRASH_RESTART_RESULT|$RUNNER_TEMP/runtime-results/crash-restart/rc"; do
+            IFS='|' read -r name job_result rc_file <<<"$spec"
+            rc=2
+            [[ -f "$rc_file" ]] && rc=$(tr -d '[:space:]' <"$rc_file")
+            if [[ "$rc" == 1 ]]; then
+              tools/runtime-tests/report.sh "$name" failed nightly "$url"
+            elif [[ "$rc" == 2 || "$job_result" != success ]]; then
+              tools/runtime-tests/report.sh "$name" not-run nightly "$url"
+            fi
+          done
