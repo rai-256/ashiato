@@ -292,6 +292,19 @@ fn spawn_with_progress(
     ))
 }
 
+fn settings_file_bytes() -> Option<Vec<u8>> {
+    std::env::var_os("ASHIATO_SETTINGS_PATH")
+        .and_then(|path| std::fs::read(path).ok())
+}
+
+pub(crate) fn reload_config_from_settings(config: &BackupConfig) -> Option<BackupConfig> {
+    let path = std::env::var_os("ASHIATO_SETTINGS_PATH")?;
+    let settings = crate::service::load_settings(std::path::Path::new(&path)).ok()?.0;
+    let mut values: BTreeMap<String, String> = std::env::vars().collect();
+    values.extend(settings);
+    BackupConfig::from_values(config.channel, &values).ok()
+}
+
 /// 見直しの繰り返し。`reviewed` は見直し 1 回（取った回は取り終え）の後に呼ぶ。
 #[allow(dead_code)]
 pub(crate) async fn watch(
@@ -381,9 +394,12 @@ async fn watch_with_sender(
         booted_at,
         progress,
         sender,
+        settings_bytes: settings_file_bytes(),
     };
+    let mut schedule = schedule;
     let mut seen = Seen::default();
     loop {
+        schedule.reload_settings().await;
         schedule.review(&mut failures, &mut seen).await;
         reviewed();
         tokio::time::sleep(POLL).await;
@@ -447,6 +463,7 @@ struct Schedule {
     booted_at: DateTime<Utc>,
     progress: SharedProgress,
     sender: Option<Arc<Mutex<crate::offsite::sender::Sender>>>,
+    settings_bytes: Option<Vec<u8>>,
 }
 
 /// 失敗した回の時刻。取りにいった置き場ごとに別に数える（D38）。
@@ -497,6 +514,25 @@ async fn survey(config: BackupConfig) -> Option<Survey> {
 }
 
 impl Schedule {
+    async fn reload_settings(&mut self) {
+        let current_bytes = settings_file_bytes();
+        if current_bytes == self.settings_bytes {
+            return;
+        }
+        self.settings_bytes = current_bytes;
+        let Some(config) = reload_config_from_settings(&self.config) else {
+            return;
+        };
+        if let Some(sender) = self.sender.clone() {
+            let sender_config = offsite_sender_config(&config)();
+            let _ = tokio::task::spawn_blocking(move || {
+                lock_sender(&sender).refresh_config(sender_config);
+            })
+            .await;
+        }
+        self.config = config;
+    }
+
     /// 失敗した拠点外の送りの試し直しの時刻を過ぎていれば、送りを起こす（次の完全の知らせを待たない。review R77）。
     /// 送っている最中（錠を握っている）なら、その回に任せる。
     fn retry_offsite(&self) {
@@ -972,6 +1008,7 @@ mod tests {
             booted_at: now - chrono::TimeDelta::hours(3),
             progress: Arc::new(Mutex::new(BackupProgress::new(now))),
             sender: None,
+            settings_bytes: None,
         };
         let mut failures = Failures {
             default: Vec::new(),
@@ -1009,6 +1046,7 @@ mod tests {
             booted_at: now - chrono::TimeDelta::hours(3),
             progress: Arc::new(Mutex::new(BackupProgress::new(now))),
             sender: None,
+            settings_bytes: None,
         };
 
         schedule
@@ -1132,6 +1170,7 @@ mod tests {
             booted_at: now - chrono::TimeDelta::hours(3),
             progress: Arc::new(Mutex::new(BackupProgress::new(now))),
             sender: None,
+            settings_bytes: None,
         };
         let mut failures = Failures {
             default: Vec::new(),
@@ -1166,6 +1205,7 @@ mod tests {
             booted_at: now,
             progress: Arc::new(Mutex::new(BackupProgress::new(now))),
             sender: None,
+            settings_bytes: None,
         };
         let mut failures = Failures {
             default: Vec::new(),

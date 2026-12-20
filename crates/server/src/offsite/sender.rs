@@ -120,6 +120,11 @@ impl Sender {
         self.config.sets_dir = sets_dir;
     }
 
+    pub(crate) fn refresh_config(&mut self, config: SenderConfig) {
+        self.config = config;
+        self.reconcile_on_review = true;
+    }
+
     /// 拠点外の入切を、送りの直前に状態ファイルから読む。
     pub(crate) fn offsite_enabled(&self) -> bool {
         crate::backup::controls::read_or_default(&self.config.controls_file)

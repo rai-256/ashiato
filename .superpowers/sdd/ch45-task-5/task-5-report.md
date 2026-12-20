@@ -88,3 +88,23 @@
 ### 残る懸念
 
 - F4 の「12 本すべての Scenario を HTTP 経路で完全に担保する」は、今回の変更範囲では代表的な router 試験を追加した段階で、12 本すべてを個別の完全経路試験にはしていない。後続 Task の置き場・画面責務を先取りしていない。
+
+## Fix round 3（review-e8531fb55..3f314805）
+
+### 対応
+
+- F2: バックアップ見直しループの各回の先頭で `server.json` の内容を検知し、変更時に `BackupConfig` と送信先設定を読み直すようにした。読み直しは前の回が完了した後なので、進行中の回は止めない。
+- F4/F18: 設定口を実際に router 経由で通す試験を拡張し、予定保存、入切とパスワード、原子的な不変条件、暗号化鍵なし、URL 検査、送り先変更を確認した。実際に観測していないログ・再起動/repair 後・進行中の回の Scenario 印は付けていない。
+
+### 検証
+
+- `cargo test -p ashiato-server ch45_settings_http_round_trip_reads_and_writes_all_setting_` — 1 本 PASS。
+- `scripts/verify-run 5.1 --focused` — PASS。
+- `scripts/verify-run 5.1` — PASS。ログ上 `25 passed; 0 failed`、OpenAPI 検査 PASS。
+- `scripts/verify-run 5.2` — PASS。ログ上 `41 passed; 0 failed`。
+- `git diff --check` — PASS。
+
+### 自己レビュー
+
+- Task 5 の検証項目・Scenario 印・証跡以外の変更は行っていない。
+- `cargo fmt --check` は既存のリポジトリ全体の未整形差分を検出するため rc=1 だったが、今回の変更によるコンパイルと対象テストは PASS している。
