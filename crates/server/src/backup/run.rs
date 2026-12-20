@@ -318,6 +318,7 @@ impl BackupConfig {
         let offsite = crate::offsite::sender::SenderConfig {
             sets_dir: sets_dir.clone(),
             state_dir: state_root.clone(),
+            controls_file: super::controls::path(&state_dir, matches!(channel, Channel::Dev)),
             backup_status_file: PathBuf::new(),
             repository: get("ASHIATO_OFFSITE_URL"),
             rest_password: get("ASHIATO_OFFSITE_PASSWORD").unwrap_or_default(),

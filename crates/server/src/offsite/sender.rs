@@ -35,6 +35,7 @@ pub struct BackupNotice {
 pub struct SenderConfig {
     pub sets_dir: PathBuf,
     pub state_dir: PathBuf,
+    pub controls_file: PathBuf,
     pub backup_status_file: PathBuf,
     pub repository: Option<String>,
     pub rest_password: String,
@@ -107,6 +108,8 @@ pub struct Sender {
     status: &'static str,
     pending_clock: ClockDecision,
     pending_previous: Option<DateTime<Utc>>,
+    reconcile_on_review: bool,
+    last_offsite_enabled: bool,
 }
 
 impl Sender {
@@ -117,12 +120,18 @@ impl Sender {
 
     /// 拠点外の入切を、送りの直前に状態ファイルから読む。
     pub(crate) fn offsite_enabled(&self) -> bool {
-        let standard = self.config.state_dir.join("controls.json");
-        let dev = self.config.state_dir.join("controls-dev.json");
-        let file = if standard.is_file() { standard } else { dev };
-        crate::backup::controls::read_or_default(&file)
+        crate::backup::controls::read_or_default(&self.config.controls_file)
             .map(|controls| controls.offsite.enabled)
             .unwrap_or(false)
+    }
+
+    pub(crate) fn should_reconcile_on_review(&mut self) -> bool {
+        let enabled = self.offsite_enabled();
+        let changed = enabled != self.last_offsite_enabled;
+        let reconcile = self.reconcile_on_review || changed;
+        self.reconcile_on_review = false;
+        self.last_offsite_enabled = enabled;
+        reconcile && enabled
     }
 
     pub fn new(config: SenderConfig) -> Result<Self> {
@@ -162,6 +171,8 @@ impl Sender {
             retry_after,
             pending_clock: ClockDecision::Normal,
             pending_previous: None,
+            reconcile_on_review: true,
+            last_offsite_enabled: false,
         };
         sender.persist_status(|record| {
             record.status = sender.status.to_owned();
@@ -242,7 +253,9 @@ impl Sender {
 
     /// 前の送りが失敗し、試し直しの時刻 `retry_after` を過ぎたか（予定の仕事が見直しのたびに見る。review R77）。
     pub fn retry_due(&self, now: DateTime<Utc>) -> bool {
-        self.retry_after.is_some_and(|at| at <= now) && self.config.configuration_status() == "ok"
+        self.retry_after.is_some_and(|at| at <= now)
+            && self.offsite_enabled()
+            && self.config.configuration_status() == "ok"
     }
 
     /// 試し直しの時刻を過ぎていれば、最も新しい完全を送りにいく（失敗した回は 1 時間空けて試し直す。
@@ -281,29 +294,31 @@ impl Sender {
 
     /// 拠点内または拠点外を切っている間の、送らない保持だけの回。
     pub fn retain_only(&mut self, now: DateTime<Utc>) -> Result<()> {
+        self.persist_status(|record| record.last_retention_only = Some(now));
         if self.config.configuration_status() != "ok" {
             return Ok(());
         }
-        let repository = self.config.repository.as_deref().expect("設定済み");
-        super::target::ensure_private(repository)?;
-        let observed = super::restic::Restic::new(
-            &self.config.executable,
-            repository,
-            self.config.cache_dir.clone(),
-            &self.config.rest_password,
-            self.config.offsite_key.as_ref().expect("設定済み"),
-            self.config.stop,
-        );
-        let id = observed.repository_id()?;
-        let receipt = super::target::read_receipt(&self.config.state_dir)?;
-        if !super::target::receipt_matches(receipt.as_ref(), repository)
-            || receipt.as_ref().is_none_or(|receipt| receipt.id != id)
-        {
-            return Err(anyhow::anyhow!("repo_mismatch"));
-        }
-        super::retention::retain_only(&observed, &self.config.state_dir, now)?;
-        self.persist_status(|record| record.last_retention_only = Some(now));
-        Ok(())
+        let result = (|| {
+            let repository = self.config.repository.as_deref().expect("設定済み");
+            super::target::ensure_private(repository)?;
+            let observed = super::restic::Restic::new(
+                &self.config.executable,
+                repository,
+                self.config.cache_dir.clone(),
+                &self.config.rest_password,
+                self.config.offsite_key.as_ref().expect("設定済み"),
+                self.config.stop,
+            );
+            let id = observed.repository_id()?;
+            let receipt = super::target::read_receipt(&self.config.state_dir)?;
+            if !super::target::receipt_matches(receipt.as_ref(), repository)
+                || receipt.as_ref().is_none_or(|receipt| receipt.id != id)
+            {
+                return Err(anyhow::anyhow!("repo_mismatch"));
+            }
+            super::retention::retain_only(&observed, &self.config.state_dir, now)
+        })();
+        result
     }
 
     /// 最も新しい完全を送り、結果を状態とログに残す。失敗したら `now` の 1 時間後まで試し直さない。
@@ -1074,6 +1089,7 @@ mod tests {
         SenderConfig {
             sets_dir: PathBuf::from("sets"),
             state_dir: PathBuf::from("state"),
+            controls_file: PathBuf::from("state/backups/controls.json"),
             backup_status_file: PathBuf::from("state/status.json"),
             repository,
             rest_password: "password".into(),
@@ -1092,7 +1108,8 @@ mod tests {
     fn sender_with_offsite_switch(enabled: Option<bool>) -> (tempfile::TempDir, Sender) {
         let root = tempfile::tempdir().unwrap();
         let state = root.path().join("state");
-        let file = state.join("controls.json");
+        let file = state.join("backups/controls.json");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         if let Some(enabled) = enabled {
             let mut controls = crate::backup::controls::Controls::default();
             controls.offsite.enabled = enabled;
@@ -1100,6 +1117,7 @@ mod tests {
         }
         let mut config = test_config(None, None);
         config.state_dir = state;
+        config.controls_file = file;
         (root, Sender::new(config).unwrap())
     }
 
@@ -1122,6 +1140,32 @@ mod tests {
     }
 
     #[test]
+    fn ch45_offsite_control_reads_backup_controls_not_state_root_controls() {
+        let root = tempfile::tempdir().unwrap();
+        let state = root.path().join("state");
+        let backup_file = state.join("backups/controls.json");
+        let root_file = state.join("controls.json");
+        let mut enabled = crate::backup::controls::Controls::default();
+        enabled.offsite.enabled = true;
+        crate::backup::controls::write(&root_file, &enabled).unwrap();
+        let mut disabled = enabled;
+        disabled.offsite.enabled = false;
+        crate::backup::controls::write(&backup_file, &disabled).unwrap();
+        let mut config = test_config(None, None);
+        config.state_dir = state;
+        config.controls_file = backup_file;
+        let sender = Sender::new(config).unwrap();
+        assert!(!sender.offsite_enabled());
+    }
+
+    #[test]
+    fn ch45_offsite_reconciles_only_at_start_or_when_switch_changes() {
+        let (_root, mut sender) = sender_with_offsite_switch(Some(true));
+        assert!(sender.should_reconcile_on_review());
+        assert!(!sender.should_reconcile_on_review());
+    }
+
+    #[test]
     fn ch45_offsite_control_stays_disabled_when_local_is_enabled() {
         let (_root, sender) = sender_with_offsite_switch(Some(false));
         assert!(!sender.offsite_enabled());
@@ -1130,7 +1174,7 @@ mod tests {
     #[test]
     fn ch45_offsite_control_can_be_enabled_again() {
         let (root, sender) = sender_with_offsite_switch(Some(false));
-        let file = root.path().join("state/controls.json");
+        let file = root.path().join("state/backups/controls.json");
         let mut controls = crate::backup::controls::read(&file).unwrap();
         controls.offsite.enabled = true;
         crate::backup::controls::write(&file, &controls).unwrap();
@@ -1140,7 +1184,7 @@ mod tests {
     #[test]
     fn ch45_offsite_control_rejects_broken_controls() {
         let (root, sender) = sender_with_offsite_switch(None);
-        std::fs::write(root.path().join("state/controls.json"), b"{").unwrap();
+        std::fs::write(root.path().join("state/backups/controls.json"), b"{").unwrap();
         assert!(!sender.offsite_enabled());
     }
 
@@ -1148,12 +1192,13 @@ mod tests {
     fn ch45_offsite_control_uses_dev_controls_when_present() {
         let root = tempfile::tempdir().unwrap();
         let state = root.path().join("state");
-        let file = state.join("controls-dev.json");
+        let file = state.join("backups/controls-dev.json");
         let mut controls = crate::backup::controls::Controls::default();
         controls.offsite.enabled = false;
         crate::backup::controls::write(&file, &controls).unwrap();
         let mut config = test_config(None, None);
         config.state_dir = state;
+        config.controls_file = file;
         let sender = Sender::new(config).unwrap();
         assert!(!sender.offsite_enabled());
     }
@@ -1161,7 +1206,7 @@ mod tests {
     #[test]
     fn ch45_offsite_control_is_independent_of_local_switch() {
         let (root, sender) = sender_with_offsite_switch(Some(true));
-        let file = root.path().join("state/controls.json");
+        let file = root.path().join("state/backups/controls.json");
         let mut controls = crate::backup::controls::read(&file).unwrap();
         controls.local.enabled = false;
         crate::backup::controls::write(&file, &controls).unwrap();
@@ -1171,7 +1216,7 @@ mod tests {
     #[test]
     fn ch45_offsite_control_reads_the_latest_saved_value() {
         let (root, sender) = sender_with_offsite_switch(Some(true));
-        let file = root.path().join("state/controls.json");
+        let file = root.path().join("state/backups/controls.json");
         let mut controls = crate::backup::controls::read(&file).unwrap();
         controls.offsite.enabled = false;
         crate::backup::controls::write(&file, &controls).unwrap();
@@ -1226,6 +1271,7 @@ mod tests {
         let config = SenderConfig {
             sets_dir: sets,
             state_dir: state.clone(),
+            controls_file: state.join("backups/controls.json"),
             backup_status_file: state.join("status.json"),
             repository: Some(repository.clone()),
             rest_password: password.clone(),
@@ -1969,6 +2015,7 @@ mod tests {
         let sender = Sender::new(SenderConfig {
             sets_dir: root.path().join("sets"),
             state_dir: state.clone(),
+            controls_file: state.join("backups/controls.json"),
             backup_status_file: state.join("status.json"),
             repository: None,
             rest_password: String::new(),
@@ -2007,6 +2054,7 @@ mod tests {
         let sender = Sender::new(SenderConfig {
             sets_dir: root.path().join("sets"),
             state_dir: state.clone(),
+            controls_file: state.join("backups/controls.json"),
             backup_status_file: state.join("status.json"),
             repository: Some("rest:http://127.0.0.1:1/x".to_owned()),
             rest_password: String::new(),
@@ -2138,6 +2186,7 @@ mod tests {
         let config = SenderConfig {
             sets_dir: root.path().join("sets"),
             state_dir: root.path().to_path_buf(),
+            controls_file: root.path().join("backups/controls.json"),
             backup_status_file: root.path().join("status.json"),
             repository: None,
             rest_password: String::new(),

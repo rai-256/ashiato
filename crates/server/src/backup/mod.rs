@@ -356,7 +356,11 @@ impl Schedule {
         drop(tokio::task::spawn_blocking(move || {
             let mut sender = lock_sender(&sender);
             sender.refresh_sets_dir(config.current_place().dir);
-            let _ = sender.send_latest_if_needed(now);
+            if sender.retry_due(now) {
+                let _ = sender.retry_if_due(now);
+            } else if sender.should_reconcile_on_review() {
+                let _ = sender.send_latest_if_needed(now);
+            }
         }));
     }
 
@@ -554,7 +558,7 @@ impl Schedule {
                     .last_attempt
                     .is_none_or(|last| last < due);
             }
-            crate::offsite::status::read(&config.state_dir)
+            crate::offsite::status::read(&config.offsite.state_dir)
                 .last_retention_only
                 .is_none_or(|last| last < due)
         })
