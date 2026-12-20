@@ -1058,6 +1058,26 @@ pub async fn run_to(
     requested: SetKind,
     clock: &Clock,
 ) -> Result<CompletedSet, FailureReason> {
+    run_to_with_origin(
+        pool,
+        config,
+        destination,
+        requested,
+        SetOrigin::Scheduled,
+        clock,
+    )
+    .await
+}
+
+/// `run_to` の今すぐ版。由来が `Now` / `SendNow` の回は予定の失敗回数に入れない。
+pub async fn run_to_with_origin(
+    pool: &PgPool,
+    config: &BackupConfig,
+    destination: Destination,
+    requested: SetKind,
+    origin: SetOrigin,
+    clock: &Clock,
+) -> Result<CompletedSet, FailureReason> {
     let mut status = read_status(config);
     // 前の暗号化回が停止・失敗して残した平文の DB（と解いた親の目録）は、次の回を始める前に消す。
     // 鍵を読めない回も消す（鍵を失う前の暗号化回が残したものを、鍵が戻るまで置きっぱなしにしない）。
@@ -1131,6 +1151,27 @@ pub async fn run_to(
     } else {
         Err(FailureReason::DbCopyFailed)
     };
+    let result = if origin == SetOrigin::Scheduled {
+        result
+    } else {
+        match result {
+            Ok(mut set) => {
+                set.manifest.origin = origin;
+                let manifest = serde_json::to_vec_pretty(&set.manifest)
+                    .map_err(|_| FailureReason::ManifestUnwritable)?;
+                let path = target.dir.join(set.name.as_str()).join(SET_MANIFEST);
+                if blocking(move || fs::write(path, manifest))
+                    .await
+                    .is_none_or(|r| r.is_err())
+                {
+                    Err(FailureReason::ManifestUnwritable)
+                } else {
+                    Ok(set)
+                }
+            }
+            Err(error) => Err(error),
+        }
+    };
     // サーバが止まるので途中でやめた回は、途中で落ちた回と同じに数える（失敗に残さない。D55（仮））
     if result.is_err() && config.stop.is_requested() {
         return result;
@@ -1165,14 +1206,18 @@ pub async fn run_to(
                 at,
                 reason: *reason,
             });
-            let failures = status.failures_in(target.place);
-            failures.retain(|f| japan_date(*f) == japan_date(at));
-            failures.push(at);
+            if origin == SetOrigin::Scheduled {
+                let failures = status.failures_in(target.place);
+                failures.retain(|f| japan_date(*f) == japan_date(at));
+                failures.push(at);
+            }
             status.full_required |= *reason == FailureReason::VerifyFailed;
             tracing::warn!(kind = "backup", reason = reason.as_str(), "組を取れない");
         }
     }
-    note_attempt(&mut status, started, clock(), result.is_ok());
+    if origin == SetOrigin::Scheduled {
+        note_attempt(&mut status, started, clock(), result.is_ok());
+    }
     let taken = result.as_ref().ok().map(CompletedSet::info);
     let retain = matches!(result, Ok(_) | Err(FailureReason::NoSpace));
     // 置き場を読むことと記録を書くことは、応答の無いドライブで実行環境を塞がないよう別のスレッドで行う（code.md R47）

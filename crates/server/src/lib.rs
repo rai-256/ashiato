@@ -939,6 +939,10 @@ pub struct App {
     backup: Option<backup::run::BackupConfig>,
     /// 予定の仕事が書くバックアップの様子（CH39 D4（仮））。
     backup_state: backup::BackupState,
+    /// 夜の書き直しとバックアップが共有する錠。
+    pub(crate) maintenance: purge_compaction::MaintenanceLock,
+    /// 今すぐの要求を 1 つだけ待たせるゲート。
+    pub(crate) backup_now: backup::NowGate,
     /// 受け口が受け付けた件数の箱（1 時間ごとのログ。CH35 / design D10（仮））。
     tally: ingest_tally::IngestTally,
     /// S-01 が受け付ける契約の版（ST50 / design D4）。本番は定数のまま。設定や環境変数では変えられない。
@@ -1000,6 +1004,8 @@ impl App {
             storage_watch: None,
             backup: None,
             backup_state: backup::BackupState::Off,
+            maintenance: purge_compaction::MaintenanceLock::default(),
+            backup_now: backup::NowGate::default(),
             tally: ingest_tally::IngestTally::default(),
             contract_version: contract_version::CONTRACT_VERSION,
             satellite_versions: satellite_api::ApiVersions::embedded(),
@@ -5389,6 +5395,8 @@ fn api_router(app: App) -> Router {
         .route("/web-password", post(web_session::web_password_post))
         .route("/update-status", get(update_status::get))
         .route("/backup-status", get(backup::status::get))
+        .route("/backup/take-now", post(backup::now::take_now))
+        .route("/backup/offsite/send-now", post(backup::now::send_now))
         // 衛星向けの口（ST42）。契約は `satellite_api::SatelliteApiDoc` が持ち、内部の口の契約に載せない
         .route(
             "/satellite/v1/me",
@@ -5730,7 +5738,7 @@ pub(crate) async fn run_inner() -> anyhow::Result<()> {
         state.pool.clone(),
         server_channel,
         &settings,
-        maintenance,
+        maintenance.clone(),
         std::sync::Arc::new(chrono::Utc::now),
     );
     // 状態の口は切っていても読める。設定を読めないことは `backup::start` がログに残す
@@ -5744,10 +5752,11 @@ pub(crate) async fn run_inner() -> anyhow::Result<()> {
             std::sync::Arc::new(chrono::Utc::now),
         ));
     }
-    let state = state
+    let mut state = state
         .with_backup_state(backup_started.into_state())
         .with_backup(backup_config)
         .with_storage_watch(watch);
+    state.maintenance = maintenance;
     // 1 時間ごとの受け付けた件数の行（要求が無い時間も書く。CH35 D10（仮））。`run` が終わると止まる
     let _tally_job = ingest_tally::spawn_hourly(state.tally.clone());
     let mut app = router(state);
@@ -5865,7 +5874,9 @@ pub(crate) async fn run_inner() -> anyhow::Result<()> {
         places_get,
         place_candidates_get,
         update_status::get,
-        backup::status::get
+        backup::status::get,
+        backup::now::take_now,
+        backup::now::send_now
     ),
     components(schemas(
         IngestResult,

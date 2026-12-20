@@ -10,6 +10,7 @@ pub mod alert;
 pub mod controls;
 pub mod encryption;
 pub mod files;
+pub mod now;
 pub mod plan;
 pub mod run;
 pub mod status;
@@ -27,7 +28,7 @@ use sqlx::PgPool;
 use crate::purge_compaction::{Clock, MaintenanceLock, POLL};
 use plan::{
     clock_skip, japan_date, taken_elsewhere, Decision, Destination, Place, ScheduleInput,
-    SetInfo, Wait, DEFAULT_MARK,
+    SetInfo, SetOrigin, Wait, DEFAULT_MARK,
 };
 use run::{read_status, run_to, sets_in, BackupConfig, CompletedSet};
 
@@ -70,6 +71,71 @@ impl BackupProgress {
 }
 
 pub type SharedProgress = Arc<Mutex<BackupProgress>>;
+
+/// 画面から受けた今すぐの要求を、予定の仕事とは別に 1 つだけ待たせる。
+pub use now::NowGate;
+
+pub(crate) fn planned_kind(config: &BackupConfig, now: DateTime<Utc>) -> plan::SetKind {
+    let sets: Vec<SetInfo> = sets_in(&config.current_place())
+        .into_iter()
+        .map(|set| set.info())
+        .collect();
+    let controls = controls::read_or_default(&config.controls_file()).unwrap_or_default();
+    let due = plan::last_due(now, controls.schedule(), config.channel).unwrap_or(now);
+    plan::kind_for(&sets, due, controls.schedule())
+}
+
+pub(crate) async fn run_now(
+    pool: PgPool,
+    config: BackupConfig,
+    origin: SetOrigin,
+    lock: MaintenanceLock,
+    clock: Clock,
+) {
+    let now = clock();
+    let requested = if origin == SetOrigin::SendNow {
+        plan::SetKind::Full
+    } else {
+        planned_kind(&config, now)
+    };
+    let destination = config.destination(true);
+    let _held = lock.lock().await;
+    let result = run::run_to_with_origin(
+        &pool,
+        &config,
+        destination,
+        requested,
+        origin,
+        &clock,
+    )
+    .await;
+    if origin != SetOrigin::SendNow {
+        return;
+    }
+    let Ok(set) = result else { return };
+    let sender_config = offsite_sender_config(&config)();
+    let set_dir = sender_config
+        .sets_dir
+        .join(set.name.as_str());
+    let now = clock();
+    let _ = tokio::task::spawn_blocking(move || {
+        let Ok(mut sender) = crate::offsite::sender::Sender::new(sender_config) else {
+            return;
+        };
+        let _ = sender.receive_at(
+            crate::offsite::sender::BackupNotice {
+                kind: plan::SetKind::Full,
+                set_dir: Some(set_dir),
+                verified: true,
+                clock: crate::offsite::sender::ClockDecision::Normal,
+                started_at: set.manifest.taken_at,
+                previous_started_at: None,
+            },
+            now,
+        );
+    })
+    .await;
+}
 
 /// バックアップ予定の仕事の設定状態。
 #[derive(Debug, Clone)]

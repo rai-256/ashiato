@@ -207,6 +207,64 @@
         }
       }
     },
+    "/backup/offsite/send-now": {
+      "post": {
+        "tags": [
+          "backup::now"
+        ],
+        "operationId": "sendBackupNow",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "default": null
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": ""
+          },
+          "403": {
+            "description": "API の合言葉では通らない"
+          },
+          "409": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/backup/take-now": {
+      "post": {
+        "tags": [
+          "backup::now"
+        ],
+        "operationId": "takeBackupNow",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "default": null
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": ""
+          },
+          "403": {
+            "description": "API の合言葉では通らない"
+          },
+          "409": {
+            "description": ""
+          }
+        }
+      }
+    },
     "/collector-setup": {
       "post": {
         "tags": [
