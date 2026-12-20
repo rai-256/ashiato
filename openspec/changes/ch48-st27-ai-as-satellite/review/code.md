@@ -51,6 +51,7 @@
 - kind: technical
 - 処置: fixed 1.1
 - 提案: リクエストの行を `fetch_all` で取り、`len()==1` を assert する。記録の行の `request_seq` がその行の `seq` と同じことも assert する。`kinds` は配列全体（`= ARRAY[location の id]`）を比べる
+- 判定: ADDRESSED（re-review 1 @78ab9a7b4056f41c118fa165991581203db0f91f）
 
 ## R2. MCP の URL パスの試験は、その道に記録を返すハンドラを付けても落ちない
 - 成果物: crates/server/src/ch48_ai_satellite_tests.rs / openspec/changes/ch48-st27-ai-as-satellite/specs/satellite-platform/spec.md
@@ -58,6 +59,7 @@
 - kind: technical
 - 処置: fixed 1.1
 - 提案: 試験に、その資格情報で読める期間のクエリ（`kind`・`from`・`to`）を付けて呼ぶ。または、Scenario の主張を守るものとして st42 の router と契約の突き合わせを名指し、tasks の検証に加える
+- 判定: ADDRESSED（re-review 1 @78ab9a7b4056f41c118fa165991581203db0f91f）
 
 ## code-verify の結論
 - 結論: 不一致（2 件。R1・R2）。検証コマンドは 7/7 rc=0。R1: 台帳の試験は、1 回の読み出しで 2 行書いても緑（tasks 1.1 の申告と合わない。衛星一般としては st45_ が担保）。R2: MCP の道の試験は、その道に記録を返すハンドラを付けても緑（st42 だけが捕まえる）
