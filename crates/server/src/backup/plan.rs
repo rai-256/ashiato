@@ -471,11 +471,17 @@ pub fn decide_with_schedule_and_change(
     let kind = if kind == SetKind::Full
         && due.with_timezone(&japan()).weekday() != schedule.full_weekday
         && schedule_changed_at.is_some_and(|changed| {
-            input.sets.iter().any(|set| {
+            let had_previous_full = input.sets.iter().any(|set| {
                 set.kind == SetKind::Full
                     && set.origin == SetOrigin::Scheduled
                     && set.taken_at < changed
-            })
+            });
+            let has_new_full = input.sets.iter().any(|set| {
+                set.kind == SetKind::Full
+                    && set.origin == SetOrigin::Scheduled
+                    && set.taken_at >= changed
+            });
+            had_previous_full && !has_new_full
         }) {
         SetKind::Incremental
     } else {
@@ -1195,8 +1201,6 @@ mod tests {
 
     #[test]
     fn ch45_plan_six_hour_kind_after_full_is_incremental() {
-        // Scenario: 今すぐ取るの失敗は、予定の時刻の試みの回数に数えない
-
         let schedule = Schedule {
             frequency: Frequency::Every6h,
             ..Schedule::default()
@@ -1205,6 +1209,38 @@ mod tests {
         let sets = [full];
         assert_eq!(
             decide_with_schedule(&input("2026-11-29T08:01:00", &sets), schedule, None),
+            TAKE_INCR
+        );
+    }
+
+    #[test]
+    fn ch45_plan_now_failure_does_not_count_toward_scheduled_attempts() {
+        // Scenario: 今すぐ取るの失敗は、予定の時刻の試みの回数に数えない
+        let schedule = Schedule::default();
+        let failures = [jst("2026-11-30T02:00:00"), jst("2026-11-30T03:00:00")];
+        let value = ScheduleInput {
+            failures: &failures,
+            ..input("2026-11-30T04:01:00", &[])
+        };
+        assert_eq!(decide_with_schedule(&value, schedule, None), TAKE_FULL);
+    }
+
+    #[test]
+    fn ch45_plan_schedule_change_stops_overriding_after_new_full() {
+        let schedule = Schedule {
+            full_weekday: Weekday::Wed,
+            ..Schedule::default()
+        };
+        let changed = jst("2026-11-30T10:00:00");
+        let old_full = set(1, "2026-11-29T02:00:00", SetKind::Full, None);
+        let new_full = set(2, "2026-12-02T02:00:00", SetKind::Full, Some(&old_full));
+        assert_eq!(
+            decide_with_schedule_and_change(
+                &input("2026-12-06T02:01:00", &[old_full.clone(), new_full]),
+                schedule,
+                None,
+                Some(changed),
+            ),
             TAKE_INCR
         );
     }

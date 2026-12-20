@@ -562,7 +562,6 @@ mod tests {
 
     #[tokio::test]
     async fn ch39_progress_chosen_unwritable_with_today_taken_returns_done_today() {
-        // Scenario: 12 時間ごとの予定で外付けが戻ると、次の予定の時刻より前に選んだ置き場へ 1 回だけ取る
         let site = crate::st30_tests::run::Site::new().await;
         let _taken = site.taken(plan::SetKind::Full).await;
         let chosen = site.choose("chosen", "chosen");
@@ -600,6 +599,96 @@ mod tests {
         assert_eq!(seen.write_tested, Some(now));
         fs::set_permissions(&chosen, fs::Permissions::from_mode(0o700))
             .expect("選んだ置き場の書込権を戻す");
+    }
+
+    #[tokio::test]
+    async fn ch45_schedule_recovered_chosen_place_takes_once_before_next_due() {
+        // Scenario: 12 時間ごとの予定で外付けが戻ると、次の予定の時刻より前に選んだ置き場へ 1 回だけ取る
+        let site = crate::st30_tests::run::Site::new().await;
+        let chosen = site.choose("chosen", "chosen");
+        let unplugged = site.path("unplugged");
+        fs::rename(chosen.parent().unwrap().parent().unwrap(), &unplugged).unwrap();
+
+        let config = site.config();
+        let mut controls = controls::Controls::default();
+        controls.frequency = plan::Frequency::Every12h;
+        controls.hour = 3;
+        controls::write(&config.controls_file(), &controls).unwrap();
+
+        site.set_now("2026-11-30T03:00:30+09:00".parse().unwrap());
+        run::run_to(
+            &site.pool,
+            &config,
+            Destination {
+                place: Place::Default,
+                chosen_unavailable: true,
+            },
+            plan::SetKind::Full,
+            &site.clock(),
+        )
+        .await
+        .unwrap();
+
+        fs::rename(&unplugged, chosen.parent().unwrap().parent().unwrap()).unwrap();
+        site.set_now("2026-11-30T09:00:30+09:00".parse().unwrap());
+        let chosen_sets = run::scan_sets(&chosen).unwrap().sets;
+        let decision = plan::decide_with_schedule(
+            &plan::ScheduleInput {
+                now: site.clock()(),
+                channel: Channel::Official,
+                sets: &chosen_sets
+                    .iter()
+                    .map(CompletedSet::info)
+                    .collect::<Vec<_>>(),
+                other_taken: &[],
+                booted_at: site.clock()() - chrono::TimeDelta::minutes(11),
+                running: false,
+                updating: false,
+                rewriting: false,
+                failures: &[],
+            },
+            controls.schedule(),
+            None,
+        );
+        assert!(matches!(decision, Decision::Take(_)), "{decision:?}");
+
+        let recovered = run::run_to(
+            &site.pool,
+            &config,
+            Destination {
+                place: Place::Chosen,
+                chosen_unavailable: false,
+            },
+            match decision {
+                Decision::Take(kind) => kind,
+                Decision::Wait(_) => unreachable!(),
+            },
+            &site.clock(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(run::scan_sets(&chosen).unwrap().sets.len(), 1);
+
+        site.set_now("2026-11-30T14:59:30+09:00".parse().unwrap());
+        let recovered_info = vec![recovered.info()];
+        assert_eq!(
+            plan::decide_with_schedule(
+                &plan::ScheduleInput {
+                    now: site.clock()(),
+                    channel: Channel::Official,
+                    sets: &recovered_info,
+                    other_taken: &[],
+                    booted_at: site.clock()() - chrono::TimeDelta::minutes(11),
+                    running: false,
+                    updating: false,
+                    rewriting: false,
+                    failures: &[],
+                },
+                controls.schedule(),
+                None,
+            ),
+            Decision::Wait(Wait::DoneToday)
+        );
     }
 
     #[tokio::test]

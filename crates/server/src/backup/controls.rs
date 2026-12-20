@@ -105,12 +105,20 @@ pub fn read_or_default(file: &Path) -> io::Result<Controls> {
 }
 
 pub fn write(file: &Path, controls: &Controls) -> io::Result<()> {
+    let mut controls = controls.clone();
     controls.validate().map_err(io::Error::other)?;
+    // 予定を保存する経路はこの関数に集約し、入れ直し時刻とは別に
+    // 予定を変えた時刻を記録する。既存ファイルが無い初回保存は変更ではない。
+    if let Ok(previous) = read(file) {
+        if previous.schedule() != controls.schedule() {
+            controls.schedule_changed_at = Some(Utc::now());
+        }
+    }
     if let Some(parent) = file.parent() {
         fs::create_dir_all(parent)?;
     }
     let next = file.with_extension("json.tmp");
-    let bytes = serde_json::to_vec_pretty(controls).map_err(io::Error::other)?;
+    let bytes = serde_json::to_vec_pretty(&controls).map_err(io::Error::other)?;
     let mut options = fs::OpenOptions::new();
     options.write(true).create(true).truncate(true);
     #[cfg(unix)]
@@ -154,5 +162,18 @@ mod tests {
         let file = dir.path().join("controls.json");
         fs::write(&file, b"{").unwrap();
         assert_eq!(read(&file).unwrap_err().kind(), io::ErrorKind::InvalidData);
+    }
+
+    #[test]
+    fn ch45_controls_write_records_schedule_change_time() {
+        let dir = TempDir::new().unwrap();
+        let file = dir.path().join("controls.json");
+        write(&file, &Controls::default()).unwrap();
+
+        let mut changed = Controls::default();
+        changed.hour = 4;
+        write(&file, &changed).unwrap();
+
+        assert!(read(&file).unwrap().schedule_changed_at.is_some());
     }
 }
