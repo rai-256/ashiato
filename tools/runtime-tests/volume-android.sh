@@ -102,4 +102,5 @@ else
   [[ $# == 0 ]] || usage
   run_volume || rc=$?
 fi
+[[ "${1:-}" == --self-test ]] && exit "$rc"
 "$xfail" apply "$test_name" "$rc"

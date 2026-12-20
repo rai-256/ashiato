@@ -181,4 +181,5 @@ else
   [[ $# == 0 ]] || { echo '使い方: volume-pc.sh [--self-test]' >&2; rc=2; }
   [[ "$rc" != 0 ]] || run_volume || rc=$?
 fi
+[[ "${1:-}" == --self-test ]] && exit "$rc"
 "$xfail" apply "$test_name" "$rc"

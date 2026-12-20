@@ -72,11 +72,7 @@ class Ch46VolumeInstrumentedTest {
         )
 
         skipHealthPermissionStep(context)
-        // MainActivity 経路は大量控えで input dispatch timeout になるため、UI の揺らぎを除いて送信量を測る。
-        context.startForegroundService(
-            Intent(context, LocationService::class.java)
-                .putExtra(MainActivity.EXTRA_STARTED_FROM_FOREGROUND, true),
-        )
+        launchMainSkippingSetup().use { }
 
         val delivered = waitUntilTrue(40 * 60_000L) {
             fake.deliveredCount.get() >= rows || fake.dropCount.get() > 0

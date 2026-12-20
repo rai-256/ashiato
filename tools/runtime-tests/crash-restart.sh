@@ -353,4 +353,5 @@ elif [[ $# == 2 ]]; then
 else
   usage
 fi
+[[ "${1:-}" == --self-test ]] && exit "$rc"
 "$xfail" apply "$test_name" "$rc"
