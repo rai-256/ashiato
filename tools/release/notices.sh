@@ -26,6 +26,25 @@ holder_exempt() {
   [[ -n "$any" ]]
 }
 
+# 選べる許諾（`A OR B`・`A/B`）の Rust の部品が許諾のファイルも作者も持たないとき、どれを選んで配るかの表
+# （ST31 design D27（仮）。ST53 design D7「選べる 2 つの部品は、対応表でどちらを選んだかを書いて通す」の Rust の版）。
+# 列は 名前<TAB>版<TAB>選ぶ式。版を固定するので、部品を上げたら選び直す。表に無ければ D19（仮）のとおり落とす
+rust_elections="${ASHIATO_NOTICES_RUST_ELECTIONS:-$root/tools/licenses/rust-elections.tsv}"
+rust_election() {
+  [[ -f "$rust_elections" ]] || return 0
+  awk -F '\t' -v n="$1" -v v="$2" '$1 !~ /^#/ && $1 == n && $2 == v {print $3; exit}' "$rust_elections"
+}
+# 選ぶ式が、式の OR（`/` を含む）で並ぶ選択肢の 1 つか。AND を含む式は選べない
+or_alternative() {
+  local expr="$1" pick="$2" alt
+  [[ "$expr" != *" AND "* ]] || return 1
+  while IFS= read -r alt; do
+    alt="${alt#"${alt%%[![:space:](]*}"}"; alt="${alt%"${alt##*[![:space:])]}"}"
+    [[ "$alt" == "$pick" ]] && return 0
+  done < <(sed -E 's# OR #\n#g; s#/#\n#g' <<<"$expr")
+  return 1
+}
+
 commit_value() {
   local value="${ASHIATO_BUILD_COMMIT:-}"
   [[ -n "$value" ]] || value="$(git -C "$root" rev-parse HEAD 2>/dev/null || true)"
@@ -84,7 +103,7 @@ PY
 
 first_license_file() {
   local dir="$1"
-  find "$dir" -maxdepth 2 -type f \( -iname 'license*' -o -iname 'copying*' -o -iname 'notice*' -o -path '*/LICENSES/*' \) -print 2>/dev/null | sort | head -n1
+  find "$dir" -maxdepth 2 -type f \( -iname 'license*' -o -iname 'copying*' -o -iname 'notice*' -o -path '*/LICENSES/*' \) -print 2>/dev/null | sort | awk -v n=1 'NR<=n'
 }
 
 all_license_files() {
@@ -115,10 +134,18 @@ emit_rust() {
     while IFS= read -r f; do cat "$f"; printf '\n'; done < <(all_license_files "$dir"); printf '\n'
   else
     [[ -n "$license" ]] || die "許諾が無い部品: $name"
+    local shown="$license" elected=""
+    if [[ -z "$authors" ]]; then elected="$(rust_election "$name" "$version")"; fi
+    if [[ -n "$elected" ]]; then
+      or_alternative "$license" "$elected" || die "選ぶ許諾 $elected が部品 $name $version の式 $license の選択肢でない（$rust_elections）"
+      license="$elected"
+    fi
     [[ -n "$authors" ]] || holder_exempt "$license" || die "許諾の全文も著作権の表示も無い部品: $name（許諾の式 $license が著作権の表示を求めるのに、許諾のファイルも authors も無い）"
     local body; body="$(spdx_text "$license" 2>/dev/null || true)"
     [[ -n "$body" ]] || die "許諾の全文が無い部品: $name（$license）"
-    printf '== %s %s\nLicense: %s\n%s\n' "$name" "$version" "$license" "$body"
+    printf '== %s %s\nLicense: %s\n' "$name" "$version" "$shown"
+    [[ -z "$elected" ]] || printf 'Elected: %s（部品が著作権の表示を持たないので、選べる許諾のうちこれで配る）\n' "$elected"
+    printf '%s\n' "$body"
     [[ -z "$authors" ]] || printf 'Copyright: %s\n' "$authors"
     printf '\n'
   fi
@@ -362,6 +389,20 @@ self_test() {
   if failure="$(ASHIATO_NOTICES_RUST_LIST="$work/list" "$0" collector-windows "$work/bare-bsd" 2>&1)"; then die '作者の無い BSD の Rust の部品を受け入れた'; fi
   grep -qF '許諾の全文も著作権の表示も無い部品: bare-bsd' <<<"$failure" || die "Rust の著作権の表示の失敗の理由が無い: $failure"
   [[ ! -e "$work/bare-bsd" ]] || die '失敗時に一覧を作った'
+  echo '== Scenario: 許諾のファイルも作者も無い選べる許諾の Rust の部品は、選ぶ表に免除の式があればその全文だけで通り、表に無いか選択肢の外なら落ちる'
+  printf 'bare-dual\t1.0\tMIT OR Apache-2.0\t-\t%s/bare/Cargo.toml\n' "$work" > "$work/list"
+  : > "$work/elections"
+  if failure="$(ASHIATO_NOTICES_RUST_ELECTIONS="$work/elections" ASHIATO_NOTICES_RUST_LIST="$work/list" "$0" collector-windows "$work/bare-dual" 2>&1)"; then die '選ぶ表に無い作者の無い MIT OR Apache-2.0 の部品を受け入れた'; fi
+  grep -qF '許諾の全文も著作権の表示も無い部品: bare-dual' <<<"$failure" || die "選ぶ表に無い部品の失敗の理由が無い: $failure"
+  printf '# 名前\t版\t選ぶ式\nbare-dual\t1.0\tApache-2.0\n' > "$work/elections"
+  ASHIATO_NOTICES_RUST_ELECTIONS="$work/elections" ASHIATO_NOTICES_RUST_LIST="$work/list" "$0" collector-windows "$work/bare-dual" >/dev/null || die '選ぶ表で Apache-2.0 を選んだ部品を落とした'
+  grep -q '^License: MIT OR Apache-2.0$' "$work/bare-dual" && grep -q '^Elected: Apache-2.0（' "$work/bare-dual" && grep -q 'Apache License' "$work/bare-dual" || die '選んだ許諾の行か全文が一覧に無い'
+  ! awk '/^== /{f=($0=="== bare-dual 1.0")} f' "$work/bare-dual" | grep -q 'Permission is hereby granted' || die '選ばなかった MIT の全文を一覧に載せた'
+  printf 'bare-dual\t1.0\tBSD-3-Clause\n' > "$work/elections"
+  if failure="$(ASHIATO_NOTICES_RUST_ELECTIONS="$work/elections" ASHIATO_NOTICES_RUST_LIST="$work/list" "$0" collector-windows "$work/bare-dual2" 2>&1)"; then die '式の選択肢の外の許諾を選ぶ表を受け入れた'; fi
+  grep -qF '選ぶ許諾 BSD-3-Clause が部品 bare-dual 1.0 の式 MIT OR Apache-2.0 の選択肢でない' <<<"$failure" || die "選択肢の外の失敗の理由が無い: $failure"
+  or_alternative 'Apache-2.0/MIT' 'MIT' || die '/ で並ぶ選択肢を読めない'
+  ! or_alternative 'MIT AND Apache-2.0' 'Apache-2.0' || die 'AND の式で選ばせた'
   holder_exempt 'Apache-2.0 WITH LLVM-exception' || die 'WITH の例外つきの Apache-2.0 を免除しなかった'
   ! holder_exempt 'MIT OR Apache-2.0' || die '免除でない部品を含む式を免除した'
   ! holder_exempt '' || die '空の式を免除した'

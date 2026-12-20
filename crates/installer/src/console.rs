@@ -472,6 +472,30 @@ mod windows_tests {
         assert_eq!(decode_with_code_page(line.as_bytes(), 932), line);
     }
 
+    // `last-received` の行（サーバが UTF-8 で書く）は、窓のコード頁が 932 でも化けずに読める（review/code.md R41）。
+    // 値の読み（コード頁を先に見る）では化ける例として `ま` を使う: UTF-8 の E3 81 BE は cp932 の `縺`（E3 81）と
+    // 半角の `ｾ`（BE）として厳密に読める。`まだ` の `だ` は末尾が 0xA0 で、0xA0 を厳密な読みが通すかは
+    // Windows の表に依るので、その並びに頼らない（review/code.md R43）。Windows の CI（package-windows）が走らせる
+    #[test]
+    fn st64_last_received_line_is_kept_on_932() {
+        for status in [
+            "まだ",
+            "追いついた",
+            "まだ（断った記録が残っている）",
+            "判定できない",
+            "先",
+        ] {
+            let line = format!("{{\"kind\":\"status\",\"status\":\"{status}\"}}\n");
+            assert_eq!(decode_with_code_page(line.as_bytes(), 932), line);
+        }
+        let line = "{\"kind\":\"status\",\"status\":\"ま\"}\n";
+        assert_eq!(decode_with_code_page(line.as_bytes(), 932), line);
+        assert_eq!(
+            decode_value_with_code_page(line.as_bytes(), 932),
+            "{\"kind\":\"status\",\"status\":\"縺ｾ\"}\n"
+        );
+    }
+
     // Scenario: 英字だけの子の出力は、いまと同じ値として読む
     #[test]
     #[allow(clippy::disallowed_methods)] // いまの読み（UTF-8）と比べる

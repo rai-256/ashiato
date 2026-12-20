@@ -2,7 +2,11 @@
 
 use ashiato_setup::commands::{self, SetupCommand};
 use ashiato_setup::update_plan::{self, VersionAction};
-use ashiato_setup::{backup_dir, backup_setup, console, db, layout, secrets, state};
+use ashiato_setup::{
+    backup_dir, backup_setup, console, db, install_guard, label_keys, layout, offsite, secrets,
+    state,
+};
+use sha2::{Digest as _, Sha256};
 use std::fs;
 use std::io::{BufRead as _, IsTerminal as _, Write as _};
 use std::path::{Path, PathBuf};
@@ -2680,6 +2684,109 @@ fn append_outcome(
     }
 }
 
+fn install_guard_markers(
+    layout: &layout::Layout,
+    profile: &str,
+) -> install_guard::InstalledMarkers {
+    install_guard::InstalledMarkers {
+        server_settings: present(&commands::settings_path(layout)),
+        owner_settings: present(&commands::owner_settings_path(layout)),
+        pg_version: present(&PathBuf::from(layout.db_dir).join("PG_VERSION")),
+        server_executable: present(&commands::server_executable(layout)),
+        collector_directory: PathBuf::from(profile)
+            .join("AppData")
+            .join("Local")
+            .join("ashiato")
+            .join("collector")
+            .is_dir(),
+    }
+}
+
+fn executable_sha256(path: &Path) -> Result<String, String> {
+    let bytes =
+        fs::read(path).map_err(|error| format!("{} を読めない: {error}", path.display()))?;
+    Ok(format!("{:x}", Sha256::digest(bytes)))
+}
+
+fn verify_install_label(
+    layout: &layout::Layout,
+    profile: &str,
+    downloads: &str,
+    command: &str,
+) -> Result<Option<PathBuf>, String> {
+    let version = env!("ASHIATO_VERSION");
+    if !install_guard::should_check(command, version, install_guard_markers(layout, profile)) {
+        // 正式版の系統が何も入っていない PC（初めてのインストール）は確かめずに進む（D5）。それでも横かダウンロードに
+        // 通る署名ファイルがあれば、入れ終えた後にプログラムの置き場へ並べる。置かないと、後でプログラムの置き場の
+        // ashiato-setup.exe から走らせた入れ直し・repair が「署名ファイルが無い」で断られる（review/code.md R40）。
+        // 無い・通らないときは今までどおり何も置かずに進む（初めての PC では断らない）
+        if install_guard::places_label_on_fresh_install(command, version) {
+            return Ok(find_verified_label(downloads, version).ok());
+        }
+        return Ok(None);
+    }
+    find_verified_label(downloads, version).map(Some)
+}
+
+/// インストーラと同じフォルダ → 呼んだ人のダウンロードの順に自分の番号の署名ファイルを探し、
+/// 3 つの実行ファイルの SHA-256 と組み込みの鍵で確かめる（D5）。断るときは D5 の形の文言を返す。
+fn find_verified_label(downloads: &str, version: &str) -> Result<PathBuf, String> {
+    let source = std::env::current_exe()
+        .map_err(|error| format!("インストーラの場所を読めない: {error}"))?
+        .parent()
+        .map(Path::to_path_buf)
+        .ok_or("インストーラの置き場を読めない")?;
+    let candidates = install_guard::signature_candidates(&source, Path::new(downloads), version);
+    let signature = candidates
+        .iter()
+        .find(|path| path.is_file())
+        .cloned()
+        .ok_or_else(|| {
+            install_guard::refusal_message(
+                version,
+                &format!(
+                    "署名ファイルが無い（{}）。配布元から zip と一緒に {} を落としてください",
+                    install_guard::signature_name(version),
+                    install_guard::signature_name(version),
+                ),
+            )
+        })?;
+    let signature_bytes = fs::read(&signature).map_err(|error| {
+        install_guard::refusal_message(version, &format!("署名ファイルを読めない: {error}"))
+    })?;
+    for name in [
+        "ashiato-setup.exe",
+        "ashiato-server.exe",
+        "ashiato-updater.exe",
+    ] {
+        // 読めないときも D5 の形（版・定型文・理由）で断る（review/code.md R25）
+        let digest = executable_sha256(&source.join(name))
+            .map_err(|error| install_guard::refusal_message(version, &error))?;
+        if let Err(error) =
+            label_keys::verify_label_signature(&signature_bytes, version, name, &digest)
+        {
+            return Err(install_guard::refusal_message(
+                version,
+                &format!("合わない（{name}: {error}）"),
+            ));
+        }
+    }
+    Ok(signature)
+}
+
+fn install_label_after_success(
+    signature: Option<&Path>,
+    layout: &layout::Layout,
+) -> Result<(), String> {
+    let Some(signature) = signature else {
+        return Ok(());
+    };
+    let target = PathBuf::from(layout.program_dir)
+        .join(install_guard::signature_name(env!("ASHIATO_VERSION")));
+    copy_atomically(signature, &target)
+        .map_err(|error| format!("署名ファイルをプログラムの置き場へ置けない: {error}"))
+}
+
 /// インストールの段（D10・D29（仮））。各段は「既にあるか」を見て、あれば触らない。
 fn install(
     layout: &layout::Layout,
@@ -2688,7 +2795,9 @@ fn install(
     downloads: &str,
     trace: bool,
     setup_updater: bool,
+    command: &str,
 ) -> Result<(), String> {
+    let signature = verify_install_label(layout, profile, downloads, command)?;
     ensure_ports_available(layout)?;
     let state_root = PathBuf::from(layout.state_dir);
     if update_stage_path(layout).exists() {
@@ -2719,7 +2828,13 @@ fn install(
     if !fresh && present(&commands::server_executable(layout)) {
         let installed = installed_version(layout)?;
         match update_plan::version_action(&installed, env!("ASHIATO_VERSION")) {
-            VersionAction::Update => return update_install(layout, &installed, identity, trace),
+            VersionAction::Update => {
+                let result = update_install(layout, &installed, identity, trace);
+                if result.is_ok() {
+                    install_label_after_success(signature.as_deref(), layout)?;
+                }
+                return result;
+            }
             VersionAction::LeaveAlone => {
                 return Err(commands::program_version_mismatch_message(&installed));
             }
@@ -3080,6 +3195,7 @@ fn install(
     {
         let _ = ensure_running(layout.updater_service, trace);
     }
+    install_label_after_success(signature.as_deref(), layout)?;
     Ok(())
 }
 
@@ -3186,6 +3302,9 @@ fn uninstall(layout: &layout::Layout, trace: bool) -> Result<(), String> {
         .as_ref()
         .and_then(|value| backup_dir::uninstall_notice(layout, value))
     {
+        terminal_line(&notice, false);
+    }
+    if let Some(notice) = settings.as_ref().and_then(offsite::uninstall_notice) {
         terminal_line(&notice, false);
     }
     Ok(())
@@ -3609,7 +3728,7 @@ fn repair(
     let state_root = PathBuf::from(layout.state_dir);
     let settings = commands::settings_path(layout);
     let owner_settings = commands::owner_settings_path(layout);
-    if !state::repair_allowed(
+    let allowed = state::repair_allowed(
         present(&Path::new(layout.db_dir).join("PG_VERSION")),
         present(&settings) && present(&owner_settings),
         present(
@@ -3617,11 +3736,42 @@ fn repair(
                 .join("settings")
                 .join(".installer-roles-complete"),
         ),
-    ) {
+    );
+    repair_in_order(
+        allowed,
+        || verify_install_label(layout, profile, downloads, "repair").map(|_| ()),
+        || repair_rewrite(layout, profile, downloads, trace),
+    )
+}
+
+/// repair の入口の順（review/code.md R23。design D26（仮））。要るかを見て、署名ファイルを確かめ、
+/// 通ったときだけサービスを止めて秘密を作り直す（`rewrite`）。repair は最後に install を呼び実行ファイルを
+/// 置き換えうるので、確かめは何かを書き換える前に置く。
+fn repair_in_order(
+    allowed: bool,
+    verify: impl FnOnce() -> Result<(), String>,
+    rewrite: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    if !allowed {
         return Err(
             "repair は要りません。インストールを走らせ直すか password を使ってください。".into(),
         );
     }
+    verify()?;
+    rewrite()
+}
+
+/// repair の書き換えの段（サービスの停止・秘密の作り直し・役割の作り直し・install）。
+/// `repair_in_order` が確かめの後にだけ呼ぶ。
+fn repair_rewrite(
+    layout: &layout::Layout,
+    profile: &str,
+    downloads: &str,
+    trace: bool,
+) -> Result<(), String> {
+    let state_root = PathBuf::from(layout.state_dir);
+    let settings = commands::settings_path(layout);
+    let owner_settings = commands::owner_settings_path(layout);
     // PostgreSQL は SSPI の利用者名を ANSI のコード頁のバイト列で受け取る（D9）。表せない名前なら、
     // サービスを止める・一時の書きを足す前に止まる（review/code.md R2）
     let ident_bytes = temporary_ident_bytes()?;
@@ -3704,10 +3854,289 @@ fn repair(
         downloads,
         trace,
         false,
+        "repair",
     )?;
     terminal_line(state::repair_completion_message(), false);
     terminal_line(backup_dir::REPAIR_NOTICE, false);
+    terminal_line(offsite::repair_notice(), false);
     Ok(())
+}
+
+fn offsite_state_path(layout: &layout::Layout) -> PathBuf {
+    PathBuf::from(format!(r"{}\offsite\state.json", layout.state_dir))
+}
+
+fn restart_server(layout: &layout::Layout, trace: bool) -> Result<(), String> {
+    run(
+        &commands::stop_service_and_wait_command(layout.server_service),
+        trace,
+    )?;
+    run(
+        &commands::start_service_command(layout.server_service),
+        trace,
+    )
+}
+
+fn read_offsite_key(enter: bool) -> Result<ashiato_setup::OffsiteKey, String> {
+    if !std::io::stdin().is_terminal() && test_hook!("KEY").is_none() {
+        return Err("対話できる端末で実行してください".into());
+    }
+    let value = test_hook!("KEY")
+        .unwrap_or_else(|| rpassword::prompt_password("紙の鍵: ").unwrap_or_default());
+    let key = ashiato_setup::OffsiteKey::parse(&value)
+        .map_err(|_| "鍵の形が正しくありません".to_owned())?;
+    if enter {
+        terminal_line(&format!("鍵の指紋: {}", key.fingerprint()), false);
+    }
+    Ok(key)
+}
+
+fn wait_for_key_handoff(
+    layout: &layout::Layout,
+    key: &ashiato_setup::OffsiteKey,
+) -> Result<(), String> {
+    let fingerprint = PathBuf::from(format!(r"{}\offsite\key.json", layout.state_dir));
+    for _ in 0..180 {
+        if !offsite::handoff_path(layout).exists()
+            && fs::read_to_string(&fingerprint).is_ok_and(|text| text.contains(&key.fingerprint()))
+        {
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_secs(1));
+    }
+    // Do not leave the plaintext handoff behind when the server cannot
+    // import it (including an unavailable credential store).
+    let _ = fs::remove_file(offsite::handoff_path(layout));
+    Err("サーバが鍵の引き継ぎを完了しませんでした".into())
+}
+
+fn offsite_key_command(layout: &layout::Layout, refs: &[&str], trace: bool) -> Result<(), String> {
+    let action = refs.get(1).copied().unwrap_or_default();
+    if !matches!(action, "new" | "enter") {
+        return Err("offsite-key は new または enter を指定してください".into());
+    }
+    let replace = refs
+        .iter()
+        .position(|value| *value == "--replace")
+        .and_then(|index| refs.get(index + 1))
+        .copied();
+    // 鍵を替える（--replace）ときは、拠点内の暗号化した組が残っていても断らない。前の鍵の組は前の紙の鍵で解け、
+    // サーバは印の時刻で数えて 30 日の保持で消す（spec distribution・design D25（仮）。review R82）
+    if let Some(destination) = replace {
+        offsite::validate_destination(destination)?;
+    }
+    let fingerprint = PathBuf::from(format!(r"{}\offsite\key.json", layout.state_dir));
+    // enter は鍵があっても断らない（入れ直し・repair の後・鍵を失った回の口。review R76）。合うかは打ち込んだ後に見る
+    if action == "new" && !offsite::new_key_allowed(fingerprint.exists(), replace.is_some()) {
+        return Err(
+            "鍵は既にあります。替えるときは offsite-key new --replace <場所> を使ってください"
+                .into(),
+        );
+    }
+    if action == "new"
+        && !offsite::key_creation_allowed(
+            std::io::stdin().is_terminal(),
+            test_hook!("KEY").is_some(),
+        )
+    {
+        return Err("対話できる端末で実行してください".into());
+    }
+    let replacement_settings = if let Some(destination) = replace {
+        let path = commands::settings_path(layout);
+        let settings = read_settings(&path)?;
+        let previous = settings[offsite::OFFSITE_URL].as_str().map(str::to_owned);
+        let password = settings[offsite::OFFSITE_PASSWORD]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        if previous.is_none() || password.is_empty() {
+            return Err("--replace の前に offsite-dest で保管先を設定してください".into());
+        }
+        Some((path, settings, previous, destination.to_owned(), password))
+    } else {
+        None
+    };
+    let expected = if action == "enter" {
+        let entered = read_offsite_key(true)?;
+        let settings = read_settings(&commands::settings_path(layout))?;
+        let chosen = settings
+            .get(backup_dir::CHOSEN_DIR_KEY)
+            .and_then(serde_json::Value::as_str)
+            .map(|folder| backup_dir::chosen_sets_dir(layout, folder));
+        // 断るなら、引き継ぎを置かずにここで終える（review R104）
+        let notice = offsite::enter_decision(
+            &fingerprint,
+            Path::new(layout.backup_sets_dir),
+            chosen.as_deref().map(Path::new),
+            &entered,
+        )?;
+        for line in notice.lines() {
+            terminal_line(line, true);
+        }
+        entered
+    } else {
+        offsite::new_key(test_hook!("KEY").as_deref())
+    };
+    if action == "new" {
+        terminal_line(
+            &format!("鍵: {}", offsite::format_key_for_paper(&expected)),
+            false,
+        );
+        terminal_line(offsite::PAPER_NOTICE, false);
+        let mut matched = false;
+        for attempt in 1..=3 {
+            let entered = read_offsite_key(false)?;
+            if offsite::confirm_key(&expected, entered.as_str()) {
+                matched = true;
+                break;
+            }
+            if attempt < 3 {
+                terminal_line("鍵が一致しません。もう一度打ち直してください。", true);
+            }
+        }
+        if !matched {
+            return Err("鍵の打ち直しが 3 回一致しませんでした。鍵を渡しません".into());
+        }
+    }
+    let handoff = offsite::handoff_path(layout);
+    // 設定の置き場はサービスの書きと本人の読みだけなので、引き継ぎと設定を書く間だけ一時の書きを足す
+    // （`password` と同じ D21。無いと上がった管理者でも引き継ぎを作れなかった。CI run 50259996761）
+    let temporary = TemporaryWrite::grant(layout, &current_user_sid()?, trace)?;
+    if let Some(parent) = handoff.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let staged_handoff = handoff.with_extension("handoff.tmp");
+    let _ = fs::remove_file(&staged_handoff);
+    fs::write(&staged_handoff, b"").map_err(|e| format!("鍵の引き継ぎを作れない: {e}"))?;
+    run(
+        &offsite::handoff_acl_command(layout, &staged_handoff),
+        trace,
+    )?;
+    fs::write(&staged_handoff, expected.as_str())
+        .map_err(|e| format!("鍵の引き継ぎを書けない: {e}"))?;
+    offsite::place_handoff(&staged_handoff, &handoff, || {
+        if let Some((path, settings, _, destination, password)) = replacement_settings.as_ref() {
+            write_settings(
+                path,
+                &offsite::update_destination(settings, Some((destination, password))),
+            )?;
+        }
+        Ok(())
+    })?;
+    if let Err(error) = temporary.finish(trace) {
+        let _ = fs::remove_file(&handoff);
+        return Err(error);
+    }
+    if let Err(error) = restart_server(layout, trace) {
+        // サービスを起こし直せなければ、サーバは引き継ぎを読まない。平文の鍵を残さない（review R85）
+        let _ = fs::remove_file(&handoff);
+        return Err(error);
+    }
+    wait_for_key_handoff(layout, &expected)?;
+    terminal_line(&format!("鍵の指紋: {}", expected.fingerprint()), false);
+    if let Some((_, _, previous, destination, _)) = replacement_settings {
+        let previous_notice = previous
+            .map(|url| format!("\n前の保管庫の場所: {url}"))
+            .unwrap_or_default();
+        terminal_line(&format!("新しい保管先: {destination}{previous_notice}\n前の保管庫は消していません。前の紙は 30 日残してください。"), false);
+    }
+    Ok(())
+}
+
+fn offsite_dest_command(layout: &layout::Layout, value: &str, trace: bool) -> Result<(), String> {
+    let path = commands::settings_path(layout);
+    let settings = read_settings(&path)?;
+    let destination = if value == "off" {
+        None
+    } else {
+        let url = offsite::validate_destination(value)?;
+        let password =
+            rpassword::prompt_password("rest-server のパスワード: ").map_err(|e| e.to_string())?;
+        Some((url, password))
+    };
+    let updated = offsite::update_destination(
+        &settings,
+        destination
+            .as_ref()
+            .map(|(url, password)| (url.as_str(), password.as_str())),
+    );
+    let temporary = TemporaryWrite::grant(layout, &current_user_sid()?, trace)?;
+    write_settings(&path, &updated)?;
+    temporary.finish(trace)?;
+    restart_server(layout, trace)?;
+    if let Some((url, _)) = destination {
+        if let Some((_, old_url)) = offsite::repo_state(&offsite_state_path(layout))? {
+            if let Some(warning) = offsite::destination_warning(Some((&old_url, "present")), &url) {
+                terminal_line(&warning, false);
+            }
+        }
+        terminal_line(
+            &format!(
+                "紙に書く rest-server の URL: {url}\nrest-server を起こす手順: docs/install.md"
+            ),
+            false,
+        );
+    } else {
+        let kept = offsite::repo_state(&offsite_state_path(layout))?.map(|(_, url)| url);
+        if let Some(notice) = offsite::dest_off_notice(kept.as_deref(), &settings) {
+            terminal_line(&notice, false);
+        }
+    }
+    Ok(())
+}
+
+fn backup_encrypt_command(
+    layout: &layout::Layout,
+    enabled: bool,
+    trace: bool,
+) -> Result<(), String> {
+    let key = PathBuf::from(format!(r"{}\offsite\key.json", layout.state_dir));
+    if !offsite::encryption_allowed(key.exists(), enabled) {
+        return Err("鍵がありません。先に offsite-key new を実行してください".into());
+    }
+    let path = commands::settings_path(layout);
+    let settings = read_settings(&path)?;
+    let temporary = TemporaryWrite::grant(layout, &current_user_sid()?, trace)?;
+    write_settings(&path, &offsite::set_encryption(&settings, enabled))?;
+    temporary.finish(trace)?;
+    restart_server(layout, trace)?;
+    terminal_line(
+        if enabled {
+            "次に取る組から暗号化する。前に取った組は暗号化されないまま残ります。"
+        } else {
+            "次に取る組から暗号化しない。暗号化した組を戻すには鍵が要ります。"
+        },
+        false,
+    );
+    if enabled {
+        terminal_line(
+            &format!("暗号化していない組の置き場: {}", layout.backup_sets_dir),
+            false,
+        );
+    }
+    Ok(())
+}
+
+fn offsite_repo_new_command(layout: &layout::Layout, trace: bool) -> Result<(), String> {
+    let path = offsite_state_path(layout);
+    let Some((_, url)) = offsite::repo_state(&path)? else {
+        terminal_line("控えた保管庫は無い", false);
+        return Ok(());
+    };
+    let request = offsite::repo_new_path(layout);
+    let temporary = TemporaryWrite::grant(layout, &current_user_sid()?, trace)?;
+    fs::write(&request, b"new\n").map_err(|e| format!("保管庫の引き継ぎを書けない: {e}"))?;
+    run(&offsite::handoff_acl_command(layout, &request), trace)?;
+    temporary.finish(trace)?;
+    restart_server(layout, trace)?;
+    for _ in 0..180 {
+        if !request.exists() && offsite::repo_state(&path)?.is_none() {
+            terminal_line(&offsite::repo_new_notice(&url), false);
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_secs(1));
+    }
+    Err("サーバが保管庫の引き継ぎを完了しませんでした".into())
 }
 
 fn main() {
@@ -3733,6 +4162,33 @@ fn main() {
     }
     if result.is_err() {
         std::process::exit(1);
+    }
+}
+
+/// 管理者として起こし直す式をサブコマンドごとに組む（純粋。review/code.md R10: last-received の昇格を試験で見る）。
+fn elevation_script_for(
+    command: &str,
+    executable: &str,
+    invoking: &str,
+    profile: &str,
+    downloads: &str,
+    refs: &[&str],
+) -> String {
+    match command {
+        "install" => commands::elevation_command(executable, invoking, profile, downloads),
+        "password" => commands::password_elevation_command(executable),
+        "repair" => commands::repair_elevation_command(executable, profile, downloads),
+        "update-check" => commands::update_check_elevation_command(
+            executable,
+            refs.get(1).is_some_and(|arg| *arg == "on"),
+        ),
+        "rollback" => commands::elevation_script(executable, &["rollback", "--elevated"]),
+        "backup-dir" => commands::backup_dir_elevation_command(
+            executable,
+            refs.get(1).copied().unwrap_or_default(),
+        ),
+        "last-received" => commands::elevation_script(executable, &["last-received", "--elevated"]),
+        _ => commands::uninstall_elevation_command(executable),
     }
 }
 
@@ -3769,21 +4225,56 @@ fn run_command(command: &str, refs: &[&str]) -> Result<(), String> {
     }
     if commands::elevation_count(is_elevated()) == 1 {
         let script = match command {
-            "install" => commands::elevation_command(&executable, &invoking, &profile, &downloads),
-            "password" => commands::password_elevation_command(&executable),
-            "repair" => commands::repair_elevation_command(&executable, &profile, &downloads),
-            "update-check" => commands::update_check_elevation_command(
-                &executable,
-                refs.get(1).is_some_and(|arg| *arg == "on"),
-            ),
-            "rollback" => commands::elevation_script(&executable, &["rollback", "--elevated"]),
-            "backup-dir" => commands::backup_dir_elevation_command(
-                &executable,
-                refs.get(1).copied().unwrap_or_default(),
-            ),
-            _ => commands::uninstall_elevation_command(&executable),
+            "offsite-key" | "offsite-dest" | "offsite-repo" | "backup-encrypt" => {
+                let mut elevated_args = refs.to_vec();
+                elevated_args.push("--elevated");
+                commands::elevation_script(&executable, &elevated_args)
+            }
+            "backup-decrypt" => {
+                let mut owned_args = refs.iter().map(ToString::to_string).collect::<Vec<_>>();
+                for index in [1, 2] {
+                    if let Some(path) = owned_args.get_mut(index) {
+                        let absolute = std::path::absolute(&*path)
+                            .map_err(|error| format!("backup-decrypt の場所を読めない: {error}"))?;
+                        *path = absolute.display().to_string();
+                    }
+                }
+                let mut elevated_args = owned_args.iter().map(String::as_str).collect::<Vec<_>>();
+                elevated_args.push("--elevated");
+                commands::elevation_script(&executable, &elevated_args)
+            }
+            _ => elevation_script_for(command, &executable, &invoking, &profile, &downloads, refs),
         };
         return relaunch_elevated(&script);
+    }
+    if command == "last-received" {
+        let settings = read_settings(&commands::settings_path(&selected))?;
+        let owner = read_settings(&commands::owner_settings_path(&selected))?;
+        let generated = secrets::InstallSecrets::from_settings(
+            &settings,
+            &owner,
+            secrets::new_admin_password(),
+        )?;
+        let command = commands::last_received_command(&commands::server_executable(&selected));
+        let output = Command::new(&command.program)
+            .args(&command.args)
+            .env("DATABASE_OWNER_URL", generated.owner_url(&selected))
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|error| format!("{} を起こせない: {error}", command.program))?;
+        if !output.status.success() {
+            return Err(format!(
+                "{} が失敗した: {}",
+                command.line(),
+                output_tail(&output)
+            ));
+        }
+        std::io::stdout()
+            // サーバは Rust の子で、窓のコード頁に依らず UTF-8 で書く。窓のコード頁を先に見ると、`まだ` の行が
+            // cp932 として読めてしまい化ける（review/code.md R41）。UTF-8 を先に見る読みを使う
+            .write_all(console::decode_tail_output(&output.stdout).as_bytes())
+            .map_err(|error| format!("結果を表示できない: {error}"))?;
+        return Ok(());
     }
     match command {
         "repair" => repair(&selected, &profile, &downloads, trace),
@@ -3803,6 +4294,7 @@ fn run_command(command: &str, refs: &[&str]) -> Result<(), String> {
             &downloads,
             trace,
             true,
+            "install",
         ),
         "password" => password(&selected, trace),
         "uninstall" => uninstall(&selected, trace),
@@ -3812,6 +4304,22 @@ fn run_command(command: &str, refs: &[&str]) -> Result<(), String> {
             &invoking,
             trace,
         ),
+        "offsite-key" => offsite_key_command(&selected, refs, trace),
+        "offsite-dest" => {
+            offsite_dest_command(&selected, refs.get(1).copied().unwrap_or_default(), trace)
+        }
+        "backup-encrypt" => {
+            backup_encrypt_command(&selected, refs.get(1).copied() == Some("on"), trace)
+        }
+        "offsite-repo" => offsite_repo_new_command(&selected, trace),
+        "backup-decrypt" => {
+            let input = Path::new(refs.get(1).copied().unwrap_or_default());
+            let output = Path::new(refs.get(2).copied().unwrap_or_default());
+            terminal_line("紙の鍵を入力してください", false);
+            let entered =
+                rpassword::read_password().map_err(|_| "鍵を読み取れません".to_owned())?;
+            offsite::decrypt_backup_set(input, output, &entered)
+        }
         "update-check" => update_check(
             &selected,
             refs.get(1).is_some_and(|arg| *arg == "on"),
@@ -3823,6 +4331,59 @@ fn run_command(command: &str, refs: &[&str]) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+    // Scenario: 修復は、実行ファイルを置き換えうるので署名ファイルを確かめる
+    // 確かめが落ちたら、サービスの停止・秘密の作り直し（rewrite）を呼ばずに止まる（review/code.md R23。D26（仮））
+    #[test]
+    fn st64_guard_repair_stops_before_rewriting_when_signature_fails() {
+        let mut rewritten = false;
+        let result = super::repair_in_order(
+            true,
+            || {
+                Err(super::install_guard::refusal_message(
+                    "0.1.0",
+                    "署名ファイルが無い",
+                ))
+            },
+            || {
+                rewritten = true;
+                Ok(())
+            },
+        );
+        let error = result.expect_err("確かめが落ちたら repair は止まる");
+        assert!(
+            error.starts_with("正式版 0.1.0 は入りませんでした。"),
+            "{error}"
+        );
+        assert!(!rewritten, "確かめが落ちたのに秘密を作り直した");
+    }
+    #[test]
+    fn st64_guard_repair_rewrites_after_signature_passes() {
+        let order = std::cell::RefCell::new(Vec::new());
+        super::repair_in_order(
+            true,
+            || {
+                order.borrow_mut().push("verify");
+                Ok(())
+            },
+            || {
+                order.borrow_mut().push("rewrite");
+                Ok(())
+            },
+        )
+        .expect("確かめが通れば repair は進む");
+        assert_eq!(order.into_inner(), ["verify", "rewrite"]);
+    }
+    #[test]
+    fn st64_guard_repair_not_needed_checks_nothing() {
+        let result = super::repair_in_order(
+            false,
+            || panic!("要らない repair は確かめない"),
+            || panic!("要らない repair は書き換えない"),
+        );
+        assert!(result
+            .expect_err("要らない")
+            .starts_with("repair は要りません"));
+    }
     use super::{
         expand_downloads_shell_folder, postgres_url_role, reg_query_value, run_detached, Duration,
         Instant, SetupCommand,
@@ -4331,5 +4892,31 @@ mod tests {
             Some(r"%USERPROFILE%\Downloads")
         );
         assert_eq!(reg_query_value("nothing", "{374DE290}"), None);
+    }
+
+    #[test]
+    // Scenario: インストーラの last-received は昇格後にサーバの同じサブコマンドを組む
+    fn st64_setup_last_received_builds_server_command() {
+        use ashiato_setup::commands;
+        use std::path::Path;
+        let command = commands::last_received_command(Path::new(r"C:\ashiato\ashiato-server.exe"));
+        assert_eq!(command.args, vec!["last-received"]);
+        assert!(command.program.ends_with("ashiato-server.exe"));
+        // 昇格の命令: 自分を last-received --elevated で起こし直す（削除や他のサブコマンドに替わると落ちる。review/code.md R10）
+        let exe = r"C:\setup\ashiato-setup.exe";
+        let script = super::elevation_script_for(
+            "last-received",
+            exe,
+            "S-1-5-21-1",
+            r"C:\Users\u",
+            r"C:\Users\u\Downloads",
+            &["last-received"],
+        );
+        assert_eq!(
+            script,
+            commands::elevation_script(exe, &["last-received", "--elevated"])
+        );
+        assert!(script.contains("-Verb RunAs"), "{script}");
+        assert!(!script.contains("uninstall"), "{script}");
     }
 }

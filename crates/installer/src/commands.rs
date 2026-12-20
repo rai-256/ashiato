@@ -1011,12 +1011,14 @@ pub fn owner_settings_owner_command(path: &Path) -> SetupCommand {
 }
 
 /// プログラムの置き場へ写すもの（zip を展開した置き場からの相対。D29（仮））。
-pub fn program_files() -> [&'static str; 4] {
+/// `restic` は拠点外の写しの道具（ST31）。サーバは `<exe のフォルダ>\restic\restic.exe` を探す（review R97）
+pub fn program_files() -> [&'static str; 5] {
     [
         "ashiato-server.exe",
         "ashiato-setup.exe",
         "db-roles.sql",
         "pgsql",
+        "restic",
     ]
 }
 
@@ -1211,6 +1213,12 @@ pub fn parse_args(args: &[&str]) -> Result<String, String> {
             | "update-check"
             | "rollback"
             | "backup-dir"
+            | "offsite-key"
+            | "offsite-dest"
+            | "offsite-repo"
+            | "backup-encrypt"
+            | "backup-decrypt"
+            | "last-received"
     ) {
         return Err(format!("不明な引数: {command}"));
     }
@@ -1226,6 +1234,42 @@ pub fn parse_args(args: &[&str]) -> Result<String, String> {
             Some(target) if !target.starts_with('-') => index += 1,
             _ => return Err("backup-dir はフォルダか default を指定してください".into()),
         }
+    }
+    if command == "offsite-key" {
+        match args.get(index).copied() {
+            Some("new" | "enter") => index += 1,
+            _ => return Err("offsite-key は new または enter を指定してください".into()),
+        }
+        if args.get(1).copied() == Some("new") && args.get(index).copied() == Some("--replace") {
+            if args.get(index + 1).is_none() {
+                return Err("--replace の場所が無い".into());
+            }
+            index += 2;
+        }
+    }
+    if command == "offsite-dest" {
+        if args.get(index).is_none() {
+            return Err("offsite-dest は場所か off を指定してください".into());
+        }
+        index += 1;
+    }
+    if command == "offsite-repo" {
+        if args.get(index).copied() != Some("new") {
+            return Err("offsite-repo は new を指定してください".into());
+        }
+        index += 1;
+    }
+    if command == "backup-encrypt" {
+        match args.get(index).copied() {
+            Some("on" | "off") => index += 1,
+            _ => return Err("backup-encrypt は on または off を指定してください".into()),
+        }
+    }
+    if command == "backup-decrypt" {
+        if args.get(index).is_none() || args.get(index + 1).is_none() {
+            return Err("backup-decrypt は組と出力を指定してください".into());
+        }
+        index += 2;
     }
     if command == "rollback" {
         if args.len() > 2 || args.get(1).is_some_and(|arg| *arg != "--elevated") {
@@ -1270,6 +1314,11 @@ pub fn update_history_record_rollback_command(
             &pending_out.display().to_string(),
         ],
     )
+}
+
+/// 所有者の接続で最後の到着を読むサーバ命令（ST64 / D10）。
+pub fn last_received_command(program: &Path) -> SetupCommand {
+    SetupCommand::new(program.display().to_string(), ["last-received"])
 }
 
 pub fn rollback_history_command(

@@ -205,6 +205,30 @@ for name, job in jobs.items():
             if key == ("apply", "inputs.op=='retract'") and "secrets." in json.dumps(step): bad.append("取り下げの step が secrets を読む")
         if "uses" in step and not re.match(r"actions/(checkout|setup-java)@[0-9a-f]{40}", step["uses"]): bad.append("%s が許さない action を使う: %s" % (name, step["uses"]))
 for key in sorted(set(RUNS) - seen): bad.append("%s の job に決まった run（if: %s）が無い" % (key[0], key[1] or "なし"))
+# PC の署名鍵は、apply の move step の env にある定位置だけで secrets から読む。
+# env の別名・job/workflow の env・別 step への持ち出しも同じ秘密の参照なので拒む。
+def secret_refs(value, path=()):
+    if isinstance(value, dict):
+        for key, child in value.items():
+            yield from secret_refs(child, path + (key,))
+    elif isinstance(value, list):
+        for index, child in enumerate(value):
+            yield from secret_refs(child, path + (index,))
+    elif isinstance(value, str) and "secrets.ASHIATO_LABEL_KEY" in value:
+        yield path
+move_steps = [
+    (index, step) for index, step in enumerate(apply_.get("steps") or [])
+    if re.sub(r"\s|\$\{\{|\}\}", "", str(step.get("if", ""))) == "inputs.op=='move'"
+    and str(step.get("run", "")).strip() == RUNS[("apply", "inputs.op=='move'")]
+]
+if len(move_steps) != 1:
+    bad.append("署名鍵を渡す move step が 1 つでない")
+else:
+    move_index, move_step = move_steps[0]
+    allowed = ("jobs", "apply", "steps", move_index, "env", "ASHIATO_LABEL_KEY")
+    refs = list(secret_refs(doc))
+    if refs != [allowed] or (move_step.get("env") or {}).get("ASHIATO_LABEL_KEY") != "${{ secrets.ASHIATO_LABEL_KEY }}":
+        bad.append("PC の署名鍵が apply の move step の env にだけ渡されていない")
 def calls(job): return set(labelsh.findall(json.dumps(job)))
 if "plan" not in calls(plan): bad.append("判定の job が label.sh plan を呼ばない")
 if not {"apply", "retract"} <= calls(apply_): bad.append("承認の job が label.sh apply と retract を呼ばない")
@@ -236,10 +260,10 @@ label_script_order() {
   for fn in apply retract; do
     body="$(awk -v fn="$fn" '$0 == fn "() {" {f=1} f {print} f && /^}/ {exit}' "$file")"
     [[ -n "$body" ]] || { die "label.sh に $fn が無い"; return 1; }
-    approval="$(grep -nE '^  for name in rules environments approvals; do$' <<<"$body" | head -n1 | cut -d: -f1)"
+    approval="$(grep -nE '^  for name in rules environments approvals; do$' <<<"$body" | awk -v n=1 'NR<=n' | cut -d: -f1)"
     [[ -n "$approval" ]] || { die "label.sh の $fn が守りの確かめ（rules・environments・approvals）の反復を持たない"; return 1; }
-    sed -n "$((approval + 1))p" <<<"$body" | grep -qF 'check-guards.sh" "$name"' || { die "label.sh の $fn の守りの確かめの反復が check-guards.sh を呼ばない"; return 1; }
-    first_bad="$(grep -nE 'sign-apk\.sh|gh release (create|upload|edit)|git -C .* (tag|push) ' <<<"$body" | head -n1 | cut -d: -f1)"
+    sed -n "$((approval + 1))p" <<<"$body" | grep -F 'check-guards.sh" "$name"' >/dev/null || { die "label.sh の $fn の守りの確かめの反復が check-guards.sh を呼ばない"; return 1; }
+    first_bad="$(grep -nE 'sign-apk\.sh|gh release (create|upload|edit)|git -C .* (tag|push) ' <<<"$body" | awk -v n=1 'NR<=n' | cut -d: -f1)"
     [[ -z "$first_bad" || "$approval" -lt "$first_bad" ]] || { die "label.sh の $fn が、承認者の確かめより前に署名か書き込みをする"; return 1; }
   done
 }
@@ -428,10 +452,10 @@ number_workflow() {
   grep -qE '^      cancel-in-progress: false$' <<<"$block" || { die '判定の job が走っているものを取り消さないと書いていない'; return 1; }
   if grep -q 'cancel-in-progress: true' "$file"; then die '番号付けが走っているものを取り消す'; return 1; fi
   # 書く権限は印を作る job と置く job だけ。workflow の既定は読むだけ
-  awk '/^permissions:$/{getline; print; exit}' "$file" | grep -qE '^  contents: read$' || { die 'number.yml の既定の権限が読むだけでない'; return 1; }
+  awk '/^permissions:$/{getline; print; exit}' "$file" | grep -E '^  contents: read$' >/dev/null || { die 'number.yml の既定の権限が読むだけでない'; return 1; }
   [[ "$(grep -c 'contents: write' "$file")" == 2 ]] || { die '書く権限が 2 つの job だけにない'; return 1; }
   grep -q 'contents: write' <<<"$block" || { die '印を作る job に書く権限が無い'; return 1; }
-  job_block "$file" place | grep -q 'contents: write' || { die '置く job に書く権限が無い'; return 1; }
+  job_block "$file" place | grep 'contents: write' >/dev/null || { die '置く job に書く権限が無い'; return 1; }
   if grep -qE 'actions/cache|^[[:space:]]+cache:|restore-keys|cache-dependency-path' "$file"; then die '番号付けが CI のキャッシュを使う'; return 1; fi
   if grep -qE 'gh release (edit|delete)|--draft=false|--clobber|publish-nightly|refs/tags/v|sign-apk' "$file"; then die '番号付けが公開・上書き・印 v* の手順を持つ'; return 1; fi
   local not_allowed
@@ -446,8 +470,8 @@ number_workflow() {
   block="$(job_block "$file" number)"
   { grep -q 'ref: \${{ github.event.workflow_run.head_sha }}' <<<"$block" && grep -q 'fetch-depth: 0' <<<"$block"; } || { die '判定の job が終わった run の commit を全部の履歴で取り出さない'; return 1; }
   # 置く job は gh と GH_TOKEN だけで書く。書く権限の token を作業木（.git/config）に残さない（code.md R18）
-  job_block "$file" place | grep -qxF '          persist-credentials: false' || { die '置く job が書く権限の token を作業木に残す（persist-credentials: false でない）'; return 1; }
-  if job_block "$file" place | grep -q 'persist-credentials: true'; then die '置く job が書く権限の token を作業木に残す'; return 1; fi
+  job_block "$file" place | grep -xF '          persist-credentials: false' >/dev/null || { die '置く job が書く権限の token を作業木に残す（persist-credentials: false でない）'; return 1; }
+  if job_block "$file" place | grep 'persist-credentials: true' >/dev/null; then die '置く job が書く権限の token を作業木に残す'; return 1; fi
   grep -q 'ASHIATO_APK_ALSO_UNSIGNED' <<<"$(job_block "$file" build-linux)" || { die '番号付けの APK に署名していない APK が足されない'; return 1; }
   for job in build-linux build-windows; do
     grep -q 'ASHIATO_ASSET_VERSION: "\${{ needs.number.outputs.number }}-build"' <<<"$(job_block "$file" "$job")" || { die "$job が配布物の名前の版を <番号>-build にしない"; return 1; }
@@ -458,6 +482,13 @@ number_workflow() {
 workflow() {
   local ci="$root/.github/workflows/ci.yml" label="$root/.github/workflows/label.yml" nightly="$root/.github/workflows/nightly.yml"
   [[ -f "$ci" && -f "$label" && -f "$nightly" ]] || die 'workflow が不足している'
+  local -a all_workflows
+  mapfile -t all_workflows < <(find "$root/.github/workflows" -maxdepth 1 -type f \( -name '*.yml' -o -name '*.yaml' \) -print | sort)
+  # secrets の全部を渡す形（toJSON(secrets)・secrets: inherit・名前を式で組む secrets[...]）は、鍵の名前を書かずに
+  # PC の署名の鍵を持ち出せるので、どの workflow にも置かない（review/code.md R7）
+  if grep -nEi 'tojson\([[:space:]]*secrets[[:space:]]*\)|secrets:[[:space:]]*inherit|secrets\[[[:space:]]*[^'"'"'"[:space:]]' "${all_workflows[@]}"; then
+    die 'secrets の全部か式で組んだ名前を渡す workflow がある（PC の署名の鍵の持ち出しになる）'
+  fi
   number_workflow "$root/.github/workflows/number.yml" || return 1
   grep -q 'tools/release/changes.sh code' "$ci" || die 'ci が共有の code 判定を使っていない'
   # 変わったものの一覧をパイプで判定へ渡さない。大きな一覧では grep -q が先に終わり、左の printf が SIGPIPE で落ち、
@@ -466,42 +497,42 @@ workflow() {
   grep -qF 'tools/release/changes.sh code <<<"$files"' "$ci" || { die 'ci が変わったものの一覧を <<< で code 判定へ渡さない'; return 1; }
   grep -qF 'tools/release/changes.sh deps <<<"$files"' "$ci" || { die 'ci が変わったものの一覧を <<< で deps 判定へ渡さない'; return 1; }
   ci_changes_base "$ci" || return 1
-  job_block "$ci" package-linux | grep -q 'if: needs.changes.outputs.code == '\''true'\''' || die 'Linux package が code=true でない'
-  job_block "$ci" package-windows | grep -q 'if: needs.changes.outputs.code == '\''true'\''' || die 'Windows package が code=true でない'
-  job_block "$ci" package-artifacts | grep -q 'if: needs.changes.outputs.code == '\''true'\''' || die 'artifact package が code=true でない'
+  job_block "$ci" package-linux | grep 'if: needs.changes.outputs.code == '\''true'\''' >/dev/null || die 'Linux package が code=true でない'
+  job_block "$ci" package-windows | grep 'if: needs.changes.outputs.code == '\''true'\''' >/dev/null || die 'Windows package が code=true でない'
+  job_block "$ci" package-artifacts | grep 'if: needs.changes.outputs.code == '\''true'\''' >/dev/null || die 'artifact package が code=true でない'
   grep -q 'upload-artifact' "$ci" || die 'ci に upload-artifact が無い'
   grep -q 'cron: "0 15 \* \* \*"' "$nightly" || die 'nightly の cron が違う'
-  job_block "$nightly" publish | grep -q "ASHIATO_NIGHTLY_PUBLISH == 'on'" || die 'nightly publish の条件が無い'
+  job_block "$nightly" publish | grep "ASHIATO_NIGHTLY_PUBLISH == 'on'" >/dev/null || die 'nightly publish の条件が無い'
   label_workflow "$label" || { die 'label.yml の形が違う'; return 1; }
   no_tag_workflows || return 1
   label_script_order "$root/tools/release/label.sh" || return 1
   grep -q 'tools/release/label.sh --self-test' "$ci" || die 'ci が label.sh の自己試験を走らせない'
   # 番号付けの台本は配布元の下書きから配布物を消す。壊れても CI が気づくよう自己試験を走らせる（code.md R21）
   grep -qE '^      - run: \./tools/release/number\.sh --self-test$' "$ci" || die 'ci が number.sh の自己試験を走らせない'
-  job_block "$nightly" plan | grep -q 'version.sh nightly-plan' || die 'nightly の nightly-plan が無い'
+  job_block "$nightly" plan | grep 'version.sh nightly-plan' >/dev/null || die 'nightly の nightly-plan が無い'
   # 判定の step（id: plan）は shell: bash で走らせる。書かないと bash -e（pipefail なし）で走り、
   # version.sh が出力の後に落ちても tee の 0 で緑になる（code.md R13・R25・R27・R32）
   local plan_name plan_file plan_step
   for plan_name in nightly; do
     plan_file="$root/.github/workflows/$plan_name.yml"
-    plan_step="$(job_block "$plan_file" plan | awk '/^      - id: plan$/{f=1; print; next} f && /^      - /{exit} f{print}')"
+    plan_step="$(job_block "$plan_file" plan | awk '_done { next } /^      - id: plan$/{f=1; print; next} f && /^      - /{_done = 1; next} f{print}')"
     [[ -n "$plan_step" ]] || { die "$plan_name の判定 job に id: plan の step が無い"; return 1; }
     grep -qxF '        shell: bash' <<<"$plan_step" || { die "$plan_name の判定の step（id: plan）の shell が bash と書かれていない（書かないと pipefail なしで走る）"; return 1; }
   done
-  job_block "$nightly" package-linux | grep -q 'tools/release/build.sh apk' || die 'nightly の組み立て job に APK が無い'
-  job_block "$nightly" publish | grep -q 'tools/release/publish-nightly.sh' || die 'nightly の公開 job が公開手順を使っていない'
+  job_block "$nightly" package-linux | grep 'tools/release/build.sh apk' >/dev/null || die 'nightly の組み立て job に APK が無い'
+  job_block "$nightly" publish | grep 'tools/release/publish-nightly.sh' >/dev/null || die 'nightly の公開 job が公開手順を使っていない'
   [[ "$(grep -c 'tools/release/publish-nightly.sh' "$nightly")" == "$(job_block "$nightly" publish | grep -c 'tools/release/publish-nightly.sh')" ]] || die 'nightly の公開手順が publish 以外から呼ばれる'
-  job_block "$nightly" publish | grep -qE '^[[:space:]]+name: nightly[[:space:]]*$' || die 'nightly の公開 job に Environment が無い'
-  job_block "$nightly" publish | grep -q 'ASHIATO_EXPECT_DEV_CERT_SHA256: \${{ vars.ASHIATO_CERT_SHA256 }}' || die 'nightly の開発版指紋が Environment 変数から渡らない'
+  job_block "$nightly" publish | grep -E '^[[:space:]]+name: nightly[[:space:]]*$' >/dev/null || die 'nightly の公開 job に Environment が無い'
+  job_block "$nightly" publish | grep 'ASHIATO_EXPECT_DEV_CERT_SHA256: \${{ vars.ASHIATO_CERT_SHA256 }}' >/dev/null || die 'nightly の開発版指紋が Environment 変数から渡らない'
   if grep -qE 'sign-apk.sh' "$nightly"; then die 'nightly の workflow に署名の論理がある'; return 1; fi
   # D11: 組み立てと公開の job は、判定が返した最新の番号の commit を取り出し、印 nightly もその commit へ動かす
   local nightly_job
   for nightly_job in package-linux package-windows publish; do
-    job_block "$nightly" "$nightly_job" | grep -q 'ref: "\${{ needs.plan.outputs.commit }}"' || die "nightly の $nightly_job が判定の commit を取り出さない"
+    job_block "$nightly" "$nightly_job" | grep 'ref: "\${{ needs.plan.outputs.commit }}"' >/dev/null || die "nightly の $nightly_job が判定の commit を取り出さない"
   done
-  job_block "$nightly" plan | grep -q 'commit: \${{ steps.plan.outputs.commit }}' || die 'nightly の判定 job が commit を outputs に出さない'
-  job_block "$nightly" plan | grep -qF "grep -E '^(build|publish|version|commit)='" || die 'nightly の判定 job が commit を出力へ写さない'
-  job_block "$nightly" publish | grep -q 'publish-nightly.sh .*needs.plan.outputs.commit' || die 'nightly の公開が印 nightly を判定の commit へ動かさない'
+  job_block "$nightly" plan | grep 'commit: \${{ steps.plan.outputs.commit }}' >/dev/null || die 'nightly の判定 job が commit を outputs に出さない'
+  job_block "$nightly" plan | grep -F "grep -E '^(build|publish|version|commit)='" >/dev/null || die 'nightly の判定 job が commit を出力へ写さない'
+  job_block "$nightly" publish | grep 'publish-nightly.sh .*needs.plan.outputs.commit' >/dev/null || die 'nightly の公開が印 nightly を判定の commit へ動かさない'
   # 番号を持たない組み立ては 0.0.x だけを名乗る（D6）。更新の試験の版と、配る形の job に渡す版番号を見る
   local spec_line spec_versions spec_v
   spec_line="$(job_block "$ci" package-windows | grep -E 'for spec in ' || true)"
@@ -517,7 +548,7 @@ workflow() {
   done < <(grep -oE 'ASHIATO_BUILD_VERSION(:[[:space:]]*|=)"?[^"[:space:],}]*' "$ci" | sed -E 's/^ASHIATO_BUILD_VERSION(:[[:space:]]*|=)"?//')
   local head_ref='ref: \${{ github.event.pull_request.head.sha || github.sha }}'
   for job in package-linux package-windows; do
-    job_block "$ci" "$job" | grep -q "^[[:space:]]*$head_ref" || die "ci の $job が配布物を組む commit を checkout しない"
+    job_block "$ci" "$job" | grep "^[[:space:]]*$head_ref" >/dev/null || die "ci の $job が配布物を組む commit を checkout しない"
   done
   local artifacts_block
   artifacts_block="$(job_block "$ci" package-artifacts)"
@@ -530,16 +561,29 @@ workflow() {
   grep -q "^[[:space:]]*$head_ref" <<<"$built_checkout" || die 'package-artifacts の built checkout が commit を指定しない'
   grep -q 'version.sh source built/Cargo.toml' <<<"$artifacts_block" || die 'package-artifacts の版番号が built からでない'
   grep -q -- '--expect-license built/LICENSE' <<<"$artifacts_block" || die 'package-artifacts の LICENSE が built からでない'
-  job_block "$label" plan | grep -q 'fetch-depth: 0' || die 'label の判定 job が shallow checkout'
-  job_block "$label" apply | grep -q 'fetch-depth: 0' || die 'label の承認の job が shallow checkout'
-  job_block "$nightly" plan | grep -q 'version.sh nightly-plan' && job_block "$nightly" plan | grep -q 'fetch-depth: 0' || die 'nightly の判定 job が shallow checkout'
+  job_block "$label" plan | grep 'fetch-depth: 0' >/dev/null || die 'label の判定 job が shallow checkout'
+  job_block "$label" apply | grep 'fetch-depth: 0' >/dev/null || die 'label の承認の job が shallow checkout'
+  job_block "$nightly" plan | grep 'version.sh nightly-plan' >/dev/null && job_block "$nightly" plan | grep 'fetch-depth: 0' >/dev/null || die 'nightly の判定 job が shallow checkout'
   # 配る組み立ての重い自己試験は package-linux（Rust・Java・node・Android SDK がそろう job）で走らせる（code_verify R29）
   local heavy
   for heavy in check-artifacts.sh sign-apk.sh make-key.sh label.sh; do
-    job_block "$ci" package-linux | grep -q "tools/release/$heavy --self-test" || die "ci の package-linux で $heavy の自己試験が走らない"
+    job_block "$ci" package-linux | grep "tools/release/$heavy --self-test" >/dev/null || die "ci の package-linux で $heavy の自己試験が走らない"
   done
   # 署名の台本にも期待の指紋を渡す（鍵の取り違えを署名の前に止める。code_verify R26）
   [[ "$(job_block "$label" apply | grep -c 'ASHIATO_EXPECT_CERT_SHA256: \${{ vars.ASHIATO_CERT_SHA256 }}')" == 1 ]] || die 'label の署名と検査に期待の指紋が渡らない'
+  local workflow_files label_key_workflows label_key_refs key_file
+  mapfile -t workflow_files < <(find "$root/.github/workflows" -maxdepth 1 -type f \( -name '*.yml' -o -name '*.yaml' \) -print | sort)
+  mapfile -t label_key_workflows < <(grep -l 'ASHIATO_LABEL_KEY' "${workflow_files[@]}" 2>/dev/null || true)
+  [[ ${#label_key_workflows[@]} -eq 1 && "${label_key_workflows[0]}" == "$label" ]] || die 'PC の署名の鍵が label.yml 以外の workflow に渡る'
+  label_key_refs=0
+  for key_file in "${workflow_files[@]}"; do
+    label_key_refs=$((label_key_refs + $({ grep -oE 'ASHIATO_LABEL_KEY[[:space:]]*:' "$key_file" || true; } | wc -l)))
+  done
+  [[ "$label_key_refs" == 1 ]] || die 'PC の署名の鍵が label.yml の apply の move step 以外にも渡る'
+  [[ "$(job_block "$label" apply | grep -c 'ASHIATO_LABEL_KEY: \${{ secrets.ASHIATO_LABEL_KEY }}')" == 1 ]] || die 'label の移動に署名の鍵が渡らない'
+  ! job_block "$label" plan | grep -q 'ASHIATO_LABEL_KEY' || die 'label の判定 job が署名の鍵を受け取る'
+  ! sed -n '/^      - if: inputs.op == '\''retract'\''/,/^      - if: inputs.op == '\''move'\''/p' <<<"$(job_block "$label" apply)" | grep -q 'ASHIATO_LABEL_KEY' \
+    || die 'label の取り下げの手順が署名の鍵を受け取る'
   # 移動と取り下げの 2 つの step のどちらにも渡す（code.md R24 で step を分けた）
   [[ "$(job_block "$label" apply | grep -c 'ASHIATO_LABELS_OPEN: \${{ vars.ASHIATO_LABELS_OPEN }}')" == 2 ]] || die 'label の承認の job の移動と取り下げの step に ASHIATO_LABELS_OPEN が渡らない'
   [[ "$(job_block "$label" plan | grep -c 'contents: write')" == 1 && "$(job_block "$label" apply | grep -c 'contents: write')" == 1 ]] || die 'label の判定と承認の job の書く権限が 1 つずつでない'
@@ -666,8 +710,8 @@ EOF
   if grep -q 'grep -vE' "$root/.github/workflows/ci.yml"; then die 'code 判定の正本が YAML に残っている'; fi
   echo "== Scenario: 開発版の作り直しの workflow は、携帯の APK を組み、公開の job の中でだけ開発版の鍵で署名する"
   grep -q 'tools/release/build.sh apk' "$root/.github/workflows/nightly.yml" || die 'nightly に APK の手順が無い'
-  job_block "$root/.github/workflows/nightly.yml" publish | grep -q 'tools/release/publish-nightly.sh' || die '公開手順が無い'
-  job_block "$root/.github/workflows/nightly.yml" publish | grep -q 'ASHIATO_EXPECT_DEV_CERT_SHA256: \${{ vars.ASHIATO_CERT_SHA256 }}' || die '開発版の指紋が無い'
+  job_block "$root/.github/workflows/nightly.yml" publish | grep 'tools/release/publish-nightly.sh' >/dev/null || die '公開手順が無い'
+  job_block "$root/.github/workflows/nightly.yml" publish | grep 'ASHIATO_EXPECT_DEV_CERT_SHA256: \${{ vars.ASHIATO_CERT_SHA256 }}' >/dev/null || die '開発版の指紋が無い'
   echo "== Scenario: 開発版の作り直しは、日本時間の 0:00 に起きる"
   grep -q 'cron: "0 15 \* \* \*"' "$root/.github/workflows/nightly.yml" || die 'cron が違う'
   echo "== Scenario: 公開の設定が無ければ、印 nightly を動かす手順は走らない"
@@ -677,6 +721,8 @@ EOF
   mkdir -p "$fake_root/.github/workflows"
   mkdir -p "$fake_root/tools/release"; cp "$root/tools/release/label.sh" "$fake_root/tools/release/label.sh"
   cp "$root/.github/workflows/ci.yml" "$root/.github/workflows/label.yml" "$root/.github/workflows/nightly.yml" "$root/.github/workflows/number.yml" "$fake_root/.github/workflows/"
+  local workflow_file workflow_name
+  mapfile -t workflow_files < <(find "$root/.github/workflows" -maxdepth 1 -type f \( -name '*.yml' -o -name '*.yaml' \) -print | sort)
   sed '/tools\/release\/build.sh apk/d' "$root/.github/workflows/nightly.yml" >"$fake_root/.github/workflows/nightly.yml"
   if CHECK_GUARDS_ROOT="$fake_root" "$0" workflows >/dev/null 2>&1; then die 'APK の無い偽 nightly を通した'; fi
   sed '/tools\/release\/build.sh apk/a\      - run: tools/release/sign-apk.sh' "$root/.github/workflows/nightly.yml" >"$fake_root/.github/workflows/nightly.yml"
@@ -728,6 +774,43 @@ EOF
   label_mutant retract-command-substitution -e 's#^        run: tools/release/label.sh retract "\$NUMBER"$#        run: tools/release/label.sh retract "$(gh release create v1)"#'
   label_mutant retract-trailing-command -e 's#^        run: tools/release/label.sh retract "\$NUMBER"$#&; gh release create v1#'
   label_mutant retract-secret -e '/^        run: tools\/release\/label.sh retract "\$NUMBER"$/,/^          NUMBER: /s#^          NUMBER: .*#&\n          K: ${{ secrets.ASHIATO_SIGNING_KEY_ALIAS }}#'
+  echo "== Scenario: PC の署名の鍵は、承認の後の移動の手順にだけ渡す"
+  label_mutant workflow-label-secret -e '/^permissions:$/a\env:\n  ASHIATO_LABEL_KEY: ${{ secrets.ASHIATO_LABEL_KEY }}'
+  label_mutant apply-job-label-secret-alias -e '/^  apply:$/a\    env:\n      K: ${{ secrets.ASHIATO_LABEL_KEY }}'
+  label_mutant setup-java-label-secret-alias -e '/^      - uses: actions\/setup-java@/a\        env:\n          K: ${{ secrets.ASHIATO_LABEL_KEY }}'
+  label_mutant workflow-label-secret-alias -e '/^permissions:$/a\env:\n  K: ${{ secrets.ASHIATO_LABEL_KEY }}'
+  # label.yml 以外の全 workflow に鍵を植えた変異を順に置く。検査が label.yml
+  # だけを見ている退行や、特定の workflow 名だけを見ている退行を同時に捕まえる。
+  for workflow_file in "${workflow_files[@]}"; do
+    [[ "$workflow_file" == "$root/.github/workflows/label.yml" ]] && continue
+    workflow_name="${workflow_file##*/}"
+    {
+      cat "$workflow_file"
+      printf '\n# self-test: an out-of-place label key must be rejected\nenv:\n  ASHIATO_LABEL_KEY: '"'"'${{ secrets.ASHIATO_LABEL_KEY }}'"'"'\n'
+    } >"$fake_root/.github/workflows/$workflow_name"
+    if CHECK_GUARDS_ROOT="$fake_root" "$0" workflows >/dev/null 2>&1; then
+      die "偽の $workflow_name に署名の鍵を足した workflow を通した"
+    fi
+    cp "$workflow_file" "$fake_root/.github/workflows/$workflow_name"
+  done
+  # secrets の全部を渡す形は、鍵の名前を書かずに持ち出せる。全部の workflow で落とす（review/code.md R7）
+  label_mutant apply-job-all-secrets -e '/^  apply:$/a\    env:\n      ALL: ${{ toJSON(secrets) }}'
+  label_mutant retract-all-secrets -e '/^          NUMBER: \${{ inputs.number }}$/a\          ALL: ${{ toJson( secrets ) }}'
+  for workflow_file in "${workflow_files[@]}"; do
+    workflow_name="${workflow_file##*/}"
+    for planted in 'env:\n  ALL: ${{ toJSON(secrets) }}' 'env:\n  ONE: ${{ secrets[format('"'"'{0}_KEY'"'"', '"'"'ASHIATO_LABEL'"'"')] }}' 'jobs:\n  reuse:\n    uses: ./.github/workflows/x.yml\n    secrets: inherit'; do
+      { cat "$workflow_file"; printf '\n# self-test: whole secrets must be rejected\n'; printf "$planted"'\n'; } >"$fake_root/.github/workflows/$workflow_name"
+      if out=$(CHECK_GUARDS_ROOT="$fake_root" "$0" workflows 2>&1); then
+        die "偽の $workflow_name に secrets の全部を渡す形を足した workflow を通した"
+      fi
+      grep -Fq 'secrets の全部か式で組んだ名前を渡す' <<<"$out" || die "偽の $workflow_name を別の理由で落とした: $out"
+      cp "$workflow_file" "$fake_root/.github/workflows/$workflow_name"
+    done
+  done
+  label_mutant move-label-secret -e '/^          ASHIATO_LABEL_KEY:/d'
+  label_mutant plan-label-secret -e '/^          GH_TOKEN: \${{ github.token }}$/,/^          ASHIATO_LABELS_OPEN:/ {/^          GH_TOKEN:/a\          ASHIATO_LABEL_KEY: ${{ secrets.ASHIATO_LABEL_KEY }}
+}'
+  label_mutant retract-label-secret -e '/^          NUMBER: \${{ inputs.number }}$/a\          ASHIATO_LABEL_KEY: ${{ secrets.ASHIATO_LABEL_KEY }}'
   echo "== Scenario: ラベルの workflow は、ラベルの操作を 1 本ずつ走らせる"
   label_mutant no-concurrency -e '/^concurrency:$/,/^  cancel-in-progress: false$/d'
   label_mutant cancel-in-progress -e 's/^  cancel-in-progress: false$/  cancel-in-progress: true/'

@@ -138,6 +138,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true' || needs.changes.outputs.satellite == 'true'
     runs-on: ubuntu-24.04
+    timeout-minutes: 60
     # 稼働記録の振る舞いは日境界（AT TIME ZONE）・一意索引・書き換え禁止のトリガと、
     # **どれも DB の側にある**（ST02 design D14）。模擬した DB で確かめると
     # 0004 が実測で見つけた「3 手の迂回」の型の穴がそのまま残るので、本物を立てる。
@@ -156,6 +157,12 @@ jobs:
         with: { components: rustfmt, clippy }
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
+      # ST31: 拠点外の通しは loopback の使い捨て rest-server を必ず起こす（飛ばさない）。
+      - name: ST31 の rest-server を起こす
+        shell: bash
+        run: |
+          tools/st31-offsite-env.sh up
+          while IFS= read -r line; do echo "${line#export }" >> "$GITHUB_ENV"; done < "${TMPDIR:-/tmp}/st31-offsite.env"
       # CH03: 試験は一時フォルダを空のフォルダへ向けて走らせ、終わった後の残りを測る台本から走る（試験を 2 回走らせない）
       - run: ./tools/tmp-leak-check.sh rust
       # 組み立てに渡した commit がそのまま版の記録の行に入ること（ST48 / design D8。review/code.md R20）
@@ -166,7 +173,7 @@ jobs:
       - run: ./tools/check-test-db-growth.sh --lint
       - run: ./tools/check-test-db-growth.sh -p ashiato-server ch04_
       - run: ./tools/check-migrations.sh
-      # 配った印（タグ v*）の版の移行を変えない・消さない（ST48 / design D9）。checkout は浅くタグが無いので取り寄せる
+      # 配った印（タグ v*）と本人の機器の一覧の版の移行を変えない・消さない（ST48 / ST64 / design D9）。全履歴を取り寄せる
       # 印がまだ 1 つも無いと `git fetch` は rc=1 になるので、ls-remote で v* があるときだけ取り寄せる。
       # ls-remote 自体の失敗は「印が 0 個」と区別して落とす（読めないまま検査を緑にしない。review/code.md R18）
       - run: |
@@ -205,6 +212,7 @@ jobs:
           set -o pipefail
           prev="$(git rev-parse --verify HEAD^)"
           touched="$(git log --first-parent --format=%H HEAD^ -- docs/satellite-api/)"
+          # shellcheck disable=SC2086  # touched は commit の一覧で、語に分けて渡す
           bases="$(printf '%s\n' "$prev" $touched | awk '!seen[$0]++')"
           [ -n "$bases" ] || { echo "比べる相手の一覧が空"; exit 1; }
           echo "::warning title=衛星向けの契約の比べる相手::比べる相手（'${SATELLITE_BASE:-}'）が commit でないので、1 つ前の commit と、今の main の履歴で docs/satellite-api/ に触れた commit の全部（$(echo "$bases" | wc -l) 個）と比べる。force-push が履歴から落とした状態とは比べられない"
@@ -233,6 +241,9 @@ jobs:
       - run: ./tools/check-updater-deps.sh
       - run: ./tools/check-exposure.sh --self-test
       - run: ./tools/check-private.sh --self-test
+      - run: ./tools/tsukau/public-title.sh --self-test
+      - run: ./tools/tsukau/verify-batch.sh --self-test
+      - run: ./tools/tsukau/env-hook.sh --self-test
       # 時刻サーバへの経路が端末にも PC にも無いこと（ST05 / FR-7）
       - run: ./tools/check-no-time-server.sh
       - run: ./tools/check-no-time-server.sh --self-test
@@ -248,7 +259,7 @@ jobs:
       # 本体が衛星のコードを読み込む部品を持たない（ST29 / FR-77）
       - run: ./tools/check-satellite-boundary.sh --self-test
       - run: ./tools/check-satellite-boundary.sh
-      # unsafe を許すのは PC の DPAPI（secret.rs）とインストーラの窓の口（console.rs。CH14 D4）だけ。作業場の lint は deny で、allow を止めない（ST56 / R32）
+      # unsafe を許すのは PC の DPAPI（secret.rs）とインストーラの窓の口（console.rs。CH14 D4）と拠点外の鍵の資格情報ストア（winsvc の credential.rs。ST31 D4）だけ。作業場の lint は deny で、allow を止めない（ST56 / R32）
       - run: ./tools/check-unsafe-scope.sh --self-test
       - run: ./tools/check-unsafe-scope.sh
       # 道具が API の合言葉で許可の一覧の外を読まない・env-init が印の鍵を足す（ST44 / R26）
@@ -271,6 +282,10 @@ jobs:
           comm -23 "$RUNNER_TEMP/backup-roundtrip-scenarios.expected" "$RUNNER_TEMP/backup-roundtrip-scenarios.actual" |
             tee "$RUNNER_TEMP/backup-roundtrip-scenarios.missing"
           test ! -s "$RUNNER_TEMP/backup-roundtrip-scenarios.missing"
+      - name: ST31 の rest-server を片付ける
+        if: always()
+        shell: bash
+        run: tools/st31-offsite-env.sh down
   # C-02（Windows 収集）の**実機側**。ubuntu の runner には Windows が無いので、
   # `cargo test` は cfg(windows) の中身を 1 行もコンパイルしない ——
   # **書いたまま腐る**ので、windows 向けにクロスで型検査だけ通す（ST07 / design D20）。
@@ -372,6 +387,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $out = Get-Content runtime.log -Raw
           if ($out -notmatch 'test result: ok\. (\d+) passed') { Write-Error "結果の行が無い"; exit 1 }
+          if ([int]$Matches[1] -lt 23) { Write-Error "ST64 runtime floor is below 23"; exit 1 }
           if ([int]$Matches[1] -lt $floor) { Write-Error "実行時テストが $($Matches[1]) 本しか走っていない（$src の #[test] は $floor 本）"; exit 1 }
 
   web:
@@ -485,7 +501,15 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
+      # ST64: 入れ直しの予行（tools/android-st64-reinstall.sh）が、手元のサーバと同じ job の DB（compose）で last-received を走らせる。
+      # 合言葉は job の中で乱数から作る（design D19）。端末の 127.0.0.1:18787 へは台本が adb reverse で BIND を繋ぐ
+      - run: ./tools/ci-db-env.sh
+      - run: docker compose up -d --wait db
+      - run: ./tools/db-roles.sh
+      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
       - uses: reactivecircus/android-emulator-runner@c9c93e6ba9c4194322e114c40970d5983d9a07cc # v2.38.0
+        env:
+          BIND: 127.0.0.1:28787
         with:
           api-level: 35
           arch: x86_64
@@ -532,6 +556,7 @@ jobs:
             adb shell pm reset-permissions
             ./gradlew :app:connectedDebugAndroidTest -Pashiato.baseUrl=http://127.0.0.1:18787 -Pandroid.testInstrumentationRunnerArguments.class=dev.ashiato.collector.HealthPermissionDeniedInstrumentedTest
             ../tools/android-st58-replace.sh
+            ../tools/android-st64-reinstall.sh
             adb shell am force-stop dev.ashiato.collector
             adb shell pm reset-permissions
 
@@ -615,8 +640,9 @@ jobs:
         run: |
           set -euo pipefail
           [ -n "$PGSQL_FROM" ] || { echo "::error::分岐点の commit を取れない（lock を変える PR の古い側を組めない）"; exit 1; }
+          auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')"
           (export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraheader \
-             GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')"
+             GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
            git fetch --quiet --depth=1 origin "$PGSQL_FROM")
           prev="$RUNNER_TEMP/prev-pgsql.lock"
           git show "$PGSQL_FROM:tools/release/pgsql.lock" > "$prev"
@@ -665,6 +691,7 @@ jobs:
             ${{ runner.temp }}/package-windows-test-dev-new
             ${{ runner.temp }}/package-windows-test-compat-old
             ${{ runner.temp }}/package-windows-test-compat-new
+            ${{ runner.temp }}/*.label-test-key.pub
           key: windows-package-${{ steps.wbk.outputs.key }}
       # CH17 D5: ビルドするときだけ、Rust の依存のビルドを戻す（Rust の版が同じなら前の鍵からも）
       - if: steps.reuse.outputs.cache-hit != 'true'
@@ -687,11 +714,20 @@ jobs:
         run: |
           n=$(cargo test -p ashiato-setup ch14_ -- --list | grep -c ": test$"); [ "$n" -ge 11 ] || { echo "ch14_ の試験が $n 本しかない"; exit 1; }; cargo test -p ashiato-setup ch14_
         shell: bash
+      # ST64: `last-received` の行の読み（review/code.md R41・R43）。cfg(windows) の試験なので Windows でしか走らない。下限は 1 本
+      - if: steps.reuse.outputs.cache-hit != 'true'
+        run: |
+          n=$(cargo test -p ashiato-setup st64_last_received_line -- --list | grep -c ": test$"); [ "$n" -ge 1 ] || { echo "st64_last_received_line の試験が $n 本しかない"; exit 1; }; cargo test -p ashiato-setup st64_last_received_line
+        shell: bash
       # Windows の runner では build.sh が native の target で組む（gnu の target は使わない）。手順は bash で走らせる
       - if: steps.reuse.outputs.cache-hit != 'true'
         run: tools/release/package.sh windows "$RUNNER_TEMP/package-windows"
         shell: bash
         env: { PGSQL_CACHE_DIR: "${{ runner.temp }}/pgsql-cache" }
+      # ST64: 配る組み立てにリポジトリの公開鍵だけが入り、別の鍵を受け入れないことを Windows で実地に確かめる
+      - if: steps.reuse.outputs.cache-hit != 'true'
+        run: tools/release/label-embed-check.sh "$RUNNER_TEMP/package-windows"
+        shell: bash
       # 更新の試験の zip は、同じ commit から版番号だけを替えて組む（ST58 design D24。0.0.2 と 0.0.3 など）。
       # 版番号の出所の一致（version.sh・build-stamp）は配る組み立てを守るので緩めず、この runner の木の
       # Cargo.toml の出所の版だけを組むたびに替え、終わったら戻す
@@ -734,6 +770,9 @@ jobs:
         with: { name: package-windows-test-compat-old, path: "${{ runner.temp }}/package-windows-test-compat-old" }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with: { name: package-windows-test-compat-new, path: "${{ runner.temp }}/package-windows-test-compat-new" }
+      # 試験の公開鍵は zip と別成果物で渡す（D4）。台本は download-artifact の結果から親の置き場を探す。
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with: { name: package-windows-test-label-keys, path: "${{ runner.temp }}/*.label-test-key.pub" }
       # CH17 D2: 鍵は commit の木から出すが、組み立ては作業木から組む。組み立ての後に、追跡しているファイルが鍵を出した
       # commit のままかを確かめる（変わっていれば、鍵はこの組み立ての入力を表さないので保存しない）
       - id: tree
@@ -757,6 +796,7 @@ jobs:
             ${{ runner.temp }}/package-windows-test-dev-new
             ${{ runner.temp }}/package-windows-test-compat-old
             ${{ runner.temp }}/package-windows-test-compat-new
+            ${{ runner.temp }}/*.label-test-key.pub
           key: windows-package-${{ steps.wbk.outputs.key }}
       # CH26 D8: 使い回した run でも、試験の zip の版を確かめる（引けたかどうかに依らず、lock を変える PR の run で走る）
       - if: needs.changes.outputs.pgsql == 'true'
@@ -766,6 +806,64 @@ jobs:
           rt="$(cygpath -u "$RUNNER_TEMP")"   # 上の組み立ての step と同じく、Git Bash の道で glob する（CH26 review R10）
           tools/release/pgsql-prev-lock.sh check-zips "$PREV_LOCK" tools/release/pgsql.lock \
             "$rt"/package-windows-test-old/ashiato-server-*.zip "$rt"/package-windows-test-new/ashiato-server-*.zip
+
+  # ST64 D13: 本人の PC の 0.1.0（de49710d1）から、今の署名付き組み立てへ移す順を
+  # Windows の実機で予行する。旧版の組み立ては commit 固定の cache に保存し、2 回目から使い回す。
+  owner-migration-windows:
+    needs: [changes, package-windows]
+    if: needs.changes.outputs.windows == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with: { fetch-depth: 0, persist-credentials: false }
+      - run: tools/release/windows-unzip.sh
+        shell: bash
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with: { pattern: package-windows-*, path: package }
+      - id: old-package
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ runner.temp }}/package-windows-0.1.0
+          key: owner-migration-windows-de49710d1
+      - if: steps.old-package.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          old_tree="$RUNNER_TEMP/ashiato-0.1.0"
+          git worktree add --detach "$old_tree" de49710d1
+          "$old_tree/tools/release/package.sh" windows "$RUNNER_TEMP/package-windows-0.1.0"
+          git worktree remove --force "$old_tree"
+      - if: steps.old-package.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ runner.temp }}/package-windows-0.1.0
+          key: owner-migration-windows-de49710d1
+      # Linux の chain job と Windows の実地 job の両方で Scenario の取りこぼしを検出する。
+      - shell: bash
+        run: |
+          set -euo pipefail
+          tools/release/owner-migration-rehearsal.sh --self-test
+          tools/release/owner-migration-rehearsal.sh --list | sort -u > "$RUNNER_TEMP/owner-migration-scenarios.expected"
+          shopt -s nullglob
+          old_server=( "$RUNNER_TEMP"/package-windows-0.1.0/ashiato-server-*.zip )
+          old_collector=( "$RUNNER_TEMP"/package-windows-0.1.0/ashiato-collector-windows-*.zip )
+          new_server=( package/package-windows-test-new/ashiato-server-*.zip )
+          new_collector=( package/package-windows-test-new/ashiato-collector-windows-*.zip )
+          test_key=( package/package-windows-test-label-keys/package-windows-test-new.label-test-key.pub )
+          test "${#old_server[@]}" = 1 && test "${#old_collector[@]}" = 1
+          test "${#new_server[@]}" = 1 && test "${#new_collector[@]}" = 1
+          test -f "${test_key[0]}"
+          export ASHIATO_TEST_LABEL_KEY_FILE="${test_key[0]}"
+          # The real rehearsal prints one Scenario marker for each acceptance
+          # check; compare it so --list cannot become a declaration-only check.
+          tools/release/owner-migration-rehearsal.sh \
+            "${old_server[0]}" "${old_collector[0]}" "${new_server[0]}" "${new_collector[0]}" |
+            tee "$RUNNER_TEMP/owner-migration-rehearsal.log" |
+            tr -d '\r' | sed -n 's/^== Scenario: //p' | sort -u > "$RUNNER_TEMP/owner-migration-scenarios.actual"
+          comm -23 "$RUNNER_TEMP/owner-migration-scenarios.expected" "$RUNNER_TEMP/owner-migration-scenarios.actual" |
+            tee "$RUNNER_TEMP/owner-migration-scenarios.missing"
+          test ! -s "$RUNNER_TEMP/owner-migration-scenarios.missing"
 
   install-windows:
     timeout-minutes: 125
@@ -779,10 +877,53 @@ jobs:
         shell: bash
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with: { pattern: package-windows-*, path: package }
+      # ST31: Windows の同じ runner で rest-server を起こし、loopback だけを私設網として通す。
+      - name: ST31 の Windows rest-server を起こす
+        shell: bash
+        run: |
+          url="$(sed -n 's/^url_rest_server_windows=//p' tools/release/restic.lock)"
+          sha="$(sed -n 's/^sha256_rest_server_windows=//p' tools/release/restic.lock)"
+          archive="$RUNNER_TEMP/rest-server.zip"
+          curl --fail --location --retry 2 --silent --show-error -o "$archive" "$url"
+          # RUNNER_TEMP は D:\a\_temp で、sha256sum は「\」を含む名前の行の頭に「\」を付ける。標準入力から読んで名前を出さない
+          got="$(sha256sum < "$archive" | awk '{print $1}')"
+          test "$got" = "$sha" || { echo "rest-server の zip の SHA-256 が lock と違う: $got" >&2; exit 1; }
+          mkdir -p "$RUNNER_TEMP/rest-server" "$RUNNER_TEMP/rest-server-data"
+          # zip は rest-server_<版>_windows_amd64/ の下に置くので、-j で道を捨てて rest-server.exe を直に置く
+          unzip -j -q "$archive" -d "$RUNNER_TEMP/rest-server"
+          test -f "$RUNNER_TEMP/rest-server/rest-server.exe" || { echo 'zip に rest-server.exe が無い' >&2; exit 1; }
+          rest_pw="st31-${GITHUB_RUN_ID:-local}-rest"
+          # Git Bash に htpasswd は無い。rest-server は {SHA} の行も読む（htpasswd.go の shaRe）。使い捨ての試験の利用者だけに使う
+          printf 'ashiato:{SHA}%s\n' "$(printf '%s' "$rest_pw" | openssl dgst -sha1 -binary | base64)" > "$RUNNER_TEMP/rest-server.htpasswd"
+          ("$RUNNER_TEMP/rest-server/rest-server.exe" --path "$RUNNER_TEMP/rest-server-data" --private-repos --htpasswd-file "$RUNNER_TEMP/rest-server.htpasswd" >"$RUNNER_TEMP/rest-server.log" 2>&1 & echo $! >"$RUNNER_TEMP/rest-server.pid")
+          echo 'ASHIATO_OFFSITE_ALLOWED_NETS=127.0.0.0/8' >> "$GITHUB_ENV"
+          echo 'ASHIATO_TEST_REST_URL=rest:http://127.0.0.1:8000/ashiato' >> "$GITHUB_ENV"
+          echo "ASHIATO_TEST_REST_DATA=$RUNNER_TEMP/rest-server-data" >> "$GITHUB_ENV"
+          echo 'ASHIATO_TEST_REST_USERNAME=ashiato' >> "$GITHUB_ENV"
+          echo "ASHIATO_TEST_REST_PASSWORD=$rest_pw" >> "$GITHUB_ENV"
+          # --private-repos では / は誰にも 401 になる。利用者の保管庫の config を聞き、認証が通れば 404（まだ無い）か 200 になる
+          ready() { code="$(curl --silent --output /dev/null --write-out '%{http_code}' --user "ashiato:$rest_pw" http://127.0.0.1:8000/ashiato/config || true)"; [[ "$code" == 200 || "$code" == 404 ]]; }
+          for i in {1..30}; do ready && break; sleep 1; done
+          ready || { echo "rest-server が応えない（HTTP ${code:-なし}）" >&2; cat "$RUNNER_TEMP/rest-server.log" >&2; exit 1; }
       # ST57 D18: 最初のインストールより前に、更新係だけ外向きを遮断する。loopback は残し、
       # この規則は置く段（soak-install.sh）で外すまで外さない。
       - shell: bash
         run: tools/release/update-check-install.sh --block-outbound
+      # ST64: installer の守りの段の順と Scenario 一覧を Windows の job で固定する
+      - shell: bash
+        run: tools/release/label-guard-install.sh --self-test
+      - shell: bash
+        run: tools/release/label-guard-install.sh --list
+      - shell: bash
+        env: { ASHIATO_LABEL_GUARD_TEST_MACHINE: "1" }
+        run: |
+          tools/release/label-guard-install.sh \
+            package/package-windows-release \
+            package/package-windows-test-new | tee "$RUNNER_TEMP/label-guard-install.log"
+          tools/release/label-guard-install.sh --list | sort -u > "$RUNNER_TEMP/label-guard-scenarios.expected"
+          tr -d '\r' < "$RUNNER_TEMP/label-guard-install.log" |
+            sed -n 's/^== Scenario: //p' | sort -u > "$RUNNER_TEMP/label-guard-scenarios.actual"
+          diff "$RUNNER_TEMP/label-guard-scenarios.expected" "$RUNNER_TEMP/label-guard-scenarios.actual"
       # Scenario の印は、ここで走らせる実地の確かめ（配る zip と試験の zip）にだけ置く。自己試験は印を持たず、
       # --list の全部が実地の確かめに 1 つずつ印を持つことを Linux の自己試験（chain の job）が見る（ST55 D24）
       - shell: bash
@@ -832,15 +973,20 @@ jobs:
           tools/release/backup-install.sh --list | sort -u > "$RUNNER_TEMP/backup-scenarios.expected"
           tr -d '\r' < "$RUNNER_TEMP/backup-install.log" | sed -n 's/^== Scenario: //p' | sort -u > "$RUNNER_TEMP/backup-scenarios.actual"
           diff "$RUNNER_TEMP/backup-scenarios.expected" "$RUNNER_TEMP/backup-scenarios.actual"
-      - name: 配る形を外につながる状態で置く
+      - name: 配るサーバと試験の PC の収集アプリを外につながる状態で置く
         timeout-minutes: 15
         shell: bash
         run: |
-          tools/release/soak-install.sh package/package-windows-release/ashiato-server-*.zip package/package-windows-release/ashiato-collector-windows-*.zip | tee "$RUNNER_TEMP/soak.log"
+          tools/release/soak-install.sh package/package-windows-release/ashiato-server-*.zip package/package-windows-test-new/ashiato-collector-windows-*.zip | tee "$RUNNER_TEMP/soak.log"
           tools/release/soak-install.sh --list | sort -u > "$RUNNER_TEMP/soak-scenarios.expected"
           tr -d '\r' < "$RUNNER_TEMP/soak.log" | sed -n 's/^== Scenario: //p' | sort -u > "$RUNNER_TEMP/soak-scenarios.actual"
           comm -23 "$RUNNER_TEMP/soak-scenarios.expected" "$RUNNER_TEMP/soak-scenarios.actual" | tee "$RUNNER_TEMP/soak-scenarios.missing"
           test ! -s "$RUNNER_TEMP/soak-scenarios.missing"
+      - name: ST31 の Windows rest-server を片付ける
+        if: always()
+        shell: bash
+        run: |
+          if test -f "$RUNNER_TEMP/rest-server.pid"; then kill "$(cat "$RUNNER_TEMP/rest-server.pid")" 2>/dev/null || true; fi
       # spec の Scenario と印の突き合わせ（scripts/check_scenarios.py）。scripts/ は .harness2/scripts への symlink で、
       # .harness2 は runner に無い（Windows の checkout では symlink も張れない）。chain の job と同じく token があるときだけ
       # harness2 を取り、その中の台本を直に走らせる。無ければ warning で素通りする（ローカルの merge_gate が同じ検査を走らせる）
@@ -934,6 +1080,8 @@ jobs:
       - run: ./tools/release/number.sh --self-test
       - run: ./tools/release/check-guards.sh --self-test
       - run: ./tools/release/package.sh --self-test
+      # ST64: 試験の zip の署名ファイルを展開した置き場へ写す部品と、それを呼ぶ台本の揃い（review/code.md R19）
+      - run: bash ./tools/release/test-label-env.sh --self-test
       # ST55: install-windows の確かめの部品と、--list の全部が実地の確かめに印を持つこと（D24。Windows の実地は install-windows）
       - run: ./tools/release/install-check.sh --self-test
       - run: ./tools/release/update-check-install.sh --self-test

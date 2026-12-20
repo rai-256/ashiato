@@ -93,3 +93,36 @@
   条件 2: 費用は無い。要件の本文も変えない。
   条件 3: `follows` は null。
   条件 4: `rests_on` は D20 で足りる。
+
+---
+
+> 2026-12-17。`provisional.jsonl` の D25 を確かめた。見たのは design.md D10・D25、specs/distribution/spec.md:328・364-372、review/code.md R1・R2、`crates/server/src/lib.rs` の `last_received_report_conn`（705-718）・判定（826-867）、`crates/server/src/st64_tests.rs:262-300`、`docs/owner-migration.md` §2-4・§4、`migrations/202609081618_envelope.sql:22`。
+
+## D25
+- 判定: 否
+- 根拠: 条件 1・2 で否とした。判定そのもの（`lib.rs:861-867`）は D10 の元の形より失いにくい側で、時計の進んだ端末が送るのをやめた後に `追いついた` を出し続けることは無くなった。ただし `cost` に書いた逃げ道（「本人が時計を直すか表の分を見て決める」）は、コードの上で成り立たない。
+  - 時計を直しても `判定できない` は消えない。判定に使う記録は、作られた時刻の最大の 1 件（`lib.rs:829-832` の `ORDER BY event_time DESC … LIMIT 1`）。進んだ時計で作られて受け付けられた記録（R2 の実測では 2027-06-01 の記録も受け付けた）は DB に残る。なので、本物の時計がその時刻の 1 分前に追いつくまで、その端末は `判定できない` のままになる（半年先なら半年）。直した後に届く新しい位置は、最大を取り直さない。
+  - 表の分は 0 分と出る。`lib.rs:713` は `(now - created).num_minutes().max(0)` で、未来の時刻を 0 分に丸める。`判定できない` の端末で「表の分を見て決める」と、最も新しいように見える。そこで消すと、R2 と同じ損失になる（未送信を消す。discarded）。
+  - 手順書に `判定できない` のときの段が無い。`docs/owner-migration.md` §4-2 は「`追いついた` になるまで待つ」、§4-4 は「`追いついた` を確認した後」に消すとだけ書く。`判定できない` が出てくるのは §2-4 の判定の名前の列挙（15 行目）だけ（`grep -n 判定できない docs/owner-migration.md` は 1 件）。本人にできるのは、待ち続けるか、判定なしで消すかのどちらか。
+  - 費用は記録より大きい。一度でも未来の時刻の位置を送った携帯は、移す手順が長いあいだ進まない（「時計を直す」では解けない）。進めるには、その記録を消すか、判定に使う 1 件を届いた時刻で選び直すかが要る。どちらも D25 にも反転条件にも無い。
+  条件 3: `follows` は null。
+  条件 4: `rests_on` に D11（手順書。`cost` の「本人が…決める」は手順書の段に依る）が挙がっていない。`ingest_time` がサーバの時計で付くこと（`envelope.sql:22` の `DEFAULT now()`）も前提だが、書かれていない。
+  直す向き（案）: 判定に使う 1 件を、今より 1 分を越えて先の記録を除いた最大にする（または届いた時刻の最大で選ぶ）。表の分を未来の時刻で 0 に丸めず、負の値か「先」と出す。手順書 §4 に `判定できない` のときの段（消さずに待つ、または開発の側へ渡す）を足す。どれを取るかは、fix の席が A として人間に返す。
+
+---
+
+> 2026-12-18。`provisional.jsonl` の D28・D29 を確かめた。見たのは design.md D6・D25・D28・D29、deep.md Q9、review/code.md R38・R44・R45・R49、specs/distribution/spec.md:198-213・326-392・448、`docs/owner-migration.md` §4、`crates/server/src/lib.rs:705-733`・`st64_tests.rs:264-345`、`crates/collector-windows/src/main.rs:13-160・273-291・424-443`・`schedule.rs:145-187`・`launch.rs:142-155`。走らせたもの: `tools/check-owner-migration-doc.sh`（rc=0）、`cargo test -p <server> st64_last_received`（22 本 ok）、`cargo test -p <collector-windows> --test st64_label_guard --test ch37_schedule`（17 本 ok）。
+
+## D28
+- 判定: 確か
+- 根拠: 条件 1: 足した段（`docs/owner-migration.md` §4 の 4）は、消す方へ導かない。アプリを消さずに時計を直し、強制停止して開き直し、`追いついた` を待つ。15 分たっても `まだ` が続くときも、位置の権限と収集を確かめるだけで、消す段（§4 の 7）へは `追いついた` を見た後にしか進まない。判定の式（`lib.rs`。D25）は変えない。サーバの試験 `st64_last_received_old_and_future_positions_not_caught_up_and_saki`（st64_tests.rs:284）は、古い位置と先の位置を両方持つ端末が `まだ` と `先` になることを固定していて、走らせて ok。時計を直した後に届いた位置で `追いついた` になること（`…_catches_up_after_clock_fixed`）も ok。なので、この段で本人が待ち続けることはない。どの loss も起きない（uncaptured・discarded・exported・rewrite-all のどれも無い）。
+  条件 2: 費用は手順書の 1 段・spec の手順書の Requirement の 1 文と Scenario（spec.md:448）・検査（`check-owner-migration-doc.sh` の 4 つ目の Scenario。rc=0）。`docs/requirements.md` の本文は変えない（FR-137 の「追いついたのを確かめてから入れ直す」の範囲の中）。Story の範囲も越えない。
+  条件 3: `follows: Q9` と同じ向き。Q9 の答えは「消さずに時計を直してアプリを起動し直し、待つ」。D28 は、同じ原因（時計の進み）の別の見え方（古い位置が残っていて `まだ`）に、同じ処置を当てているだけ。
+  条件 4: `rests_on` の D25（判定の式）・D11（手順書）で足りる。§4 の 5 の `まだ（断った記録が残っている）` が先に出ること（Q7）にも依るが、段は「ただの `まだ`」と書いて区別している（§4 の 4 の書き出し）。Q7 の答えを変える向きではないので、挙げなくても土台の抜けにはならない。
+
+## D29
+- 判定: 確か
+- 根拠: 条件 1: 守りより先に終わるのは `--scheduled` の起動で、`gate`（schedule.rs:157-169）が「何もしない」を返したときだけ（main.rs:18）。3 つの場合のどれも、収集・送信・未送信・設定・自動起動の台本に触れない。一度も収集していない（`last-seen.txt` が無い）ときは何も書かずに 0 で終わる。本人が止めた・もう動いているときは `init_logging`（main.rs:424-443）で `collector.log` に 1 行書くだけ。ロックの確かめ（launch.rs:142-155）は、ファイルが無ければ作らずに false を返す。`gate` が None を返す（一度でも収集した置き場で、止めておらず、動いてもいない）起動は、今のとおり `guard_official_startup` を通る。なので、ラベルの無い版が収集を始めることはない。D6 が避けたかった「1 回目に置き場ができて 2 回目から止まる」（design.md:96）も起きない。一度も収集していない置き場の定期起動は、置き場を作らないから。試験 `st64_guard_never_collected_scheduled_start_stays_quiet` と `ch37_scheduled_gate_idles_in_three_cases_and_creates_nothing_first` は、走らせて ok。失うのは、何もしない定期起動でラベルの無いことが通知されないことだけ。これは記録ではないので、どの loss にも当たらない。
+  条件 2: 費用は `cost` のとおり通知の遅れだけで、コードは R38 で入った順のまま。spec の Requirement（spec.md:200）が挙げる起動の引数に `--scheduled` は無い。止める対象の列挙は「収集・送信・未送信への書き込み・自動起動のスクリプトの書き換え・設定の保存」で、ログの 1 行は入らない。なので、要件の本文も spec の本文も変えない。
+  条件 3: `follows` は null。
+  条件 4: `rests_on` は D6 だけ。この順は、別の change の決定 CH37 D11（定期起動の「何もしない」3 つの場合と、置き場に書かないこと）にも依っている。D29 の本文と反転条件（「何もしない判定が書き込みを伴うようになる」）はこの依存を名指ししているので、土台が見えていないわけではない。ただし台帳の `rests_on` には無い。CH37 D11 の `gate` が書き込みや収集を始める形に変わったら、D29 も見直しになる。

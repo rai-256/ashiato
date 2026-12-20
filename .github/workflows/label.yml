@@ -91,6 +91,7 @@ jobs:
           NUMBER: ${{ inputs.number }}
           GH_TOKEN: ${{ github.token }}
           ASHIATO_LABELS_OPEN: ${{ vars.ASHIATO_LABELS_OPEN }}
+          ASHIATO_LABEL_KEY: ${{ secrets.ASHIATO_LABEL_KEY }}
           GIT_CONFIG_COUNT: "1"
           GIT_CONFIG_KEY_0: url.https://x-access-token:${{ github.token }}@github.com/.insteadOf
           GIT_CONFIG_VALUE_0: https://github.com/

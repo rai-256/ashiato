@@ -1,0 +1,3 @@
+# 選べる許諾（OR）の Rust の部品が、許諾のファイルも作者（authors）も持たないとき、どれを選んで配るか（tools/release/notices.sh の rust_election。ST31 design D27（仮））
+# 名前	版	選ぶ式
+io_tee	0.1.1	Apache-2.0

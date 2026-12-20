@@ -2,11 +2,12 @@
 # `unsafe` を許す場所を 1 つに保つ。作業場の lint は `unsafe_code = "deny"`（collector-windows の DPAPI のため
 # `forbid` から緩めた）で、`deny` はどのファイルの `#[allow(unsafe_code)]` も止めない。許してよいのは
 # `crates/collector-windows/src/secret.rs`（review/code.md R32）と、インストーラの窓の口
-# `crates/installer/src/console.rs`（CH14 design D4・D8。deep.md Q5 で窓へ直に `WriteConsoleW` で書くと決めた）だけ。
+# `crates/installer/src/console.rs`（CH14 design D4・D8。deep.md Q5 で窓へ直に `WriteConsoleW` で書くと決めた）と、
+# 拠点外の鍵を資格情報ストアに読み書きする `crates/winsvc/src/credential.rs`（ST31 design D4）だけ。
 set -euo pipefail
 
 ROOT="${UNSAFE_SCOPE_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
-ALLOWED=(crates/collector-windows/src/secret.rs crates/installer/src/console.rs)
+ALLOWED=(crates/collector-windows/src/secret.rs crates/installer/src/console.rs crates/winsvc/src/credential.rs)
 
 check() {
     local root="$1" hits toml path excludes=()
@@ -33,7 +34,7 @@ check() {
 if [ "${1:-}" = "--self-test" ]; then
     work="$(mktemp -d)"
     trap 'rm -rf "$work"' EXIT
-    mkdir -p "$work/crates/collector-windows/src" "$work/crates/installer/src" "$work/crates/server/src"
+    mkdir -p "$work/crates/collector-windows/src" "$work/crates/installer/src" "$work/crates/winsvc/src" "$work/crates/server/src"
     for path in "${ALLOWED[@]}"; do printf '#![allow(unsafe_code)]\n' > "$work/$path"; done
     printf '[package]\nname = "x"\n\n[lints]\nworkspace = true\n' > "$work/crates/server/Cargo.toml"
     cp "$work/crates/server/Cargo.toml" "$work/crates/collector-windows/Cargo.toml"
@@ -41,6 +42,9 @@ if [ "${1:-}" = "--self-test" ]; then
     printf '#![allow(unsafe_code)]\n' > "$work/crates/installer/src/main.rs"
     if check "$work" 2>/dev/null; then echo "error: self-test: インストーラの console.rs の外の allow(unsafe_code) を見逃した" >&2; exit 1; fi
     rm "$work/crates/installer/src/main.rs"
+    printf '#![allow(unsafe_code)]\n' > "$work/crates/winsvc/src/lib.rs"
+    if check "$work" 2>/dev/null; then echo "error: self-test: winsvc の credential.rs の外の allow(unsafe_code) を見逃した" >&2; exit 1; fi
+    rm "$work/crates/winsvc/src/lib.rs"
     check "$work" || { echo "error: self-test: 許した場所だけで落ちた" >&2; exit 1; }
     printf '#[allow(unsafe_code)]\nfn f() {}\n' >> "$work/crates/server/src/lib.rs"
     if check "$work" 2>/dev/null; then echo "error: self-test: サーバの allow(unsafe_code) を見逃した" >&2; exit 1; fi

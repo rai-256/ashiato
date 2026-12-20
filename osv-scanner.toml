@@ -144,10 +144,6 @@ id = "GHSA-fghv-69vj-qj49"
 ignoreUntil = "2027-02-06"
 reason = "届かない: 携帯の組み立ての道具と計測テストの実行基盤の試験専用"
 [[IgnoredVulns]]
-id = "GHSA-g3hv-75wg-m249"
-ignoreUntil = "2027-02-06"
-reason = "届かない: 画面の開発用依存（試験と組み立て）専用"
-[[IgnoredVulns]]
 id = "GHSA-gcjf-9mgh-3p7g"
 ignoreUntil = "2027-02-06"
 reason = "届かない: 携帯の組み立ての道具と計測テストの実行基盤の試験専用"
@@ -267,3 +263,15 @@ reason = "届かない: 開くのは本人のブラウザが書いた履歴の�
 id = "RUSTSEC-2026-0543"
 ignoreUntil = "2027-02-20"
 reason = "届かない: 保守終了の知らせで、直す版も既知の欠陥も無い"
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0374"
+ignoreUntil = "2027-03-17"
+reason = "届かない: 保守終了の知らせで、直す版も既知の欠陥も無い。age 0.11 の翻訳の組み立て時だけに使う"
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0173"
+ignoreUntil = "2027-03-17"
+reason = "届かない: 保守終了の知らせで、直す版も既知の欠陥も無い。age 0.11 の翻訳のマクロの組み立て時だけに使う"
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0620"
+ignoreUntil = "2027-03-17"
+reason = "届かない: 欠陥は nightly で組んだ AVX-512 の後端だけで、stable で組む。age が使う x25519 の計算は影響外"

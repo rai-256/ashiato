@@ -38,8 +38,17 @@ if [ "${1:-}" = "--self-test" ]; then
   GIT_INDEX_FILE="$tmpidx" git add -f -- "$probe"
   rc=0; out="$(GIT_INDEX_FILE="$tmpidx" CHECK_PRIVATE_EXTRA="$word" "$0" --staged 2>&1)" || rc=$?
   [ "$rc" -ne 0 ] || { echo "error: 差し込んだ語を含むファイルで落ちなかった" >&2; exit 1; }
-  printf '%s' "$out" | grep -qF "$probe" || { echo "error: 落ちた位置（ファイル）が出ていない" >&2; exit 1; }
-  if printf '%s' "$out" | grep -qF "$word"; then echo "error: 禁止語が出力に出た" >&2; exit 1; fi
+  printf '%s' "$out" | grep -F "$probe" >/dev/null || { echo "error: 落ちた位置（ファイル）が出ていない" >&2; exit 1; }
+  if printf '%s' "$out" | grep -F "$word" >/dev/null; then echo "error: 禁止語が出力に出た" >&2; exit 1; fi
+  range='100.64.0.0/10'
+  echo "説明: $range" > "$probe"
+  GIT_INDEX_FILE="$tmpidx" git add -f -- "$probe"
+  GIT_INDEX_FILE="$tmpidx" "$0" --staged >/dev/null || { echo "error: 範囲の表記だけで落ちた" >&2; exit 1; }
+  echo "説明: $range と 100.64.12.34" > "$probe"
+  GIT_INDEX_FILE="$tmpidx" git add -f -- "$probe"
+  if GIT_INDEX_FILE="$tmpidx" "$0" --staged >/dev/null 2>&1; then
+    echo "error: 範囲の表記と同じ行の実番地を通した" >&2; exit 1
+  fi
   echo "OK check-private の自己検査（差し込んだ語で落ち、語は出力に出ない）"
   exit 0
 fi
@@ -66,7 +75,11 @@ patterns=(
   '\b172\.(1[6-9]|2[0-9]|3[01])\.[0-9]{1,3}\.[0-9]{1,3}\b'
 )
 # 雛形・説明のための書き方は通す（**実値でないと分かる形だけ**）
+# `100.64.0.0/10` は CGNAT の範囲そのもの（RFC 6598 の公開の定義。手元の機械の番地ではない）。
+# ST31 の送信先判定の既定と、それを引く文書・レビューが書く（2026-12-15 code_verify の記録が止まった）。
+# 行ごとでなく**その表記だけ**を消してから見直す（同じ行に実際の番地があれば止まる）
 allow='example\.ts\.net|tailXXXXXX\.ts\.net|<[^>]*>\.ts\.net|\.ts\.net` *$'
+strip='s#(^|[^0-9.])100\.64\.0\.0/10([^0-9]|$)#\1\2#g'
 
 # この検査自身はパターンを持っているので見ない
 self='tools/check-private.sh'
@@ -77,7 +90,7 @@ self='tools/check-private.sh'
 allowfile='tools/check-private.allow'
 skip_path() {
   [ -f "$allowfile" ] || return 1
-  grep -vE '^\s*(#|$)' "$allowfile" 2>/dev/null | grep -qxF "$1"
+  grep -vE '^\s*(#|$)' "$allowfile" 2>/dev/null | grep -xF "$1" >/dev/null
 }
 
 if [ "$staged" -eq 1 ]; then
@@ -94,7 +107,7 @@ for f in "${files[@]}"; do
   [ -f "$f" ] || continue
   grep -Iq . "$f" 2>/dev/null || continue     # バイナリは見ない
   for p in "${patterns[@]}"; do
-    hits="$(grep -nEI "$p" "$f" 2>/dev/null | grep -vE "$allow" || true)"
+    hits="$(grep -nEI "$p" "$f" 2>/dev/null | grep -vE "$allow" | sed -E "$strip" | grep -E "$p" || true)"
     [ -z "$hits" ] && continue
     while IFS= read -r line; do
       [ -n "$line" ] || continue
