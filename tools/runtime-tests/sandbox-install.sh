@@ -178,6 +178,13 @@ run_sandbox() {
   if grep -q '^UNAVAILABLE=' "$state/ready"; then
     reason=$(sed -n 's/^UNAVAILABLE=//p' "$state/ready" | head -n 1)
     "$hook" down "$root" "$state" pc >/dev/null 2>&1 || true; wait "$up_pid" 2>/dev/null || true
+    # 今の版のサーバを入れる段の失敗は「走らなかった」でなく「落ちた」（spec の「走らなかった」の列挙に無い）。
+    # DLL の欠け（CH28 の型）は目録で段の名前を決める（実測 2026-12-21 CH46 10.2: vcruntime140_1.dll を抜いた zip が rc=2 になっていた）
+    if [ "$name" = fresh ] && [[ "$reason" == サーバを入れられない* ]]; then
+      stage='サーバを入れる'
+      manifest_ok_zip "$(server_zip "$zips" || true)" "$state/server.manifest" || stage='DB の初期化'
+      echo "$name: 落ちた（$stage）"; return 1
+    fi
     echo "$name: 走らなかった（$reason）"; return 2
   fi
   server=$(server_zip "$zips" || true)
@@ -326,6 +333,18 @@ EOF
   (cd "$t" && zip -q "$bad_zips/ashiato-server-test-windows-x86_64.zip" manifest)
   output=; rc=0; RUNTIME_TESTS_HOOK="$fake_hook" RUNTIME_TESTS_PC="$fake_pc" ORIGINAL_MARKER="$original_marker" "$0" --no-report --path fresh --zips "$bad_zips" >"$t/bad-manifest.out" 2>&1 || rc=$?
   [ "$rc" = 1 ]; grep -Fxq 'fresh: 落ちた（DB の初期化）' "$t/bad-manifest.out"; [ "$(grep -c '^fresh:' "$t/bad-manifest.out")" = 1 ]
+  # 本物の DLL の欠けは Sandbox の準備がサーバを入れられずに止まる。それも「落ちた（DB の初期化）」で、走らなかったにしない
+  install_fail_hook=$t/install-fail-hook
+  cat >"$install_fail_hook" <<'EOF'
+#!/usr/bin/env bash
+set -Eeuo pipefail
+if [ "$1" = up ]; then printf 'UNAVAILABLE=サーバを入れられない（install.out）\n' >"$3/ready"; fi
+EOF
+  chmod +x "$install_fail_hook"
+  output=; rc=0; RUNTIME_TESTS_HOOK="$install_fail_hook" RUNTIME_TESTS_PC="$fake_pc" "$0" --no-report --path fresh --zips "$bad_zips" >"$t/install-fail.out" 2>&1 || rc=$?
+  [ "$rc" = 1 ]; grep -Fxq 'fresh: 落ちた（DB の初期化）' "$t/install-fail.out"
+  output=; rc=0; RUNTIME_TESTS_HOOK="$install_fail_hook" RUNTIME_TESTS_PC="$fake_pc" "$0" --no-report --path fresh --zips "$t/zips" >"$t/install-fail2.out" 2>&1 || rc=$?
+  [ "$rc" = 1 ]; grep -Fxq 'fresh: 落ちた（サーバを入れる）' "$t/install-fail2.out"
   echo '== Scenario: DLL の欠けた zip の目録を与えると、DB の初期化の段の判定が落ちる'; manifest_ok "$m"; sed -i '/vcruntime140_1.dll/d' "$m"; must_fail manifest_ok "$m"; printf '%s\n' vcruntime140_1.dll >>"$m"
   echo '== Scenario: Sandbox を起こせないときは、通ったと別の終了コードで終わり、受け皿に置く'
   cat >"$t/fail-hook" <<'EOF'
