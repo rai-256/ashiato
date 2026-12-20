@@ -66,6 +66,7 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - uses: reactivecircus/android-emulator-runner@c9c93e6ba9c4194322e114c40970d5983d9a07cc # v2.38.0
+        continue-on-error: true
         with:
           api-level: 35
           arch: x86_64
@@ -76,20 +77,23 @@ jobs:
           disk-size: 6000M
           working-directory: collector-android
           script: |
-            ../tools/runtime-tests/volume-android.sh
+            mkdir -p "$RUNNER_TEMP/runtime-volume-android"
+            set +e
+            ../tools/runtime-tests/volume-android.sh >"$RUNNER_TEMP/runtime-volume-android/log" 2>&1
+            rc=$?
+            set -e
+            printf '%s\n' "$rc" >"$RUNNER_TEMP/runtime-volume-android/rc"
+            echo "| volume-android | $rc |" >>"$GITHUB_STEP_SUMMARY"
+            echo >>"$GITHUB_STEP_SUMMARY"
+            ../tools/runtime-tests/xfail.sh list >>"$GITHUB_STEP_SUMMARY"
       - id: test
-        continue-on-error: true
+        if: always()
         shell: bash
         run: |
           mkdir -p "$RUNNER_TEMP/runtime-volume-android"
-          set +e
-          tools/runtime-tests/volume-android.sh >"$RUNNER_TEMP/runtime-volume-android/log" 2>&1
-          rc=$?
-          set -e
-          printf '%s\n' "$rc" >"$RUNNER_TEMP/runtime-volume-android/rc"
-          echo "| volume-android | $rc |" >>"$GITHUB_STEP_SUMMARY"
-          echo >>"$GITHUB_STEP_SUMMARY"
-          tools/runtime-tests/xfail.sh list >>"$GITHUB_STEP_SUMMARY"
+          if [[ ! -f "$RUNNER_TEMP/runtime-volume-android/rc" ]]; then
+            printf '2\n' >"$RUNNER_TEMP/runtime-volume-android/rc"
+          fi
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
