@@ -136,7 +136,7 @@
 
 ## Task 7: 携帯の未送信を本物の量で、古い控えのまま、利用者と同じ起動で通す（design D9・D14・D16。【Q1】【Q7】【Q14】）
 
-- [ ] 7.1 `collector-android/app/src/androidTest/kotlin/dev/ashiato/collector/Ch46VolumeInstrumentedTest.kt` を書く（足場は `OutboxTestSupport.kt` を共有する）。
+- [x] 7.1 `collector-android/app/src/androidTest/kotlin/dev/ashiato/collector/Ch46VolumeInstrumentedTest.kt` を書く（足場は `OutboxTestSupport.kt` を共有する）。
   計測の引数 `ashiatoVolumeRows` の件数の未送信を、年齢の控えを 91 日前にして置き、**`MainActivity` を開いて**収集アプリを起こし（既にある `launchMainSkippingSetup()`。design D16）、端末の中の受け口（`FakeIngestServer`）へ送らせ、受け付けた件数が置いた件数と同じ・捨てた件数が 0 を確かめる。引数が無ければ失敗する（既定の件数で黙って走らない）。
   送信のサービス（`LocationService`）を試験から直に起こさない（いまの木の `startForegroundService` で直に起こす形は、この項目で `MainActivity` を開く形に替える）。`MainActivity` の起動が応えない（`Input dispatching timed out`）なら、それは落ちた（rc=1）として扱い、試験の側で避けない。
   `UsageVolumeInstrumentedTest` と同じく、`.github/workflows/ci.yml` の `android-instrumented` と `tools/android-emulator.sh` の `notClass` に `dev.ashiato.collector.Ch46VolumeInstrumentedTest` を足して毎回の実行から外す。
@@ -150,7 +150,7 @@
   検証: `bash -c 'f="$TMPDIR/xfail.txt"; printf "volume-android\t#1\nvolume-pc\t#1\ncrash-restart\t#1\n" >"$f"; export RUNTIME_TESTS_XFAIL_FILE="$f"; tools/runtime-tests/volume-android.sh --self-test && tools/runtime-tests/volume-pc.sh --self-test && tools/runtime-tests/crash-restart.sh --self-test'` rc=0（印がある状態でも自己試験が通る。design D13）
   `volume-android.sh --self-test` に、印のある一時の表で偽の試験の rc=0 を通すと `試験の rc=0` の行が出てから「印が残っている」で rc=1 になる場合を足す（design D13・D17）。
   絞った検証: `scripts/quiet-run unit -- ./collector-android/gradlew -p collector-android :app:compileDebugAndroidTestKotlin` rc=0
-- [ ] 7.2 本人の PC のエミュレータで `volume-android.sh`（本物の量）を 1 回走らせる。`MainActivity` の起動が応えずに落ちたら（design D16。2026-12-20 に 2 回再現）、
+- [x] 7.2 本人の PC のエミュレータで `volume-android.sh`（本物の量）を 1 回走らせる。`MainActivity` の起動が応えずに落ちたら（design D16。2026-12-20 に 2 回再現）、
   `tools/runtime-tests/report.sh volume-android failed 起動 <ログの置き場>` で受け皿に issue を開き（同じ表題の issue が開いていれば追記になる。その番号を使う）、`tools/runtime-tests/xfail.txt` に `volume-android<TAB>#<その番号>` の 1 行を足す。
   ログは `$TMPDIR` に置き、repo に入れない。製品のコード（`collector-android/app/src/main`）は直さない（Global Constraints）。
   通ったなら（落ちなかったなら）印を足さずに、通ったことを ledger に書く。
