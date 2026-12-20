@@ -75,6 +75,11 @@ PY
     echo "self-test: 偽の受け口の /contract が 200 を返さない（$status）" >&2
     return 1
   fi
+  if ! (cd "$root" && "$root/scripts/quiet-run" volume-pc-self-build -- cargo build -q -p ashiato-collector-windows --example volume_backlog) >"$work_self/build.out" 2>&1; then
+    echo 'self-test: volume_backlog の build に失敗' >&2
+    sed -n '1,60p' "$work_self/build.out" >&2
+    return 1
+  fi
   echo '== Scenario: 最大の溜まりの 2 倍の PC の未送信が、本物のサーバに欠けも重複も無く届く'
   if ! observation_ok 4 4 0 0 0; then
     echo 'self-test: 正常な観測を通せない' >&2
