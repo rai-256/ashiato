@@ -1,6 +1,6 @@
 # CH46 実装タスク — 本番相当の実行時試験（まっさらな Windows・本物の量・異常終了と再起動）
 
-読む順: `deep.md`（Q1〜Q13）→ `premises.md` → `proposal.md` → `design.md` → `specs/runtime-tests/spec.md` → このファイル → `docs/changes/CH46.md`。
+読む順: `deep.md`（Q1〜Q15）→ `premises.md` → `proposal.md` → `design.md` → `specs/runtime-tests/spec.md` → このファイル → `docs/changes/CH46.md`。
 
 検証は各タスクの本文に書いてある。「動いた」ではなくコマンドと終了コードで判定する。一時ファイルは `$TMPDIR` に書く（`/tmp` の固定名に書かない）。
 
@@ -12,7 +12,7 @@
 - 本人の PC（作業箱の host_only。`tools/workbox.json`。Task 4.1 で足す）: Windows Sandbox（`sandbox-install.sh`）・エミュレータ（`volume-android.sh`）・`gh` で CI の run を引く証跡（`evidence-run.sh`）。
   Sandbox の外では何も入れず止めない（spec の「入れる・止める試験は…断る」）
 - Windows の CI の runner: 異常終了の試験。下流の途中は feat ブランチを push できないので、この change の木を一時の枝 `runtime-check/<名前>` に push して `runtime-nightly.yml` の `push` の起動で走らせ、
-  run の URL を証跡にし、終わったら枝を消す（design D11・D12）。PR の CI での確かめは「人間の確認待ち」の 13.1
+  run の URL を証跡にし、終わったら枝を消す（design D11・D12）。PR の CI での確かめは「人間の確認待ち」の 14.1
 - 今の版のまっさらな Windows の zip は、CH21 の `tools/tsukau/build-pc.sh`（本人の PC の Windows 側で組む。最長 40 分）で組む。PR の CI の zip は下流の途中には無い
 
 ## Global Constraints
@@ -21,7 +21,7 @@
 - **製品のコードを変えない**: `crates/*/src`（`*_tests.rs` を除く）・`collector-android/app/src/main`・`web/src`・`migrations` に触れない。試験に要る差し込みが製品のコードに無ければ、足さずに A として返す（design D9 の反転条件）
 - **既にある試験の判定を変えない・減らさない**: `install-check.sh`・`soak-install.sh` は入口の守りの読み込み（design D4）だけを足す。`ci.yml` と `tools/android-emulator.sh` は `notClass` に 1 つ足す・`chain` の job に自己試験の 1 段を足すだけ。`runtime_windows.rs`・smoke の縦串・携帯の既存の計測試験は触れない
 - **本番に触れない**: 本人の PC で、Sandbox の外の `C:\ProgramData\ashiato`・`C:\Program Files\ashiato`・サービス・動いている収集アプリに触れる命令を走らせない。強制終了は試験が起こしたプロセスの番号だけ（`taskkill /PID`。`/IM` を新しく書かない）
-- **本番の記録を読まない**: 本番の写しに統計のスクリプトを当てるのは最後の Task 12 だけ（Task 1 のレビューが通った後。design D7）。それまでは D8 の仮の値で通す。
+- **本番の記録を読まない**: 本番の写しに統計のスクリプトを当てるのは最後の Task 13 だけ（Task 1 と Task 12 のレビューが通った後。design D7）。それまでは D8 の仮の値で通す。
   統計のスクリプトの出力は数と統計を取った日の日付だけ。戻した写しの DB に psql などで直接つながない。**本番の写しで落ちたら直さずに止め、A として本人に返す**（直してよいのは偽の写しの自己試験で落ちたときだけ）
 - **統計の数を repo に書かない**: repo に書くのは `tools/runtime-tests/volumes.env` の丸めた量（有効数字 2 桁）と統計の日付だけ。統計の JSON・ログ・ledger・PR 本文・commit の本文に、ソースごと・日ごとの数を書かない
 - **戻した版は main に置かない**: 戻した木は `$TMPDIR` の `git worktree`。Windows の runner が要るときだけ一時の枝 `runtime-check/<名前>` に push し、証跡を取ったら枝を消す（design D2・D12）
@@ -129,17 +129,29 @@
   検証: `scripts/quiet-run volume -- tools/runtime-tests/volume-pc.sh` rc=0
   絞った検証: `scripts/quiet-run ex -- cargo build -q -p ashiato-collector-windows --example volume_backlog` rc=0
 
-## Task 7: 携帯の未送信を本物の量で、古い控えのまま通す（design D9・D14。【Q1】【Q7】）
+## Task 7: 携帯の未送信を本物の量で、古い控えのまま、利用者と同じ起動で通す（design D9・D14・D16。【Q1】【Q7】【Q14】）
 
 - [ ] 7.1 `collector-android/app/src/androidTest/kotlin/dev/ashiato/collector/Ch46VolumeInstrumentedTest.kt` を書く（足場は `OutboxTestSupport.kt` を共有する）。
-  計測の引数 `ashiatoVolumeRows` の件数の未送信を、年齢の控えを 91 日前にして置き、収集アプリを起こして端末の中の受け口（`FakeIngestServer`）へ送らせ、受け付けた件数が置いた件数と同じ・捨てた件数が 0 を確かめる。引数が無ければ失敗する（既定の件数で黙って走らない）。
+  計測の引数 `ashiatoVolumeRows` の件数の未送信を、年齢の控えを 91 日前にして置き、**`MainActivity` を開いて**収集アプリを起こし（既にある `launchMainSkippingSetup()`。design D16）、端末の中の受け口（`FakeIngestServer`）へ送らせ、受け付けた件数が置いた件数と同じ・捨てた件数が 0 を確かめる。引数が無ければ失敗する（既定の件数で黙って走らない）。
+  送信のサービス（`LocationService`）を試験から直に起こさない（いまの木の `startForegroundService` で直に起こす形は、この項目で `MainActivity` を開く形に替える）。`MainActivity` の起動が応えない（`Input dispatching timed out`）なら、それは落ちた（rc=1）として扱い、試験の側で避けない。
   `UsageVolumeInstrumentedTest` と同じく、`.github/workflows/ci.yml` の `android-instrumented` と `tools/android-emulator.sh` の `notClass` に `dev.ashiato.collector.Ch46VolumeInstrumentedTest` を足して毎回の実行から外す。
-  `tools/runtime-tests/volume-android.sh` は APK と試験の APK を組んで入れ、`am instrument -e class dev.ashiato.collector.Ch46VolumeInstrumentedTest -e ashiatoVolumeRows <volumes.env の PHONE_UNSENT_ROWS>` で直に呼び、
-  rc を 0/1/2（エミュレータが起きない・組めないは 2）に揃えて `xfail.sh apply` を通す。
-  Scenario: `90 日より古い控えの未送信を本物の量で積んでも、携帯は捨てずに送る`（Kotlin のコメント）
-  検証: `scripts/quiet-run emu -- tools/runtime-tests/volume-android.sh` rc=0（本人の PC。host_only）
+  `tools/runtime-tests/volume-android.sh [--rows <件数>]` は APK と試験の APK を組んで入れ、`am instrument -e class dev.ashiato.collector.Ch46VolumeInstrumentedTest -e ashiatoVolumeRows <件数>` で直に呼ぶ。件数は `--rows` が無ければ `volumes.env` の `PHONE_UNSENT_ROWS`（`--rows` は 10.2 の CH33 の証跡だけが使う。design D17）。
+  rc を 0/1/2（エミュレータが起きない・組めないは 2）に揃え、印を当てる前に `試験の rc=<n>` を 1 行出してから `xfail.sh apply` を通す（10.2 の証跡はこの行の rc を写す。design D17）。`--self-test` に、`--rows` が正の整数でないと rc=2 で走らなかったにすることを足す。
+  `--self-test` の rc は xfail の印を当てずにそのまま返す（印を足した後も自己試験が落ちないように）。同じ末尾を持つ `volume-pc.sh`・`crash-restart.sh` も同じ形に揃える（印を当てるのは本物の試験の実行だけ）。
+  Scenario: `90 日より古い控えの未送信を本物の量で積んでも、携帯は捨てずに送る`（Kotlin のコメント）・`携帯の量の試験は、利用者と同じ起動の画面を開いて起こし、送信のサービスを直に起こさない`（この印は 7.1 の 2 つ目の検証の bash に `echo` で置く）
+  検証: `tools/runtime-tests/volume-android.sh --self-test` rc=0
+  検証: `bash -c 'echo "== Scenario: 携帯の量の試験は、利用者と同じ起動の画面を開いて起こし、送信のサービスを直に起こさない"; f=collector-android/app/src/androidTest/kotlin/dev/ashiato/collector/Ch46VolumeInstrumentedTest.kt; grep -q "launchMainSkippingSetup" "$f" && ! grep -nE "start(Foreground)?Service\\(" "$f"'` rc=0
   検証: `bash -c 'grep -q "Ch46VolumeInstrumentedTest" .github/workflows/ci.yml && grep -q "Ch46VolumeInstrumentedTest" tools/android-emulator.sh'` rc=0
+  検証: `bash -c 'f="$TMPDIR/xfail.txt"; printf "volume-android\t#1\nvolume-pc\t#1\ncrash-restart\t#1\n" >"$f"; export RUNTIME_TESTS_XFAIL_FILE="$f"; tools/runtime-tests/volume-android.sh --self-test && tools/runtime-tests/volume-pc.sh --self-test && tools/runtime-tests/crash-restart.sh --self-test'` rc=0（印がある状態でも自己試験が通る。design D13）
+  `volume-android.sh --self-test` に、印のある一時の表で偽の試験の rc=0 を通すと `試験の rc=0` の行が出てから「印が残っている」で rc=1 になる場合を足す（design D13・D17）。
   絞った検証: `scripts/quiet-run unit -- ./collector-android/gradlew -p collector-android :app:compileDebugAndroidTestKotlin` rc=0
+- [ ] 7.2 本人の PC のエミュレータで `volume-android.sh`（本物の量）を 1 回走らせる。`MainActivity` の起動が応えずに落ちたら（design D16。2026-12-20 に 2 回再現）、
+  `tools/runtime-tests/report.sh volume-android failed 起動 <ログの置き場>` で受け皿に issue を開き（同じ表題の issue が開いていれば追記になる。その番号を使う）、`tools/runtime-tests/xfail.txt` に `volume-android<TAB>#<その番号>` の 1 行を足す。
+  ログは `$TMPDIR` に置き、repo に入れない。製品のコード（`collector-android/app/src/main`）は直さない（Global Constraints）。
+  通ったなら（落ちなかったなら）印を足さずに、通ったことを ledger に書く。
+  検証: `scripts/quiet-run emu -- tools/runtime-tests/volume-android.sh` rc=0（本人の PC。host_only。印があれば既知の失敗として rc=0）
+  検証: `tools/runtime-tests/xfail.sh --check` rc=0
+  検証: `bash -c 'tools/runtime-tests/volume-android.sh --self-test && tools/runtime-tests/volume-pc.sh --self-test && tools/runtime-tests/crash-restart.sh --self-test'` rc=0（印を足した後も自己試験が通る）
 
 ## Task 8: 異常終了と再起動の試験（design D10。【Q12】）
 
@@ -179,7 +191,7 @@
 - [ ] 10.2 design D2 の表のとおり、7 件それぞれを戻した版（`$TMPDIR` の `git worktree` で直しの commit を `git revert --no-commit`。CH28 は zip から DLL を抜く。CH34 は D2 の条件で型を作り出す側に替えることがある）で組み、
   当てた試験を走らせて落ちること、今の版（この change の木）で通ることを記録し、`openspec/changes/ch46-production-like-runtime-tests/evidence/reverted.md` に書く。
   まっさらな Windows の 3 件は本人の PC の Sandbox（戻した木で `tools/tsukau/build-pc.sh` を走らせて組んだ zip を `sandbox-install.sh --no-report --path fresh --zips`。design D12）、
-  CH34 は `volume-pc.sh`（戻した木の例）、CH33 は `volume-android.sh`（戻した木の APK）、CH35・CH37 は `evidence-run.sh`（戻した木と今の木をそれぞれ `runtime-check/` の枝で）。
+  CH34 は `volume-pc.sh`（戻した木の例）、CH33 は `volume-android.sh --rows <件数>`（戻した木の APK と今の木の APK。件数は今の版で `MainActivity` 経由の起動が通る件数で、`- 戻し方:` に書く。design D17。xfail の印は `volume-android` の名前に付くので、証跡の rc は 7.1 が印を当てる前に出す `試験の rc=<n>` の行を写す）、CH35・CH37 は `evidence-run.sh`（戻した木と今の木をそれぞれ `runtime-check/` の枝で）。
   戻す commit が衝突したら型を作り出す側に替え、その旨を `- 戻し方:` に書く。戻した木と組んだ物と一時の枝は、終わったら消す。
   検証: `tools/runtime-tests/check-reverted.sh openspec/changes/ch46-production-like-runtime-tests/evidence/reverted.md` rc=0
   検証: `bash -c 'test -z "$(git ls-remote --heads origin "runtime-check/*")"'` rc=0（一時の枝が残っていない）
@@ -196,11 +208,21 @@
   検証: `bash -c 'echo "== Scenario: この change の差分に、製品のコードが無い"; base=$(git merge-base origin/main HEAD) || exit 1; out=$(git diff --name-only "$base" -- crates collector-android/app/src/main web/src migrations | grep -vE "^crates/[^/]+/(examples|tests)/|_tests\.rs$" || true); [ -z "$out" ] || { echo "製品のコードに差分: $out"; exit 1; }'` rc=0
   検証: `bash -c 'base=$(git merge-base origin/main HEAD) || exit 1; files=$( { git diff --name-only "$base" -- . && git ls-files -o --exclude-standard; } ) || exit 1; if printf "%s\n" "$files" | grep -vE "^(tools/runtime-tests/|tools/release/(install-check|soak-install)\.sh|tools/verify-prep\.sh|tools/workbox\.json|tools/android-emulator\.sh|tools/tsukau/|\.github/workflows/(runtime-nightly|ci)\.yml|crates/collector-windows/examples/|collector-android/app/src/androidTest/|docs/testing\.md|docs/changes/CH46\.md|openspec/changes/ch46-production-like-runtime-tests/|docs/briefs/CH46|\.superpowers/|$)"; then echo "範囲の外に触れた"; exit 1; fi'` rc=0
 
-## Task 12: 本番の写しで統計を取り、量を置き換える（design D7・D8。【Q5】。Task 1 のレビューが通った後）
+## Task 12: 統計のスクリプトが、権限の設定を戻さずに写しを戻す（design D7。【Q15】）
 
-- [ ] 12.1 D: にある本番の手動の写しの形（組か `pg_dump` か）・権限・戻すのに要るものを、読み取りだけ（`ls`・`icacls`）で確かめ、`premises.md` の「本番の DB の手動の写し」の行を確かさ 4 に更新する。
-  戻すのに鍵・パスワード・本人の操作が要ると分かったら、ここで止めて A として返す（design D7。Q5 の C に倒す）。`tools/runtime-tests/stats.sh` に Task 1 のレビューの後の差分があれば、走らせずに止める。
-  戻せるなら `tools/runtime-tests/stats.sh <写しの置き場>` を 1 回走らせる。落ちたら直さずに止め、落ちた段と SQLSTATE だけを添えて A として返す。
+- [ ] 12.1 `tools/runtime-tests/stats.sh` の `pg_dump` のカスタム形式の写しを戻す `pg_restore` に `--no-acl` を足す（`--no-owner --no-acl --exit-on-error`）。ほかの戻し方（`pg_basebackup` の写し・平文の SQL）と集計の SQL は変えない。
+  `--self-test` に足す: 偽の記録の写しを作る DB で、使い捨ての DB に無いロール（`ch46_absent_reader` など。偽の写しを作った後、戻す側のコンテナには作らない）を作って記録の表に `GRANT SELECT` し、カスタム形式で書き出した写しで統計のスクリプトが rc=0 で通り、出力の JSON が数と日付だけ、の場合。
+  あわせて、戻しの段で SQLSTATE の形の行が無いときは、いまの代わりの値 `XX000` ではなく戻しの道具の終了コードを出す（spec の「SQLSTATE か終了コード」と design D7 のとおり。`戻し: rc=<n>` の形）。`--self-test` の (b) の場合（SQLSTATE が出る）は変えない。`--self-test` に、SQLSTATE の形の行を出さずに戻しの道具が落ちる場合（壊れた写し。`PGDMP` で始まり中身が壊れたファイル）で `戻し: rc=<n>` の形が出て `XX000` が出ない、を足す。
+  この項目では本番の写しに当てない（Task 13。このレビューが通ってから）。
+  Scenario: `使い捨ての DB に無いロールへの権限の設定を含む写しでも、統計を取る`
+  検証: `scripts/quiet-run stats -- tools/runtime-tests/stats.sh --self-test` rc=0
+  検証: `bash -c 'grep -A2 "pg_restore" tools/runtime-tests/stats.sh | grep -q -- "--no-acl"'` rc=0
+
+## Task 13: 本番の写しで統計を取り直し、量を置き換える（design D7・D8。【Q5】【Q15】。Task 1 と Task 12 のレビューが通った後）
+
+- [ ] 13.1 D: にある本番の手動の写し（`/mnt/d/ashiato-backup/db/ashiato-db-20261212-1431.dump`。2026-12-20 に戻しの段が `XX000` で落ちたものと**同じ写し**。design D7）の形・権限・戻すのに要るものを、読み取りだけ（`ls`・`icacls`）で確かめ、`premises.md` の「本番の DB の手動の写し」の行を確かさ 4 に更新する。
+  戻すのに鍵・パスワード・本人の操作が要ると分かったら、ここで止めて A として返す（design D7。Q5 の C に倒す）。`tools/runtime-tests/stats.sh` に Task 12 のレビューの後の差分があれば、走らせずに止める。
+  別の写しに替えない。`tools/runtime-tests/stats.sh <その写し>` を 1 回走らせる。落ちたら直さずに止め、落ちた段と SQLSTATE だけを添えて A として返す（`--no-acl` でも落ちたときも同じ。別の直しを試さない）。
   通ったら JSON から design D8 の式で量を決め、`tools/runtime-tests/volumes.env` の値と `STATS_DATE` を置き換える。統計の JSON の中身は ledger にも PR 本文にも写さない（量の名前と丸めた値だけ）。
   置き換えた量で `volume-pc.sh` を走らせ直す（携帯は夜間の workflow が置き換えた量で走る）。
   検証: `tools/runtime-tests/stats.sh --check-volumes tools/runtime-tests/volumes.env` rc=0
@@ -211,11 +233,11 @@
 
 物理の理由の付いたものだけ。Scenario は上の Task と、`runtime-check/` の枝の run が見る。
 
-- [ ] 13.1 この change の PR の CI で、`ci`（`chain` の自己試験を含む）と、`pull_request` で起きた `runtime-nightly.yml` の `volume-pc`・`volume-android`・`crash-restart` が緑になり、`issues` の job は走らない（skipped）。AI が CI の記録で確かめる。済みの条件:
+- [ ] 14.1 この change の PR の CI で、`ci`（`chain` の自己試験を含む）と、`pull_request` で起きた `runtime-nightly.yml` の `volume-pc`・`volume-android`・`crash-restart` が緑になり、`issues` の job は走らない（skipped）。AI が CI の記録で確かめる。済みの条件:
   `gh run list --workflow runtime-nightly.yml --event pull_request --branch <この change の枝> --limit 1 --json conclusion --jq '.[0].conclusion'` が `success`
   > 物理: deploy —— PR の CI は publish の後でしか走らない
-- [ ] 13.2 merge の後の最初の夜に、`runtime-nightly.yml` が予定で走り、3 つの試験が緑か、落ちたなら受け皿に `実行時試験` の issue が開いている。AI が CI の記録で確かめる。済みの条件:
+- [ ] 14.2 merge の後の最初の夜に、`runtime-nightly.yml` が予定で走り、3 つの試験が緑か、落ちたなら受け皿に `実行時試験` の issue が開いている。AI が CI の記録で確かめる。済みの条件:
   `gh run list --workflow runtime-nightly.yml --event schedule --limit 1 --json conclusion,databaseId` の run があり、緑か、`gh issue list --label 実行時試験 --state open` にその夜の試験の issue がある
   > 物理: deploy —— 予定の起動は main に入った後でしか起きない
-- [ ] 13.3 merge の後、配る物を変えた PR が入った最初の確認バッチで、`dist/verify-<tag>/manifest.md` の冒頭にまっさらな Windows の試験の PR ごとの結果の行（新しく入れる経路と前の版から更新する経路の 2 つの結果）があり、落ちた・走らなかったなら受け皿に issue がある。AI が置き場と issue で確かめる。
+- [ ] 14.3 merge の後、配る物を変えた PR が入った最初の確認バッチで、`dist/verify-<tag>/manifest.md` の冒頭にまっさらな Windows の試験の PR ごとの結果の行（新しく入れる経路と前の版から更新する経路の 2 つの結果）があり、落ちた・走らなかったなら受け皿に issue がある。AI が置き場と issue で確かめる。
   > 物理: deploy —— 確認バッチの準備は、merge の後の確認バッチでしか起きない
