@@ -55,11 +55,11 @@
 
 ## Task 5: 設定の口と、守りの弱まる変更のパスワードの打ち直し
 
-- [ ] 5.1 `GET /backup/settings`・`PUT /backup/settings/local`・`PUT /backup/settings/offsite`（D8・D9・D10）: `replace_setting` を鍵の集まりに広げ、`server.json` と `controls.json` を全部か何もで書く、ST59 の照合の部品（遅れ・回数の制限・失敗の数えの共有）、断る理由の順、開発の形の 409、見直しごとの設定の読み直し（サーバを起こし直さない）、パスワードと鍵を応答・ログ・読み出しの記録に出さない、`settings_changed` のログ。`docs/openapi.json` を作り直す。
+- [x] 5.1 `GET /backup/settings`・`PUT /backup/settings/local`・`PUT /backup/settings/offsite`（D8・D9・D10）: `replace_setting` を鍵の集まりに広げ、`server.json` と `controls.json` を全部か何もで書く、ST59 の照合の部品（遅れ・回数の制限・失敗の数えの共有）、断る理由の順、開発の形の 409、見直しごとの設定の読み直し（サーバを起こし直さない）、パスワードと鍵を応答・ログ・読み出しの記録に出さない、`settings_changed` のログ。`docs/openapi.json` を作り直す。
   試験（印）: 「画面からバックアップの設定を読み、タブごとにまとめて変える口があり、…」の 12 本 /「拠点内の予定の頻度と時刻と完全の曜日を、本人が画面で選べる」の `毎日より少ない頻度と、選択肢の外の値は受けない`・`取っている途中に予定を変えても、その組は止まらない` /「バックアップの状態の口に、…を足す」の `設定を変えるとログに項目の名前だけが残る` /「拠点内の予定の頻度と時刻と完全の曜日を、…」の `予定を選んでいなければ、毎日 2:00・日曜に完全の予定を使う`・`予定は起こし直しても repair の後も変わらない`（サーバの側。`repair` は設定のファイルを作り直す形を試験の中で真似る）/「本人は拠点内と拠点外のバックアップを、…」の `入切は起こし直しても repair の後も変わらない`・`既定では拠点内も拠点外も入れている`。パスワードの失敗の数えは、画面のパスワードを照らすすべての口（衛星の承認・発行・種類の選び直しの口を含む）と 1 つにする（R5）
   検証: `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server ch45_settings_ && test "$(cargo test -p ashiato-server ch45_settings_ -- --list 2>/dev/null | grep -c ": test$")" -ge 19'` rc=0（`-- --list` で 19 本以上） / `./tools/check-openapi.sh` rc=0
   絞った検証: `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server ch45_settings_'` rc=0
-- [ ] 5.2 ST59 の口が変わっていないことを確かめる（失敗の数えを共有したため）
+- [x] 5.2 ST59 の口が変わっていないことを確かめる（失敗の数えを共有したため）
   検証: `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server st59_ && test "$(cargo test -p ashiato-server st59_ -- --list 2>/dev/null | grep -c ": test$")" -ge 10'` rc=0（`-- --list` で 10 本以上）
 
 ## Task 6: 画面で選ぶ置き場（ドライブの一覧・サーバが作って読み返す）と、残っている写しの一覧
