@@ -114,3 +114,9 @@ tasks.md の base からの差分は `[ ]`→`[x]` の 5 行だけ（検証コ�
 見ていない範囲: 上がった版の tarball の中身そのもの（registry の integrity と保守者の一致までで、ソースの差分は読んでいない）、GitHub 上の CI
 
 指摘なし
+
+## /code-review（a3d99c6..46de7bd）
+
+見た: Claude Code の組み込みの `/code-review`（0 件）。写しは scripts/code_review_record.py
+
+指摘なし
