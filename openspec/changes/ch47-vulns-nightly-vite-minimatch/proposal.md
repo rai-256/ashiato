@@ -53,7 +53,8 @@
   利用者が使う画面の配り方は `vite build` の出力を配るので、開発用サーバの勧告（GHSA-p4f5-76q4-ffq7）は配った物には届かない
 - 走っている change との重なり: **ST64（PR #528、未 merge）が同じ直しを含む**（`b9ac74095`・`6e6c1fc02`。`package.json` の `typescript-eslint` を `^8.75.0` に、lock の vite を 7.3.8・minimatch を 11.0.12 に上げ、
   同じ例外の行を消す）。どちらが先に入っても成り立つよう、tasks の検証は「base との差分の形」ではなく「行き着いた lock と例外の表の状態」と、
-  差分が触れてよい項目の範囲で見る（D5）。ST64 が先に入れば、この change の lock の差分は `typescript-eslint` 一式の 8.75 → 8.76 だけか、無いこともある。
+  差分が触れてよい項目の範囲で見る（D5）。ST64 が先に入れば、この change の lock の差分は `typescript-eslint` 一式の 8.75 → 8.76 とその下の minimatch（11.0.12 → 11.0.19）・brace-expansion・ignore・`@isaacs/nonrecursive-glob-match` のパッチ版の上げだけになる（どれも tasks 1.1 が許す範囲）。
+  この change の実装の後に ST64 が入ると lock が衝突するので、その解き方を design D5 と tasks の Global Constraints に書いた（spec-review R1）。
   ST64 の PR は #526・#399 を閉じる語を持たないので、閉じるのはこの change のまま。
   ST31 も `osv-scanner.toml` の末尾に行を足すが、消す行とは別の箇所で、検証は表を読んで比べるので順に依らない。ほかの走っている change（ch21・ch43・ch45・ch46）はこの 3 つのファイルに触れない
 

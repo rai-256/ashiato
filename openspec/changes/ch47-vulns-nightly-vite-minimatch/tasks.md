@@ -14,6 +14,8 @@
   GHSA-p4f5-76q4-ffq7・GHSA-c859-jr93-m5j4 が上げた後も出るなら、例外の表に足さずに止めて上流へ返す（範囲の中で直った版に届くことを上流が確かめている）
 - **新しい `typescript-eslint` で `npm run lint` が落ち、直しが `web/src/**` などに及ぶなら、直さずに止めて上流へ返す**（design D1 の反転条件）
 - **ST64（PR #528）が先に main へ入っていても同じ手順でよい**（design D5）。そのときは lock の差分が小さいか無いこともあり、それで正しい
+- **rebase で `web/package-lock.json` が衝突したら、lock を手で合わせない**（ST64 が実装の後に入ったとき。design D5）。`web/package-lock.json` と `osv-scanner.toml` を `origin/main` の版にしてから、
+  `npm update vite typescript-eslint` と `GHSA-g3hv-75wg-m249` の削除（行が残っていれば）をやり直し、1.1〜1.4 を走らせ直す
 - **`Closes #526`・`Closes #399` を commit の本文に書かない。** 置くのは 1.5 の ledger の行だけ
 
 ## Task 1: vite と minimatch を勧告の直った版へ上げ、古くなる例外の行を消し、画面の検査とテストが通ることを確かめる

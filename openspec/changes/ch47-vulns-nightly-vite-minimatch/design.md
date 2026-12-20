@@ -38,3 +38,6 @@
   (3) base との差分が触れてよい項目（vite・`typescript-eslint`・`@typescript-eslint/` の下・`@isaacs/nonrecursive-glob-match`）の中だけ、(4) `package.json` が base と同じ、で見る。
   「base の vite が 7.3.7 だった」のような base の版を前提にしない。例外の表は「行き着いた表に GHSA-g3hv-75wg-m249 が無く、それ以外の項目は base と同じ」で見る
 - 出所: ST64（PR #528）が同じ直しを含み、merge の順は決まっていない（gate が main に rebase する）。ST64 が先に入ると base が既に直っているので、差分の形で見る検証は空振りか誤って落ちる
+- 衝突したとき: この change の実装の後に ST64 が先に main へ入ると、rebase で `web/package-lock.json` が衝突する（spec-review R1 が `git merge-tree` で確かめた）。
+  lock を手で合わせない。`web/package-lock.json` と `osv-scanner.toml` を `origin/main` の版にしてから、`npm update vite typescript-eslint` と D3 の削除（行が残っていれば）をやり直し、tasks 1.1〜1.4 を走らせ直す。
+  逆の順（この change が先）では ST64 の側に同じ衝突が残るが、ST64 の直し方はこの change が決めない
