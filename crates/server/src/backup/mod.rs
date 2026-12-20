@@ -71,6 +71,8 @@ impl BackupProgress {
 }
 
 pub type SharedProgress = Arc<Mutex<BackupProgress>>;
+pub(crate) type SharedSender = Arc<Mutex<crate::offsite::sender::Sender>>;
+pub(crate) type SenderSlot = Arc<Mutex<Option<SharedSender>>>;
 
 /// 画面から受けた今すぐの要求を、予定の仕事とは別に 1 つだけ待たせる。
 pub use now::NowGate;
@@ -91,13 +93,18 @@ pub(crate) async fn run_now(
     origin: SetOrigin,
     lock: MaintenanceLock,
     clock: Clock,
+    sender_slot: SenderSlot,
 ) {
     let now = clock();
+    let previous_started_at = read_status(&config).last_attempt;
     let requested = if origin == SetOrigin::SendNow {
         plan::SetKind::Full
     } else {
         planned_kind(&config, now)
     };
+    if config.update_mark.try_exists().unwrap_or(false) {
+        return;
+    }
     let destination = config.destination(true);
     let _held = lock.lock().await;
     let result = run::run_to_with_origin(
@@ -113,28 +120,53 @@ pub(crate) async fn run_now(
         return;
     }
     let Ok(set) = result else { return };
-    let sender_config = offsite_sender_config(&config)();
-    let set_dir = sender_config
-        .sets_dir
-        .join(set.name.as_str());
-    let now = clock();
-    let _ = tokio::task::spawn_blocking(move || {
-        let Ok(mut sender) = crate::offsite::sender::Sender::new(sender_config) else {
-            return;
-        };
-        let _ = sender.receive_at(
-            crate::offsite::sender::BackupNotice {
-                kind: plan::SetKind::Full,
-                set_dir: Some(set_dir),
-                verified: true,
-                clock: crate::offsite::sender::ClockDecision::Normal,
-                started_at: set.manifest.taken_at,
-                previous_started_at: None,
-            },
-            now,
+    let sender = sender_slot.lock().ok().and_then(|slot| slot.clone());
+    let Some(sender) = sender else {
+        tracing::error!(kind = "offsite", reason = "send_failed", "今すぐの送り手が無い");
+        let error = anyhow::anyhow!("sender_unavailable");
+        crate::offsite::status::record_send_failure(
+            &config.offsite.state_dir,
+            clock(),
+            &error,
         );
+        return;
+    };
+    let sets_dir = if set.manifest.place == DEFAULT_MARK {
+        config.sets_dir.clone()
+    } else {
+        config
+            .chosen
+            .as_ref()
+            .map(|place| place.sets_dir.clone())
+            .unwrap_or_else(|| config.sets_dir.clone())
+    };
+    let set_dir = sets_dir.join(set.name.as_str());
+    let now = clock();
+    let notice = crate::offsite::sender::BackupNotice {
+        kind: set.manifest.kind,
+        set_dir: Some(set_dir),
+        verified: true,
+        clock: clock_decision(set.manifest.taken_at, previous_started_at),
+        started_at: set.manifest.taken_at,
+        previous_started_at,
+    };
+    let state_dir = config.offsite.state_dir.clone();
+    match tokio::task::spawn_blocking(move || {
+        let mut sender = lock_sender(&sender);
+        sender.receive_at(notice, now)
     })
-    .await;
+    .await {
+        Ok(Ok(())) => {}
+        Ok(Err(error)) => {
+            tracing::error!(kind = "offsite", reason = "send_failed", "今すぐの送りに失敗した");
+            crate::offsite::status::record_send_failure(&state_dir, clock(), &error);
+        }
+        Err(error) => {
+            tracing::error!(kind = "offsite", reason = "send_failed", "今すぐの送りが落ちた");
+            let error = anyhow::anyhow!("sender_join_failed: {error}");
+            crate::offsite::status::record_send_failure(&state_dir, clock(), &error);
+        }
+    }
 }
 
 /// バックアップ予定の仕事の設定状態。
@@ -153,6 +185,7 @@ pub const RUNNING_LIMIT: chrono::TimeDelta = chrono::TimeDelta::hours(24);
 pub struct Started {
     pub state: BackupState,
     task: Option<tokio::task::JoinHandle<()>>,
+    sender_slot: SenderSlot,
 }
 
 impl Started {
@@ -162,6 +195,10 @@ impl Started {
 
     pub fn into_state(self) -> BackupState {
         self.state
+    }
+
+    pub(crate) fn sender_slot(&self) -> SenderSlot {
+        self.sender_slot.clone()
     }
 }
 
@@ -179,16 +216,26 @@ pub fn start(
         return Started {
             state: BackupState::Off,
             task: None,
+            sender_slot: Arc::new(Mutex::new(None)),
         };
     }
     match BackupConfig::from_values(channel, values) {
         Ok(config) => {
             let booted_at = clock();
             let progress = Arc::new(Mutex::new(BackupProgress::new(booted_at)));
-            let task = spawn_with_progress(pool, config, lock, clock, progress.clone());
+            let sender_slot = Arc::new(Mutex::new(None));
+            let task = spawn_with_progress(
+                pool,
+                config,
+                lock,
+                clock,
+                progress.clone(),
+                sender_slot.clone(),
+            );
             Started {
                 state: BackupState::Running(progress),
                 task: Some(task),
+                sender_slot,
             }
         }
         Err(_) => {
@@ -200,6 +247,7 @@ pub fn start(
             Started {
                 state: BackupState::Unconfigured { booted_at: clock() },
                 task: None,
+                sender_slot: Arc::new(Mutex::new(None)),
             }
         }
     }
@@ -213,7 +261,14 @@ pub fn spawn(
     clock: Clock,
 ) -> tokio::task::JoinHandle<()> {
     let progress = Arc::new(Mutex::new(BackupProgress::new(clock())));
-    spawn_with_progress(pool, config, lock, clock, progress)
+    spawn_with_progress(
+        pool,
+        config,
+        lock,
+        clock,
+        progress,
+        Arc::new(Mutex::new(None)),
+    )
 }
 
 fn spawn_with_progress(
@@ -222,14 +277,16 @@ fn spawn_with_progress(
     lock: MaintenanceLock,
     clock: Clock,
     progress: SharedProgress,
+    sender_slot: SenderSlot,
 ) -> tokio::task::JoinHandle<()> {
-    tokio::spawn(watch_with_progress(
+    tokio::spawn(watch_with_sender(
         pool,
         config,
         lock,
         clock,
         || {},
         progress,
+        sender_slot,
     ))
 }
 
@@ -251,8 +308,29 @@ pub(crate) async fn watch_with_progress(
     config: BackupConfig,
     lock: MaintenanceLock,
     clock: Clock,
+    reviewed: impl FnMut() + Send,
+    progress: SharedProgress,
+) {
+    watch_with_sender(
+        pool,
+        config,
+        lock,
+        clock,
+        reviewed,
+        progress,
+        Arc::new(Mutex::new(None)),
+    )
+    .await;
+}
+
+async fn watch_with_sender(
+    pool: PgPool,
+    config: BackupConfig,
+    lock: MaintenanceLock,
+    clock: Clock,
     mut reviewed: impl FnMut() + Send,
     progress: SharedProgress,
+    sender_slot: SenderSlot,
 ) {
     let booted_at = clock();
     // 起き直しても失敗の回数と間を数え直さない。記録を書けない回があるので、起きた後は手元でも数える
@@ -273,7 +351,13 @@ pub(crate) async fn watch_with_progress(
             .map_err(anyhow::Error::from)
             .and_then(|created| created);
     let sender = match created {
-        Ok(sender) => Some(Arc::new(Mutex::new(sender))),
+        Ok(sender) => {
+            let sender = Arc::new(Mutex::new(sender));
+            if let Ok(mut slot) = sender_slot.lock() {
+                *slot = Some(sender.clone());
+            }
+            Some(sender)
+        }
         Err(_) => {
             // 黙って拠点外を無効にしない: ログと状態の口に残す（review R80）。誤りの本文はパスを含みうるので出さない
             tracing::warn!(

@@ -943,6 +943,8 @@ pub struct App {
     pub(crate) maintenance: purge_compaction::MaintenanceLock,
     /// 今すぐの要求を 1 つだけ待たせるゲート。
     pub(crate) backup_now: backup::NowGate,
+    /// 予定の送りと今すぐ送るが共有する送り手。
+    pub(crate) backup_sender: backup::SenderSlot,
     /// 受け口が受け付けた件数の箱（1 時間ごとのログ。CH35 / design D10（仮））。
     tally: ingest_tally::IngestTally,
     /// S-01 が受け付ける契約の版（ST50 / design D4）。本番は定数のまま。設定や環境変数では変えられない。
@@ -1006,6 +1008,7 @@ impl App {
             backup_state: backup::BackupState::Off,
             maintenance: purge_compaction::MaintenanceLock::default(),
             backup_now: backup::NowGate::default(),
+            backup_sender: std::sync::Arc::new(std::sync::Mutex::new(None)),
             tally: ingest_tally::IngestTally::default(),
             contract_version: contract_version::CONTRACT_VERSION,
             satellite_versions: satellite_api::ApiVersions::embedded(),
@@ -1066,6 +1069,13 @@ impl App {
     /// 状態の口が読むバックアップの設定を差し替えた複製（起動の環境変数と試験）。
     pub fn with_backup(self, backup: Option<backup::run::BackupConfig>) -> Self {
         Self { backup, ..self }
+    }
+
+    pub(crate) fn with_backup_sender(self, backup_sender: backup::SenderSlot) -> Self {
+        Self {
+            backup_sender,
+            ..self
+        }
     }
 
     /// 予定の仕事の状態を差し替える（起動処理と試験）。
@@ -5752,9 +5762,11 @@ pub(crate) async fn run_inner() -> anyhow::Result<()> {
             std::sync::Arc::new(chrono::Utc::now),
         ));
     }
+    let backup_sender = backup_started.sender_slot();
     let mut state = state
         .with_backup_state(backup_started.into_state())
         .with_backup(backup_config)
+        .with_backup_sender(backup_sender)
         .with_storage_watch(watch);
     state.maintenance = maintenance;
     // 1 時間ごとの受け付けた件数の行（要求が無い時間も書く。CH35 D10（仮））。`run` が終わると止まる

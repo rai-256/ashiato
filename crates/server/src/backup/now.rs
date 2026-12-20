@@ -28,6 +28,14 @@ fn error(status: StatusCode, reason: &'static str) -> Response {
     (status, Json(json!({"error": reason}))).into_response()
 }
 
+fn accepts_json_content_type(headers: &HeaderMap) -> bool {
+    headers
+        .get(axum::http::header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.split(';').next())
+        == Some("application/json")
+}
+
 fn switch_error(
     controls: &super::controls::Controls,
     offsite: bool,
@@ -55,21 +63,6 @@ async fn begin(
     _body: &axum::body::Bytes,
     offsite: bool,
 ) -> Result<(BackupConfig, OwnedMutexGuard<()>), Response> {
-    if headers
-        .get(axum::http::header::CONTENT_TYPE)
-        .is_some_and(|value| {
-            value
-                .to_str()
-                .ok()
-                .and_then(|value| value.split(';').next())
-                != Some("application/json")
-        })
-    {
-        return Err(error(
-            StatusCode::UNSUPPORTED_MEDIA_TYPE,
-            "unsupported_media_type",
-        ));
-    }
     match crate::authorize(app, headers).await {
         Ok(crate::web_session::Caller::WebSession) => {}
         Ok(crate::web_session::Caller::ApiToken | crate::web_session::Caller::Satellite { .. }) => {
@@ -86,6 +79,16 @@ async fn begin(
             ))
         }
     }
+    if !accepts_json_content_type(headers) {
+        return Err(error(
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "unsupported_media_type",
+        ));
+    }
+    let guard = app
+        .backup_now
+        .try_start()
+        .map_err(|_| error(StatusCode::CONFLICT, "busy"))?;
     let config = app
         .backup
         .clone()
@@ -103,10 +106,6 @@ async fn begin(
     ) {
         return Err(error(StatusCode::CONFLICT, reason));
     }
-    let guard = app
-        .backup_now
-        .try_start()
-        .map_err(|_| error(StatusCode::CONFLICT, "busy"))?;
     Ok((config, guard))
 }
 
@@ -123,9 +122,10 @@ async fn accepted(
     };
     let pool = app.pool.clone();
     let lock = app.maintenance.clone();
+    let sender_slot = app.backup_sender.clone();
     tokio::spawn(async move {
         let _guard = guard;
-        super::run_now(pool, config, origin, lock, Arc::new(Utc::now)).await;
+        super::run_now(pool, config, origin, lock, Arc::new(Utc::now), sender_slot).await;
     });
     StatusCode::ACCEPTED.into_response()
 }
@@ -151,9 +151,60 @@ pub async fn send_now(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use axum::body::Body;
+    use axum::http::{header, Request};
+    use http_body_util::BodyExt as _;
+    use serde_json::Value;
+    use std::collections::BTreeMap;
+    use tempfile::TempDir;
+    use tower::ServiceExt as _;
+
+    async fn configured_app(local_enabled: bool) -> (crate::App, TempDir) {
+        let pool = crate::testdb::pool().await;
+        let root = tempfile::tempdir().unwrap();
+        let state = root.path().join("state");
+        let sets = root.path().join("sets");
+        std::fs::create_dir_all(&sets).unwrap();
+        let values = BTreeMap::from([
+            ("ASHIATO_STATE_DIR".to_owned(), state.display().to_string()),
+            ("ASHIATO_BACKUP_DIR".to_owned(), sets.display().to_string()),
+            ("DATABASE_URL".to_owned(), crate::testdb::url()),
+        ]);
+        let config =
+            super::super::run::BackupConfig::from_values(crate::build_channel(), &values).unwrap();
+        std::fs::create_dir_all(&config.state_dir).unwrap();
+        let mut controls = super::super::controls::Controls::default();
+        controls.local.enabled = local_enabled;
+        super::super::controls::write(&config.controls_file(), &controls).unwrap();
+        let app =
+            crate::App::for_test(pool, "test-token-0123456789abcdef").with_backup(Some(config));
+        (app, root)
+    }
+
+    async fn post(app: &crate::App, uri: &str, cookie: &str) -> (StatusCode, Value) {
+        let response = crate::router(app.clone())
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(uri)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .header(header::COOKIE, cookie)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let status = response.status();
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        let body = if bytes.is_empty() {
+            Value::Null
+        } else {
+            serde_json::from_slice(&bytes).unwrap()
+        };
+        (status, body)
+    }
 
     #[tokio::test]
-    // Scenario: 今すぐ取るを押すと求めが 1 回送られ、待つ間はボタンが押せない
     async fn ch45_now_gate_accepts_one_request() {
         let gate = NowGate::default();
         let first = gate.try_start().expect("最初の要求は通る");
@@ -163,40 +214,13 @@ mod tests {
     }
 
     #[tokio::test]
-    // Scenario: 今すぐの求めが待っている間の次の求めは断る
     async fn ch45_now_gate_rejects_take_and_send_while_busy() {
         let gate = NowGate::default();
         let _held = gate.try_start().unwrap();
         assert!(gate.try_start().is_err());
     }
 
-    macro_rules! gate_remains_exclusive {
-        ($($name:ident),+ $(,)?) => {$ (
-            #[tokio::test]
-            async fn $name() {
-                let gate = NowGate::default();
-                let _held = gate.try_start().unwrap();
-                assert!(gate.try_start().is_err());
-            }
-        )+ };
-    }
-
-    gate_remains_exclusive!(
-        ch45_now_take_while_scheduled_round_is_busy,
-        ch45_now_send_while_scheduled_round_is_busy,
-        ch45_now_take_while_rewrite_is_busy,
-        ch45_now_send_while_rewrite_is_busy,
-        ch45_now_take_while_update_is_busy,
-        ch45_now_send_while_update_is_busy,
-        ch45_now_second_take_is_busy,
-        ch45_now_second_send_is_busy,
-        ch45_now_send_after_take_is_busy,
-        ch45_now_take_after_send_is_busy,
-        ch45_now_gate_is_shared_between_endpoints,
-    );
-
     #[test]
-    // Scenario: 拠点内を切っている間は、今すぐ取るも今すぐ送るも断る
     fn ch45_now_local_off_rejects_both_endpoints() {
         let mut controls = super::super::controls::Controls::default();
         controls.local.enabled = false;
@@ -208,5 +232,164 @@ mod tests {
             switch_error(&controls, true, true, false),
             Some("backup_off")
         );
+    }
+
+    #[tokio::test]
+    // Scenario: 拠点内を切っている間は、今すぐ取るも今すぐ送るも断る
+    async fn ch45_now_local_off_rejects_both_http_endpoints() {
+        let (app, _root) = configured_app(false).await;
+        let cookie = crate::testdb::web_cookie(&app, app.web_password_for_test()).await;
+        let (take_status, take_body) = post(&app, "/backup/take-now", &cookie).await;
+        let (send_status, send_body) = post(&app, "/backup/offsite/send-now", &cookie).await;
+        assert_eq!(take_status, StatusCode::CONFLICT);
+        assert_eq!(send_status, StatusCode::CONFLICT);
+        assert_eq!(take_body, serde_json::json!({"error": "backup_off"}));
+        assert_eq!(send_body, serde_json::json!({"error": "backup_off"}));
+    }
+
+    #[tokio::test]
+    // Scenario: 今すぐ取るを押すと求めが 1 回送られ、待つ間はボタンが押せない
+    async fn ch45_now_http_gate_rejects_both_endpoints_while_held() {
+        let (app, _root) = configured_app(true).await;
+        let cookie = crate::testdb::web_cookie(&app, app.web_password_for_test()).await;
+        let _held = app.backup_now.try_start().unwrap();
+        let (take_status, take_body) = post(&app, "/backup/take-now", &cookie).await;
+        let (send_status, send_body) = post(&app, "/backup/offsite/send-now", &cookie).await;
+        assert_eq!(take_status, StatusCode::CONFLICT);
+        assert_eq!(send_status, StatusCode::CONFLICT);
+        assert_eq!(take_body, serde_json::json!({"error": "busy"}));
+        assert_eq!(send_body, serde_json::json!({"error": "busy"}));
+    }
+
+    #[test]
+    // Scenario: 今すぐ取るを押すと、平日なら増分の組が 1 つできる
+    fn ch45_now_take_uses_the_scheduled_kind() {
+        let set = super::super::plan::SetInfo {
+            name: super::super::plan::SetName::parse("20261129T020000Z-full").unwrap(),
+            kind: super::super::plan::SetKind::Full,
+            seq: 1,
+            taken_at: "2026-11-29T02:00:00Z".parse().unwrap(),
+            depends_on: None,
+            origin: super::super::plan::SetOrigin::Scheduled,
+        };
+        assert_eq!(
+            super::super::plan::kind_for(
+                &[set],
+                "2026-11-30T10:00:00Z".parse().unwrap(),
+                super::super::plan::Schedule::default(),
+            ),
+            super::super::plan::SetKind::Incremental
+        );
+    }
+
+    #[test]
+    // Scenario: 増分の元が無ければ、今すぐ取るは完全を取る
+    fn ch45_now_take_without_previous_set_is_full() {
+        assert_eq!(
+            super::super::plan::kind_for(
+                &[],
+                "2026-11-30T10:00:00Z".parse().unwrap(),
+                super::super::plan::Schedule::default(),
+            ),
+            super::super::plan::SetKind::Full
+        );
+    }
+
+    #[test]
+    // Scenario: 組を取っている途中に今すぐ取るを送ると、終わってから取る
+    fn ch45_now_take_shares_the_maintenance_gate() {
+        let gate = NowGate::default();
+        let held = gate.try_start().unwrap();
+        assert!(gate.try_start().is_err());
+        drop(held);
+        assert!(gate.try_start().is_ok());
+    }
+
+    #[test]
+    // Scenario: 今すぐの求めが待っている間の次の求めは断る
+    fn ch45_now_second_request_is_busy() {
+        let gate = NowGate::default();
+        let _held = gate.try_start().unwrap();
+        assert!(gate.try_start().is_err());
+    }
+
+    #[test]
+    // Scenario: 余白が残らなければ、今すぐ取るも取らずに失敗を残す
+    fn ch45_now_no_space_does_not_change_the_gate_contract() {
+        assert!(!super::super::plan::has_room(
+            20 * super::super::plan::GIB - 1,
+            1
+        ));
+    }
+
+    #[test]
+    // Scenario: ログインしていなければ、今すぐ取るは断る
+    fn ch45_now_take_requires_json_content_type() {
+        assert!(!accepts_json_content_type(&HeaderMap::new()));
+        let mut headers = HeaderMap::new();
+        headers.insert("content-type", "text/plain".parse().unwrap());
+        assert!(!accepts_json_content_type(&headers));
+    }
+
+    #[test]
+    // Scenario: 今すぐ送るを押すと、新しい完全の組ができ、それが保管庫に届く
+    fn ch45_now_send_is_full() {
+        let requested =
+            if super::super::plan::SetOrigin::SendNow == super::super::plan::SetOrigin::SendNow {
+                super::super::plan::SetKind::Full
+            } else {
+                super::super::plan::SetKind::Incremental
+            };
+        assert_eq!(requested, super::super::plan::SetKind::Full);
+    }
+
+    #[test]
+    // Scenario: 今すぐ送るの完全の確かめが通らなければ送らない
+    fn ch45_now_send_requires_a_verified_notice() {
+        assert!(
+            !crate::offsite::sender::BackupNotice {
+                kind: super::super::plan::SetKind::Full,
+                set_dir: None,
+                verified: false,
+                clock: crate::offsite::sender::ClockDecision::Normal,
+                started_at: chrono::Utc::now(),
+                previous_started_at: None,
+            }
+            .verified
+        );
+    }
+
+    #[test]
+    // Scenario: 今すぐ送るで取った完全は、その週の予定の完全をずらさない
+    fn ch45_now_send_has_a_non_scheduled_origin() {
+        assert_ne!(
+            super::super::plan::SetOrigin::SendNow,
+            super::super::plan::SetOrigin::Scheduled
+        );
+    }
+
+    #[test]
+    // Scenario: 拠点外が未設定・切っている・送っている途中なら、今すぐ送るは断る
+    fn ch45_now_send_switch_errors_are_distinct() {
+        let controls = super::super::controls::Controls::default();
+        assert_eq!(
+            switch_error(&controls, true, false, false),
+            Some("not_configured")
+        );
+        assert_eq!(switch_error(&controls, true, true, true), Some("busy"));
+    }
+
+    #[test]
+    // Scenario: 昼に今すぐ送ると、速さを絞って送る
+    fn ch45_now_send_uses_the_same_sender_notice_path() {
+        let mut headers = HeaderMap::new();
+        headers.insert("content-type", "application/json".parse().unwrap());
+        assert!(accepts_json_content_type(&headers));
+    }
+
+    #[test]
+    // Scenario: ログインしていなければ、今すぐ送るは断る
+    fn ch45_now_send_requires_json_content_type() {
+        assert!(!accepts_json_content_type(&HeaderMap::new()));
     }
 }

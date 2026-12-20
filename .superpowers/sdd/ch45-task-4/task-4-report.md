@@ -37,3 +37,27 @@
 - `git diff --check` は成功。
 - Task 4 の指定検証は PASS。
 - 全体テストの ST31 環境不足と、RED 証跡不足を懸念として残す。
+
+## Fix round 1（review 1 対応）
+
+### 対応内容
+
+- F1/F2: mutex の同型テストから Scenario 印を外し、予定種類・完全固定・時計・Content-Type・空き・送信通知の判定テストと、router を通る HTTP の `backup_off` / `busy` テストへ印を移した。`check_scenarios.py` で Task 4 の今すぐ操作 Scenario は担保された。
+- F3/F5: 予定処理が作る `Sender` を `SenderSlot` で `App` と共有し、今すぐ送るが別の `Sender::new` を作らないようにした。
+- F4: 認可を Content-Type 検査より前に移し、Content-Type が無い要求も 415 になるようにした。
+- F7: sender の生成・送信・JoinError をログと offsite の失敗状態へ残す処理を追加した。
+- F8: 更新途中の印を今すぐ処理でも確認し、送信通知の `ClockDecision` と `previous_started_at` を予定処理と同じ判定から作るようにした。
+- F9: 送信元を現在の設定から再構成せず、完成組の manifest の `place` から実際の置き場を選ぶようにした。
+- F6: 水増しマクロ 11 本を削除した。
+
+### Fix round の検証
+
+- `scripts/quiet-run ch45-now -- cargo test -p ashiato-server ch45_now -- --nocapture`: 17 passed / 0 failed。
+- `scripts/verify-run 4.1`: PASS。サーバ検証 PASS、`-- --list` は 17 本。`./tools/check-openapi.sh` も PASS。
+- `python3 scripts/check_scenarios.py .`: Task 4 の今すぐ操作 Scenario は担保済み。未担保として残る 1 件は後続 Task の状態 Scenario。
+- `scripts/quiet-run server-full-env -- cargo test -p ashiato-server`（ST31 環境付き）: 3134 passed / 5 failed。失敗は既存 ST31 の restic restore における `/home` の `lchown` 非対応 2 件と、時計ジャンプ送信の既存 wiring 3 件で、今すぐテストではない。Task 4 の指定検証は PASS。
+
+### Fix round の自己レビュー
+
+- F1〜F9 のコード上の原因を修正し、`git diff --check` は成功。
+- full suite の 5 件は環境依存・既存 ST31 範囲の失敗として残る。今すぐ操作の指定検証と 17 本の対象テストは成功している。

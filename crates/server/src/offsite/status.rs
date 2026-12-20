@@ -136,6 +136,18 @@ pub fn record_retention_failure(state_dir: &Path, at: DateTime<Utc>, error: &any
     let _ = write(state_dir, &record);
 }
 
+/// 今すぐの送りを始められなかった、または送りに失敗したことを残す。
+pub fn record_send_failure(state_dir: &Path, at: DateTime<Utc>, error: &anyhow::Error) {
+    let mut record = read(state_dir);
+    record.status = "failing".to_owned();
+    record.sending = None;
+    record.last_failure = Some(OffsiteFailure {
+        at,
+        kind: failure_kind(error),
+    });
+    let _ = write(state_dir, &record);
+}
+
 pub fn read(state_dir: &Path) -> OffsiteStatusRecord {
     fs::read(state_dir.join("offsite/status.json"))
         .ok()
