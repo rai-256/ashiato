@@ -63,7 +63,7 @@ pub fn same_acl(default_sddl: &str, chosen_sddl: &str) -> bool {
 }
 
 fn acl_entries(sddl: &str) -> Option<(bool, Vec<String>)> {
-    let rest = sddl.trim().strip_prefix("D:")?;
+    let rest = sddl.trim().split_once("D:")?.1;
     let start = rest.find('(')?;
     let (flags, entries) = rest.split_at(start);
     let entries = entries.strip_prefix('(')?.strip_suffix(')')?;
@@ -142,36 +142,36 @@ fn test_drives() -> Option<Vec<DriveView>> {
     return None;
     #[cfg(ashiato_test_build)]
     {
-    let raw = std::env::var("ASHIATO_BACKUP_TEST_DRIVES").ok()?;
-    let values: Vec<TestDrive> = serde_json::from_str(&raw).ok()?;
-    Some(
-        values
-            .into_iter()
-            .map(|d| {
-                let selectable =
-                    matches!(d.filesystem.as_str(), "NTFS" | "ReFS") && d.kind != "network";
-                let reason = if d.kind == "network" {
-                    Some("network".to_owned())
-                } else if d.filesystem.is_empty() {
-                    Some("not_ready".to_owned())
-                } else if !matches!(d.filesystem.as_str(), "NTFS" | "ReFS") {
-                    Some("filesystem".to_owned())
-                } else {
-                    None
-                };
-                DriveView {
-                    name: d.name,
-                    filesystem: d.filesystem,
-                    total_bytes: d.total_bytes,
-                    free_bytes: d.free_bytes,
-                    kind: d.kind,
-                    selectable,
-                    reason,
-                    place: None,
-                }
-            })
-            .collect(),
-    )
+        let raw = std::env::var("ASHIATO_BACKUP_TEST_DRIVES").ok()?;
+        let values: Vec<TestDrive> = serde_json::from_str(&raw).ok()?;
+        Some(
+            values
+                .into_iter()
+                .map(|d| {
+                    let selectable =
+                        matches!(d.filesystem.as_str(), "NTFS" | "ReFS") && d.kind != "network";
+                    let reason = if d.kind == "network" {
+                        Some("network".to_owned())
+                    } else if d.filesystem.is_empty() {
+                        Some("not_ready".to_owned())
+                    } else if !matches!(d.filesystem.as_str(), "NTFS" | "ReFS") {
+                        Some("filesystem".to_owned())
+                    } else {
+                        None
+                    };
+                    DriveView {
+                        name: d.name,
+                        filesystem: d.filesystem,
+                        total_bytes: d.total_bytes,
+                        free_bytes: d.free_bytes,
+                        kind: d.kind,
+                        selectable,
+                        reason,
+                        place: None,
+                    }
+                })
+                .collect(),
+        )
     }
 }
 
@@ -256,14 +256,14 @@ fn powershell_drives() -> Vec<DriveView> {
 fn drive_root(name: &str) -> Option<PathBuf> {
     #[cfg(ashiato_test_build)]
     {
-    if let Ok(raw) = std::env::var("ASHIATO_BACKUP_TEST_DRIVES") {
-        if let Ok(values) = serde_json::from_str::<Vec<TestDrive>>(&raw) {
-            return values
-                .into_iter()
-                .find(|d| d.name.eq_ignore_ascii_case(name))
-                .and_then(|d| d.root);
+        if let Ok(raw) = std::env::var("ASHIATO_BACKUP_TEST_DRIVES") {
+            if let Ok(values) = serde_json::from_str::<Vec<TestDrive>>(&raw) {
+                return values
+                    .into_iter()
+                    .find(|d| d.name.eq_ignore_ascii_case(name))
+                    .and_then(|d| d.root);
+            }
         }
-    }
     }
     #[cfg(windows)]
     {
@@ -343,78 +343,103 @@ pub fn select_place(value: &str) -> Result<PlaceSelection, &'static str> {
     let old_mark = fs::read(sets.join(MARK)).ok();
     fs::write(sets.join(MARK), serde_json::json!({"id": id}).to_string())
         .map_err(|_| "permissions")?;
-    Ok(PlaceSelection { sets, id, created: !existed, old_mark })
+    Ok(PlaceSelection {
+        sets,
+        id,
+        created: !existed,
+        old_mark,
+    })
 }
 
 fn create_place_dir(path: &Path) -> io::Result<()> {
     #[cfg(windows)]
-    if let Some(default) = std::env::var_os("ASHIATO_BACKUP_DIR") {
-        let script = format!(
-            "$a=Get-Acl -LiteralPath '{}'; $a.SetAccessRuleProtection($true,$false); [IO.Directory]::CreateDirectory('{}',$a) | Out-Null",
-            powershell_quote(Path::new(&default)),
-            powershell_quote(path),
+    {
+        let default = std::env::var_os("ASHIATO_BACKUP_DIR").ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::NotFound,
+                "default backup directory is not configured",
+            )
+        })?;
+        let (default_acl, _) = ashiato_winsvc::read_directory_security(Path::new(&default))
+            .map_err(io::Error::other)?;
+        let service_sid = acl_subject(&default_acl, 0x0013_01BF).ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "service SID is not in default ACL",
+            )
+        })?;
+        let owner_sid = acl_subject(&default_acl, 0x0012_00A9).ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "owner SID is not in default ACL",
+            )
+        })?;
+        let sddl = format!(
+            "O:{service_sid}G:{service_sid}D:P(A;;0x1301bf;;;{service_sid})(A;;0x1200a9;;;{owner_sid})"
         );
-        if std::process::Command::new("powershell.exe")
-            .args(["-NoProfile", "-NonInteractive", "-Command", &script])
-            .status()?
-            .success()
-        {
-            return Ok(());
-        }
+        ashiato_winsvc::create_secure_directory_tree(path, &sddl).map_err(io::Error::other)
     }
-    fs::create_dir_all(path)
-}
-
-#[cfg(windows)]
-fn powershell_quote(path: &Path) -> String {
-    path.display()
-        .to_string()
-        .replace('\\', "\\\\")
-        .replace('\'', "''")
+    #[cfg(not(windows))]
+    {
+        fs::create_dir_all(path)
+    }
 }
 
 fn acl_values(chosen: &Path) -> Result<(String, String), &'static str> {
-    #[cfg(not(ashiato_test_build))]
-    let _ = chosen;
     #[cfg(ashiato_test_build)]
     {
-    if let Ok(value) = std::env::var("ASHIATO_BACKUP_TEST_ACL") {
-        if let Ok(value) = serde_json::from_str::<serde_json::Value>(&value) {
-            return Ok((
-                value["default"]
-                    .as_str()
-                    .unwrap_or("D:P(A;;0x1;;;S-1-1)")
-                    .to_owned(),
-                value["chosen"]
-                    .as_str()
-                    .unwrap_or("D:P(A;;0x1;;;S-1-1)")
-                    .to_owned(),
-            ));
-        }
-        if value == "mismatch" {
-            return Ok(("D:P(A;;0x1;;;S-1-1)".into(), "D:P(A;;0x2;;;S-1-1)".into()));
-        }
-    }
-    #[cfg(windows)]
-    if let Some(default) = std::env::var_os("ASHIATO_BACKUP_DIR") {
-        let script = format!(
-            "@((Get-Acl -LiteralPath '{}').Sddl,(Get-Acl -LiteralPath '{}').Sddl) | ConvertTo-Json -Compress",
-            powershell_quote(Path::new(&default)),
-            powershell_quote(chosen),
-        );
-        if let Ok(output) = std::process::Command::new("powershell.exe")
-            .args(["-NoProfile", "-NonInteractive", "-Command", &script])
-            .output()
-        {
-            if let Ok(values) = serde_json::from_slice::<Vec<String>>(&output.stdout) {
-                if values.len() == 2 {
-                    return Ok((values[0].clone(), values[1].clone()));
-                }
+        if let Ok(value) = std::env::var("ASHIATO_BACKUP_TEST_ACL") {
+            if let Ok(value) = serde_json::from_str::<serde_json::Value>(&value) {
+                return Ok((
+                    value["default"]
+                        .as_str()
+                        .unwrap_or("D:P(A;;0x1;;;S-1-1)")
+                        .to_owned(),
+                    value["chosen"]
+                        .as_str()
+                        .unwrap_or("D:P(A;;0x1;;;S-1-1)")
+                        .to_owned(),
+                ));
+            }
+            if value == "mismatch" {
+                return Ok(("D:P(A;;0x1;;;S-1-1)".into(), "D:P(A;;0x2;;;S-1-1)".into()));
             }
         }
     }
+
+    #[cfg(windows)]
+    {
+        let default = std::env::var_os("ASHIATO_BACKUP_DIR").ok_or("permissions")?;
+        let default = Path::new(&default);
+        let (default_sddl, _) =
+            ashiato_winsvc::read_directory_security(default).map_err(|_| "permissions")?;
+        let (chosen_sddl, owner) =
+            ashiato_winsvc::read_directory_security(chosen).map_err(|_| "permissions")?;
+        if allowed_owner(&default_sddl, &owner) {
+            Ok((default_sddl, chosen_sddl))
+        } else {
+            Err("owner")
+        }
     }
+
+    #[cfg(not(windows))]
     Err("permissions")
+}
+
+#[cfg(windows)]
+fn acl_subject(sddl: &str, wanted_mask: u32) -> Option<&str> {
+    sddl.split('(').skip(1).find_map(|entry| {
+        let fields: Vec<_> = entry.trim_end_matches(')').split(';').collect();
+        let mask = fields.get(2)?.strip_prefix("0x")?;
+        let subject = fields.get(5)?;
+        (u32::from_str_radix(mask, 16).ok()? == wanted_mask).then_some(*subject)
+    })
+}
+
+#[cfg(windows)]
+fn allowed_owner(default_sddl: &str, owner: &str) -> bool {
+    matches!(owner, "S-1-5-32-544" | "S-1-5-18")
+        || acl_subject(default_sddl, 0x0013_01BF) == Some(owner)
 }
 
 pub fn retained_after_prune(
