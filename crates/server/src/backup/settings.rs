@@ -393,15 +393,16 @@ pub async fn get_drives(State(app): State<crate::App>, headers: HeaderMap) -> Re
     let app = app.clone();
     off_runtime(move || {
         let current_config = current_config(&app).or_else(|| app.backup.clone());
-        let current_place = current_config.as_ref().map(|config| config.current_place());
+        // 選んだフォルダは読めなくなっても画面で選び直せる必要がある。
+        // `current_place` は届かなければ既定へ倒れるので、表示の選択状態には使わない。
+        let chosen_place = current_config
+            .as_ref()
+            .and_then(|config| config.chosen.as_ref())
+            .map(|chosen| chosen.sets_dir.as_path());
         let state_place = current_config
             .as_ref()
             .map(|config| config.state_dir.as_path());
-        Json(super::place::drives(
-            current_place.as_ref().map(|place| place.dir.as_path()),
-            state_place,
-        ))
-        .into_response()
+        Json(super::place::drives(chosen_place, state_place)).into_response()
     })
     .await
 }
@@ -441,7 +442,18 @@ fn refreshed_config<'a>(
 /// 「今すぐ」は設定変更の直後にも、その変更後の置き場へ書く。
 pub(crate) fn current_config(app: &crate::App) -> Option<super::run::BackupConfig> {
     let values = load_server(settings_path().as_deref()).ok()?;
-    refreshed_config(app, &values).map(std::borrow::Cow::into_owned)
+    let config = refreshed_config(app, &values)?.into_owned();
+    // `ASHIATO_SETTINGS_PATH` はプロセス全体の環境であり、並走する試験が
+    // 別の Site を一時的に指すことがある。起動した Site と状態の置き場が
+    // 異なる設定は、この App の更新ではないので混ぜない。
+    if app
+        .backup
+        .as_ref()
+        .is_some_and(|started| started.state_dir != config.state_dir)
+    {
+        return None;
+    }
+    Some(config)
 }
 
 #[allow(clippy::result_large_err)]

@@ -343,6 +343,7 @@ reviewer の判定: Ready to merge = No（直してから）。R22 と R23 は�
 
 ## R24. R13 の直しが本物のサーバでは効かない。`/backup/drives` が既定の置き場を「今の置き場」として渡すので、選んだドライブのラジオが選ばれない
 - 処置: fixed D13
+- 補足: `/backup/drives` は選んだ sets の実パス（`E:\keep\ashiato-backups\sets`）をそのドライブの行の `place` に返す（place.rs・settings.rs）。画面は選んでいる置き場を一番上に、場所ごと選んだ形で出し、ドライブが一覧に無ければ場所だけの行を出す（BackupPanel.tsx。e2e「選んだフォルダの置き場を一番上に選んだ形で出す」）。
 - 成果物: `crates/server/src/backup/settings.rs:379` / `web/src/BackupPanel.tsx:116`
 - 根拠: `get_drives` は `app.backup.sets_dir`（起動時の既定の置き場。`run.rs:144-147`）を `drives(current)` に渡す。`place.rs:122-128` の `drive.place` は選んだドライブと一致せず、`local.place === drive.place` が成り立たない。D13 の「インストーラで選んだフォルダを選んだ形で一番上に出す」も成り立たない。e2e は `/backup/drives` を差し替えているので気づけない（R13 の判定は ADDRESSED）
 - kind: technical
@@ -379,6 +380,7 @@ reviewer の判定: Ready to merge = No（直してから）。R22 と R23 は�
 
 ## R28. now.rs の Scenario の印が、Scenario の全部を観ない試験に付いている（Global Constraints の「印は全部を観る試験にだけ」）
 - 処置: fixed 12.2
+- 補足: now.rs の印を全部外し、本物の口を叩いて `run_now` を最後まで走らせ、組（目録の種類・由来・依る組）・状態の口・保管庫を読む 13 本（`backup/now_scenarios.rs`）へ移した。sender.rs の「今すぐ送るを押すと」「昼に今すぐ送る」の印も同じ試験へ移した。口の時計は `App::now`（試験は `App::at`）。
 - 成果物: `crates/server/src/backup/now.rs:300-469`（試験）
 - 根拠: `now.rs:300-338`（増分の組が 1 つできる／完全を取る）は `kind_for` と 202 だけで組ができたことを見ない。`:341-349`（終わってから取る）は錠の取得と解放だけ。`:358-367`（余白が残らなければ）は `has_room` と 202 だけ。`:419-433`（確かめが通らなければ送らない）は `!notice.verified` の同語反復。`:436-457`（ずらさない）は組 1 つの `kind_for`。`:460-469` は「切っている」を含む Scenario で `offsite_off` を試していない。code-verify はサーバ側の印を読んでいない。R22 が見つからなかったのはこのため
 - kind: technical
@@ -396,7 +398,7 @@ reviewer の判定: Ready to merge = No（直してから）。R22 と R23 は�
 - 判定: ADDRESSED（re-review 5 @52552d6342495578d584a669fe048ac913d5d4fb）
 
 ## R30. Task ごとの Minor のうち、全体で確かめて今も成り立つもの（まとめ。Minor）
-- 処置: fixed 12.1
+- 処置: fixed 1.1 / 4.1
 - 成果物: `crates/server/src/backup/controls.rs:118,143` / `crates/server/src/backup/mod.rs`（review の `begin_run`・`reload_settings`）/ `crates/server/src/backup/offsite/sender.rs:123-126,300-305` / `crates/server/src/backup/run.rs:1217` / `crates/server/src/backup/now.rs:137,146` / `crates/server/src/service.rs:287-311` / `crates/server/src/backup/settings.rs:238-257,272,288,306,410,526,648` / `crates/server/src/backup/status.rs:194-198` / `crates/collector-windows/src/server_alert_notice.rs:561` / `collector-android/app/src/main/kotlin/dev/ashiato/collector/ServerAlertNotifier.kt:69-70` / `crates/installer/src/backup_dir.rs:835` / `docs/install.md` / `web/src/BackupPanel.tsx`
 - 根拠:
   - T1 F10: 名前を替えた後の dir sync が無い（`controls.rs:143`）。T1 F13: 壊れたファイルの上では予定の変更時刻を残さない（`controls.rs:118`。R3 の退避の経路でも記録しない）
@@ -445,6 +447,7 @@ reviewer の判定: Ready to merge = No（直してから）。R22 と R23 は�
 
 ## R34. Scenario の印が NowGate の錠だけを見る試験（:256, :266, :366）と定数どうしを比べる試験（:426）へ移った。組も送りも作らない試験が Scenario を担保していることになり、Global Constraints の「印は全部を観る試験にだけ」に反する。
 - 処置: fixed 12.2
+- 補足: R28 と同じ直し。錠・409・定数だけを見る試験（now.rs）には印が残っていない（`grep -n Scenario crates/server/src/backup/now.rs` は 0 件）。
 - 成果物: crates/server/src/backup/now.rs
 - 根拠: crates/server/src/backup/now.rs:256（re-review 4 の New Breakage。Important）
 - kind: technical
@@ -474,21 +477,25 @@ reviewer の判定: Ready to merge = No（直してから）。R22 と R23 は�
 ## settle_review（re-review 5 @52552d6）: 処置の直しが新しく壊したもの
 
 ## R38. ch45_place_http_scenarios_use_drive_and_acl_hooks が必ず落ちる。DELETE に ?repository= が無く、404 を期待する所で 400 が返る（単独実行で再現）。report の「既存の環境依存」は誤り。
+- 処置: fixed 6.1
 - 成果物: crates/server/src/ch45_place_tests.rs
 - 根拠: crates/server/src/ch45_place_tests.rs:150（re-review 5 の New Breakage。Important）
 - kind: technical
 
 ## R39. take-now と send-now の注釈を変えた後に作り直していない（401・415 の欠落、403 の説明の違い）。tools/check-openapi.sh（ci.yml:234）が落ちる。
+- 処置: fixed 4.1
 - 成果物: docs/openapi.json
 - 根拠: docs/openapi.json（re-review 5 の New Breakage。Important）
 - kind: technical
 
 ## R40. ch45_status_endpoint_reports_retention_only_result（st30_tests.rs:3885）が一括実行で Null と 3 の不一致で落ちた（単独では成功）。状態の口がプロセスの ASHIATO_SETTINGS_PATH を読むようになり、並走する試験の環境を拾うためと推定（原因は未実験）。
+- 処置: fixed D8
 - 成果物: crates/server/src/backup/status.rs
 - 根拠: crates/server/src/backup/status.rs:184（re-review 5 の New Breakage。Important）
 - kind: technical
 
 ## R41. current_place() は選んだ置き場が読めないと既定に倒れる。ドライブが挿さっていて印が合わない場合、local.place は選んだままなのに、どのラジオも選ばれない。
+- 処置: fixed D13
 - 成果物: crates/server/src/backup/settings.rs
 - 根拠: crates/server/src/backup/settings.rs:396（re-review 5 の New Breakage。Minor）
 - kind: technical

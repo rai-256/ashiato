@@ -296,10 +296,16 @@
           "202": {
             "description": ""
           },
+          "401": {
+            "description": ""
+          },
           "403": {
-            "description": "API の合言葉では通らない"
+            "description": ""
           },
           "409": {
+            "description": ""
+          },
+          "415": {
             "description": ""
           }
         }
@@ -424,10 +430,16 @@
           "202": {
             "description": ""
           },
+          "401": {
+            "description": ""
+          },
           "403": {
-            "description": "API の合言葉では通らない"
+            "description": ""
           },
           "409": {
+            "description": ""
+          },
+          "415": {
             "description": ""
           }
         }

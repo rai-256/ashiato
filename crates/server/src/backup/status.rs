@@ -474,3 +474,62 @@ async fn missing_archive_copies(pool: &PgPool) -> Option<u64> {
         }
     }
 }
+
+#[cfg(all(test, unix))]
+mod settings_path_tests {
+    #![allow(clippy::unwrap_used, clippy::await_holding_lock)]
+
+    use axum::body::Body;
+    use axum::http::{header, Request, StatusCode};
+    use http_body_util::BodyExt as _;
+    use serde_json::Value;
+    use tower::ServiceExt as _;
+
+    use crate::st30_tests::run::Site;
+
+    /// `ASHIATO_SETTINGS_PATH` はプロセス全体の環境で、並走する別の試験（別のサーバ）の設定のファイルを
+    /// 指していることがある。状態の口は、起動した置き場と違う状態の置き場の設定で読まない（review/code.md R40）。
+    #[tokio::test]
+    async fn ch45_status_ignores_a_settings_file_of_another_state_dir() {
+        let _lock = crate::st55_tests::env_lock();
+        let _env = crate::st55_tests::EnvRestore::save(&["ASHIATO_SETTINGS_PATH"]);
+        let site = Site::new().await;
+        let other = Site::new().await;
+        let status_file = site.config().status_file();
+        std::fs::create_dir_all(status_file.parent().unwrap()).unwrap();
+        std::fs::write(
+            &status_file,
+            serde_json::json!({
+                "last_retention_only": {"at": "2026-11-30T02:00:00Z", "deleted": 3, "reason": null}
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let other_settings = other.path("settings/server.json");
+        std::fs::create_dir_all(other_settings.parent().unwrap()).unwrap();
+        std::fs::write(
+            &other_settings,
+            serde_json::to_string(&other.settings()).unwrap(),
+        )
+        .unwrap();
+        std::env::set_var("ASHIATO_SETTINGS_PATH", &other_settings);
+
+        let app = crate::App::for_test(site.pool.clone(), "test-token-0123456789abcdef")
+            .with_backup(Some(site.config()));
+        let cookie = crate::testdb::web_cookie(&app, app.web_password_for_test()).await;
+        let response = crate::router(app)
+            .oneshot(
+                Request::builder()
+                    .uri("/backup-status")
+                    .header(header::COOKIE, cookie)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        let status: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(status["local"]["last_retention_only"]["deleted"], 3);
+    }
+}

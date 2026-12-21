@@ -121,9 +121,11 @@ pub fn drives(current: Option<&Path>, state: Option<&Path>) -> Vec<DriveView> {
     for drive in &mut result {
         drive.place = current.and_then(|path| {
             drive_root(&drive.name)
-                .map(|root| root.join(SETS_DIR).join(sets_name(current)))
-                .filter(|sets| path == sets)
-                .map(|p| p.display().to_string())
+                // `backup-dir` ではドライブ直下でなく任意のフォルダを選べる。
+                // その選択を既定の `ashiato-backups\\sets` に作り直すと、画面は
+                // 選ばれた行を示せない。選ばれた実際の sets の場所を返す。
+                .filter(|root| path.starts_with(root))
+                .map(|_| path.display().to_string())
         });
         if let (Some(path), Some(root)) = (state, drive_root(&drive.name)) {
             if path.starts_with(root) {
@@ -243,13 +245,6 @@ fn drive_root(name: &str) -> Option<PathBuf> {
     {
         None
     }
-}
-
-fn sets_name(current: Option<&Path>) -> &str {
-    current
-        .and_then(Path::file_name)
-        .and_then(|name| name.to_str())
-        .unwrap_or("sets")
 }
 
 pub fn selected_sets(value: &str, sets_name: &str) -> Result<PathBuf, &'static str> {

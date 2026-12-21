@@ -35,3 +35,33 @@
 - `cargo test -p ashiato-server --lib backup::tests::ch45_schedule_without_sender_does_not_block_local_backup_with_retention_only` — rc=0、1 passed。
 - `cargo test -p ashiato-collector-windows --lib ch45_notice_` — rc=0、3 passed。
 - `cargo test -p ashiato-server --lib ch45_` — rc=1。ST31 rest-server が未起動の 9 本と既存の環境依存 2 本が失敗（ログ: `.superpowers/sdd/logs/20261222-050601-ch45-settle-server.log`）。
+
+## R24・R28・R30・R34・R38–R41（re-review 5 の再処置）
+
+- R24・R41: `GET /backup/drives` は、選んだ置き場（`chosen.sets_dir`）をそのまま渡す。読めなくなると既定に倒れる `current_place()` は使わない（settings.rs）。ドライブの行の `place` は、選んだ sets がそのドライブの下にあれば実パスを返し、既定の `ashiato-backups\sets` に作り直さない（place.rs）。画面は選んでいる置き場を一番上に、場所ごと選んだ形で出す。ドライブが一覧に無ければ、場所だけの行を選んだ形で出す（BackupPanel.tsx。D13）。
+- R28・R34: now.rs の Scenario の印を全部外した。本物の口（`POST /backup/take-now`・`/backup/offsite/send-now`）を router で叩き、`run_now` が終わるまで待ってから、組の目録（種類・由来・依る組・時刻）・`/backup-status`・保管庫（ST31 の rest-server）・送りの restic の引数を読む 13 本を `crates/server/src/backup/now_scenarios.rs` に置いた。sender.rs の「今すぐ送るを押すと…」「昼に今すぐ送ると…」の印（通知の印・`upload_limit` だけを見ていた）も同じファイルへ移した。
+  - 口の時計を `Arc::new(Utc::now)` から `App::now`（本番は壁時計のまま、試験は `App::at`）に替えた（now.rs）。
+  - 送り手は区切りごとに壁時計で昼の絞りを決めるので、試験だけが差し替える `Sender::with_wall_clock` を足した（sender.rs。本番は `Utc::now` のまま）。
+  - spec の「今すぐ送るで取った完全は、その週の予定の完全をずらさない」の筋書き（火曜に送り、日曜 2:00）は、日曜 2:00 が必ず完全になるので、`kind_for` が今すぐの完全を予定の完全に数えても落ちない。印はその筋書きの試験に置き、壊すと落ちる単体の試験 `ch45_now_send_full_does_not_stand_in_for_the_weekly_full`（印なし。日曜 2:00 を逃して 10:00 に送った後の回は完全）を now.rs に足した。
+- R30: T1 F13 は、壊れた `controls.json` を保存で直す経路でも `schedule_changed_at` を記録する（controls.rs。`ch45_controls_repair_records_schedule_change_time`）。T4 F13 は R39 で `docs/openapi.json` を作り直した。
+- R38: 片付けたを外せないことを見る DELETE に `?repository=` を付け、404 まで届くようにした（ch45_place_tests.rs）。
+- R39: `docs/openapi.json` を `src/bin/openapi.rs` で作り直した（take-now・send-now の 202・401・403・409・415）。
+- R40: `current_config` は、起動した App と状態の置き場が違う設定（並走する別の試験の `ASHIATO_SETTINGS_PATH`）を採らない（settings.rs）。回帰の試験 `ch45_status_ignores_a_settings_file_of_another_state_dir` を status.rs に足した。
+
+## 実行した検証（re-review 5 の再処置）
+
+- `cargo test -p ashiato-server --lib ch45_now_scenario`（ST31 の rest-server を `tools/st31-offsite-env.sh up` で立てた）— rc=0、13 passed。
+- `cargo test -p ashiato-server --lib ch45_`（同じ環境）— rc=0、177 passed（`ch45_place_http_scenarios_use_drive_and_acl_hooks` と、一括実行で落ちていた `ch45_status_endpoint_reports_retention_only_result` を含む）。ログ: `.superpowers/sdd/logs/20261222-054738-ch45srv.log`。
+- 壊すと落ちるかの確かめ（どれも確かめた後に戻した）:
+  - `run_now` が保守の錠を取らない → `ch45_now_scenario_take_waits_for_the_running_round` が FAILED（予定の回が終わる前に今すぐの組を取った）。
+  - 今すぐ送るの種類を予定の種類にする → `ch45_now_scenario_send_takes_a_new_full_and_sends_it` が FAILED。
+  - `kind_for` が今すぐの完全も予定の完全に数える → `ch45_now_scenario_send_full_does_not_shift_the_weekly_full` は ok のまま（上の理由）、`ch45_now_send_full_does_not_stand_in_for_the_weekly_full` が FAILED。
+  - 送り手の壁時計を差し込まない（本物の時計で夜に走らせた）→ `ch45_now_scenario_send_at_noon_limits_the_upload` が FAILED（`--limit-upload` が無い）。
+  - `current_config` の状態の置き場の比べを外す → `ch45_status_ignores_a_settings_file_of_another_state_dir` が FAILED。
+- `python3 scripts/check_scenarios.py . ch45-backup-controls-web` — `scenarios: OK`（前の回の直しで「今すぐ取るを押すと、平日なら増分の組が 1 つできる」の担保が無くなっていたのを戻した）。
+- `tools/check-openapi.sh` — rc=0。
+- `cargo clippy -p ashiato-server --lib -- -D warnings` — rc=0。`--all-targets` は、今回触っていない `backup/mod.rs` の試験（24 件）と `st31_offsite_tests.rs`（17 件）の既存の指摘で落ちる。
+- `cd web && npx tsc --noEmit -p .` — rc=0。`npx vitest run src/__tests__` — 616 passed。
+- `cd web && npx playwright test e2e/ch45-backup-controls.spec.ts` — 18 passed / 1 failed。新しい「選んだフォルダの置き場を一番上に選んだ形で出す」は通った。落ちたのは「今すぐ取るのボタン」（:90）で、拠点内のタブには描かない「今すぐ送る」のボタンを待って落ちる。この行は a5addade1 で入ったもので、今回の R の外なので直していない（ログ: `.superpowers/sdd/logs/20261222-055056-e2e45.log`）。
+- `npm run lint` は、今回触っていない行（BackupPanel.tsx:107・108・113、backup.ts:70・71、e2e の :55・:64）の既存の 11 件で落ちる。今回足した行には出ていない。
+- `python3 scripts/review_triage.py . ch45-backup-controls-web --no-verdict` — `triage: OK`。

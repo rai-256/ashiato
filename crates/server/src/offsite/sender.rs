@@ -112,9 +112,18 @@ pub struct Sender {
     pending_previous: Option<DateTime<Utc>>,
     reconcile_on_review: bool,
     last_offsite_enabled: bool,
+    /// 区切りごとに昼の絞りを決める壁時計。本番は `Utc::now`（試験だけが差し替える）。
+    wall: fn() -> DateTime<Utc>,
 }
 
 impl Sender {
+    /// 区切りごとの昼の絞りを決める壁時計を差し替えた送り手（試験だけ）。
+    #[cfg(test)]
+    pub(crate) fn with_wall_clock(mut self, wall: fn() -> DateTime<Utc>) -> Self {
+        self.wall = wall;
+        self
+    }
+
     /// 現在の拠点内の置き場を、入れ直し後の再開前に反映する。
     pub(crate) fn refresh_sets_dir(&mut self, sets_dir: PathBuf) {
         self.config.sets_dir = sets_dir;
@@ -180,6 +189,7 @@ impl Sender {
             pending_previous: None,
             reconcile_on_review: false,
             last_offsite_enabled: false,
+            wall: Utc::now,
         };
         // 起動は入れ直しではない（spec: 送るのは「拠点外を入れ直す」とき）。起動の時点の入切を基準にし、
         // 起動しただけで未送の完全を送らない（ST31 の「増分の回は送らない」を保つ。診断 CH45）
@@ -570,7 +580,7 @@ impl Sender {
                     &part_sources,
                     &tags,
                     set.manifest.taken_at,
-                    upload_limit(Utc::now(), self.config.day_limit_kib),
+                    upload_limit((self.wall)(), self.config.day_limit_kib),
                 );
                 match gone_while_sending(&restic, set.name.as_str(), &source, root, &tags[2])? {
                     Gone::No => {}
@@ -603,7 +613,7 @@ impl Sender {
                 root,
                 &tags,
                 set.manifest.taken_at,
-                upload_limit(Utc::now(), self.config.day_limit_kib),
+                upload_limit((self.wall)(), self.config.day_limit_kib),
             );
             match gone_while_sending(&restic, set.name.as_str(), &source, root, "full")? {
                 Gone::No => {}
@@ -1288,7 +1298,6 @@ mod tests {
     }
 
     #[test]
-    // Scenario: 今すぐ送るを押すと、新しい完全の組ができ、それが保管庫に届く
     fn ch45_now_send_notice_keeps_the_now_marker_before_dispatch() {
         let (_root, mut sender) = sender_with_offsite_switch(Some(true));
         sender
@@ -1575,7 +1584,6 @@ mod tests {
         assert_eq!(upload_limit(before_day, 1024), None);
     }
     #[test] // Scenario: 8:00 をまたぐと、次の区切りから絞る
-            // Scenario: 昼に今すぐ送ると、速さを絞って送る
     fn st31_send_limit_is_decided_per_part() {
         let before = "2026-12-11T22:59:00Z".parse::<DateTime<Utc>>().unwrap();
         let after = "2026-12-11T23:00:00Z".parse::<DateTime<Utc>>().unwrap();

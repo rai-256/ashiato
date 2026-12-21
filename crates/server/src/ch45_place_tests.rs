@@ -120,6 +120,11 @@ async fn ch45_place_http_scenarios_use_drive_and_acl_hooks() {
     let response = put("E:").await;
     assert_eq!(response.status(), axum::http::StatusCode::OK);
     let chosen_sets = root.join("ashiato-backups/sets");
+    let custom_sets = root.join("keep/ashiato-backups/sets");
+    assert_eq!(
+        super::backup::place::drives(Some(&custom_sets), None)[0].place,
+        Some(custom_sets.display().to_string())
+    );
     std::fs::create_dir_all(chosen_sets.join("set-1")).unwrap();
     std::fs::write(chosen_sets.join("set-1/manifest.json"), b"{}").unwrap();
     let first_mark = std::fs::read(chosen_sets.join("place.json")).unwrap();
@@ -147,7 +152,7 @@ async fn ch45_place_http_scenarios_use_drive_and_acl_hooks() {
         .oneshot(
             axum::http::Request::builder()
                 .method(axum::http::Method::DELETE)
-                .uri("/backup/leftovers/repos/0")
+                .uri("/backup/leftovers/repos/0?repository=")
                 .header(axum::http::header::COOKIE, &cookie)
                 .body(axum::body::Body::empty())
                 .unwrap(),

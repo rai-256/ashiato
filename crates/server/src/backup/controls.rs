@@ -115,10 +115,16 @@ pub fn write(file: &Path, controls: &Controls) -> io::Result<()> {
     controls.validate().map_err(io::Error::other)?;
     // 予定を保存する経路はこの関数に集約し、入れ直し時刻とは別に
     // 予定を変えた時刻を記録する。既存ファイルが無い初回保存は変更ではない。
-    if let Ok(previous) = read(file) {
-        if previous.schedule() != controls.schedule() {
+    match read(file) {
+        Ok(previous) if previous.schedule() != controls.schedule() => {
             controls.schedule_changed_at = Some(Utc::now());
         }
+        // 壊れた controls.json を保存で直す経路でも、直前の予定の時刻を
+        // 取り直しの対象にしない。以前の予定は読めないため、保存時刻から始める。
+        Err(error) if error.kind() != io::ErrorKind::NotFound => {
+            controls.schedule_changed_at = Some(Utc::now());
+        }
+        _ => {}
     }
     if let Some(parent) = file.parent() {
         fs::create_dir_all(parent)?;
@@ -215,6 +221,17 @@ mod tests {
         let mut changed = Controls::default();
         changed.hour = 4;
         write(&file, &changed).unwrap();
+
+        assert!(read(&file).unwrap().schedule_changed_at.is_some());
+    }
+
+    #[test]
+    fn ch45_controls_repair_records_schedule_change_time() {
+        let dir = TempDir::new().unwrap();
+        let file = dir.path().join("controls.json");
+        fs::write(&file, b"{").unwrap();
+
+        write(&file, &Controls::default()).unwrap();
 
         assert!(read(&file).unwrap().schedule_changed_at.is_some());
     }

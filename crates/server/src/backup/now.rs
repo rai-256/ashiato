@@ -8,7 +8,6 @@ use axum::{
     response::{IntoResponse, Response},
     Json,
 };
-use chrono::Utc;
 use serde_json::json;
 use tokio::sync::{Mutex, OwnedMutexGuard, TryLockError};
 
@@ -131,18 +130,12 @@ async fn accepted(
         super::BackupState::Running(progress) => Some(progress.clone()),
         _ => None,
     };
+    // 本番は壁時計。試験は `App::at` で差し込んだ時刻で取る（取った組の時刻と種類を観る。code.md R28）
+    let clock_app = app.clone();
+    let clock: crate::purge_compaction::Clock = Arc::new(move || clock_app.now());
     tokio::spawn(async move {
         let _guard = guard;
-        super::run_now(
-            pool,
-            config,
-            origin,
-            lock,
-            Arc::new(Utc::now),
-            sender_slot,
-            progress,
-        )
-        .await;
+        super::run_now(pool, config, origin, lock, clock, sender_slot, progress).await;
     });
     StatusCode::ACCEPTED.into_response()
 }
@@ -164,6 +157,10 @@ pub async fn send_now(
 ) -> Response {
     accepted(State(app), headers, body, SetOrigin::SendNow).await
 }
+
+#[cfg(all(test, unix))]
+#[path = "now_scenarios.rs"]
+mod scenarios;
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::await_holding_lock)]
@@ -253,7 +250,6 @@ mod tests {
     }
 
     #[tokio::test]
-    // Scenario: 今すぐ取るを押すと、平日なら増分の組が 1 つできる
     async fn ch45_now_gate_accepts_one_request() {
         let gate = NowGate::default();
         let first = gate.try_start().expect("最初の要求は通る");
@@ -263,11 +259,38 @@ mod tests {
     }
 
     #[tokio::test]
-    // Scenario: 増分の元が無ければ、今すぐ取るは完全を取る
     async fn ch45_now_gate_rejects_take_and_send_while_busy() {
         let gate = NowGate::default();
         let _held = gate.try_start().unwrap();
         assert!(gate.try_start().is_err());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn ch45_now_take_runs_to_a_readable_full_set() {
+        let site = crate::st30_tests::run::Site::new().await;
+        let config = site.config();
+        let sets_dir = config.sets_dir.clone();
+
+        super::super::run_now(
+            site.pool.clone(),
+            config,
+            SetOrigin::Now,
+            crate::purge_compaction::MaintenanceLock::default(),
+            site.clock(),
+            Arc::new(std::sync::Mutex::new(None)),
+            None,
+        )
+        .await;
+
+        let scan = super::super::run::scan_sets(&sets_dir).unwrap();
+        assert_eq!(scan.sets.len(), 1);
+        assert_eq!(
+            scan.sets[0].manifest.kind,
+            super::super::plan::SetKind::Full
+        );
+        assert_eq!(scan.sets[0].manifest.origin, SetOrigin::Now);
+        assert!(scan.unreadable.is_empty());
     }
 
     #[test]
@@ -285,8 +308,6 @@ mod tests {
     }
 
     #[tokio::test]
-    // Scenario: 組を取っている途中に今すぐ取るを送ると、終わってから取る
-    // Scenario: 拠点内を切っている間は、今すぐ取るも今すぐ送るも断る
     async fn ch45_now_local_off_rejects_both_http_endpoints() {
         let (app, _root) = configured_app(false).await;
         let cookie = crate::testdb::web_cookie(&app, app.web_password_for_test()).await;
@@ -299,8 +320,6 @@ mod tests {
     }
 
     #[tokio::test]
-    // Scenario: 余白が残らなければ、今すぐ取るも取らずに失敗を残す
-    // Scenario: 今すぐの求めが待っている間の次の求めは断る
     async fn ch45_now_http_gate_rejects_both_endpoints_while_held() {
         let (app, _root) = configured_app(true).await;
         let cookie = crate::testdb::web_cookie(&app, app.web_password_for_test()).await;
@@ -363,7 +382,6 @@ mod tests {
     }
 
     #[test]
-    // Scenario: 今すぐ送るの完全の確かめが通らなければ送らない
     fn ch45_now_second_request_is_busy() {
         let gate = NowGate::default();
         let _held = gate.try_start().unwrap();
@@ -392,7 +410,6 @@ mod tests {
     }
 
     #[tokio::test]
-    // Scenario: ログインしていなければ、今すぐ取るは断る
     async fn ch45_now_take_requires_json_content_type() {
         let (app, _root) = configured_app(true).await;
         let (status, body) = post(&app, "/backup/take-now", "").await;
@@ -423,7 +440,6 @@ mod tests {
     }
 
     #[test]
-    // Scenario: 今すぐ送るで取った完全は、その週の予定の完全をずらさない
     fn ch45_now_send_is_full() {
         let requested = super::super::plan::SetKind::Full;
         assert_eq!(requested, super::super::plan::SetKind::Full);
@@ -446,6 +462,28 @@ mod tests {
             notice.kind,
             notice.verified
         ));
+    }
+
+    /// 日曜 2:00 の予定の回を逃し、同じ日の 10:00 に今すぐ送るで完全を取っても、その週の予定の完全は
+    /// まだ取れていない（次の回は完全）。今すぐの完全を予定の完全に数えると増分になる。
+    #[test]
+    fn ch45_now_send_full_does_not_stand_in_for_the_weekly_full() {
+        let send_now = super::super::plan::SetInfo {
+            name: super::super::plan::SetName::parse("20261206T010000Z-full").unwrap(),
+            kind: super::super::plan::SetKind::Full,
+            seq: 1,
+            taken_at: "2026-12-06T01:00:00Z".parse().unwrap(),
+            depends_on: None,
+            origin: super::super::plan::SetOrigin::SendNow,
+        };
+        assert_eq!(
+            super::super::plan::kind_for(
+                &[send_now],
+                "2026-12-06T17:00:00Z".parse().unwrap(),
+                super::super::plan::Schedule::default(),
+            ),
+            super::super::plan::SetKind::Full
+        );
     }
 
     #[test]
@@ -473,7 +511,6 @@ mod tests {
     }
 
     #[test]
-    // Scenario: 拠点外が未設定・切っている・送っている途中なら、今すぐ送るは断る
     fn ch45_now_send_switch_errors_are_distinct() {
         let controls = super::super::controls::Controls::default();
         assert_eq!(
@@ -492,7 +529,6 @@ mod tests {
     }
 
     #[test]
-    // Scenario: 昼に今すぐ送ると、速さを絞って送る
     fn ch45_now_send_uses_the_day_limit_at_13_jst() {
         let at = "2026-12-01T04:00:00Z".parse().unwrap();
         assert_eq!(crate::offsite::sender::upload_limit(at, 2048), Some(2048));
@@ -501,7 +537,6 @@ mod tests {
     }
 
     #[tokio::test]
-    // Scenario: ログインしていなければ、今すぐ送るは断る
     async fn ch45_now_send_requires_json_content_type() {
         let (app, _root) = configured_app(true).await;
         let (status, body) = post(&app, "/backup/offsite/send-now", "").await;
