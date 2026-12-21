@@ -93,6 +93,8 @@ mod ch39_ledger_tests;
 #[cfg(test)]
 mod ch45_place_tests;
 #[cfg(test)]
+mod ch45_scenario_tests;
+#[cfg(test)]
 mod ch45_settings_tests;
 #[cfg(test)]
 mod clock_tests;

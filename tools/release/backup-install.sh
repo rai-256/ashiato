@@ -62,6 +62,8 @@ scenario_names=(
   'repair の後も、予定と入切は変わらず、案内に画面が出る'
   '記録を残して消して入れ直しても、予定と入切は変わらない'
   '予定と入切のファイルは、サーバだけが書ける'
+  '予定は起こし直しても repair の後も変わらない'
+  '入切は起こし直しても repair の後も変わらない'
 )
 list_scenarios() { printf '%s\n' "${scenario_names[@]}"; }
 
@@ -1043,7 +1045,7 @@ PY
   chosen_id="$(json_get "$SETTINGS" "$CHOSEN_ID_KEY")"
   code="$(web_put /backup/settings/local "{\"hour\":4,\"frequency\":\"daily\",\"full_weekday\":\"sun\",\"password\":\"$SCREEN_PASSWORD\"}" "$body")"
   [[ "$code" == 200 ]] || die '画面の予定を保存できない'
-  code="$(web_put /backup/settings/offsite "{\"url\":\"rest:http://127.0.0.1:8001/repo\",\"password\":\"$SCREEN_PASSWORD\"}" "$body")"
+  code="$(web_put /backup/settings/offsite "{\"url\":\"rest:http://127.0.0.1:8001/repo\",\"login_password\":\"$SCREEN_PASSWORD\"}" "$body")"
   [[ "$code" == 200 ]] || die '画面の送り先を保存できない'
   run_setup "$out" backup-encrypt on || die 'backup-encrypt が失敗'
   wait_healthz
@@ -1238,20 +1240,23 @@ check_backup_dir() {
 
 # 置き場を選んだまま、更新・repair・消す。$1 = 試験の旧 zip、$2 = 試験の新 zip
 check_backup_dir_lifecycle() {
-  local out="$WORK/lifecycle.out" e keys before manifests set_dir controls_before code body url_before offsite_before place_before id_before off_since_before
+  local out="$WORK/lifecycle.out" e keys before manifests set_dir controls_before code body url_before offsite_before place_before id_before off_since_before offsite_off_since_before
   e="$(sets_of "$DRIVE_E")"
   clean_machine
   unpack "$1" old
   must_setup '前の版の初めてのインストール' "$out" install
   wait_healthz
   web_login
-  code="$(web_put /backup/settings/local '{"enabled":false,"frequency":"every_12h","full_weekday":"sat","password":"'"$SCREEN_PASSWORD"'"}' "$WORK/lifecycle-settings.json")"
+  code="$(web_put /backup/settings/local '{"enabled":false,"frequency":"every_6h","hour":1,"full_weekday":"sat","password":"'"$SCREEN_PASSWORD"'"}' "$WORK/lifecycle-settings.json")"
   [[ "$code" == 200 ]] || die '画面の予定と入切を保存できない'
-  code="$(web_put /backup/settings/offsite '{"enabled":false,"password":"'"$SCREEN_PASSWORD"'"}' "$WORK/lifecycle-settings.json")"
+  code="$(web_put /backup/settings/offsite '{"enabled":false,"login_password":"'"$SCREEN_PASSWORD"'"}' "$WORK/lifecycle-settings.json")"
   [[ "$code" == 200 ]] || die '画面の拠点外の入切を保存できない'
   code="$(web_get /backup/settings "$WORK/lifecycle-settings.json")"
   [[ "$code" == 200 ]] || die '画面の予定と入切を読み返せない'
   off_since_before="$(json_path_get "$WORK/lifecycle-settings.json" local.off_since)"
+  offsite_off_since_before="$(json_path_get "$WORK/lifecycle-settings.json" offsite.off_since)"
+  [[ -n "$off_since_before" && "$off_since_before" != None && -n "$offsite_off_since_before" && "$offsite_off_since_before" != None ]] ||
+    die '切った時刻が画面の設定に無い'
   controls_before="$(sha256sum "$STATE/backups/controls.json")"
 
   echo '== Scenario: 予定と入切のファイルは、サーバだけが書ける'
@@ -1276,7 +1281,7 @@ check_backup_dir_lifecycle() {
   assert_equal "$(chosen_keys)" "$keys" '更新の後の選んだ置き場と印'
   web_login
   code="$(web_get /backup/settings "$WORK/lifecycle-settings.json")"
-  [[ "$code" == 200 && "$(json_path_get "$WORK/lifecycle-settings.json" local.frequency)" == every_12h &&
+  [[ "$code" == 200 && "$(json_path_get "$WORK/lifecycle-settings.json" local.frequency)" == every_6h &&
     "$(json_path_get "$WORK/lifecycle-settings.json" local.place)" == "$place_before" &&
     "$(json_get "$SETTINGS" "$CHOSEN_ID_KEY")" == "$id_before" &&
     "$(json_path_get "$WORK/lifecycle-settings.json" offsite.url)" == "$url_before" &&
@@ -1295,10 +1300,20 @@ check_backup_dir_lifecycle() {
   web_login
   code="$(web_get /backup/settings "$WORK/lifecycle-settings.json")"
   [[ "$code" == 200 && "$(json_path_get "$WORK/lifecycle-settings.json" local.enabled)" == False &&
-    "$(json_path_get "$WORK/lifecycle-settings.json" local.frequency)" == every_12h &&
+    "$(json_path_get "$WORK/lifecycle-settings.json" local.frequency)" == every_6h &&
     "$(json_path_get "$WORK/lifecycle-settings.json" offsite.enabled)" == False ]] ||
     die 'repair 後に画面の予定と入切が変わった'
   echo '== Scenario: repair の後も、予定と入切は変わらず、案内に画面が出る'
+  # 更新と走らせ直しでサーバを起こし直し、設定のファイルを退けて repair を走らせた後の画面の設定
+  assert_equal "$(json_path_get "$WORK/lifecycle-settings.json" local.frequency)" every_6h 'repair 後の増分の頻度'
+  assert_equal "$(json_path_get "$WORK/lifecycle-settings.json" local.hour)" 1 'repair 後の始まりの時刻'
+  assert_equal "$(json_path_get "$WORK/lifecycle-settings.json" local.full_weekday)" sat 'repair 後の完全の曜日'
+  echo '== Scenario: 予定は起こし直しても repair の後も変わらない'
+  assert_equal "$(json_path_get "$WORK/lifecycle-settings.json" local.enabled)" False 'repair 後の拠点内の入切'
+  assert_equal "$(json_path_get "$WORK/lifecycle-settings.json" offsite.enabled)" False 'repair 後の拠点外の入切'
+  assert_equal "$(json_path_get "$WORK/lifecycle-settings.json" local.off_since)" "$off_since_before" 'repair 後の拠点内を切った時刻'
+  assert_equal "$(json_path_get "$WORK/lifecycle-settings.json" offsite.off_since)" "$offsite_off_since_before" 'repair 後の拠点外を切った時刻'
+  echo '== Scenario: 入切は起こし直しても repair の後も変わらない'
 
   must_choose "$out" "$DRIVE_E:\\keep"
   manifests="$(set_manifests "$e")"

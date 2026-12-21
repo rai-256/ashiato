@@ -24,10 +24,29 @@ pub struct BackupSettings {
     pub settings_changeable: bool,
 }
 
-#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 pub struct RetainedCopyView {
     pub place: String,
     pub repository: String,
+    /// 前の置き場に届かず、組が残っているかを確かめられない（置き場の行だけ）。
+    #[serde(default)]
+    pub unreachable: bool,
+    /// 元の保管庫の行に添える、手で消す案内（保管庫の行だけ）。
+    pub notice: Option<String>,
+}
+
+/// 元の保管庫の行に添える案内（spec「置き場や送り先を変えた後に、…出し続ける」）。
+pub const REPOSITORY_NOTICE: &str =
+    "元の保管庫へは送らず、12 か月より古い写しも外しません。要らなければ機器で手で消してください";
+
+fn retained_view(copy: controls::RetainedCopy, unreachable: bool) -> RetainedCopyView {
+    let notice = copy.place.is_empty().then(|| REPOSITORY_NOTICE.to_owned());
+    RetainedCopyView {
+        unreachable: unreachable && !copy.place.is_empty(),
+        place: copy.place,
+        repository: copy.repository,
+        notice,
+    }
 }
 
 pub type BackupDrives = Vec<super::place::DriveView>;
@@ -69,7 +88,10 @@ pub struct LocalSettingsRequest {
 pub struct OffsiteSettingsRequest {
     pub enabled: Option<bool>,
     pub url: Option<String>,
+    /// rest-server のパスワード（空は変えない）。
     pub password: Option<String>,
+    /// 守りの弱まる変更に打ち直す、画面のログインのパスワード。
+    pub login_password: Option<String>,
 }
 
 fn error(status: StatusCode, reason: &'static str) -> Response {
@@ -169,17 +191,20 @@ fn response_settings(app: &crate::App) -> Result<BackupSettings, StatusCode> {
             .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
         None => Controls::default(),
     };
+    let mut unreachable_places = std::collections::BTreeSet::new();
     if let Some(config) = config_ref {
         let retained = controls
             .retained
             .iter()
             .enumerate()
             .filter(|(_, copy)| !copy.place.is_empty())
-            .map(|(index, copy)| {
-                let path = PathBuf::from(&copy.place);
-                (index, super::place::count_sets(&path).map_err(|_| ()))
-            })
+            .map(|(index, copy)| (index, count_retained(Path::new(&copy.place))))
             .collect::<Vec<_>>();
+        for (index, count) in &retained {
+            if count.is_err() {
+                unreachable_places.insert(controls.retained[*index].place.clone());
+            }
+        }
         let removable = retained
             .into_iter()
             .filter_map(|(index, count)| (count == Ok(0)).then_some(index))
@@ -266,13 +291,31 @@ fn response_settings(app: &crate::App) -> Result<BackupSettings, StatusCode> {
         retained: controls
             .retained
             .into_iter()
-            .map(|copy| RetainedCopyView {
-                place: copy.place,
-                repository: copy.repository,
+            .map(|copy| {
+                let unreachable = unreachable_places.contains(&copy.place);
+                retained_view(copy, unreachable)
             })
             .collect(),
         settings_changeable: settings_path().is_some(),
     })
+}
+
+/// 前の置き場に目録のある組の数。組の置き場が無くても、置き場の根（ドライブ・選んだフォルダ）に
+/// 届けば 0 とし、根に届かなければ「確かめられない」（`Err`）とする。
+fn count_retained(sets: &Path) -> Result<usize, ()> {
+    match super::place::count_sets(sets) {
+        Ok(count) => Ok(count),
+        Err(error)
+            if error.kind() == std::io::ErrorKind::NotFound
+                && sets
+                    .parent()
+                    .and_then(Path::parent)
+                    .is_some_and(Path::is_dir) =>
+        {
+            Ok(0)
+        }
+        Err(_) => Err(()),
+    }
 }
 
 #[utoipa::path(get, path = "/backup/drives", operation_id = "getBackupDrives", responses((status = 200, body = [super::place::DriveView])))]
@@ -472,7 +515,7 @@ pub async fn put_local(State(app): State<crate::App>, headers: HeaderMap, body: 
         Ok(v) => v,
         Err(_) => return error(StatusCode::UNSUPPORTED_MEDIA_TYPE, "unsupported_media_type"),
     };
-    let request: LocalSettingsRequest = match serde_json::from_value(json_body) {
+    let mut request: LocalSettingsRequest = match serde_json::from_value(json_body) {
         Ok(v) => v,
         Err(_) => return error(StatusCode::BAD_REQUEST, "invalid_schedule"),
     };
@@ -480,6 +523,9 @@ pub async fn put_local(State(app): State<crate::App>, headers: HeaderMap, body: 
         Ok(v) => v,
         Err(_) => return error(StatusCode::INTERNAL_SERVER_ERROR, "not_configured"),
     };
+    // 画面はタブの値をまとめて送るので、今と同じ値は「変えない」として扱う（同じ値で
+    // パスワードを求めない・開発の形で断らない・変えた項目としてログに出さない）
+    drop_unchanged_local(&current, &mut request);
     let needs_password = setting_changes_local(&current, &request);
     let _permit = if needs_password {
         match password_gate(&app, body.clone()).await {
@@ -531,18 +577,25 @@ pub async fn put_local(State(app): State<crate::App>, headers: HeaderMap, body: 
     } else {
         None
     };
-    if request.place.is_some() && request.place.as_deref() != Some(current.local.place.as_str()) {
-        if current.local.place != "default"
-            && !next
-                .retained
-                .iter()
-                .any(|copy| copy.place == current.local.place)
-        {
+    if request.place.is_some() {
+        // 前の置き場（既定の置き場を含む）を残っている写しに足す
+        let previous = if current.local.place == "default" {
+            config.sets_dir.display().to_string()
+        } else {
+            current.local.place.clone()
+        };
+        if !next.retained.iter().any(|copy| copy.place == previous) {
             next.retained.push(controls::RetainedCopy {
-                place: current.local.place.clone(),
+                place: previous,
                 repository: String::new(),
             });
         }
+        // 選び直した置き場は「前の置き場」ではない
+        let now_place = chosen.as_ref().map_or_else(
+            || config.sets_dir.display().to_string(),
+            |selection| selection.sets.display().to_string(),
+        );
+        next.retained.retain(|copy| copy.place != now_place);
     }
     let replacements = replacements_for_local(&request);
     let mut replacements = replacements;
@@ -631,16 +684,22 @@ pub async fn put_offsite(
     if !json_content_type(&headers) {
         return error(StatusCode::UNSUPPORTED_MEDIA_TYPE, "unsupported_media_type");
     }
-    let request: OffsiteSettingsRequest = match serde_json::from_slice(&body) {
+    let mut request: OffsiteSettingsRequest = match serde_json::from_slice(&body) {
         Ok(v) => v,
         Err(_) => return error(StatusCode::UNSUPPORTED_MEDIA_TYPE, "unsupported_media_type"),
     };
+    drop(body);
     let current = match response_settings(&app) {
         Ok(v) => v,
         Err(_) => return error(StatusCode::INTERNAL_SERVER_ERROR, "not_configured"),
     };
+    drop_unchanged_offsite(&current, &mut request);
     if setting_changes_offsite(&current, &request) {
-        if let Err(r) = password_gate(&app, body.clone()).await {
+        // 照らすのは画面のログインのパスワード（`login_password`）。`password` は rest-server のもの
+        let given = Bytes::from(
+            json!({"password": request.login_password.clone().unwrap_or_default()}).to_string(),
+        );
+        if let Err(r) = password_gate(&app, given).await {
             return r;
         }
     }
@@ -663,12 +722,17 @@ pub async fn put_offsite(
     controls.offsite_url_snapshot = current.offsite.url.clone();
     apply_offsite(&mut controls, &request);
     let mut replacements = BTreeMap::new();
+    let mut added = Vec::new();
     if let Some(url) = request.url.clone() {
         if let Some(previous) = current.offsite.url.clone().filter(|old| old != &url) {
-            controls.retained.push(controls::RetainedCopy {
+            let copy = controls::RetainedCopy {
                 place: String::new(),
                 repository: previous,
-            });
+            };
+            if !controls.retained.contains(&copy) {
+                controls.retained.push(copy.clone());
+            }
+            added.push(retained_view(copy, false));
         }
         replacements.insert("ASHIATO_OFFSITE_URL".into(), url.clone());
         controls.offsite_url_snapshot = Some(url.clone());
@@ -697,7 +761,8 @@ pub async fn put_offsite(
         changed.push("offsite_enabled");
     }
     log_settings_changed(&changed);
-    Json(json!({"ok": true})).into_response()
+    // 元の保管庫を足したら、その URL と手で消す案内を応答にも返す
+    Json(json!({"ok": true, "retained": added})).into_response()
 }
 
 fn replacements_for_local(request: &LocalSettingsRequest) -> BTreeMap<String, String> {
@@ -712,14 +777,51 @@ fn replacements_for_local(request: &LocalSettingsRequest) -> BTreeMap<String, St
     replacements
 }
 
+/// 変えた回ごとに 1 行（spec: 変えた項目の名前だけ。値・保管先の URL・パスワードは出さない）。
 fn log_settings_changed(fields: &[&str]) {
-    for field in fields {
-        // log-ok: field は設定項目の固定名だけで、要求値・秘密値を含まない。
-        tracing::info!(
-            kind = "settings_changed",
-            field = *field,
-            "バックアップ設定を変更"
-        );
+    if fields.is_empty() {
+        return;
+    }
+    let fields = fields.join(",");
+    // log-ok: fields は設定項目の固定名だけで、要求値・秘密値を含まない。
+    tracing::info!(
+        kind = "settings_changed",
+        fields = %fields,
+        "バックアップ設定を変更"
+    );
+}
+
+/// 今と同じ値を求めから外す（変えない値として扱う）。
+fn drop_unchanged_local(current: &BackupSettings, request: &mut LocalSettingsRequest) {
+    if request.enabled == Some(current.local.enabled) {
+        request.enabled = None;
+    }
+    if request.frequency.as_deref() == Some(current.local.frequency.as_str()) {
+        request.frequency = None;
+    }
+    if request.hour == Some(current.local.hour) {
+        request.hour = None;
+    }
+    if request.full_weekday.as_deref() == Some(current.local.full_weekday.as_str()) {
+        request.full_weekday = None;
+    }
+    if request.encrypt == Some(current.local.encrypt) {
+        request.encrypt = None;
+    }
+    if request.place.as_deref() == Some(current.local.place.as_str()) {
+        request.place = None;
+    }
+}
+
+fn drop_unchanged_offsite(current: &BackupSettings, request: &mut OffsiteSettingsRequest) {
+    if request.enabled == Some(current.offsite.enabled) {
+        request.enabled = None;
+    }
+    if request.url.is_some() && request.url == current.offsite.url {
+        request.url = None;
+    }
+    if request.password.as_deref() == Some("") {
+        request.password = None;
     }
 }
 
@@ -853,6 +955,7 @@ mod tests {
             enabled: None,
             url: None,
             password: Some(String::new()),
+            login_password: None,
         };
         assert!(!setting_changes_offsite(
             &BackupSettings {
@@ -990,6 +1093,7 @@ mod tests {
                 enabled: Some(false),
                 url: None,
                 password: None,
+                login_password: None,
             },
         );
         assert!(!controls.offsite.enabled);

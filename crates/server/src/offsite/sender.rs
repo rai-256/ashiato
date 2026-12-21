@@ -1187,7 +1187,10 @@ mod tests {
     #[test]
     fn ch45_offsite_reconciles_only_when_switch_changes() {
         let (root, mut sender) = sender_with_offsite_switch(Some(true));
-        assert!(!sender.should_reconcile_on_review(), "起動は入れ直しではない");
+        assert!(
+            !sender.should_reconcile_on_review(),
+            "起動は入れ直しではない"
+        );
         let file = root.path().join("state/backups/controls.json");
         let mut controls = crate::backup::controls::read_or_default(&file).unwrap();
         controls.offsite.enabled = false;

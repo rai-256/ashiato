@@ -22,7 +22,7 @@ export type OffsiteBackupSettings = {
 export type BackupSettings = {
   local: LocalBackupSettings;
   offsite: OffsiteBackupSettings;
-  retained: { place: string; repository: string }[];
+  retained: { place: string; repository: string; unreachable?: boolean; notice?: string | null }[];
   settings_changeable: boolean;
 };
 export type BackupDrive = {

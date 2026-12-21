@@ -6587,11 +6587,19 @@
               "null"
             ]
           },
+          "login_password": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "守りの弱まる変更に打ち直す、画面のログインのパスワード。"
+          },
           "password": {
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "description": "rest-server のパスワード（空は変えない）。"
           },
           "url": {
             "type": [
@@ -7624,11 +7632,22 @@
           "repository"
         ],
         "properties": {
+          "notice": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "元の保管庫の行に添える、手で消す案内（保管庫の行だけ）。"
+          },
           "place": {
             "type": "string"
           },
           "repository": {
             "type": "string"
+          },
+          "unreachable": {
+            "type": "boolean",
+            "description": "前の置き場に届かず、組が残っているかを確かめられない（置き場の行だけ）。"
           }
         }
       },

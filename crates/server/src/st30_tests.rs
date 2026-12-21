@@ -3365,6 +3365,57 @@ pub(crate) mod sched {
         assert_eq!(sets(&site).len(), 2);
     }
 
+    // Scenario: 取っている途中に予定を変えても、その組は止まらない
+    #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
+    async fn ch45_sched_schedule_change_during_a_full_round_keeps_the_round() {
+        use axum::http::{header, Method, Request, StatusCode};
+        use tower::ServiceExt as _;
+
+        // 画面の設定の口は設定のファイルの場所をプロセスの環境から読む（開発の形で起こす）
+        let _env_lock = crate::st55_tests::env_lock();
+        let _env =
+            crate::st55_tests::EnvRestore::save(&["ASHIATO_SERVICE_MODE", "ASHIATO_SETTINGS_PATH"]);
+        std::env::remove_var("ASHIATO_SERVICE_MODE");
+        std::env::remove_var("ASHIATO_SETTINGS_PATH");
+        let site = Site::new().await;
+        let (config, _) = paused_config(&site);
+        let controls_file = config.controls_file();
+        let app = crate::App::for_test(site.pool.clone(), "test-token-0123456789abcdef")
+            .with_backup(Some(config));
+        let cookie = crate::testdb::web_cookie(&app, app.web_password_for_test()).await;
+        let _hold = freeze();
+        let (mut server, mark) = start_a_paused_round(&site, MaintenanceLock::default()).await;
+        assert!(sets(&site).is_empty(), "組を取っている途中でない");
+
+        let response = crate::router(app.clone())
+            .oneshot(
+                Request::builder()
+                    .method(Method::PUT)
+                    .uri("/backup/settings/local")
+                    .header(header::COOKIE, &cookie)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(axum::body::Body::from(r#"{"hour":5}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            crate::backup::controls::read(&controls_file).unwrap().hour,
+            5
+        );
+
+        // 止めていた回を先へ進めると、その組は取れる（同じ予定の仕事のまま）
+        finish_the_paused_round(&mut server, &mark).await;
+        assert!(!server.task.is_finished(), "予定の仕事が起き直した");
+        let taken = sets(&site);
+        assert_eq!(taken.len(), 1);
+        assert_eq!(taken[0].manifest.kind, SetKind::Full);
+        assert_eq!(site.calls("pg_basebackup").len(), 1);
+        assert_eq!(site.status().last_failure, None);
+    }
+
     // Scenario: 更新の途中の印がある間は取らない
     #[tokio::test]
     async fn st30_sched_update_mark_holds_the_round() {
@@ -3832,7 +3883,10 @@ mod status {
         .unwrap();
         let status = read(&app_of(&site, site.pool.clone())).await;
         assert_eq!(status["local"]["last_retention_only"]["deleted"], 3);
-        assert_eq!(status["local"]["last_retention_only"]["reason"], Value::Null);
+        assert_eq!(
+            status["local"]["last_retention_only"]["reason"],
+            Value::Null
+        );
     }
 
     // Scenario: 今すぐの求めを待っている間は、状態にそう出る

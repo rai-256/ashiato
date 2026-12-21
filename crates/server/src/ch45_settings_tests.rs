@@ -285,6 +285,9 @@ async fn ch45_settings_http_round_trip_reads_and_writes_all_setting_ends() {
         assert_eq!(response.status(), StatusCode::FORBIDDEN);
     }
 
+    // 鍵が無いまま、切っている暗号化を入れる（同じ値は「変えない」なので、切ってから送る）
+    super::service::replace_setting_at(&settings, "ASHIATO_BACKUP_ENCRYPT", "false").unwrap();
+    let before_no_key = std::fs::read(&settings).unwrap();
     let response = super::router(app.clone())
         .oneshot(
             Request::builder()
@@ -298,6 +301,7 @@ async fn ch45_settings_http_round_trip_reads_and_writes_all_setting_ends() {
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::CONFLICT);
+    assert_eq!(std::fs::read(&settings).unwrap(), before_no_key);
 
     for (body, status) in [
         (
@@ -309,11 +313,11 @@ async fn ch45_settings_http_round_trip_reads_and_writes_all_setting_ends() {
             StatusCode::FORBIDDEN,
         ),
         (
-            format!(r#"{{"url":"http://backup.example/","password":"{password}"}}"#),
+            format!(r#"{{"url":"http://backup.example/","login_password":"{password}"}}"#),
             StatusCode::BAD_REQUEST,
         ),
         (
-            format!(r#"{{"url":"rest:ftp://x/","password":"{password}"}}"#),
+            format!(r#"{{"url":"rest:ftp://x/","login_password":"{password}"}}"#),
             StatusCode::BAD_REQUEST,
         ),
     ] {
@@ -371,7 +375,7 @@ async fn ch45_settings_http_round_trip_reads_and_writes_all_setting_ends() {
                 .header(header::COOKIE, &cookie)
                 .header(header::CONTENT_TYPE, "application/json")
                 .body(Body::from(format!(
-                    r#"{{"url":"rest:https://host:443/r","password":"{password}"}}"#
+                    r#"{{"url":"rest:https://host:443/r","password":"new-rest-password","login_password":"{password}"}}"#
                 )))
                 .unwrap(),
         )
