@@ -28,6 +28,7 @@
 | 13.1 | 人間の確認（本物の外付け） | `[ ]` | 見ていない |
 
 ## R1. サーバが作る置き場の権限は、サーバ自身の読み返しの比べ方で「既定の置き場と違う」になる（Windows では画面で選んだ置き場が `place_unusable` / `permissions` で断られる見込み）
+- 処置: fixed D7
 - 成果物: `crates/server/src/backup/place.rs:348`（作る SDDL）/ `crates/server/src/backup/place.rs:51-64`（`same_acl`）/ `crates/installer/src/backup_dir.rs:265-270`（インストーラの `same_acl`）/ `tools/release/backup-install.sh:224-230`
 - 根拠: `place.rs` の `same_acl` を書き換えずに抜き出して計算した → P1 の既定の置き場と `place.rs:348` で作る形の比較が `server_created_same=false`、インストーラの試験の値の組も `installer_vectors_same=false`（詳しくは下）
   - `place.rs:348` は ACE に継承の印を付けずに作る: `D:P(A;;0x1301bf;;;{service})(A;;0x1200a9;;;{owner})`。P1 の実測（`premise-checks/p1-result-2026-12-19.txt`）とインストーラ（`backup_dir.rs:277` の `(A;OICI;…)`）は `OICI` で作っている
@@ -41,6 +42,7 @@
 - 提案: `place.rs:348` を `(A;OICI;…)` にする。サーバの `same_acl` は、インストーラと同じく「選んだ側が保護されていること」だけを見る（既定の置き場の `AI`・`ID` は許す）。上の 2 組（P1 の値・インストーラの試験の値）を `place.rs` の単体試験に入れ、merge の前に `install-windows` を緑にする
 
 ## R2. 画面の e2e が、印を置いた Scenario の主張の一部しか観ていない（3 か所を消しても、その 3 か所を観る試験は落ちない）
+- 処置: fixed 11.2
 - 成果物: `web/e2e/ch45-backup-controls.spec.ts:78-87` / `web/src/BackupPanel.tsx:50,122,128`
 - 根拠: `BackupPanel.tsx` の 3 か所を一度に消した。`{offsite.password_set && <p>{m.passwordSaved}</p>}` → `{null}`、状態の 1 行目の `${status.local.taking !== null ? m.taking : ""}` → 空、残っている写しの前の置き場の行 → `null`。その上で `npx playwright test e2e/ch45-backup-controls.spec.ts` を走らせると **`18 passed`・rc=0** だった（`git checkout` で戻し、前後の `git diff | md5sum` は同じ `d41d8cd9…`）。
   対照の実験: 同じ 3 か所に加えて、鍵の指紋の行（`{offsite.key_fingerprint && …}`）も消して流した。結果は **`1 failed`（`鍵の指紋だけを表示する`）・`17 passed`** で、落ちたのは指紋の 1 本だけだった。`tools/stack.sh` は変えたソースから画面を作り直している（ログに `== 画面を build`）。消した 3 か所が本物のブラウザに届いたうえで、どの試験も観ていない。戻した後に流し直すと `18 passed`。Scenario ごとに観ていないもの:
@@ -71,6 +73,7 @@
 - 提案: 落ちた回の状態から原因を切り分ける。試験の待ち方なら、`tick` が前の失敗の処理を終えてから進むよう直す。送る仕事の側なら、前の日の失敗の後に次の日の保持だけの回を落とさないよう直す。直したら `ch45_offsite_` を 10 回続けて流して緑を見る
 
 ## R5. ST33 の e2e「書き終えた後の操作できる要素」の守りから、バックアップの節がまるごと外れた
+- 処置: fixed 12.2
 - 成果物: `web/e2e/settings-export.spec.ts:515-517`
 - 根拠: 実行で確かめた。バックアップの節の「保存」ボタンに `download: "x.zip"` を付け（R2 の対照の実験と同じ回。戻した）、`npx playwright test e2e/settings-export.spec.ts -g "書き終えた後の操作できる要素"` を流すと **`1 passed`・rc=0**。`download` 属性の付いた要素があっても、ST33 の守りは落ちない。差分は `git diff fa0529f8..HEAD -- web/e2e/settings-export.spec.ts` で見た。`els.filter((el) => el.closest('[data-testid="backup-section"]') === null)` が足されていて、節の中の要素は `download` 属性・`file:` のリンク・`.zip` のリンクの検査からも外れる（外す理由として書かれているのは「保存」の文字だけ）。st30・st31・ch39 の既存の試験の行は消えていない（`git diff … | grep '^-'` は空。`collector_scope_tests.rs` は path の引数の値を 1 行足しただけ）
 - kind: technical
@@ -141,24 +144,28 @@ R3（壊れた `controls.json` から戻る道が無い。退避しないと残�
 見た: Claude Code の組み込みの `/code-review`（12 件）。写しは scripts/code_review_record.py
 
 ## R7. The 今すぐ取る and 今すぐ送る buttons fail on every click. `takeNow`/`sendNow` POST with no `Content-Type` header, but `now::begin` in crates/server/src/backup/now.rs rejects any request that is not `application/json` with 415. The panel then shows the generic not-saved notice. The e2e and vitest suites mock these endpoints, so they never catch it. Fix: send `headers: {"Content-Type": "application/json"}` with a body such as `"{}"`, or drop the content-type check for these empty-body POSTs.
+- 処置: fixed 11.2
 - 成果物: web/src/BackupPanel.tsx:77
 - 根拠: A logged-in user presses 今すぐ取る. fetch('/api/backup/take-now', {method:'POST'}) goes out without Content-Type, the server returns 415 unsupported_media_type, no backup is taken, and the UI says 保存できません.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 
 ## R8. After the user changes the backup place in the UI, take-now and send-now still write to the old place. `begin` clones `app.backup`, the config fixed at startup. The scheduler reloads its config from server.json (`reload_settings`), but `run_now`, `planned_kind` and the send-now `set_dir` keep the stale `chosen` sets_dir. Fix: rebuild the config with `reload_config_from_settings` (or `refreshed_config`) before calling `run_now`, as the scheduler does.
+- 処置: fixed D13
 - 成果物: crates/server/src/backup/now.rs:97
 - 根拠: The user moves the place from default to E: through PUT /backup/settings/local, which updates server.json without a restart. Pressing 今すぐ取る then writes the set to the old place, which is now listed as a leftover copy. Send-now looks for the set under the stale path.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 
 ## R9. `retry_offsite` now starts a blocking task on every review, and each task waits on the sender lock with `lock_sender`. The old code used `try_lock` and spawned nothing while the sender was busy. During a long offsite send, one blocked thread piles up per POLL. They can fill tokio's blocking pool, which stalls every other `spawn_blocking` (status reads, set scans, alert reads). Fix: keep the `try_lock` guard and skip the review while the sender is held.
+- 処置: fixed D4
 - 成果物: crates/server/src/backup/mod.rs:547
 - 根拠: A first full upload to a slow REST repository takes several hours. Each POLL adds a thread blocked on the Mutex. Hundreds accumulate, and `/backup-status` and the backup runs, which use `spawn_blocking`, hang or slow down badly.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 
 ## R10. When local is on and offsite is off, `retention_only_due` decides from the offsite `last_retention_only`. Only `sender.retain_only` writes that value. If no sender exists (`self.sender` is None because `Sender::new` failed), the value never updates and `review` returns early on every pass after the daily start time. Scheduled local backups then never run while offsite is off. Fix: in that branch, skip the retention-only path (or record the timestamp) when there is no sender, and keep it from blocking the scheduled backup decision.
+- 処置: fixed D5
 - 成果物: crates/server/src/backup/mod.rs:754
 - 根拠: Sender creation fails at boot (for example the staging cleanup errors) and the user turns offsite off. From the start hour onward, every review runs retention only and returns, so no local set is taken all day, every day.（確かさ 2）
 - kind: technical
@@ -171,24 +178,28 @@ R3（壊れた `controls.json` から戻る道が無い。退避しないと残�
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 
 ## R12. `delete_leftover_repo` removes `controls.retained[index]` by position and does not check that the entry is a repository entry (place empty). Each GET can reorder or shrink the list (it drops empty places and appends snapshots), so an index the UI took from an earlier GET can point at a different entry, including a local place. It also asks for no password, unlike other destructive changes. Fix: identify the entry by its content (place and repository), reject entries whose place is not empty, and reconsider the password gate.
+- 処置: fixed D11
 - 成果物: crates/server/src/backup/settings.rs:600
 - 根拠: The UI lists [repoA, placeB]. Another GET drops an empty place in front of them, which shifts the indexes. Clicking 片付ける on repoA sends DELETE /leftovers/repos/1 and removes placeB's record instead.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 
 ## R13. Once a drive has been chosen, no place radio button is checked. The server reports `local.place` as a full path (`<root>\ashiato-backups\<name>`, from `place_from_values`), while the radio values are drive names such as `E:`. `checked={local.place === drive.name}` is never true, so the UI looks as if neither default nor the chosen drive is selected. Fix: mark the drive checked using `drive.place` or a match on the drive root, or have the API return the drive name.
+- 処置: fixed D13
 - 成果物: web/src/BackupPanel.tsx:106
 - 根拠: The user picks E: and saves. After the reload, settings.local.place is 'E:\\ashiato-backups\\ashiato', so no radio is checked and the user cannot see where backups go.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 
 ## R14. On Windows, the place the user just chose is listed as a leftover copy on every page load. `SETS = "ashiato-backups/sets"` is joined in one piece, so `selection.sets.display()` is `E:\ashiato-backups/sets` with a forward slash. `put_local` stores that string in `chosen_place_snapshot` and compares it in `retain(copy.place != now_place)`. `response_settings` compares it as a string against `config.chosen.sets_dir`, which is `E:\ashiato-backups\sets`. The strings never match, so each GET pushes the current place into `retained`, and because it holds sets it is never pruned. Fix: build the path with `.join("ashiato-backups").join(sets_name)`, or compare `Path`s instead of display strings.
+- 処置: fixed D13
 - 成果物: crates/server/src/backup/place.rs:10
 - 根拠: On a Windows server the user selects E: and saves. The next GET /backup/settings sees snapshot 'E:\\ashiato-backups/sets' != current 'E:\\ashiato-backups\\sets', appends it to retained, and the panel shows the active backup place as 残っている写し.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 
 ## R15. Dev-channel builds write the place mark into the wrong folder. `selected_sets` always returns `<drive>\ashiato-backups\sets`, but `BackupConfig::from_values` uses `sets-dev` for Channel::Dev (`root/ashiato-backups/sets-dev`). The dev server therefore writes `place.json` and the ID into `sets` while it probes `sets-dev` for the mark. The chosen place is treated as unavailable or mismatched, and the snapshot comparison also flags the current place as a leftover. Fix: pass the channel's sets name into `selected_sets`/`select_place` (and into `drives()`'s place match).
+- 処置: fixed D13
 - 成果物: crates/server/src/backup/place.rs:279
 - 根拠: A dev build user picks E:. The mark lands in E:\\ashiato-backups\\sets, server.json gets CHOSEN_DIR=E:\\ with the new ID, and the scheduler probes E:\\ashiato-backups\\sets-dev, finds no matching mark, and reports chosen_unavailable instead of backing up to E:.（確かさ 2）
 - kind: technical
@@ -201,12 +212,14 @@ R3（壊れた `controls.json` から戻る道が無い。退避しないと残�
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 
 ## R17. The CH45 Windows release check asserts values the server never produces, so the real run always fails. `assert_ch45_drive_view` expects an exFAT drive to have reason `no_permissions`, but `place::drives` reports `filesystem`. The PUT check reads `json["reason"] == "permissions"`, but the handler returns `{"error": ...}`, and the reason for an exFAT drive is `filesystem` (from `selected_sets`). The Linux self-test only feeds fabricated `no_permissions` data, so it passes. Fix: assert `reason == "filesystem"` in the drive view and read `["error"] == "filesystem"` from the PUT response.
+- 処置: fixed 10.1
 - 成果物: tools/release/backup-install.sh:135
 - 根拠: Running the backup-install scenario on Windows with an exFAT VHD as DRIVE_X: the /backup/drives entry has reason 'filesystem', assert_drive_view fails with an AssertionError, and the scenario dies before any CH45 web checks run.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 
 ## R18. `put_offsite` drops the login-check permit as soon as `password_gate` returns (`if let Err(r) = ...`), while `put_local` keeps it as `_permit` until the write is done. web_session says the permit must be held until the replacement finishes, so a concurrent secret or password change can now interleave with the offsite settings write after the check. Fix: bind the permit (`let _permit = ...`) and hold it through `write_controls_and_settings`, as put_local does.
+- 処置: fixed D9
 - 成果物: crates/server/src/backup/settings.rs:702
 - 根拠: The login password is changed concurrently while a PUT /backup/settings/offsite checked against the old password. The offsite URL or password change commits after the secret swap, under a check that is no longer valid.（確かさ 2）
 - kind: technical

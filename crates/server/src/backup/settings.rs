@@ -348,6 +348,12 @@ fn refreshed_config<'a>(
     }
 }
 
+/// 「今すぐ」は設定変更の直後にも、その変更後の置き場へ書く。
+pub(crate) fn current_config(app: &crate::App) -> Option<super::run::BackupConfig> {
+    let values = load_server(settings_path().as_deref()).ok()?;
+    refreshed_config(app, &values).map(std::borrow::Cow::into_owned)
+}
+
 #[allow(clippy::result_large_err)]
 async fn authorize_web(app: &crate::App, headers: &HeaderMap) -> Result<(), Response> {
     match crate::authorize(app, headers).await {
@@ -570,7 +576,14 @@ pub async fn put_local(State(app): State<crate::App>, headers: HeaderMap, body: 
         return error(StatusCode::BAD_REQUEST, "invalid_schedule");
     }
     let chosen = if let Some(place) = chosen_place {
-        match super::place::select_place(place) {
+        match super::place::select_place(
+            place,
+            config
+                .sets_dir
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or("sets"),
+        ) {
             Ok(selection) => Some(selection),
             Err(reason) => return error(StatusCode::BAD_REQUEST, reason),
         }
@@ -665,6 +678,9 @@ pub async fn delete_leftover_repo(
     if index >= controls.retained.len() {
         return error(StatusCode::NOT_FOUND, "not_found");
     }
+    if !controls.retained[index].place.is_empty() {
+        return error(StatusCode::NOT_FOUND, "not_found");
+    }
     controls.retained.remove(index);
     if controls::write(&config.controls_file(), &controls).is_err() {
         return error(StatusCode::INTERNAL_SERVER_ERROR, "not_saved");
@@ -694,15 +710,18 @@ pub async fn put_offsite(
         Err(_) => return error(StatusCode::INTERNAL_SERVER_ERROR, "not_configured"),
     };
     drop_unchanged_offsite(&current, &mut request);
-    if setting_changes_offsite(&current, &request) {
+    let _permit = if setting_changes_offsite(&current, &request) {
         // 照らすのは画面のログインのパスワード（`login_password`）。`password` は rest-server のもの
         let given = Bytes::from(
             json!({"password": request.login_password.clone().unwrap_or_default()}).to_string(),
         );
-        if let Err(r) = password_gate(&app, given).await {
-            return r;
+        match password_gate(&app, given).await {
+            Ok(permit) => Some(permit),
+            Err(response) => return response,
         }
-    }
+    } else {
+        None
+    };
     if (request.url.is_some() || request.password.as_deref().is_some_and(|p| !p.is_empty()))
         && settings_path().is_none()
     {

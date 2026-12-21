@@ -82,7 +82,7 @@ export function BackupPanel(): React.ReactElement {
     if (busy) return;
     setBusy(true);
     try {
-      await actionError(await fetch("/api/backup/take-now", { method: "POST" }));
+      await actionError(await fetch("/api/backup/take-now", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }));
       await reload();
     } catch { setNotice(m.notSaved); } finally { setBusy(false); }
   };
@@ -90,7 +90,7 @@ export function BackupPanel(): React.ReactElement {
     if (busy) return;
     setBusy(true);
     try {
-      await actionError(await fetch("/api/backup/offsite/send-now", { method: "POST" }));
+      await actionError(await fetch("/api/backup/offsite/send-now", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }));
       await reload();
     } catch { setNotice(m.notSaved); } finally { setBusy(false); }
   };
@@ -112,7 +112,7 @@ export function BackupPanel(): React.ReactElement {
       <label style={{ display: "block", marginBottom: 6 }}>{m.weekday}<select aria-label={m.weekday} value={local.full_weekday} onChange={(e) => updateLocal({ full_weekday: e.target.value as typeof local.full_weekday })} style={inputStyle(c)}>{(["sun", "mon", "tue", "wed", "thu", "fri", "sat"] as const).map((day) => <option key={day} value={day}>{m.days[day]}</option>)}</select></label>
       <label style={{ display: "block", marginBottom: 6 }}>{m.encrypt}<input aria-label={m.encrypt} type="checkbox" checked={local.encrypt} disabled={noKey && !local.encrypt} onChange={(e) => updateLocal({ encrypt: e.target.checked })} /></label>
       {noKey && <p>{m.keyCommand}</p>}
-      <fieldset style={{ border: 0, padding: 0, margin: "0 0 8px" }}><legend>{m.place}</legend>{<label style={{ display: "block" }}><input type="radio" name="backup-place" value="default" checked={local.place === "default"} onChange={() => updateLocal({ place: "default" })} />{m.defaultPlace}</label>}{drives.map((drive) => <label key={drive.name} style={{ display: "block" }}><input type="radio" name="backup-place" value={drive.name} disabled={!drive.selectable} checked={local.place === drive.name} onChange={() => updateLocal({ place: drive.name })} />{driveLabel(drive)} {!drive.selectable && reason(drive)}</label>)}</fieldset>
+      <fieldset style={{ border: 0, padding: 0, margin: "0 0 8px" }}><legend>{m.place}</legend>{<label style={{ display: "block" }}><input type="radio" name="backup-place" value="default" checked={local.place === "default"} onChange={() => updateLocal({ place: "default" })} />{m.defaultPlace}</label>}{drives.map((drive) => <label key={drive.name} style={{ display: "block" }}><input type="radio" name="backup-place" value={drive.name} disabled={!drive.selectable} checked={local.place === drive.name || local.place === drive.place} onChange={() => updateLocal({ place: drive.name })} />{driveLabel(drive)} {!drive.selectable && reason(drive)}</label>)}</fieldset>
       <button type="button" disabled={localOff || busy || status.local.now_pending} onClick={() => void takeNow()} {...{ [FOCUS_ATTR]: "" }} style={controlStyle(c)}>{m.takeNow}</button>
     </div> : <div data-testid="backup-offsite-controls">
       {noKey && <p>{m.keyCommand}</p>}

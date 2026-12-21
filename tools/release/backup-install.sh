@@ -132,7 +132,7 @@ PY
 assert_ch45_drive_view() {
   local file="$1" ntfs="$2" exfat="$3"
   assert_drive_view "$file" "$ntfs:" true ''
-  assert_drive_view "$file" "$exfat:" false no_permissions
+  assert_drive_view "$file" "$exfat:" false filesystem
 }
 
 # 値は「LOGIN|REPLICATION|管理者|役割を作れる|継ぐ役割の数|権限のある記録の表の数|記録の表の数」
@@ -971,7 +971,7 @@ check_ch45_backup_web() {
     [[ "$code" == 400 ]] || die 'exFAT の置き場を画面が断らない'
     PY - "$body" <<'PY'
 import json, sys
-assert json.load(open(sys.argv[1], encoding="utf-8"))["reason"] == "permissions"
+assert json.load(open(sys.argv[1], encoding="utf-8"))["error"] == "filesystem"
 PY
     [[ ! -e "$x" ]] || die '断った exFAT の置き場が作られた'
     assert_equal "$(settings_digest)" "$digest" 'exFAT を断った後の設定'
@@ -1379,7 +1379,7 @@ self_test() {
   expect_fail assert_equal off on 'x'
   assert_http_status 200 200 'HTTP'
   expect_fail assert_http_status 400 200 'HTTP'
-  printf '[{"name":"E:","selectable":true},{"name":"X:","selectable":false,"reason":"no_permissions"}]\n' >"$WORK/drives.json"
+  printf '[{"name":"E:","selectable":true},{"name":"X:","selectable":false,"reason":"filesystem"}]\n' >"$WORK/drives.json"
   assert_ch45_drive_view "$WORK/drives.json" E X
   expect_fail assert_ch45_drive_view "$WORK/drives.json" X E
 

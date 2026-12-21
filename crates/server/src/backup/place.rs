@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 const MARK: &str = "place.json";
-const SETS: &str = "ashiato-backups/sets";
+const SETS_DIR: &str = "ashiato-backups";
 
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 #[schema(as = BackupDriveView)]
@@ -49,13 +49,13 @@ pub fn is_drive_value(value: &str) -> bool {
 
 /// SDDL の DACL を順序に依らず比較する。継承した ACE の印は比較から外す。
 pub fn same_acl(default_sddl: &str, chosen_sddl: &str) -> bool {
-    let Some((default_protected, mut default_entries)) = acl_entries(default_sddl) else {
+    let Some((_default_protected, mut default_entries)) = acl_entries(default_sddl) else {
         return false;
     };
     let Some((chosen_protected, mut chosen_entries)) = acl_entries(chosen_sddl) else {
         return false;
     };
-    if !chosen_protected || !default_protected {
+    if !chosen_protected {
         return false;
     }
     default_entries.sort();
@@ -121,7 +121,7 @@ pub fn drives(current: Option<&Path>) -> Vec<DriveView> {
     for drive in &mut result {
         drive.place = current.and_then(|path| {
             drive_root(&drive.name)
-                .map(|root| root.join(SETS))
+                .map(|root| root.join(SETS_DIR).join(sets_name(current)))
                 .filter(|sets| path == sets)
                 .map(|p| p.display().to_string())
         });
@@ -245,7 +245,14 @@ fn drive_root(name: &str) -> Option<PathBuf> {
     }
 }
 
-pub fn selected_sets(value: &str) -> Result<PathBuf, &'static str> {
+fn sets_name(current: Option<&Path>) -> &str {
+    current
+        .and_then(Path::file_name)
+        .and_then(|name| name.to_str())
+        .unwrap_or("sets")
+}
+
+pub fn selected_sets(value: &str, sets_name: &str) -> Result<PathBuf, &'static str> {
     if !is_drive_value(value) {
         return Err("invalid");
     }
@@ -265,7 +272,7 @@ pub fn selected_sets(value: &str) -> Result<PathBuf, &'static str> {
             });
         }
     }
-    Ok(root.join(SETS))
+    Ok(root.join(SETS_DIR).join(sets_name))
 }
 
 #[derive(Debug)]
@@ -286,8 +293,8 @@ impl PlaceSelection {
     }
 }
 
-pub fn select_place(value: &str) -> Result<PlaceSelection, &'static str> {
-    let sets = selected_sets(value)?;
+pub fn select_place(value: &str, sets_name: &str) -> Result<PlaceSelection, &'static str> {
+    let sets = selected_sets(value, sets_name)?;
     let existed = sets.exists();
     if !existed {
         create_place_dir(&sets).map_err(|_| "permissions")?;
@@ -345,7 +352,7 @@ fn create_place_dir(path: &Path) -> io::Result<()> {
             )
         })?;
         let sddl = format!(
-            "O:{service_sid}G:{service_sid}D:P(A;;0x1301bf;;;{service_sid})(A;;0x1200a9;;;{owner_sid})"
+            "O:{service_sid}G:{service_sid}D:P(A;OICI;0x1301bf;;;{service_sid})(A;OICI;0x1200a9;;;{owner_sid})"
         );
         ashiato_winsvc::create_secure_directory_tree(path, &sddl).map_err(io::Error::other)
     }

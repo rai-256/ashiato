@@ -237,10 +237,14 @@ fn ch45_place_same_acl_ignores_order() {
 }
 
 #[test]
-fn ch45_place_same_acl_requires_protected_dacl() {
-    assert!(!same_acl(
+fn ch45_place_same_acl_requires_chosen_protected_dacl() {
+    assert!(same_acl(
         "D:(A;OICI;0x1;;;S-1-1)",
         "D:P(A;OICI;0x1;;;S-1-1)"
+    ));
+    assert!(!same_acl(
+        "D:P(A;OICI;0x1;;;S-1-1)",
+        "D:(A;OICI;0x1;;;S-1-1)"
     ));
     assert!(!same_acl("", ""));
 }

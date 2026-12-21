@@ -546,7 +546,9 @@ impl Schedule {
         let now = (self.clock)();
         let config = self.config.clone();
         drop(tokio::task::spawn_blocking(move || {
-            let mut sender = lock_sender(&sender);
+            let Ok(mut sender) = sender.try_lock() else {
+                return;
+            };
             sender.refresh_sets_dir(config.current_place().dir);
             if sender.retry_due(now) {
                 let _ = sender.retry_if_due(now);
@@ -752,6 +754,9 @@ impl Schedule {
                 return read_status(&config)
                     .last_attempt
                     .is_none_or(|last| last < due);
+            }
+            if config.offsite.repository.is_none() {
+                return false;
             }
             crate::offsite::status::read(&config.offsite.state_dir)
                 .last_retention_only

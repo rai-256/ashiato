@@ -94,9 +94,8 @@ async fn begin(
         .backup_now
         .try_start()
         .map_err(|_| error(StatusCode::CONFLICT, "busy"))?;
-    let config = app
-        .backup
-        .clone()
+    let config = super::settings::current_config(app)
+        .or_else(|| app.backup.clone())
         .ok_or_else(|| error(StatusCode::CONFLICT, "not_configured"))?;
     let controls = super::controls::read_or_default(&config.controls_file())
         .map_err(|_| error(StatusCode::CONFLICT, "not_configured"))?;
