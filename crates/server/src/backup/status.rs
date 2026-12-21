@@ -45,6 +45,7 @@ pub(super) struct Counted {
 /// 状態の口の応答（欄と語は spec「バックアップの状態を、画面のログインが要る口とログで読める」）。
 #[derive(Debug, Default, Serialize, utoipa::ToSchema)]
 pub struct BackupStatus {
+    pub local: LocalBackupStatus,
     /// 最後に取れた組。
     pub last_success: Option<BackupSuccess>,
     /// 最後の失敗。
@@ -63,6 +64,9 @@ pub struct BackupStatus {
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct OffsiteStatus {
+    pub enabled: bool,
+    pub off_since: Option<DateTime<Utc>>,
+    pub last_retention_only: Option<DateTime<Utc>>,
     pub status: String,
     pub last_sent: Option<OffsiteSent>,
     pub sending: Option<OffsiteSending>,
@@ -79,6 +83,9 @@ pub struct OffsiteStatus {
 impl Default for OffsiteStatus {
     fn default() -> Self {
         Self {
+            enabled: true,
+            off_since: None,
+            last_retention_only: None,
             status: "not_configured".to_owned(),
             last_sent: None,
             sending: None,
@@ -90,6 +97,31 @@ impl Default for OffsiteStatus {
             cost_over_limit: false,
             key_fingerprint: None,
             local_encryption: false,
+        }
+    }
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct LocalBackupStatus {
+    pub enabled: bool,
+    pub off_since: Option<DateTime<Utc>>,
+    pub schedule: Option<serde_json::Value>,
+    pub next_due: Option<DateTime<Utc>>,
+    pub taking: Option<DateTime<Utc>>,
+    pub now_pending: bool,
+    pub last_retention_only: Option<DateTime<Utc>>,
+}
+
+impl Default for LocalBackupStatus {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            off_since: None,
+            schedule: None,
+            next_due: None,
+            taking: None,
+            now_pending: false,
+            last_retention_only: None,
         }
     }
 }
@@ -144,6 +176,31 @@ pub async fn get(State(app): State<crate::App>) -> Json<BackupStatus> {
             BackupStatus::default()
         });
     status.missing_archive_copies = missing_archive_copies;
+    let controls = super::controls::read_or_default(
+        &app.backup.as_ref().expect("config exists").controls_file(),
+    )
+    .ok();
+    let record = read_record(app.backup.as_ref().expect("config exists"));
+    let progress = match &app.backup_state {
+        super::BackupState::Running(progress) => progress.lock().ok().and_then(|p| p.running_since),
+        _ => None,
+    };
+    let now = app.now();
+    let next_due = controls.as_ref().and_then(|controls| {
+        let due = super::plan::last_due(now, controls.schedule(), app.channel)?;
+        Some(due + chrono::TimeDelta::hours(controls.frequency.hours() as i64))
+    });
+    status.local = LocalBackupStatus {
+        enabled: controls.as_ref().is_none_or(|c| c.local.enabled),
+        off_since: controls.as_ref().and_then(|c| c.local.off_since),
+        schedule: controls
+            .as_ref()
+            .and_then(|c| serde_json::to_value(c.schedule()).ok()),
+        next_due,
+        taking: progress,
+        now_pending: app.backup_now.is_pending(),
+        last_retention_only: record.last_retention_only.map(|value| value.at),
+    };
     status.offsite = read_offsite(app.backup.as_ref());
     Json(status)
 }
@@ -165,6 +222,13 @@ fn read_offsite(config: Option<&BackupConfig>) -> OffsiteStatus {
         _ => "not_configured".to_owned(),
     };
     OffsiteStatus {
+        enabled: super::controls::read_or_default(&config.controls_file())
+            .map(|controls| controls.offsite.enabled)
+            .unwrap_or(true),
+        off_since: super::controls::read_or_default(&config.controls_file())
+            .ok()
+            .and_then(|controls| controls.offsite.off_since),
+        last_retention_only: record.last_retention_only,
         status,
         last_sent: record.last_sent,
         sending: record.sending,
@@ -185,6 +249,7 @@ fn read_offsite(config: Option<&BackupConfig>) -> OffsiteStatus {
 fn read_places(config: &BackupConfig, sizes: &mut HashMap<PathBuf, Counted>) -> BackupStatus {
     let record = read_record(config);
     BackupStatus {
+        local: LocalBackupStatus::default(),
         last_success: record.last_success.map(|last| BackupSuccess {
             at: last.at,
             kind: last.kind,

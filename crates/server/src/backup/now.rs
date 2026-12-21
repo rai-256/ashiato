@@ -22,6 +22,10 @@ impl NowGate {
     pub fn try_start(&self) -> Result<OwnedMutexGuard<()>, TryLockError> {
         self.0.clone().try_lock_owned()
     }
+
+    pub(crate) fn is_pending(&self) -> bool {
+        self.0.try_lock().is_err()
+    }
 }
 
 fn error(status: StatusCode, reason: &'static str) -> Response {

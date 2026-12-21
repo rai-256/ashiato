@@ -207,6 +207,66 @@
         }
       }
     },
+    "/backup/drives": {
+      "get": {
+        "tags": [
+          "backup::settings"
+        ],
+        "operationId": "getBackupDrives",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/DriveView"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "API の合言葉では通らない"
+          }
+        }
+      }
+    },
+    "/backup/leftovers/repos/{index}": {
+      "delete": {
+        "tags": [
+          "backup::settings"
+        ],
+        "operationId": "deleteBackupLeftoverRepository",
+        "parameters": [
+          {
+            "name": "index",
+            "in": "path",
+            "description": "残存コピーの番号",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          },
+          "400": {
+            "description": ""
+          },
+          "403": {
+            "description": "API の合言葉では通らない"
+          },
+          "404": {
+            "description": ""
+          }
+        }
+      }
+    },
     "/backup/offsite/send-now": {
       "post": {
         "tags": [
@@ -3377,6 +3437,7 @@
         "type": "object",
         "description": "状態の口の応答（欄と語は spec「バックアップの状態を、画面のログインが要る口とログで読める」）。",
         "required": [
+          "local",
           "sets",
           "offsite"
         ],
@@ -3413,6 +3474,9 @@
                 "description": "最後に取れた組。"
               }
             ]
+          },
+          "local": {
+            "$ref": "#/components/schemas/LocalBackupStatus"
           },
           "missing_archive_copies": {
             "type": [
@@ -4386,57 +4450,48 @@
       },
       "DriveView": {
         "type": "object",
-        "description": "監視するドライブ 1 つ。**名前だけ**を載せる（置き場のフォルダの場所は載せない）。",
         "required": [
           "name",
-          "roles",
+          "filesystem",
           "total_bytes",
           "free_bytes",
-          "lines",
-          "daily_bytes",
-          "estimated",
-          "yearly_bytes"
+          "kind",
+          "selectable"
         ],
         "properties": {
-          "daily_bytes": {
-            "type": "number",
-            "format": "double",
-            "description": "1 日あたりの減り方（バイト。0 以下は減っていない）"
-          },
-          "estimated": {
-            "type": "boolean",
-            "description": "30 日分の記録が無く、置いた原本の量から見積もった"
+          "filesystem": {
+            "type": "string"
           },
           "free_bytes": {
             "type": "integer",
             "format": "int64",
             "minimum": 0
           },
-          "lines": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/LineView"
-            }
+          "kind": {
+            "type": "string"
           },
           "name": {
             "type": "string"
           },
-          "roles": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "`original` / `backup`"
+          "place": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "selectable": {
+            "type": "boolean"
           },
           "total_bytes": {
             "type": "integer",
             "format": "int64",
             "minimum": 0
-          },
-          "yearly_bytes": {
-            "type": "number",
-            "format": "double",
-            "description": "年あたりの増え方（バイト）"
           }
         }
       },
@@ -5890,6 +5945,50 @@
           }
         }
       },
+      "LocalBackupStatus": {
+        "type": "object",
+        "required": [
+          "enabled",
+          "now_pending"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "last_retention_only": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "next_due": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "now_pending": {
+            "type": "boolean"
+          },
+          "off_since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "schedule": {},
+          "taking": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        }
+      },
       "LocalSettings": {
         "type": "object",
         "required": [
@@ -6447,6 +6546,7 @@
       "OffsiteStatus": {
         "type": "object",
         "required": [
+          "enabled",
           "status",
           "snapshots",
           "repository_bytes",
@@ -6456,6 +6556,9 @@
         ],
         "properties": {
           "cost_over_limit": {
+            "type": "boolean"
+          },
+          "enabled": {
             "type": "boolean"
           },
           "estimated_monthly_cost_yen": {
@@ -6479,6 +6582,13 @@
               }
             ]
           },
+          "last_retention_only": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
           "last_sent": {
             "oneOf": [
               {
@@ -6491,6 +6601,13 @@
           },
           "local_encryption": {
             "type": "boolean"
+          },
+          "off_since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
           },
           "prune_skipped": {
             "oneOf": [

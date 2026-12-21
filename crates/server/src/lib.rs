@@ -4727,7 +4727,27 @@ pub async fn server_alerts_get(
             },
         )
     };
-    let judged = backup::alert::judge(
+    let controls = app
+        .backup
+        .as_ref()
+        .map(|config| {
+            backup::controls::read_or_default(&config.controls_file()).map(|controls| {
+                backup::alert::AlertControls {
+                    local_enabled: controls.local.enabled,
+                    local_off_since: controls.local.off_since,
+                    offsite_enabled: controls.offsite.enabled,
+                    offsite_off_since: controls.offsite.off_since,
+                    offsite_configured: config.offsite.configuration_status() == "ok",
+                    offsite_last_success_at: crate::offsite::status::read(
+                        &config.offsite.state_dir,
+                    )
+                    .last_sent
+                    .map(|sent| sent.finished_at),
+                }
+            })
+        })
+        .unwrap_or(Ok(backup::alert::AlertControls::default()));
+    let judged = backup::alert::judge_with_controls(
         &app.backup_state,
         match &record {
             Ok(Some(record)) => Ok(Some(record)),
@@ -4738,18 +4758,44 @@ pub async fn server_alerts_get(
         progress.as_ref(),
         chosen.clone(),
         now,
+        controls.map_err(|_| ()),
     );
-    if matches!(judged, backup::alert::Judged::Pending) {
-        return Ok(Json(ServerAlertsResponse {
-            status: ServerAlertsStatus::Pending,
-            judged_at: now,
-            alerts: None,
-        }));
-    }
-    let alerts =
-        server_alert_store::judge_and_record(&app.pool, user, now, q.device_id.as_deref(), judged)
+    let mut alerts = Vec::new();
+    if !judged.iter().any(|alert| {
+        matches!(
+            alert.kind,
+            backup::alert::BackupAlertKind::Stale
+                | backup::alert::BackupAlertKind::ChosenUnavailable
+                | backup::alert::BackupAlertKind::Unreadable
+                | backup::alert::BackupAlertKind::LocalOff
+                | backup::alert::BackupAlertKind::LocalOffLong
+        )
+    }) {
+        alerts.extend(
+            server_alert_store::judge_and_record(
+                &app.pool,
+                user,
+                now,
+                q.device_id.as_deref(),
+                backup::alert::Judged::Ready(None),
+            )
             .await
-            .map_err(|e| internal_at("server_alerts.judge", e))?;
+            .map_err(|e| internal_at("server_alerts.judge", e))?,
+        );
+    }
+    for alert in judged {
+        alerts.extend(
+            server_alert_store::judge_and_record(
+                &app.pool,
+                user,
+                now,
+                q.device_id.as_deref(),
+                backup::alert::Judged::Ready(Some(alert)),
+            )
+            .await
+            .map_err(|e| internal_at("server_alerts.judge", e))?,
+        );
+    }
     Ok(Json(ServerAlertsResponse {
         status: ServerAlertsStatus::Ready,
         judged_at: now,
@@ -6070,6 +6116,7 @@ pub(crate) async fn run_inner() -> anyhow::Result<()> {
         places::PlaceStays,
         update_status::UpdateStatus,
         backup::status::BackupStatus,
+        backup::status::LocalBackupStatus,
         backup::status::BackupSuccess,
         backup::status::BackupPlace,
         backup::status::BackupSets,
