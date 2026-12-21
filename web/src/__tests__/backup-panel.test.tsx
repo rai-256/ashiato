@@ -2,8 +2,10 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BackupPanel } from "../BackupPanel";
+import { needsPassword, type BackupSettings } from "../backup";
+import { parseServerAlerts, serverAlertText } from "../serverAlerts";
 
-const settings = {
+const settings: BackupSettings = {
   local: { enabled: true, off_since: null, frequency: "daily", hour: 2, full_weekday: "sun", encrypt: true, place: "default" },
   offsite: { enabled: true, off_since: null, url: "rest:https://backup.example/repo", password_set: true, key_fingerprint: "ab12cd34" },
   retained: [],
@@ -55,5 +57,32 @@ describe("設定のバックアップの節", () => {
     fireEvent.click(screen.getByRole("button", { name: "保存" }));
     expect(screen.getByText("この変更にはログインのパスワードが要ります")).toBeTruthy();
     expect(screen.getByLabelText("ログインのパスワード").getAttribute("type")).toBe("password");
+  });
+
+  it.each([
+    ["local off", "local", { local: { enabled: false } }, true],
+    ["local encryption off", "local", { local: { encrypt: false } }, true],
+    ["local place changed", "local", { local: { place: "E:" } }, true],
+    ["offsite off", "offsite", { offsite: { enabled: false } }, true],
+    ["offsite url changed", "offsite", { offsite: { url: "rest:https://new.example/repo" } }, true],
+    ["schedule changed", "local", { local: { hour: 4 } }, false],
+    ["offsite password only", "offsite", { offsite: { password_set: true } }, false],
+  ] as const)("%s の変更だけが needsPassword を %s にする", (_name, kind, change, expected) => {
+    const next = structuredClone(settings);
+    if (kind === "local") Object.assign(next.local, change.local);
+    else Object.assign(next.offsite, change.offsite);
+    expect(needsPassword(kind, settings, next)).toBe(expected);
+  });
+
+  it("サーバ異常帯の5種類の文言を組み立てる", () => {
+    const kinds = ["backup_off", "backup_off_long", "offsite_off", "offsite_off_long", "offsite_no_source"] as const;
+    const body = { status: "ready", alerts: kinds.map((kind, alert_id) => ({ alert_id, domain: kind.startsWith("offsite") ? "offsite" : "backup", kind, last_success_at: "2026-12-10T00:00:00Z" })) };
+    expect((parseServerAlerts(body) ?? []).map(serverAlertText)).toEqual([
+      "拠点内のバックアップを切っています（12/10 09:00 から取っていません。設定のバックアップで入れ直せます）",
+      "拠点内のバックアップを切っています（12/10 09:00 から取っていません。設定のバックアップで入れ直せます）",
+      "拠点外へのバックアップを切っています（12/10 09:00 から送っていません。設定のバックアップで入れ直せます）",
+      "拠点外へのバックアップを切っています（12/10 09:00 から送っていません。設定のバックアップで入れ直せます）",
+      "拠点外へ送る新しい写しがありません（拠点内のバックアップを 12/10 09:00 から切っているので、拠点外へ送る写しが増えません）",
+    ]);
   });
 });

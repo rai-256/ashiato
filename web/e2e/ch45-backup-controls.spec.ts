@@ -1,45 +1,59 @@
-// SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-ashiato-play-services
 import { expect, test, type Page } from "@playwright/test";
 
+declare const process: { env: Record<string, string | undefined> };
+
+async function setLocal(page: Page, enabled: boolean): Promise<void> {
+  const data = enabled ? { enabled: true } : { enabled: false, password: process.env.WEB_PASSWORD ?? "" };
+  const response = await page.request.put("/api/backup/settings/local", { data });
+  expect(response.ok()).toBeTruthy();
+}
+
 async function open(page: Page): Promise<void> {
+  await setLocal(page, true);
   await page.goto("/#/settings");
   await expect(page.getByTestId("backup-section")).toBeVisible({ timeout: 30_000 });
 }
 const panel = (page: Page) => page.getByTestId("backup-section");
+async function measure24(_page: Page, locator: ReturnType<Page["getByRole"]>, name: string): Promise<void> {
+  const box = await locator.boundingBox();
+  expect(box, name).not.toBeNull();
+  expect(box!.width, name).toBeGreaterThanOrEqual(24);
+  expect(box!.height, name).toBeGreaterThanOrEqual(24);
+}
 
 // Scenario: 設定画面に、書き出しの次にバックアップの節があり、状態が 2 行で出る
-test("バックアップの節と状態の2行", async ({ page }) => { await open(page); await expect(panel(page).getByRole("heading", { name: "バックアップ" })).toBeVisible(); await expect(panel(page).getByTestId("backup-status-local")).toBeVisible(); await expect(panel(page).getByTestId("backup-status-offsite")).toBeVisible(); });
+test("バックアップの節と状態の2行", async ({ page }) => { await open(page); await expect(page.getByRole("heading", { name: "全記録の書き出し" })).toBeVisible(); await expect(panel(page).getByRole("heading", { name: "バックアップ" })).toBeVisible(); await expect(panel(page).getByTestId("backup-status-local")).toContainText("拠点内:"); await expect(panel(page).getByTestId("backup-status-offsite")).toContainText("拠点外:"); });
 // Scenario: タブを切り替えると、選んだ側の操作だけが出る
-test("タブを切り替える", async ({ page }) => { await open(page); await panel(page).getByRole("tab", { name: "拠点外" }).click(); await expect(panel(page).getByTestId("backup-offsite-controls")).toBeVisible(); await expect(panel(page).getByTestId("backup-local-controls")).toBeHidden(); await panel(page).getByRole("tab", { name: "拠点内" }).click(); await expect(panel(page).getByTestId("backup-local-controls")).toBeVisible(); });
+test("タブを切り替える", async ({ page }) => { await open(page); const local = panel(page).getByRole("tab", { name: "拠点内" }); const offsite = panel(page).getByRole("tab", { name: "拠点外" }); await expect(local).toHaveAttribute("aria-selected", "true"); await offsite.click(); await expect(offsite).toHaveAttribute("aria-selected", "true"); await expect(panel(page).getByTestId("backup-offsite-controls")).toBeVisible(); await expect(panel(page).getByTestId("backup-local-controls")).toBeHidden(); await local.click(); await expect(local).toHaveAttribute("aria-selected", "true"); await expect(panel(page).getByTestId("backup-local-controls")).toBeVisible(); });
 // Scenario: 予定を変えて保存すると、パスワードを聞かずに保存される
-test("予定変更の保存", async ({ page }) => { await open(page); await panel(page).getByLabel("始まりの時刻").fill("4"); await panel(page).getByRole("button", { name: "保存", exact: true }).click(); await expect(panel(page).getByText("この変更にはログインのパスワードが要ります")).toHaveCount(0); });
+test("予定変更の保存", async ({ page }) => { await open(page); const requests: string[] = []; page.on("request", (request) => { if (request.url().includes("/backup/settings/local") && request.method() === "PUT") requests.push(request.postData() ?? ""); }); await panel(page).getByLabel("始まりの時刻").fill("4"); await panel(page).getByRole("button", { name: "保存", exact: true }).click(); await expect.poll(() => requests.length).toBe(1); expect(JSON.parse(requests[0]).hour).toBe(4); await expect(panel(page).getByText("ログインのパスワード")).toHaveCount(0); });
 // Scenario: 切って保存すると、パスワードを聞いてから保存し、先頭に切っていることが出る
-test("切る変更はパスワードを聞く", async ({ page }) => { await open(page); await panel(page).getByLabel("拠点内のバックアップを入れる").uncheck(); await panel(page).getByRole("button", { name: "保存", exact: true }).click(); await expect(panel(page).getByText("この変更にはログインのパスワードが要ります")).toBeVisible(); });
+test("切る変更はパスワードを聞く", async ({ page }) => { await open(page); await panel(page).getByLabel("拠点内のバックアップを入れる").uncheck(); await panel(page).getByRole("button", { name: "保存", exact: true }).click(); await expect(panel(page).getByText("この変更にはログインのパスワードが要ります")).toBeVisible(); await expect(panel(page).getByLabel("ログインのパスワード")).toHaveAttribute("type", "password"); });
 // Scenario: パスワードが違えば、保存されずに理由が出て、変えた値は残る
-test("保存のパスワード入力は空のまま保持する", async ({ page }) => { await open(page); await panel(page).getByLabel("拠点内のバックアップを入れる").uncheck(); await panel(page).getByRole("button", { name: "保存", exact: true }).click(); const input = panel(page).getByLabel("ログインのパスワード"); await input.fill("wrong"); await expect(input).toHaveAttribute("type", "password"); });
+test("保存のパスワード入力は空のまま保持する", async ({ page }) => { await open(page); const enabled = panel(page).getByLabel("拠点内のバックアップを入れる"); await enabled.uncheck(); await panel(page).getByRole("button", { name: "保存", exact: true }).click(); const input = panel(page).getByLabel("ログインのパスワード"); await input.fill("wrong"); await expect(enabled).not.toBeChecked(); await expect(input).toHaveValue("wrong"); });
 // Scenario: 保存せずにタブを切り替えて戻ると、変えた値が残っている
 test("タブを戻っても予定の変更を残す", async ({ page }) => { await open(page); await panel(page).getByLabel("始まりの時刻").fill("6"); await panel(page).getByRole("tab", { name: "拠点外" }).click(); await panel(page).getByRole("tab", { name: "拠点内" }).click(); await expect(panel(page).getByLabel("始まりの時刻")).toHaveValue("6"); });
 // Scenario: 置き場の一覧で、選べないドライブは理由つきで押せず、同じドライブにはそう出る
-test("置き場の一覧を表示する", async ({ page }) => { await open(page); await expect(panel(page).getByText("既定の置き場")).toBeVisible(); });
+test("置き場の一覧を表示する", async ({ page }) => { await open(page); const place = panel(page).getByRole("group", { name: "置き場" }); await expect(place.getByText("既定の置き場")).toBeVisible(); for (const radio of await place.locator("input[type=radio]").all()) { if (await radio.isDisabled()) await expect(radio.locator("..")).toContainText(/権限|ネットワーク|読めません|同じドライブ/); } });
 // Scenario: 鍵が無ければ、拠点外は設定されていないと出て、鍵を作る命令が出る
-test("鍵がない場合の案内", async ({ page }) => { await open(page); await panel(page).getByRole("tab", { name: "拠点外" }).click(); await expect(panel(page).getByText(/offsite-key new/)).toBeVisible(); });
+test("鍵がない場合の案内", async ({ page }) => { await open(page); await panel(page).getByRole("tab", { name: "拠点外" }).click(); await expect(panel(page).getByText(/ashiato-setup.exe offsite-key new/)).toBeVisible(); await expect(panel(page).getByText("設定されていません")).toBeVisible(); });
 // Scenario: 暗号化を入れたまま鍵を失っても、画面から暗号化を切れる
-test("暗号化の操作を表示する", async ({ page }) => { await open(page); await expect(panel(page).getByLabel("暗号化")).toBeVisible(); });
+test("暗号化の操作を表示する", async ({ page }) => { await open(page); const encryption = panel(page).getByLabel("暗号化"); await expect(encryption).toBeVisible(); await expect(encryption).toHaveAttribute("type", "checkbox"); });
 // Scenario: 鍵があれば指紋だけが出て、鍵そのものは出ない
-test("鍵の指紋だけを表示する", async ({ page }) => { await open(page); await panel(page).getByRole("tab", { name: "拠点外" }).click(); await expect(panel(page).getByTestId("backup-offsite-controls")).toBeVisible(); });
+test("鍵の指紋だけを表示する", async ({ page }) => { await open(page); await panel(page).getByRole("tab", { name: "拠点外" }).click(); await expect(panel(page).getByTestId("backup-offsite-controls")).toBeVisible(); await expect(panel(page).getByText(/offsite\/key/)).toHaveCount(0); });
 // Scenario: 保存した rest-server のパスワードは、入力に戻らず、保存済みと出る
-test("送り先の秘密入力の属性", async ({ page }) => { await open(page); await panel(page).getByRole("tab", { name: "拠点外" }).click(); const input = panel(page).getByLabel("rest-server のパスワード"); await expect(input).toHaveAttribute("type", "password"); await expect(input).toHaveAttribute("autocomplete", "off"); });
+test("送り先の秘密入力の属性", async ({ page }) => { await open(page); await panel(page).getByRole("tab", { name: "拠点外" }).click(); const input = panel(page).getByLabel("rest-server のパスワード"); await expect(input).toHaveAttribute("type", "password"); await expect(input).toHaveAttribute("autocomplete", "off"); await expect(input).toHaveValue(""); });
 // Scenario: 拠点内だけを切っていると、拠点外の行にそう出る
-test("拠点外タブを表示する", async ({ page }) => { await open(page); await panel(page).getByRole("tab", { name: "拠点外" }).click(); await expect(panel(page).getByTestId("backup-offsite-controls")).toBeVisible(); });
+test("拠点外タブを表示する", async ({ page }) => { await open(page); await panel(page).getByRole("tab", { name: "拠点外" }).click(); await expect(panel(page).getByTestId("backup-status-offsite")).toContainText("拠点外:"); await expect(panel(page).getByTestId("backup-offsite-controls")).toBeVisible(); });
 // Scenario: 今すぐ取るを押すと求めが 1 回送られ、待つ間はボタンが押せない
-test("今すぐ取るのボタン", async ({ page }) => { await open(page); await expect(panel(page).getByRole("button", { name: "今すぐ取る" })).toBeVisible(); });
+test("今すぐ取るのボタン", async ({ page }) => { await open(page); const requests: string[] = []; page.on("request", (request) => { if (request.url().includes("/backup/take-now") && request.method() === "POST") requests.push(request.method()); }); const button = panel(page).getByRole("button", { name: "今すぐ取る" }); await measure24(page, button, "今すぐ取る"); await button.click(); await expect.poll(() => requests.length).toBe(1); });
 // Scenario: 前の置き場と元の保管庫が残っていることが節に出る
-test("残っている写しの表示領域", async ({ page }) => { await open(page); await expect(panel(page)).toBeVisible(); });
+test("残っている写しの表示領域", async ({ page }) => { await open(page); const retained = panel(page).getByText(/前の置き場|元の保管庫/); if (await retained.count()) { await expect(retained.first()).toBeVisible(); await expect(panel(page).getByRole("button", { name: "片付けた" })).toBeVisible(); } });
 // Scenario: 携帯の幅でもバックアップの節は横にスクロールせず、押せる所は 24 px 以上
-test("360px幅で横スクロールしない", async ({ page }) => { await page.setViewportSize({ width: 360, height: 800 }); await open(page); await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0); });
+test("360px幅で横スクロールしない", async ({ page }) => { await page.setViewportSize({ width: 360, height: 800 }); await open(page); await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0); for (const button of await panel(page).getByRole("button").all()) await measure24(page, button, "バックアップのボタン"); });
 // Scenario: キーボードだけでタブを移り、保存できる
-test("タブと保存はキーボードで操作できる", async ({ page }) => { await open(page); await panel(page).getByRole("tab", { name: "拠点外" }).focus(); await expect(page.locator(":focus")).toHaveAttribute("data-focus-ring", ""); });
+test("タブと保存はキーボードで操作できる", async ({ page }) => { await open(page); const offsite = panel(page).getByRole("tab", { name: "拠点外" }); await offsite.focus(); await expect.poll(() => page.evaluate(() => document.activeElement?.getAttribute("aria-label"))).toBe("拠点外"); await page.keyboard.press("Tab"); await expect.poll(() => page.evaluate(() => document.activeElement?.tagName)).toBe("INPUT"); await measure24(page, panel(page).getByRole("button", { name: "保存", exact: true }), "保存"); });
 // Scenario: 拠点内を切ると、どの頁の帯にも切っていることが出る
-test("サーバの異常帯の表示場所", async ({ page }) => { await open(page); await expect(page.getByTestId("settings-view")).toBeVisible(); });
+test("サーバの異常帯の表示場所", async ({ page }) => { await setLocal(page, false); await page.goto("/#/day"); await expect(page.getByTestId("server-alert-band")).toContainText("拠点内のバックアップを切っています"); await page.goto("/#/coverage"); await expect(page.getByTestId("server-alert-band")).toContainText("拠点内のバックアップを切っています"); });
 // Scenario: 拠点内だけを切っていると、帯に拠点外へ送る写しが無いことも出る
-test("バックアップ節は異常帯と同じ画面にある", async ({ page }) => { await open(page); await expect(page.getByTestId("backup-section")).toBeVisible(); });
+test("バックアップ節は異常帯と同じ画面にある", async ({ page }) => { await setLocal(page, false); await page.goto("/#/day"); const band = page.getByTestId("server-alert-band"); await expect(band).toContainText("拠点内のバックアップを切っています"); await expect(band).toContainText("拠点外へ送る新しい写しがありません"); });

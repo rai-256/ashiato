@@ -67,8 +67,27 @@ export function BackupPanel(): React.ReactElement {
       setPassword(""); setOffsitePassword(""); setAskingPassword(false); setNotice(m.saved); setBusy(false); await reload();
     } catch { setNotice(m.notSaved); setPassword(""); setAskingPassword(false); setBusy(false); }
   };
-  const takeNow = async (): Promise<void> => { if (busy) return; setBusy(true); await fetch("/api/backup/take-now", { method: "POST" }); setBusy(false); await reload(); };
-  const sendNow = async (): Promise<void> => { if (busy) return; setBusy(true); await fetch("/api/backup/offsite/send-now", { method: "POST" }); setBusy(false); await reload(); };
+  const actionError = async (response: Response): Promise<void> => {
+    if (response.ok) return;
+    await response.json().catch(() => ({}));
+    setNotice(m.notSaved);
+  };
+  const takeNow = async (): Promise<void> => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await actionError(await fetch("/api/backup/take-now", { method: "POST" }));
+      await reload();
+    } catch { setNotice(m.notSaved); } finally { setBusy(false); }
+  };
+  const sendNow = async (): Promise<void> => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await actionError(await fetch("/api/backup/offsite/send-now", { method: "POST" }));
+      await reload();
+    } catch { setNotice(m.notSaved); } finally { setBusy(false); }
+  };
   const reason = (drive: BackupDrive): string => drive.reason === "filesystem" ? m.driveFilesystem : drive.reason === "network" ? m.driveNetwork : drive.reason === "not_ready" ? m.driveUnreadable : drive.reason === "same_drive" ? m.sameDrive : "";
 
   return <section data-testid="backup-section" aria-labelledby="backup-title" style={sectionStyle(c, c.surface1)}>
@@ -93,14 +112,14 @@ export function BackupPanel(): React.ReactElement {
       {noKey && <p>{m.keyCommand}</p>}
       <label style={{ display: "block", marginBottom: 6 }}>{m.enabled}<input type="checkbox" aria-label={m.offsiteEnabled} checked={offsite.enabled} onChange={(e) => updateOffsite({ enabled: e.target.checked })} /></label>
       <label style={{ display: "block", marginBottom: 6 }}>{m.url}<input aria-label={m.url} value={offsite.url ?? ""} onChange={(e) => updateOffsite({ url: e.target.value })} style={inputStyle(c)} /></label>
-      <label style={{ display: "block", marginBottom: 6 }}>{m.restPassword}<input aria-label={m.restPassword} type="password" autoComplete="off" value={offsitePassword} onChange={(e) => { setOffsitePassword(e.target.value); updateOffsite({ password_set: true }); }} style={inputStyle(c)} /></label>
+      <label style={{ display: "block", marginBottom: 6 }}>{m.restPassword}<input aria-label={m.restPassword} type="password" autoComplete="off" value={offsitePassword} onChange={(e) => setOffsitePassword(e.target.value)} style={inputStyle(c)} /></label>
       {offsite.password_set && <p>{m.passwordSaved}</p>}
       {offsite.key_fingerprint && <p>{m.keyFingerprint(offsite.key_fingerprint)}</p>}
       <button type="button" disabled={offsiteOff || noKey || localOff || busy || status.offsite.sending !== null} onClick={() => void sendNow()} {...{ [FOCUS_ATTR]: "" }} style={controlStyle(c)}>{m.sendNow}</button>
     </div>}
     {askingPassword && <div data-testid="backup-password-confirm"><p>{m.passwordRequired}</p><label>{m.loginPassword}<input aria-label={m.loginPassword} type="password" autoComplete="off" value={password} onChange={(e) => setPassword(e.target.value)} style={inputStyle(c)} /></label><div><button type="button" onClick={() => void doSave()} disabled={!password} style={primaryStyle(c)}>{m.save}</button><button type="button" onClick={() => { setPassword(""); setAskingPassword(false); }} style={controlStyle(c)}>{m.cancel}</button></div></div>}
     {!askingPassword && <button type="button" onClick={() => void doSave()} disabled={busy} {...{ [FOCUS_ATTR]: "" }} style={primaryStyle(c)}>{m.save}</button>}
-    {settings.retained.map((copy, index) => copy.place !== "" ? <p key={`place-${index}`}>{m.retainedPlace(copy.place)}</p> : <p key={`repo-${index}`}>{m.retainedRepository(copy.repository)} <button type="button" style={controlStyle(c)} onClick={() => void fetch(`/api/backup/leftovers/repos/${index}`, { method: "DELETE" })}>{m.cleanup}</button></p>)}
+    {settings.retained.map((copy, index) => copy.place !== "" ? <p key={`place-${index}`}>{m.retainedPlace(copy.place)}</p> : <p key={`repo-${index}`}>{m.retainedRepository(copy.repository)} <button type="button" style={controlStyle(c)} onClick={() => void (async () => { try { await actionError(await fetch(`/api/backup/leftovers/repos/${index}`, { method: "DELETE" })); await reload(); } catch { setNotice(m.notSaved); } })()}>{m.cleanup}</button></p>)}
     {notice && <p role="status">{notice}</p>}
   </section>;
 }
