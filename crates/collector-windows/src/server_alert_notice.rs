@@ -321,6 +321,52 @@ mod tests {
     fn ch39_notice_fixture_is_readable_without_copying_shape() {
         assert!(matches!(fixture("stale"), ServerAlertResult::Ready(_)));
     }
+
+    // Scenario: 切ってから 7 日を超えると、PC にも通知が 1 回出る
+    #[test]
+    fn ch45_notice_offsite_off_long_sounds_once() {
+        let before = decide(
+            &NoticeState::default(),
+            &ready(vec![item(1, "offsite_off", None)]),
+        );
+        assert_eq!(before.action, NoticeAction::Nothing);
+        let after = decide(
+            &before.next,
+            &ready(vec![item(1, "offsite_off_long", None)]),
+        );
+        assert_eq!(sound(&after.action), Some(true));
+        assert_eq!(
+            title(&item(1, "offsite_off_long", None)),
+            "拠点外へのバックアップを切っています"
+        );
+    }
+
+    // Scenario: PC の収集アプリが止まっていれば、見張りが切っていることを 7 日を超えてから知らせる
+    #[test]
+    fn ch45_notice_backup_off_long_sounds_after_short_kind_was_ignored() {
+        let before = decide(
+            &NoticeState::default(),
+            &ready(vec![item(1, "backup_off", None)]),
+        );
+        assert_eq!(before.action, NoticeAction::Nothing);
+        let after = decide(&before.next, &ready(vec![item(1, "backup_off_long", None)]));
+        assert_eq!(sound(&after.action), Some(true));
+        assert_eq!(
+            title(&item(1, "backup_off_long", None)),
+            "拠点内のバックアップを切っています"
+        );
+    }
+
+    // Scenario: 拠点外へ送る写しが無いことは、通知に出さない
+    #[test]
+    fn ch45_notice_offsite_no_source_is_ignored() {
+        let d = decide(
+            &NoticeState::default(),
+            &ready(vec![item(1, "offsite_no_source", None)]),
+        );
+        assert_eq!(d.action, NoticeAction::Nothing);
+        assert!(d.next.sounded.is_empty());
+    }
 }
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -343,6 +389,8 @@ pub enum AlertKind {
     ChosenUnavailable,
     Stale,
     Unreadable,
+    BackupOffLong,
+    OffsiteOffLong,
 }
 
 impl AlertKind {
@@ -351,6 +399,8 @@ impl AlertKind {
             "backup_chosen_unavailable" => Self::ChosenUnavailable,
             "backup_stale" => Self::Stale,
             "backup_unreadable" => Self::Unreadable,
+            "backup_off_long" => Self::BackupOffLong,
+            "offsite_off_long" => Self::OffsiteOffLong,
             _ => return None,
         })
     }
@@ -358,6 +408,7 @@ impl AlertKind {
         match self {
             Self::ChosenUnavailable => 1,
             Self::Stale | Self::Unreadable => 2,
+            Self::BackupOffLong | Self::OffsiteOffLong => 3,
         }
     }
 }
@@ -487,9 +538,11 @@ where
     if kind == AlertKind::Unreadable {
         return "サーバのバックアップの設定か状態の記録を確かめてください".into();
     }
-    let date = alert
-        .last_success_at
-        .map(|at| at.with_timezone(zone).format("%-m/%-d %H:%M").to_string());
+    let date = match kind {
+        AlertKind::BackupOffLong | AlertKind::OffsiteOffLong => Some(alert.since),
+        _ => alert.last_success_at,
+    }
+    .map(|at| at.with_timezone(zone).format("%-m/%-d %H:%M").to_string());
     match (kind, date) {
         (AlertKind::Stale, Some(at)) => format!("最後に取れたのは {at} です"),
         (AlertKind::Stale, None) => "まだ一度も取れていません".into(),
@@ -499,6 +552,13 @@ where
         (AlertKind::ChosenUnavailable, None) => {
             "選んだ置き場にはまだ一度も取れていません。いまは既定の置き場にだけ取っています".into()
         }
+        (AlertKind::BackupOffLong, Some(at)) => {
+            format!("{at} から取っていません。設定のバックアップで入れ直せます")
+        }
+        (AlertKind::OffsiteOffLong, Some(at)) => {
+            format!("{at} から送っていません。設定のバックアップで入れ直せます")
+        }
+        (AlertKind::BackupOffLong | AlertKind::OffsiteOffLong, None) => unreachable!(),
         (AlertKind::Unreadable, _) => unreachable!(),
     }
 }
@@ -507,6 +567,8 @@ pub fn title(alert: &ServerAlert) -> &'static str {
     match AlertKind::parse(&alert.kind) {
         Some(AlertKind::Stale) => TITLE_STALE,
         Some(AlertKind::ChosenUnavailable) => TITLE_CHOSEN_UNAVAILABLE,
+        Some(AlertKind::BackupOffLong) => "拠点内のバックアップを切っています",
+        Some(AlertKind::OffsiteOffLong) => "拠点外へのバックアップを切っています",
         Some(AlertKind::Unreadable) | None => TITLE_UNREADABLE,
     }
 }

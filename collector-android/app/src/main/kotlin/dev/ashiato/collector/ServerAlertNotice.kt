@@ -22,6 +22,8 @@ enum class ServerAlertKind(val wire: String, val weight: Int) {
     CHOSEN_UNAVAILABLE("backup_chosen_unavailable", 1),
     STALE("backup_stale", 2),
     UNREADABLE("backup_unreadable", 2),
+    BACKUP_OFF_LONG("backup_off_long", 3),
+    OFFSITE_OFF_LONG("offsite_off_long", 3),
     ;
 
     companion object { fun parse(wire: String) = entries.firstOrNull { it.wire == wire } }
