@@ -178,79 +178,48 @@ fn test_drives() -> Option<Vec<DriveView>> {
 fn real_drives() -> Vec<DriveView> {
     #[cfg(windows)]
     {
-        powershell_drives()
+        use sysinfo::{DiskRefreshKind, Disks};
+
+        let disks =
+            Disks::new_with_refreshed_list_specifics(DiskRefreshKind::nothing().with_storage());
+        ashiato_winsvc::logical_drives()
+            .into_iter()
+            .map(|drive| {
+                let root = PathBuf::from(format!(r"{}\", drive.name));
+                let space = disks
+                    .list()
+                    .iter()
+                    .filter(|disk| root.starts_with(disk.mount_point()))
+                    .max_by_key(|disk| disk.mount_point().components().count());
+                let selectable =
+                    matches!(drive.filesystem.as_str(), "NTFS" | "ReFS") && drive.kind != "network";
+                let not_ready = drive.filesystem.is_empty();
+                let filesystem = drive.filesystem;
+                DriveView {
+                    name: drive.name,
+                    filesystem,
+                    total_bytes: space.map_or(0, |disk| disk.total_space()),
+                    free_bytes: space.map_or(0, |disk| disk.available_space()),
+                    kind: drive.kind.clone(),
+                    selectable,
+                    reason: if drive.kind == "network" {
+                        Some("network".to_owned())
+                    } else if not_ready {
+                        Some("not_ready".to_owned())
+                    } else if !selectable {
+                        Some("filesystem".to_owned())
+                    } else {
+                        None
+                    },
+                    place: None,
+                }
+            })
+            .collect()
     }
     #[cfg(not(windows))]
     {
         Vec::new()
     }
-}
-
-#[cfg(windows)]
-fn powershell_drives() -> Vec<DriveView> {
-    let output = std::process::Command::new("powershell.exe")
-        .args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-Command",
-            "Get-CimInstance Win32_LogicalDisk | ConvertTo-Json -Compress",
-        ])
-        .output()
-        .ok();
-    let Some(output) = output else {
-        return Vec::new();
-    };
-    #[derive(Deserialize)]
-    struct Disk {
-        #[serde(rename = "DeviceID")]
-        device_id: Option<String>,
-        #[serde(rename = "FileSystem")]
-        filesystem: Option<String>,
-        #[serde(rename = "Size")]
-        size: Option<u64>,
-        #[serde(rename = "FreeSpace")]
-        free_space: Option<u64>,
-        #[serde(rename = "DriveType")]
-        drive_type: Option<u8>,
-    }
-    let disks: Vec<Disk> = serde_json::from_slice(&output.stdout)
-        .ok()
-        .map(|one: Disk| vec![one])
-        .or_else(|| serde_json::from_slice(&output.stdout).ok())
-        .unwrap_or_default();
-    disks
-        .into_iter()
-        .filter_map(|d| {
-            let name = d.device_id?;
-            let filesystem = d.filesystem.unwrap_or_default();
-            let kind = if d.drive_type == Some(4) {
-                "network"
-            } else if d.drive_type == Some(2) {
-                "external"
-            } else {
-                "fixed"
-            };
-            let selectable = matches!(filesystem.as_str(), "NTFS" | "ReFS") && kind != "network";
-            Some(DriveView {
-                name,
-                filesystem: filesystem.clone(),
-                total_bytes: d.size.unwrap_or(0),
-                free_bytes: d.free_space.unwrap_or(0),
-                kind: kind.to_owned(),
-                selectable,
-                reason: if kind == "network" {
-                    Some("network".to_owned())
-                } else if filesystem.is_empty() {
-                    Some("not_ready".to_owned())
-                } else if !selectable {
-                    Some("filesystem".to_owned())
-                } else {
-                    None
-                },
-                place: None,
-            })
-        })
-        .collect()
 }
 
 fn drive_root(name: &str) -> Option<PathBuf> {
@@ -386,24 +355,13 @@ fn create_place_dir(path: &Path) -> io::Result<()> {
 }
 
 fn acl_values(chosen: &Path) -> Result<(String, String), &'static str> {
+    #[cfg(not(windows))]
+    let _ = chosen;
+
     #[cfg(ashiato_test_build)]
     {
-        if let Ok(value) = std::env::var("ASHIATO_BACKUP_TEST_ACL") {
-            if let Ok(value) = serde_json::from_str::<serde_json::Value>(&value) {
-                return Ok((
-                    value["default"]
-                        .as_str()
-                        .unwrap_or("D:P(A;;0x1;;;S-1-1)")
-                        .to_owned(),
-                    value["chosen"]
-                        .as_str()
-                        .unwrap_or("D:P(A;;0x1;;;S-1-1)")
-                        .to_owned(),
-                ));
-            }
-            if value == "mismatch" {
-                return Ok(("D:P(A;;0x1;;;S-1-1)".into(), "D:P(A;;0x2;;;S-1-1)".into()));
-            }
+        if let Some(value) = test_acl_values() {
+            return value;
         }
     }
 
@@ -424,6 +382,24 @@ fn acl_values(chosen: &Path) -> Result<(String, String), &'static str> {
 
     #[cfg(not(windows))]
     Err("permissions")
+}
+
+#[cfg(ashiato_test_build)]
+fn test_acl_values() -> Option<Result<(String, String), &'static str>> {
+    let value = std::env::var("ASHIATO_BACKUP_TEST_ACL").ok()?;
+    if let Ok(value) = serde_json::from_str::<serde_json::Value>(&value) {
+        return Some(Ok((
+            value["default"]
+                .as_str()
+                .unwrap_or("D:P(A;;0x1;;;S-1-1)")
+                .to_owned(),
+            value["chosen"]
+                .as_str()
+                .unwrap_or("D:P(A;;0x1;;;S-1-1)")
+                .to_owned(),
+        )));
+    }
+    (value == "mismatch").then(|| Ok(("D:P(A;;0x1;;;S-1-1)".into(), "D:P(A;;0x2;;;S-1-1)".into())))
 }
 
 #[cfg(windows)]

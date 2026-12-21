@@ -14,7 +14,16 @@ use windows_sys::Win32::Security::{
     DACL_SECURITY_INFORMATION, OBJECT_SECURITY_INFORMATION, OWNER_SECURITY_INFORMATION,
     PSECURITY_DESCRIPTOR,
 };
-use windows_sys::Win32::Storage::FileSystem::CreateDirectoryW;
+use windows_sys::Win32::Storage::FileSystem::{
+    CreateDirectoryW, GetDriveTypeW, GetLogicalDrives, GetVolumeInformationW,
+};
+
+#[derive(Debug, Clone)]
+pub struct DriveInfo {
+    pub name: String,
+    pub filesystem: String,
+    pub kind: String,
+}
 
 fn wide(value: &OsStr) -> Vec<u16> {
     value.encode_wide().chain(iter::once(0)).collect()
@@ -36,6 +45,53 @@ impl Drop for LocalAlloc {
 
 fn error() -> String {
     format!("Windows error {}", unsafe { GetLastError() })
+}
+
+/// GetLogicalDrives/GetVolumeInformationW/GetDriveTypeW の結果を返す。
+pub fn logical_drives() -> Vec<DriveInfo> {
+    let mask = unsafe { GetLogicalDrives() };
+    (0..26)
+        .filter(|bit| mask & (1 << bit) != 0)
+        .map(|bit| {
+            let letter = char::from(b'A' + bit as u8);
+            let root = format!(r"{letter}:\");
+            let root_w = wide_str(&root);
+            let mut filesystem = [0u16; 32];
+            let ok = unsafe {
+                GetVolumeInformationW(
+                    root_w.as_ptr(),
+                    core::ptr::null_mut(),
+                    0,
+                    core::ptr::null_mut(),
+                    core::ptr::null_mut(),
+                    core::ptr::null_mut(),
+                    filesystem.as_mut_ptr(),
+                    filesystem.len() as u32,
+                )
+            } != 0;
+            let filesystem = if ok {
+                String::from_utf16_lossy(
+                    &filesystem[..filesystem
+                        .iter()
+                        .position(|c| *c == 0)
+                        .unwrap_or(filesystem.len())],
+                )
+            } else {
+                String::new()
+            };
+            let drive_type = unsafe { GetDriveTypeW(root_w.as_ptr()) };
+            let kind = match drive_type {
+                4 => "network",
+                2 => "external",
+                _ => "fixed",
+            };
+            DriveInfo {
+                name: format!("{letter}:"),
+                filesystem,
+                kind: kind.to_owned(),
+            }
+        })
+        .collect()
 }
 
 /// CreateDirectoryW の SECURITY_ATTRIBUTES に明示的な DACL を渡して、親から継がずに作る。
