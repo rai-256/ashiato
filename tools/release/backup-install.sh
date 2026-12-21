@@ -1345,8 +1345,8 @@ run_windows_check() {
   check_update "$2" "$3"
   check_service_takes_a_set
   make_drives
-  check_ch45_backup_web "$3"
   check_backup_dir "$3"
+  check_ch45_backup_web "$3"
   check_backup_dir_lifecycle "$2" "$3"
   clean_machine
   echo 'OK: バックアップの実地の確かめ'
