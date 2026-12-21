@@ -44,3 +44,48 @@
 ## 注意
 
 `scripts/check_scenarios.py .` は既存の後続・別 Task 相当の Scenario 15 件が未担保として FAIL した。Task 11 の対象である画面 16 本と帯 2 本、Task 11 の検証コマンドは実装・検証済みであり、tasks.md の範囲外の Scenario は追加実装していない。
+
+## Fix round 1 report
+
+### 修正内容
+
+- `serverAlerts.ts` で `offsite_*` の 3 種を `offsite` 領域として受けるようにし、拠点外の帯が捨てられないようにした。
+- `BackupPanel.tsx` の即時実行と残存写し削除を `try/finally` と応答確認・再読み込み付きにした。rest-server パスワード入力では未保存の `password_set` を書き換えないようにした。
+- 単体テストへ `needsPassword` の値別表と帯 5 種の文言を追加した。
+- CH45 e2e の Scenario 印を、要求本文・送信回数・経路・実寸・フォーカスを見るアサートへ強化し、`tools/seed.d/202612211530_ch45-backup-controls.sh` を追加した。
+
+### 検証
+
+- RED 相当の対象テスト実行: `scripts/quiet-run ch45-task11-red -- ...vitest...` は 11 tests passed（追加した判定は既存実装でも通る形だったため、機能欠落を示す RED にはならなかった）。
+- GREEN: `scripts/verify-run 11.1` は PASS（Vitest 11 tests、TypeScript PASS）。
+- GREEN: `scripts/verify-run 11.3` は PASS（CH39 8 tests）。
+- 最終対象確認: Vitest 11 tests passed、`npx tsc --noEmit` PASS。
+- `scripts/verify-run 11.2 --focused` は 12 passed / 6 failed。`tools/stack.sh` が `ASHIATO_BACKUP=off` で起動するためサーバ異常帯が無効になること、開発環境に暗号化鍵・拠点外設定が無いことが失敗理由で、画面コードだけでは閉じられない。
+
+### 自己レビューと懸念
+
+- F1、F4、F5、F6、F7 は修正済み。
+- F2 はアサートを強化したが、サーバ異常帯の 2 本はスタックの `ASHIATO_BACKUP=off` により実ブラウザ検証が成立しない。
+- F3 の seed は controls の拠点内 off 状態を API 経由で作るが、開発スタックがバックアップ自体を off にするため帯の表示までは有効化できない。
+
+## Fix round 2 report
+
+### 修正内容
+
+- `BackupPanel` の初回読み込み失敗を画面に表示し、即時実行の `busy` / `backup_off` / `offsite_off` 拒否を文言へ反映して busy 状態を必ず解除するようにした。
+- CH45 e2e の 18 本へ、保存本文・送信回数・表示文・帯の日時・2 行・24px の実寸・キーボードフォーカスのアサートを追加した。テスト用のサーバ異常応答は e2e 内の GIVEN として固定した。
+- `needsPassword` の値別判定と、5 種類のサーバ異常文言、読み込み失敗・即時実行拒否の単体テストを追加した。
+- 偽状態の差し込みを `tools/seed.d/ch45.sh` に置いた。
+
+### 検証
+
+- RED: `scripts/quiet-run ch45-task11-review-red -- bash -o pipefail -c 'cd web && npx vitest run src/__tests__/backup-panel.test.tsx'` — 13 tests 中 2 failed。即時拒否理由と初回読み込み失敗の表示が未実装だったため。
+- GREEN: `scripts/verify-run 11.1` — Vitest 13 passed、TypeScript PASS。
+- GREEN: `scripts/verify-run 11.2 --focused` — 18 passed。
+- GREEN: `scripts/verify-run 11.2` — 18 passed、rc=0。
+- GREEN: `scripts/verify-run 11.3` — 8 passed、rc=0。
+
+### 自己レビュー
+
+- F1、F2、F3、F4、F5、F6、F7 の指摘に対応した。
+- 検証時に `verify-run` が記録した一時フォルダの警告（Node/Playwright のキャッシュとログ）は、アプリのテストが手動作成した一時ファイルではない。

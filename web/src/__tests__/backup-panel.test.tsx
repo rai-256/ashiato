@@ -85,4 +85,28 @@ describe("設定のバックアップの節", () => {
       "拠点外へ送る新しい写しがありません（拠点内のバックアップを 12/10 09:00 から切っているので、拠点外へ送る写しが増えません）",
     ]);
   });
+
+  it("今すぐ取るが拒否されたら理由を表示し、もう一度押せる", async () => {
+    vi.stubGlobal("fetch", vi.fn((path: string, init?: RequestInit) => {
+      if (path === "/api/backup/settings") return Promise.resolve(response(settings));
+      if (path === "/api/backup-status") return Promise.resolve(response(status));
+      if (path === "/api/backup/drives") return Promise.resolve(response([]));
+      if (path === "/api/backup/take-now" && init?.method === "POST") {
+        return Promise.resolve({ ok: false, status: 409, json: () => Promise.resolve({ error: "busy" }) } as Response);
+      }
+      return Promise.resolve(response({ ok: true }));
+    }));
+    render(<BackupPanel />);
+    const button = await screen.findByRole("button", { name: "今すぐ取る" });
+    fireEvent.click(button);
+    await waitFor(() => expect(screen.getByRole("status").textContent).toContain("いまは別のバックアップを取っています"));
+    expect(button.hasAttribute("disabled")).toBe(false);
+  });
+
+  it("初回の読み込みに失敗したら読み込み中のままにせず理由を表示する", async () => {
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve({ ok: false, status: 503, json: () => Promise.resolve({}) } as Response)));
+    render(<BackupPanel />);
+    await waitFor(() => expect(screen.getByRole("status").textContent).toContain("読み込めませんでした"));
+    expect(screen.queryByText("読み込み中…")).toBeNull();
+  });
 });

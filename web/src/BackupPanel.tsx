@@ -25,6 +25,7 @@ export function BackupPanel(): React.ReactElement {
   const [offsitePassword, setOffsitePassword] = useState("");
   const [askingPassword, setAskingPassword] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const reload = async (): Promise<void> => {
@@ -38,8 +39,8 @@ export function BackupPanel(): React.ReactElement {
     setStatus(nextStatus);
     setDrives(nextDrives);
   };
-  useEffect(() => { void reload(); }, []);
-  if (settings === null || draft === null || status === null) return <section data-testid="backup-section"><p>{m.loading}</p></section>;
+  useEffect(() => { void reload().catch(() => setLoadError(true)); }, []);
+  if (settings === null || draft === null || status === null) return <section data-testid="backup-section"><p>{loadError ? m.loadFailed : m.loading}</p>{loadError && <p role="status">{m.loadFailed}</p>}</section>;
 
   const local = draft.local;
   const offsite = draft.offsite;
@@ -69,8 +70,8 @@ export function BackupPanel(): React.ReactElement {
   };
   const actionError = async (response: Response): Promise<void> => {
     if (response.ok) return;
-    await response.json().catch(() => ({}));
-    setNotice(m.notSaved);
+    const result = await response.json().catch(() => ({})) as { error?: string };
+    setNotice(result.error === "busy" ? m.busy : result.error === "backup_off" ? m.disabled : result.error === "offsite_off" ? m.disabled : m.notSaved);
   };
   const takeNow = async (): Promise<void> => {
     if (busy) return;
