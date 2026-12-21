@@ -14,6 +14,10 @@ stop_stack() {
   stack_pid=
   stack_pgid=
   [[ -n "$pid" ]] || return 0
+  # 自分の組には決して送らない（送ると step のシェルと runner まで止まる。2026-12-22 の CI で 3 回）
+  local own
+  own=$(ps -o pgid= -p $$ | tr -d ' ')
+  [[ -n "$pgid" && "$pgid" != "$own" ]] || pgid=
   if [[ -n "$pgid" ]] && kill -0 "$pid" 2>/dev/null; then
     kill -TERM -- "-$pgid" 2>/dev/null || true
     sleep 1
@@ -143,7 +147,14 @@ run_volume() {
   export STACK_RESET=1 HARNESS_VERIFY=1
   setsid "$root/tools/stack.sh" up >"$work/stack.log" 2>&1 &
   stack_pid=$!
-  stack_pgid=$(ps -o pgid= -p "$stack_pid" | tr -d ' ')
+  # setsid は自分の PID を組の番号にする。起こした直後に ps で読むと、子が setsid() を呼ぶ前の親の組
+  # （step の組）を拾うことがあり、片付けでそれを止めていた。組の番号は PID に決め、組が替わるのを待つ
+  stack_pgid=$stack_pid
+  for _ in $(seq 1 50); do
+    [[ "$(ps -o pgid= -p "$stack_pid" 2>/dev/null | tr -d ' ')" == "$stack_pid" ]] && break
+    kill -0 "$stack_pid" 2>/dev/null || break
+    sleep 0.1
+  done
   for _ in $(seq 1 600); do
     curl -sf "http://$BIND/healthz" >/dev/null && break
     kill -0 "$stack_pid" 2>/dev/null || break
