@@ -30,3 +30,9 @@
 ## 自己レビュー
 
 Task の範囲に限定した。既存の CH39 の判定・台帳テストは書き換えていない。全体テストの環境依存失敗は未解消の concern として残る。
+
+## Task gate 証跡（追補）
+
+- `scripts/verify-run 7.1` — 7.1 の `ch45_alert_`（16 本以上）と `./tools/check-openapi.sh` の両方が PASS。
+- `scripts/verify-run 7.2` — `ch39_judge_` 24 本と `ch39_ledger_`（8 本以上）が PASS。
+- 証跡は `openspec/changes/ch45-backup-controls-web/evidence.jsonl` に記録した。
