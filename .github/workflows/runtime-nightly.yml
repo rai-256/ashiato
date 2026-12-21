@@ -21,6 +21,13 @@ jobs:
         with: { persist-credentials: false }
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
       - run: ./tools/ci-db-env.sh
+      # API の合言葉も job の中で乱数から作る（ci-db-env.sh は DB の合言葉だけを渡す。volume-pc.sh は無ければ走らない）
+      - name: API の合言葉を作る
+        shell: bash
+        run: |
+          token="$(openssl rand -hex 24)"
+          echo "::add-mask::$token"
+          echo "API_TOKEN=$token" >> "$GITHUB_ENV"
       - run: docker compose up -d --wait db
       - run: ./tools/db-roles.sh
       - id: test
@@ -116,7 +123,8 @@ jobs:
           ASHIATO_BUILD_VERSION="$version" tools/release/build.sh collector-windows "$RUNNER_TEMP/runtime-package"
           server_zip=$(find "$RUNNER_TEMP/runtime-package" -maxdepth 1 -name 'ashiato-server-*.zip' -print -quit)
           install_source="$RUNNER_TEMP/runtime-install-source"
-          mkdir -p "$install_source"
+          # インストーラは --profile と --downloads の置き場が在ることを前提にする（受け口の ACL を掛ける。install-check.sh と同じ）
+          mkdir -p "$install_source" "$RUNNER_TEMP/runtime-profile" "$RUNNER_TEMP/runtime-downloads"
           unzip -q "$server_zip" -d "$install_source"
           printf '%s\n%s\n' 'runtime-nightly-password-20261220' 'runtime-nightly-password-20261220' |
             "$install_source/ashiato-setup.exe" install \
@@ -124,11 +132,15 @@ jobs:
               --downloads "$(cygpath -w "$RUNNER_TEMP/runtime-downloads")"
           settings='C:/ProgramData/ashiato/settings/server.json'
           database_url=$(jq -r .DATABASE_URL "$settings")
+          api_token=$(jq -r .API_TOKEN "$settings")
+          bind=$(jq -r .BIND "$settings")
+          echo "::add-mask::$api_token"
           state_dir="$(cygpath -u 'C:/Users/runneradmin/AppData/Roaming/ashiato')"
           state_dir_win="$(cygpath -w "$state_dir")"
           backlog_template="$RUNNER_TEMP/runtime-backlog/template.jsonl"
           mkdir -p "$state_dir" "$RUNNER_TEMP/runtime-backlog"
-          python3 - "$RUNNER_TEMP/runtime-backlog/template.jsonl" <<'PY'
+          py=python3; command -v python3 >/dev/null 2>&1 || py=python
+          "$py" - "$RUNNER_TEMP/runtime-backlog/template.jsonl" <<'PY'
           import json, sys
           for i in range(12):
               print(json.dumps({
@@ -149,6 +161,11 @@ jobs:
             echo 'ASHIATO_CRASH_RESTART_DEVICE_ID=runtime-nightly'
             echo "ASHIATO_STATE_DIR=$state_dir_win"
             echo 'ASHIATO_DEVICE_ID=runtime-nightly'
+            # 収集アプリは環境変数だけで組み立てる（--config-from-env と同じ。送り先は承認したものとして扱う）
+            echo 'ASHIATO_CONFIG_FROM_ENV=1'
+            echo "ASHIATO_BASE_URL=http://$bind"
+            echo "ASHIATO_API_TOKEN=$api_token"
+            echo 'ASHIATO_USER_ID=00000000-0000-0000-0000-000000000000'
           } >> "$GITHUB_ENV"
       - id: test
         continue-on-error: true

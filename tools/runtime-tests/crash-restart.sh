@@ -3,6 +3,10 @@
 set -Eeuo pipefail
 
 root=$(cd "$(dirname "$0")/../.." && pwd)
+# Windows の runner の python は python.exe だけのことがある
+if ! command -v python3 >/dev/null 2>&1 && command -v python >/dev/null 2>&1; then
+  python3() { python "$@"; }
+fi
 test_name=crash-restart
 xfail="$root/tools/runtime-tests/xfail.sh"
 work=
@@ -42,9 +46,18 @@ server_restart_ok() {
   done <<<"$before"
 }
 
+# 場面 3 の観測（design D10。2026-12-22 に観測先を替えた）: 試験の組み立ての通知の書き出し
+# （ASHIATO_COLLECTOR_TEST_TOAST_LOG）は起動の知らせにしか繋がっておらず、送れない通知（CH35）は書かない。
+# 送れない通知は、出せたときに置き場の unsent-notice.json へ出した時刻（notified_at）を覚える（出せなければ覚えない）。
+# 製品のコードは変えない（tasks 11.1）ので、この覚えを通知の書き出しとして読む。
 notification_ok() {
-  local log=$1
-  [[ "$(grep -Fc '記録が届いていない' "$log" 2>/dev/null || true)" == 1 ]]
+  local file=$1
+  [[ -s "$file" ]] || return 1
+  python3 -c '
+import json, sys
+data = json.load(open(sys.argv[1], encoding="utf-8"))
+sys.exit(0 if isinstance(data, dict) and isinstance(data.get("notified_at"), str) and data["notified_at"] else 1)
+' "$file" 2>/dev/null
 }
 
 collector_started_ok() {
@@ -104,17 +117,18 @@ start_collector() {
   native_log=$(native_path "$log")
   native_err=$(native_path "$log.err")
   powershell.exe -NoProfile -NonInteractive -Command \
-    "(Start-Process -FilePath '$(ps_quote "$native_exe")' -RedirectStandardOutput '$(ps_quote "$native_log")' -RedirectStandardError '$(ps_quote "$native_err")' -PassThru).Id" |
+    "(Start-Process -FilePath '$(ps_quote "$native_exe")' -ArgumentList '--collect' -RedirectStandardOutput '$(ps_quote "$native_log")' -RedirectStandardError '$(ps_quote "$native_err")' -PassThru).Id" |
     tr -d '\r\n'
 }
 
-start_unredirected_collector() {
-  local exe=$1
-  local native_exe
-  native_exe=$(native_path "$exe")
-  powershell.exe -NoProfile -NonInteractive -Command \
-    "(Start-Process -FilePath '$(ps_quote "$native_exe")' -PassThru).Id" |
-    tr -d '\r\n'
+# 引数なしの起動は「起こす側」の窓で、見回りの子（--collect）を起こして結果を待ち、終わる。
+# 番号で殺す・生きているかを見るのは見回りのプロセスなので、試験は --collect で直に起こす。
+# 起動を断る版（CH37 の戻した版）は、断ってすぐ終わる —— 起こして数秒後に生きているかで見る。
+collector_alive_after_start() {
+  local pid=$1
+  [[ "$pid" =~ ^[0-9]+$ ]] || return 1
+  sleep "${ASHIATO_CRASH_RESTART_ALIVE_WAIT:-15}"
+  process_alive "$pid"
 }
 
 process_alive() {
@@ -128,7 +142,7 @@ db_query() {
   local url=${ASHIATO_CRASH_RESTART_DATABASE_URL:-}
   [[ -n "$url" ]] || return 2
   command -v "$psql" >/dev/null 2>&1 || return 2
-  "$psql" "$url" -X -q -t -A -v ON_ERROR_STOP=1 -c "$sql"
+  "$psql" "$url" -X -q -t -A -v ON_ERROR_STOP=1 -c "$sql" | tr -d '\r'
 }
 
 db_ids() {
@@ -166,39 +180,85 @@ wait_for_rows_to_grow() {
   return 1
 }
 
+# 控えた識別子が全部 DB に入るまで待つ（送る契機は起動の直後と 5 分ごと。待たずに見ると送りかけで外れる）
+wait_for_ids() {
+  local before=$1 limit=${2:-180} after id missing
+  for _ in $(seq 1 "$limit"); do
+    after=$(db_ids) || return 2
+    missing=0
+    while IFS= read -r id; do
+      [[ -z "$id" ]] || grep -Fxq "$id" <<<"$after" || { missing=1; break; }
+    done <<<"$before"
+    [[ "$missing" == 0 ]] && return 0
+    sleep 1
+  done
+  return 1
+}
+
+wait_for_downtime() {
+  local count
+  for _ in $(seq 1 "${1:-180}"); do
+    count=$(db_downtime) || return 2
+    [[ "$count" =~ ^[0-9]+$ ]] && (( count >= 1 )) && return 0
+    sleep 1
+  done
+  return 1
+}
+
+wait_for_notice() {
+  local file=$1
+  for _ in $(seq 1 "${2:-120}"); do
+    notification_ok "$file" && return 0
+    sleep 1
+  done
+  return 1
+}
+
+# 未送信を積む。第 3 引数が append なら、置き場に残っている未送信の後ろに足す（強制終了の後に残った
+# 送りかけを消さない）。それ以外は置き場を積み直す。
 seed_backlog() {
-  local state_dir=$1 rows=$2 template=${ASHIATO_CRASH_RESTART_BACKLOG_TEMPLATE:-}
+  local state_dir=$1 rows=$2 mode=${3:-replace} template=${ASHIATO_CRASH_RESTART_BACKLOG_TEMPLATE:-}
   [[ -n "$state_dir" && -n "$template" && -r "$template" ]] || return 2
   mkdir -p "$state_dir"
-  cp "$template" "$state_dir/outbox.jsonl"
-  local count
-  count=$(wc -l <"$state_dir/outbox.jsonl")
-  [[ "$count" =~ ^[0-9]+$ && "$count" -gt 0 && "$count" -le "$rows" ]] || return 1
-  : >"$state_dir/outbox.enq.jsonl"
-  if command -v python3 >/dev/null 2>&1; then
-    python3 - "$state_dir/outbox.jsonl" "$state_dir/outbox.enq.jsonl" <<'PY'
-import json, sys
-from datetime import datetime, timezone
-now = datetime.now(timezone.utc).isoformat().replace('+00:00', 'Z')
-with open(sys.argv[1], encoding='utf-8') as src, open(sys.argv[2], 'w', encoding='utf-8') as dst:
-    for line in src:
-        if line.strip():
-            dst.write(json.dumps({'id': json.loads(line)['id'], 'at': now}) + '\n')
-PY
-  else
-    return 2
-  fi
+  # 積むたびに識別子・時刻・本文を新しくする。雛形のままだと前の場面と同じ識別子になり、受け口が重ねて入れず
+  # 行数が増えない（場面の「送り始めた」を見られない）。本文が同じだと content_hash の重複に数えられる
+  python3 -c '
+import json, sys, uuid
+from datetime import datetime, timedelta, timezone
+template, outbox, enq, mode, limit = sys.argv[1:6]
+now = datetime.now(timezone.utc)
+nonce = uuid.uuid4().hex
+rows = []
+with open(template, encoding="utf-8") as src:
+    for i, line in enumerate(l for l in src if l.strip()):
+        row = json.loads(line)
+        at = now - timedelta(seconds=60 - i)
+        row["id"] = str(uuid.uuid4())
+        row["event_time"] = at.strftime("%Y-%m-%dT%H:%M:%S.") + "%03dZ" % (at.microsecond // 1000)
+        row["raw"] = json.dumps({"runtime": True, "nonce": nonce, "n": i}, separators=(",", ":"))
+        row["payload"] = {"runtime": True, "nonce": nonce, "n": i}
+        rows.append(row)
+if not rows or len(rows) > int(limit):
+    sys.exit(1)
+flag = "a" if mode == "append" else "w"
+stamp = now.isoformat().replace("+00:00", "Z")
+with open(outbox, flag, encoding="utf-8", newline="\n") as out, open(enq, flag, encoding="utf-8", newline="\n") as led:
+    for row in rows:
+        out.write(json.dumps(row, separators=(",", ":"), ensure_ascii=False) + "\n")
+        led.write(json.dumps({"id": row["id"], "at": stamp}) + "\n")
+' "$template" "$state_dir/outbox.jsonl" "$state_dir/outbox.enq.jsonl" "$mode" "$rows"
 }
 
 outbox_ids() {
   local state_dir=$1
-  python3 - "$state_dir/outbox.jsonl" <<'PY'
+  (python3 - "$state_dir/outbox.jsonl" <<'PY'
 import json, sys
 with open(sys.argv[1], encoding='utf-8') as src:
     for line in src:
         if line.strip():
             print(json.loads(line)['id'])
 PY
+  ) | tr -d '\r'
 }
 
 age_enqueue_ledger() {
@@ -213,7 +273,7 @@ age_enqueue_ledger() {
 
 run_windows() {
   local server_zip=$1 collector_zip=$2 server_dir collector_dir collector exe other_exe state_dir
-  local owned_pid server_pid before after after_late duplicate downtime toast status backlog_rows other_state rc=0
+  local owned_pid server_pid before after after_late duplicate downtime status backlog_rows other_state rc=0
   local scenario_fast='送信の最中に PC の収集アプリを強制終了し、すぐ起こしても記録が続く'
   local scenario_late='数分おいて起こしても記録が続き、止まっていた期間が残る'
   local scenario_server='取り込みの最中にサーバを強制終了して起こし直しても、欠けも重複も無く届く'
@@ -234,10 +294,11 @@ run_windows() {
   [[ -n "$collector" ]] || { echo '落ちた（収集アプリの exe が無い）' >&2; return 1; }
 
   # 同じ名前の別プロセスを別の置き場から起こし、試験後も生きていることを控える。
+  # 置き場が同じだと同じロックを取り合い、試験の収集アプリが断られる。置き場と端末の名前を分ける
   other_exe="$work/other/ashiato-collector-windows.exe"
-  mkdir -p "${other_exe%/*}"; cp "$collector" "$other_exe"
+  mkdir -p "${other_exe%/*}" "$work/other-state"; cp "$collector" "$other_exe"
   powershell.exe -NoProfile -NonInteractive -Command \
-    "(Start-Process -FilePath '$(ps_quote "$(native_path "$other_exe")")' -PassThru).Id" >"$work/other.pid"
+    "\$env:ASHIATO_STATE_DIR = '$(ps_quote "$(native_path "$work/other-state")")'; \$env:ASHIATO_DEVICE_ID = 'runtime-other'; (Start-Process -FilePath '$(ps_quote "$(native_path "$other_exe")")' -ArgumentList '--collect' -PassThru).Id" >"$work/other.pid"
   local other_pid; other_pid=$(tr -d '\r\n' <"$work/other.pid")
   [[ "$other_pid" =~ ^[0-9]+$ ]] || { echo "$scenario_pid" >&2; return 1; }
 
@@ -251,57 +312,90 @@ run_windows() {
   before=$(outbox_ids "$state_dir") || { echo '走らなかった（未送信の識別子を控えられない）' >&2; return 2; }
   [[ -n "$before" ]] || { echo '走らなかった（未送信の識別子を控えられない）' >&2; return 2; }
 
-  # (1) 送信中の収集アプリを 25 秒後、さらに 5 分後に PID で終了する。
+  # (1) 送信中の収集アプリを PID で終了し、25 秒後に起こす。断らずに見回りを続け、記録が欠けずに届く
+  echo "== 場面: $scenario_fast"
   owned_pid=$(start_collector "$collector" "$work/collector-first.out")
-  wait_for_rows_to_grow "$(db_row_count)" || fail_scenario "$scenario_fast"
-  kill_owned_pid "$owned_pid" || fail_scenario "$scenario_fast"
+  wait_for_rows_to_grow "$(db_row_count)" || fail_scenario "$scenario_fast（送り始めない）"
+  kill_owned_pid "$owned_pid" || fail_scenario "$scenario_fast（止められない）"
   sleep 25
+  seed_backlog "$state_dir" "$backlog_rows" append || fail_scenario "$scenario_fast（積めない）"
+  before=$(printf '%s\n%s\n' "$before" "$(outbox_ids "$state_dir")")
   owned_pid=$(start_collector "$collector" "$work/collector-fast-restart.out")
-  collector_started_ok "$([[ "$owned_pid" =~ ^[0-9]+$ ]] && echo started || echo refused)" || fail_scenario "$scenario_fast"
-  after=$(db_ids) || fail_scenario "$scenario_fast"
-  duplicate=$(db_duplicates) || fail_scenario "$scenario_fast"
-  collector_restart_ok "$before" "$after" "$duplicate" 0 0 || fail_scenario "$scenario_fast"
+  status=refused
+  collector_alive_after_start "$owned_pid" && status=started
+  collector_started_ok "$status" || fail_scenario "$scenario_fast（起こした収集アプリが断った）"
+  wait_for_ids "$before" || true
+  after=$(db_ids) || fail_scenario "$scenario_fast（DB を読めない）"
+  duplicate=$(db_duplicates) || fail_scenario "$scenario_fast（DB を読めない）"
+  collector_restart_ok "$before" "$after" "$duplicate" 0 0 || fail_scenario "$scenario_fast（欠けか重複）"
   kill_owned_pid "$owned_pid" || true
-  seed_backlog "$state_dir" "$backlog_rows" || fail_scenario "$scenario_late"
-  before=$(outbox_ids "$state_dir") || fail_scenario "$scenario_late"
+
+  # (1') 5 分おいて起こす。止まっていた期間の記録が 1 件残る
+  echo "== 場面: $scenario_late"
+  seed_backlog "$state_dir" "$backlog_rows" || fail_scenario "$scenario_late（積めない）"
+  before=$(outbox_ids "$state_dir") || fail_scenario "$scenario_late（控えられない）"
   owned_pid=$(start_collector "$collector" "$work/collector-second.out")
-  wait_for_rows_to_grow "$(db_row_count)" || fail_scenario "$scenario_late"
-  kill_owned_pid "$owned_pid" || fail_scenario "$scenario_late"
+  wait_for_rows_to_grow "$(db_row_count)" || fail_scenario "$scenario_late（送り始めない）"
+  kill_owned_pid "$owned_pid" || fail_scenario "$scenario_late（止められない）"
   sleep 300
+  seed_backlog "$state_dir" "$backlog_rows" append || fail_scenario "$scenario_late（積めない）"
+  before=$(printf '%s\n%s\n' "$before" "$(outbox_ids "$state_dir")")
   owned_pid=$(start_collector "$collector" "$work/collector-late-restart.out")
-  after_late=$(db_ids) || fail_scenario "$scenario_late"
-  duplicate=$(db_duplicates) || fail_scenario "$scenario_late"
-  downtime=$(db_downtime) || fail_scenario "$scenario_late"
-  collector_restart_ok "$before" "$after_late" "$duplicate" "$downtime" 1 || fail_scenario "$scenario_late"
+  wait_for_ids "$before" || true
+  wait_for_downtime || true
+  after_late=$(db_ids) || fail_scenario "$scenario_late（DB を読めない）"
+  duplicate=$(db_duplicates) || fail_scenario "$scenario_late（DB を読めない）"
+  downtime=$(db_downtime) || fail_scenario "$scenario_late（DB を読めない）"
+  collector_restart_ok "$before" "$after_late" "$duplicate" "$([[ "$downtime" =~ ^[0-9]+$ && "$downtime" -ge 1 ]] && echo 1 || echo 0)" 1 \
+    || fail_scenario "$scenario_late（欠けか重複か止まっていた期間が無い: downtime=$downtime）"
   kill_owned_pid "$owned_pid" || true
 
   # (2) 取り込み中のサーバをサービスの PID で終了し、サービスを起こし直す。
-  seed_backlog "$state_dir" "$backlog_rows" || fail_scenario "$scenario_server"
-  before=$(outbox_ids "$state_dir") || fail_scenario "$scenario_server"
-  wait_for_rows_to_grow "$(db_row_count)" || fail_scenario "$scenario_server"
-  server_pid=$(service_pid)
-  [[ "$server_pid" =~ ^[0-9]+$ && "$server_pid" != 0 ]] || fail_scenario "$scenario_server"
-  [[ "$rc" != 0 ]] || kill_owned_pid "$server_pid" || fail_scenario "$scenario_server"
-  [[ "$rc" != 0 ]] || sc.exe start ashiato-server >/dev/null || fail_scenario "$scenario_server"
-  after=$(db_ids) || fail_scenario "$scenario_server"
-  duplicate=$(db_duplicates) || fail_scenario "$scenario_server"
-  server_restart_ok "$before" "$after" "$duplicate" || fail_scenario "$scenario_server"
+  echo "== 場面: $scenario_server"
+  seed_backlog "$state_dir" "$backlog_rows" || fail_scenario "$scenario_server（積めない）"
+  before=$(outbox_ids "$state_dir") || fail_scenario "$scenario_server（控えられない）"
+  owned_pid=$(start_collector "$collector" "$work/collector-server.out")
+  if wait_for_rows_to_grow "$(db_row_count)"; then
+    server_pid=$(service_pid)
+    if [[ "$server_pid" =~ ^[0-9]+$ && "$server_pid" != 0 ]]; then
+      kill_owned_pid "$server_pid" || fail_scenario "$scenario_server（止められない）"
+      sleep 3
+      sc.exe start ashiato-server >/dev/null || fail_scenario "$scenario_server（起こし直せない）"
+    else
+      fail_scenario "$scenario_server（サーバの PID が無い）"
+    fi
+  else
+    fail_scenario "$scenario_server（送り始めない）"
+  fi
+  # 収集アプリは動いたまま。断られた束は次の送る契機（5 分ごと）で送り直す。動いている収集アプリの置き場には書き足さない
+  wait_for_ids "$before" 420 || true
+  after=$(db_ids) || fail_scenario "$scenario_server（DB を読めない）"
+  duplicate=$(db_duplicates) || fail_scenario "$scenario_server（DB を読めない）"
+  server_restart_ok "$before" "$after" "$duplicate" || fail_scenario "$scenario_server（欠けか重複）"
+  kill_owned_pid "$owned_pid" || true
 
-  # (3) 7 時間前の未送信を起こした試験用プロセスに読ませ、通知ログを判定する。
-  toast="${ASHIATO_COLLECTOR_TEST_TOAST_LOG:-$work/toast.log}"
-  : >"$toast"
-  sc.exe stop ashiato-server >/dev/null || fail_scenario "$scenario_notice"
-  seed_backlog "$state_dir" "$backlog_rows" || fail_scenario "$scenario_notice"
-  age_enqueue_ledger "$state_dir" || fail_scenario "$scenario_notice"
-  local toast_pid
-  toast_pid=$(ASHIATO_COLLECTOR_TEST_TOAST_LOG="$toast" start_unredirected_collector "$collector") || fail_scenario "$scenario_notice"
-  sleep 2
-  notification_ok "$toast" || fail_scenario "$scenario_notice"
-  kill_owned_pid "$toast_pid" || true
+  # (3) サーバを止め、7 時間前に積んだ未送信を置いて起こす。送れない通知を出した覚えが残る
+  echo "== 場面: $scenario_notice"
+  sc.exe stop ashiato-server >/dev/null || fail_scenario "$scenario_notice（サーバを止められない）"
+  rm -f "$state_dir/unsent-notice.json"
+  seed_backlog "$state_dir" "$backlog_rows" || fail_scenario "$scenario_notice（積めない）"
+  age_enqueue_ledger "$state_dir" || fail_scenario "$scenario_notice（控えを古くできない）"
+  local notice_pid
+  notice_pid=$(start_collector "$collector" "$work/collector-notice.out") || fail_scenario "$scenario_notice（起こせない）"
+  wait_for_notice "$state_dir/unsent-notice.json" || {
+    fail_scenario "$scenario_notice（通知を出した覚えが無い）"
+    grep -h 'unsent_notice' "$state_dir/collector.log" 2>/dev/null | tail -n 5 >&2 || true
+  }
+  kill_owned_pid "$notice_pid" || true
+  sc.exe start ashiato-server >/dev/null 2>&1 || true
+
+  echo "== 場面: $scenario_pid"
   other_state=alive
   process_alive "$other_pid" || other_state=gone
   other_process_ok stopped "$other_state" || fail_scenario "$scenario_pid"
   if ! taskkill.exe /F /PID "$other_pid" >/dev/null 2>&1; then :; fi
+  # 落ちたときに原因を追えるよう、収集アプリのログの末尾を残す（件数と種別だけの行。D10）
+  [[ "$rc" == 0 ]] || tail -n 40 "$state_dir/collector.log" 2>/dev/null >&2 || true
   return "$rc"
 }
 
@@ -329,10 +423,14 @@ EOF
   if server_restart_ok $'a\nb\nc' $'a\nb\nc' 1; then return 1; fi
   if server_restart_ok $'a\nb\nc' $'a\nb' 0; then return 1; fi
   echo '== Scenario: サーバが止まったまま未送信が 6 時間を超えると、PC が届いていないことを知らせる'
-  printf '%s\n' '記録が届いていない' >"$self_work/toast.log"
-  notification_ok "$self_work/toast.log" || return 1
-  : >"$self_work/toast.log"
-  if notification_ok "$self_work/toast.log"; then return 1; fi
+  # 通知を出した覚え（unsent-notice.json の notified_at）があれば通り、無い・空・null なら落ちる
+  printf '%s\n' '{"notified_at":"2026-12-22T00:00:00Z"}' >"$self_work/unsent-notice.json"
+  notification_ok "$self_work/unsent-notice.json" || return 1
+  printf '%s\n' '{"notified_at":null}' >"$self_work/unsent-notice.json"
+  if notification_ok "$self_work/unsent-notice.json"; then return 1; fi
+  : >"$self_work/unsent-notice.json"
+  if notification_ok "$self_work/unsent-notice.json"; then return 1; fi
+  if notification_ok "$self_work/absent.json"; then return 1; fi
   echo '== Scenario: 強制終了は、試験が起こしたプロセスにだけ向く'
   collector_started_ok started || return 1
   if collector_started_ok refused; then return 1; fi

@@ -70,22 +70,21 @@ run_volume() {
     echo '走らなかった（PHONE_UNSENT_ROWS が正の整数でない）' >&2
     return 2
   }
-  avd=${AVD:-ashiato-api35}
-  image='system-images;android-35;google_apis;x86_64'
-  [[ -x "$ANDROID_HOME/emulator/emulator" && -d "$ANDROID_HOME/system-images/android-35/google_apis/x86_64" ]] || {
-    echo '走らなかった（Android emulator または system image が無い）' >&2
-    return 2
-  }
   emu_check_env || return 2
-  emu_check_kvm || return 2
-  if ! avdmanager list avd -c 2>/dev/null | grep -qx "$avd"; then
-    echo no | avdmanager create avd -n "$avd" -k "$image" -d pixel_6 >/dev/null || return 2
-  fi
-
   serial=${SERIAL:-emulator-5554}
   if adb -s "$serial" get-state >/dev/null 2>&1; then
-    : # android-emulator-runner が起こした端末を再利用する。
+    : # android-emulator-runner（CI）か手元で起こした端末を再利用する。AVD と system image の検査は要らない
   else
+    avd=${AVD:-ashiato-api35}
+    image='system-images;android-35;google_apis;x86_64'
+    [[ -x "$ANDROID_HOME/emulator/emulator" && -d "$ANDROID_HOME/system-images/android-35/google_apis/x86_64" ]] || {
+      echo '走らなかった（Android emulator または system image が無い）' >&2
+      return 2
+    }
+    emu_check_kvm || return 2
+    if ! avdmanager list avd -c 2>/dev/null | grep -qx "$avd"; then
+      echo no | avdmanager create avd -n "$avd" -k "$image" -d pixel_6 >/dev/null || return 2
+    fi
     emu_start "$avd" -wipe-data -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot
     emu_wait_device "$serial" || return 2
     emu_wait_boot "$serial" || return 2
