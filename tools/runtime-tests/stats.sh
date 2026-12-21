@@ -33,9 +33,13 @@ sqlstate() {
 }
 
 fail_stage() {
+  local rc=$? # 呼び出し元の `|| fail_stage` が落ちた命令の終了コード。最初に取る
   local stage=$1 file=$2 state
   state="$(sqlstate "$file")"
-  [ -n "$state" ] || state=XX000
+  if [ -z "$state" ]; then
+    # 戻しの道具は SQLSTATE を出さないことがあるので、その終了コードを出す（design D7）
+    if [ "$stage" = "戻し" ]; then state="rc=$rc"; else state=XX000; fi
+  fi
   echo "$stage: $state" >&2
   exit 1
 }
@@ -115,7 +119,7 @@ restore_dump() {
   fi
   if [ -f "$copy" ] && head -c 5 "$copy" | grep -q '^PGDMP$'; then
     docker cp "$copy" "$container:/tmp/stats.dump" 2>"$stderr_file" || fail_stage "戻し" "$stderr_file"
-    docker exec "$container" pg_restore --no-owner --exit-on-error -U postgres -d postgres \
+    docker exec "$container" pg_restore --no-owner --no-acl --exit-on-error -U postgres -d postgres \
       /tmp/stats.dump >"$stdout_file" 2>"$stderr_file" || fail_stage "戻し" "$stderr_file"
   elif [ -f "$copy" ]; then
     docker exec -i "$container" psql -X -q -v VERBOSITY=sqlstate -v ON_ERROR_STOP=1 \
@@ -204,8 +208,20 @@ check_volumes() {
   done <"$file"
 }
 
+assert_numbers_only() {
+  python3 - "$1" <<'PY'
+import json, re, sys
+data = json.load(open(sys.argv[1], encoding="utf-8"))
+assert set(data) == {"stats_date", "sources"}
+assert re.fullmatch(r"\d{4}-\d{2}-\d{2}", data["stats_date"])
+assert data["sources"]
+for fields in data["sources"].values():
+    assert all(isinstance(value, int) and not isinstance(value, bool) for value in fields.values())
+PY
+}
+
 self_test() {
-  local self_work dump broken chain_root full_dir incr_dir out err secret valid_vol invalid_vol
+  local self_work dump acl_dump damaged broken chain_root full_dir incr_dir out err secret valid_vol invalid_vol
   self_work="$(mktemp -d "${TMPDIR:-/tmp}/ashiato-stats-self.XXXXXX")"
   work="$self_work"
   stderr_file="$work/self-stderr"
@@ -247,6 +263,14 @@ for folder, parent in ((full, None), (incr, full.name)):
                 "archive_copy": {"files": [], "added": [], "removed": []}}
     (folder / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
 PY
+  # 戻す側に無いロールへの GRANT を含むカスタム形式の写し。平文の SQL と基底の写しを取った後に作る。
+  run_psql "CREATE ROLE ch46_absent_reader; GRANT SELECT ON core.event TO ch46_absent_reader;" \
+    || fail_stage "偽データ" "$stderr_file"
+  acl_dump="$work/fake-acl.dump"
+  docker exec "$container" pg_dump -Fc -U postgres -d postgres >"$acl_dump" 2>"$stderr_file" \
+    || fail_stage "偽データ" "$stderr_file"
+  docker exec -i "$container" pg_restore -f - <"$acl_dump" 2>"$stderr_file" \
+    | grep 'TO ch46_absent_reader' >/dev/null || { echo "自己試験: 写しに権限の設定が無い" >&2; exit 1; }
   docker rm -f "$container" >/dev/null
   docker volume rm "$volume" >/dev/null
   container=''; volume=''
@@ -257,14 +281,22 @@ PY
   grep -q '"stats_date"' "$out" || { echo "自己試験: 日付が無い" >&2; exit 1; }
   ! grep -Eq "$secret" "$out" "$err" "$self_work/home/.local/state/ashiato2/runtime-tests/stats-"*.json \
     || { echo "自己試験: 偽の値が漏れた" >&2; exit 1; }
-  python3 - "$self_work/home/.local/state/ashiato2/runtime-tests/"*.json <<'PY'
-import json, sys
-data = json.load(open(sys.argv[1], encoding="utf-8"))
-assert set(data) == {"stats_date", "sources"}
-assert isinstance(data["stats_date"], str)
-for fields in data["sources"].values():
-    assert all(isinstance(value, int) and not isinstance(value, bool) for value in fields.values())
-PY
+  assert_numbers_only "$self_work/home/.local/state/ashiato2/runtime-tests/"*.json
+
+  out="$work/acl.out"; err="$work/acl.err"
+  (HOME="$self_work/home-acl" XDG_STATE_HOME='' "$script_path" "$acl_dump" >"$out" 2>"$err") \
+    || { cat "$err" >&2; exit 1; }
+  ! grep -Eq "$secret" "$out" "$err" || { echo "自己試験: 偽の値が漏れた" >&2; exit 1; }
+  assert_numbers_only "$out"
+
+  damaged="$work/damaged.dump"
+  printf 'PGDMPbroken-archive-body' >"$damaged"
+  out="$work/damaged.out"; err="$work/damaged.err"
+  if HOME="$self_work/home" XDG_STATE_HOME='' "$script_path" "$damaged" >"$out" 2>"$err"; then
+    echo "自己試験: 壊れた写しが通った" >&2; exit 1
+  fi
+  grep -Eq '^戻し: rc=[0-9]+$' "$err" || { echo "自己試験: 戻しの終了コードが無い" >&2; cat "$err" >&2; exit 1; }
+  ! grep -q 'XX000' "$out" "$err" || { echo "自己試験: 代わりの値が出た" >&2; exit 1; }
 
   broken="$work/broken.sql"
   sed -e 's/timestamp with time zone/text/g' -e "s/'2026-12-17 [^']*'/'not-a-number-row-value'/" \
@@ -306,6 +338,7 @@ PY
   echo '== Scenario: 集計が落ちると、段の名前とエラーの種類だけを出す'
   echo '== Scenario: 使い捨ての DB は、通っても落ちても消える'
   echo '== Scenario: repo に書く量は、丸めた値と統計の日付だけ'
+  echo '== Scenario: 使い捨ての DB に無いロールへの権限の設定を含む写しでも、統計を取る'
 }
 
 case "${1:-}" in
