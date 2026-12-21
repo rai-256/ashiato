@@ -153,9 +153,26 @@ pub fn write(file: &Path, controls: &Controls) -> io::Result<()> {
     }
     result?;
     // リネーム後も親を同期して、電源断後に古い controls.json へ戻らないようにする。
+    // 付け替えは済んでいて保存はできているので、親の同期の失敗はログに残して Ok を返す
+    // （Err にすると、画面に「保存できませんでした」と出るのに保存されている。code.md R50）。
     #[cfg(unix)]
-    fs::File::open(file.parent().unwrap_or_else(|| Path::new(".")))?.sync_all()?;
+    if sync_parent(file).is_err() {
+        tracing::warn!(
+            kind = "backup_controls",
+            reason = "dir_sync_failed",
+            "予定と入切の設定は書いたが、置き場のフォルダを同期できなかった"
+        );
+    }
     Ok(())
+}
+
+#[cfg(unix)]
+fn sync_parent(file: &Path) -> io::Result<()> {
+    #[cfg(test)]
+    if tests::FAIL_DIR_SYNC.with(std::cell::Cell::get) {
+        return Err(io::Error::other("dir sync failed (test)"));
+    }
+    fs::File::open(file.parent().unwrap_or_else(|| Path::new(".")))?.sync_all()
 }
 
 #[cfg(test)]
@@ -163,6 +180,28 @@ pub fn write(file: &Path, controls: &Controls) -> io::Result<()> {
 mod tests {
     use super::*;
     use tempfile::TempDir;
+
+    thread_local! {
+        /// 親フォルダの同期をわざと落とす（このスレッドの試験だけ）。
+        pub(super) static FAIL_DIR_SYNC: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    // 付け替えの後に親の同期だけが落ちても、保存できたので Ok を返し、中身は書けている（code.md R50）
+    #[cfg(unix)]
+    #[test]
+    fn ch45_controls_write_succeeds_when_only_the_dir_sync_fails() {
+        let dir = TempDir::new().unwrap();
+        let file = dir.path().join("controls.json");
+        let controls = Controls {
+            hour: 5,
+            ..Controls::default()
+        };
+        FAIL_DIR_SYNC.with(|fail| fail.set(true));
+        let result = write(&file, &controls);
+        FAIL_DIR_SYNC.with(|fail| fail.set(false));
+        result.unwrap();
+        assert_eq!(read_or_default(&file).unwrap().hour, 5);
+    }
 
     #[test]
     fn ch45_controls_missing_file_uses_default_schedule() {

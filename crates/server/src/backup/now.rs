@@ -94,6 +94,7 @@ async fn begin(
         .try_start()
         .map_err(|_| error(StatusCode::CONFLICT, "busy"))?;
     let config = super::settings::current_config(app)
+        .await
         .or_else(|| app.backup.clone())
         .ok_or_else(|| error(StatusCode::CONFLICT, "not_configured"))?;
     let controls = super::controls::read_or_default(&config.controls_file())
@@ -140,7 +141,7 @@ async fn accepted(
     StatusCode::ACCEPTED.into_response()
 }
 
-#[utoipa::path(post, path = "/backup/take-now", operation_id = "takeBackupNow", request_body = (), responses((status = 202), (status = 401), (status = 403), (status = 409), (status = 415)))]
+#[utoipa::path(post, path = "/backup/take-now", operation_id = "takeBackupNow", request_body = (), responses((status = 202), (status = 401), (status = 403, description = "API の合言葉では通らない"), (status = 409), (status = 415)))]
 pub async fn take_now(
     State(app): State<crate::App>,
     headers: HeaderMap,
@@ -149,7 +150,7 @@ pub async fn take_now(
     accepted(State(app), headers, body, SetOrigin::Now).await
 }
 
-#[utoipa::path(post, path = "/backup/offsite/send-now", operation_id = "sendBackupNow", request_body = (), responses((status = 202), (status = 401), (status = 403), (status = 409), (status = 415)))]
+#[utoipa::path(post, path = "/backup/offsite/send-now", operation_id = "sendBackupNow", request_body = (), responses((status = 202), (status = 401), (status = 403, description = "API の合言葉では通らない"), (status = 409), (status = 415)))]
 pub async fn send_now(
     State(app): State<crate::App>,
     headers: HeaderMap,

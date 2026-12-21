@@ -181,7 +181,10 @@ pub struct BackupChosenUnavailable {
 
 #[utoipa::path(get, path = "/backup-status", operation_id = "getBackupStatus", responses((status = 200, description = "バックアップの状態", body = BackupStatus)))]
 pub async fn get(State(app): State<crate::App>) -> Json<BackupStatus> {
-    let Some(config) = super::settings::current_config(&app).or_else(|| app.backup.clone()) else {
+    let Some(config) = super::settings::current_config(&app)
+        .await
+        .or_else(|| app.backup.clone())
+    else {
         return Json(BackupStatus::default());
     };
     let missing_archive_copies = missing_archive_copies(&app.pool).await;

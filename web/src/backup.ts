@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-ashiato-play-services
 
+import { msg } from "./messages";
+
 export type Frequency = "daily" | "every_12h" | "every_6h";
 export type Weekday = "sun" | "mon" | "tue" | "wed" | "thu" | "fri" | "sat";
 
@@ -67,6 +69,7 @@ export function dateOnly(value: string | null | undefined): string {
 export function driveLabel(drive: BackupDrive): string {
   const free = Math.floor(drive.free_bytes / 1_000_000_000);
   const total = Math.floor(drive.total_bytes / 1_000_000_000);
-  const kind = drive.kind === "external" ? "・外付け" : drive.kind === "network" ? "・ネットワーク" : "";
-  return `${drive.name}（${drive.filesystem}・空き ${free} GB / ${total} GB${kind}）`;
+  const m = msg("settings").backup;
+  const kind = drive.kind === "external" ? m.kindExternal : drive.kind === "network" ? m.kindNetwork : "";
+  return m.drive(drive.name, drive.filesystem, free, total, kind);
 }

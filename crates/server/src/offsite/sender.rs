@@ -118,7 +118,7 @@ pub struct Sender {
 
 impl Sender {
     /// 区切りごとの昼の絞りを決める壁時計を差し替えた送り手（試験だけ）。
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) fn with_wall_clock(mut self, wall: fn() -> DateTime<Utc>) -> Self {
         self.wall = wall;
         self

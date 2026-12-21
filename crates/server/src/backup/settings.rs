@@ -392,7 +392,7 @@ pub async fn get_drives(State(app): State<crate::App>, headers: HeaderMap) -> Re
     }
     let app = app.clone();
     off_runtime(move || {
-        let current_config = current_config(&app).or_else(|| app.backup.clone());
+        let current_config = current_config_blocking(&app).or_else(|| app.backup.clone());
         // 選んだフォルダは読めなくなっても画面で選び直せる必要がある。
         // `current_place` は届かなければ既定へ倒れるので、表示の選択状態には使わない。
         let chosen_place = current_config
@@ -431,6 +431,13 @@ fn refreshed_config<'a>(
     let mut values: BTreeMap<String, String> = std::env::vars().collect();
     values.extend(server_values.clone());
     match super::run::BackupConfig::from_values(app.channel, &values) {
+        // `ASHIATO_SETTINGS_PATH` はプロセス全体の環境であり、並走する試験が
+        // 別の Site を一時的に指すことがある。起動した Site と状態の置き場が
+        // 異なる設定は、この App の更新ではないので混ぜない（code.md R40）。
+        // 表示（`response_settings`）も「今すぐ」・状態も、ここを通る（code.md R51）。
+        Ok(config) if config.state_dir != started.state_dir => {
+            Some(std::borrow::Cow::Borrowed(started))
+        }
         Ok(mut config) => {
             super::status::retain_size_cache(&mut config, started);
             Some(std::borrow::Cow::Owned(config))
@@ -440,20 +447,20 @@ fn refreshed_config<'a>(
 }
 
 /// 「今すぐ」は設定変更の直後にも、その変更後の置き場へ書く。
-pub(crate) fn current_config(app: &crate::App) -> Option<super::run::BackupConfig> {
+/// `server.json` を読み、鍵を資格情報ストアから読むので、求めの処理（async）からは
+/// worker の外で走らせる（code.md R46）。同期の版は `current_config_blocking`。
+pub(crate) async fn current_config(app: &crate::App) -> Option<super::run::BackupConfig> {
+    let app = app.clone();
+    tokio::task::spawn_blocking(move || current_config_blocking(&app))
+        .await
+        .ok()
+        .flatten()
+}
+
+/// `current_config` の同期の版。worker の外（`off_runtime` / `spawn_blocking` の中）でだけ呼ぶ。
+fn current_config_blocking(app: &crate::App) -> Option<super::run::BackupConfig> {
     let values = load_server(settings_path().as_deref()).ok()?;
-    let config = refreshed_config(app, &values)?.into_owned();
-    // `ASHIATO_SETTINGS_PATH` はプロセス全体の環境であり、並走する試験が
-    // 別の Site を一時的に指すことがある。起動した Site と状態の置き場が
-    // 異なる設定は、この App の更新ではないので混ぜない。
-    if app
-        .backup
-        .as_ref()
-        .is_some_and(|started| started.state_dir != config.state_dir)
-    {
-        return None;
-    }
-    Some(config)
+    Some(refreshed_config(app, &values)?.into_owned())
 }
 
 #[allow(clippy::result_large_err)]
@@ -656,6 +663,7 @@ pub async fn put_local(State(app): State<crate::App>, headers: HeaderMap, body: 
     }
     if request.encrypt == Some(true)
         && current_config(&app)
+            .await
             .or_else(|| app.backup.clone())
             .and_then(|c| c.local_read_key)
             .is_none()
@@ -1015,6 +1023,32 @@ mod tests {
     use super::*;
     use crate::backup::plan::Frequency;
     use chrono::Weekday;
+
+    // 表示（`response_settings`）が使う `refreshed_config` も、起動した App と状態の置き場が
+    // 違う設定（並走する別の試験の `ASHIATO_SETTINGS_PATH`）を採らない（code.md R51）
+    #[cfg(unix)]
+    #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
+    async fn ch45_settings_refreshed_config_ignores_a_settings_file_of_another_state_dir() {
+        let _lock = crate::st55_tests::env_lock();
+        let _env = crate::st55_tests::EnvRestore::save(&["ASHIATO_SETTINGS_PATH"]);
+        let site = crate::st30_tests::run::Site::new().await;
+        let other = crate::st30_tests::run::Site::new().await;
+        let other_settings = other.path("settings/server.json");
+        std::fs::create_dir_all(other_settings.parent().unwrap()).unwrap();
+        std::fs::write(
+            &other_settings,
+            serde_json::to_string(&other.settings()).unwrap(),
+        )
+        .unwrap();
+        std::env::set_var("ASHIATO_SETTINGS_PATH", &other_settings);
+        let app = crate::App::for_test(site.pool.clone(), "test-token-0123456789abcdef")
+            .with_backup(Some(site.config()));
+
+        let config = refreshed_config(&app, &other.settings()).unwrap();
+        assert_eq!(config.state_dir, site.config().state_dir);
+        assert_ne!(config.state_dir, other.config().state_dir);
+    }
 
     #[test]
     fn ch45_settings_accepts_rest_http_urls() {

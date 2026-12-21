@@ -89,3 +89,33 @@
 
 - `scripts/quiet-run e2e45 -- bash -c 'cd web && npx playwright test e2e/ch45-backup-controls.spec.ts'` — rc=0、20 passed（ログ: `.superpowers/sdd/logs/20261222-061009-e2e45.log`）。
 - 壊すと落ちるかの確かめ: `web/src/BackupPanel.tsx:73` の `setOffsitePassword("");` を消して `-g "送り先の秘密入力の属性"` を流すと rc=1、`toHaveValue` で `Expected: ""`・`Received: "rest-secret"`（ログ: `.superpowers/sdd/logs/20261222-061157-e2e45-break-r2.log`）。戻した後に `cmp` で元と同じことを確かめた。
+
+## R43–R53（final review 2 回目の指摘）
+
+- R43: `backup/mod.rs` の `mod tests` に `#[allow(clippy::unwrap_used)]`、`st31_offsite_tests.rs` の先頭に `#![allow(clippy::unwrap_used)]` を付けた（`now_scenarios.rs` と同じ形）。CI と同じ `--workspace --all-targets` で走らせると、もう 1 件 `field_reassign_with_default`（mod.rs の `ch45_schedule_*` の試験。同じ範囲）が出たので、`Controls { frequency, hour, ..Default::default() }` に書き直した。
+- R44: `Sender::with_wall_clock` の印を `#[cfg(all(test, unix))]` にした（呼ぶのは unix だけの `now_scenarios.rs`）。
+- R45: 画面の文言の直書きを `web/src/messages.ts` の `settings.backup` へ移した（`statusLine`・`kindExternal`・`kindNetwork`・`drive`）。`backup.ts` の `driveLabel` は `msg("settings").backup` から組む。`BackupPanel.tsx` の状態の 2 行は `m.statusLine(...)`、タブの「切っています（… から）」は前からある `offSince`（`m.disabledSince`）で組む（出る文字列は同じ）。e2e の `Array<T>` を `T[]` に、`JSON.parse` の受けに `as Record<string, unknown>` を付けた。
+- R46: `current_config` を async にし、中で `spawn_blocking` へ逃がす（`server.json` の読みと鍵の読み出しを worker の外で）。同期の版は `current_config_blocking`（private。`get_drives` の `off_runtime` の中だけが使う）。`/backup-status`（status.rs）・`server_alerts_get`（lib.rs）・`put_local`（settings.rs）・今すぐの口（now.rs）は `.await` で呼ぶ。同期の版を async から呼べないので、同じ型の指摘を型で防ぐ。
+- R47: `run_now` の更新の印の待ちで、待ち始めに 1 回だけ `warn`（`kind=backup_now reason=update_mark`）を出し、`config.stop` が求められたら抜ける。試験 `ch45_now_take_waits_while_the_update_mark_is_present`（now_scenarios.rs。印は置かない）: 印を置いて今すぐ取るを送ると、300ms 後も組が無く求めは待っている。印を消すと今すぐの組が 1 つできる。
+- R48: 試験 `ch45_now_take_with_encryption_leaves_a_readable_set`（now_scenarios.rs。`Now` に `encrypt` を足し、`ASHIATO_BACKUP_ENCRYPT=true` と鍵を置く）: 本物の口で今すぐ取り、`scan_sets_with_key` が読めない組なし・`metadata_only` でない完全・由来 `Now` を返す。
+- R49: spec は変えず、Scenario の印の付いた `ch45_now_scenario_send_full_does_not_shift_the_weekly_full` に、区別の付く筋書きを足した（Scenario の THEN「その週の予定の完全をずらさない」を、spec の火曜の筋書きのまま見た後で）。次の週は日曜 2:00 の回を逃し、同じ日の 10:00 に本物の口で今すぐ送るで完全を取る。月曜 1:58 にサーバを起こし、2:00 の予定の回が完全であることを見る（今すぐの完全を数えると増分になる）。日曜に起きて取り直す回は `full_due == due` で必ず完全になり区別が付かないので、月曜の回を見る。
+- R50: `controls::write` は付け替えの後の親フォルダの同期の失敗を `warn`（`kind=backup_controls reason=dir_sync_failed`）に残して `Ok` を返す。試験 `ch45_controls_write_succeeds_when_only_the_dir_sync_fails`（試験だけの thread_local で同期を落とす）。
+- R51: 状態の置き場が違う設定を捨てる守りを `current_config` から `refreshed_config` へ移した。`response_settings`・`current_config` のどちらもここを通る（違えば起動した設定を返す。呼び手は前から `.or_else(|| app.backup.clone())` なので振る舞いは同じ）。試験 `ch45_settings_refreshed_config_ignores_a_settings_file_of_another_state_dir`。
+- R52: `begin_run` と `finish_run` を対にする drop の guard `RunningMark`（mod.rs）を足し、今すぐの回（`run_now`）と予定の回（`review` の中）の両方で使う。毒の入った Mutex でも下ろす。試験 `ch45_running_mark_is_cleared_when_the_round_panics`（`catch_unwind` の中で panic させ、`pending` が false）。
+- R53: take-now / send-now の注釈の 403 に `description = "API の合言葉では通らない"` を付け、`docs/openapi.json` を作り直した（403 の 2 か所だけが変わる）。
+
+## 実行した検証（R43–R53）
+
+- `cargo clippy --workspace --all-targets -- -D warnings` — rc=0（最後の編集の後。`.superpowers/sdd/logs/20261222-070120-clippyall.log`）。
+- `cargo clippy -p ashiato-server -p ashiato-winsvc -p ashiato-setup --all-targets --target x86_64-pc-windows-gnu -- -D warnings` — rc=0（同。`.superpowers/sdd/logs/20261222-070138-clippywin.log`）。
+- `cargo test -p ashiato-server --lib`（rest-server あり）— rc=0、3253 passed・4 ignored（`.superpowers/sdd/logs/20261222-064453-srvlib.log`）。
+- `cd web && npm run lint` — rc=0（0 件）。`npx tsc --noEmit -p .` — rc=0。`npx vitest run src/__tests__` — 616 passed。
+- `cd web && npx playwright test e2e/ch45-backup-controls.spec.ts` — 20 passed（`.superpowers/sdd/logs/20261222-064515-e2e45.log`）。
+- `tools/check-openapi.sh` — rc=0。`cargo fmt --all --check` — rc=0。
+- `cargo test -p ashiato-server --lib ch45_`（`tools/st31-offsite-env.sh up` の rest-server あり）— rc=0、182 passed（`.superpowers/sdd/logs/20261222-064202-ch45srv.log`）。
+- 壊すと落ちるかの確かめ（どれも確かめた後に元へ戻した）:
+  - `RunningMark` の drop で `finish_run` を呼ばない・`run_now` の印の待ちを外す・`controls::write` で同期の失敗を `?` で返す・`refreshed_config` の状態の置き場の比べを外す → 足した 4 本がどれも FAILED（`.superpowers/sdd/logs/20261222-063641-break.log`）。
+  - `kind_for` が今すぐの完全も予定の完全に数える → `ch45_now_scenario_send_full_does_not_shift_the_weekly_full` が FAILED（月曜 2:00 が `Incremental`。`.superpowers/sdd/logs/20261222-064032-r49-break.log`）。足す前の筋書き（日曜の取り直しを見る版）では ok のままだったので、月曜の回を見る形にした（`20261222-063919-r49-break.log`）。
+  - `run_now` の後で目録を平文で書き直す（R22 の退行を作る）→ `ch45_now_take_with_encryption_leaves_a_readable_set` が FAILED（`.superpowers/sdd/logs/20261222-064101-r48-break.log`）。
+- `python3 scripts/check_scenarios.py . ch45-backup-controls-web` — `scenarios: OK`。
+- `python3 scripts/review_triage.py . ch45-backup-controls-web --no-verdict` — `triage: OK`。

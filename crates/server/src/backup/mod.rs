@@ -73,6 +73,32 @@ impl BackupProgress {
 }
 
 pub type SharedProgress = Arc<Mutex<BackupProgress>>;
+
+/// 回の「取っています」を立て、戻っても途中で panic しても下ろす（`begin_run` と `finish_run` の対。code.md R52）。
+pub(crate) struct RunningMark(Option<SharedProgress>);
+
+impl RunningMark {
+    pub(crate) fn begin(progress: Option<SharedProgress>, at: DateTime<Utc>) -> Self {
+        if let Some(progress) = &progress {
+            progress
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .begin_run(at);
+        }
+        Self(progress)
+    }
+}
+
+impl Drop for RunningMark {
+    fn drop(&mut self) {
+        if let Some(progress) = &self.0 {
+            progress
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .finish_run();
+        }
+    }
+}
 pub(crate) type SharedSender = Arc<Mutex<crate::offsite::sender::Sender>>;
 pub(crate) type SenderSlot = Arc<Mutex<Option<SharedSender>>>;
 
@@ -100,8 +126,21 @@ pub(crate) async fn run_now(
 ) {
     let previous_started_at = read_status(&config).last_attempt;
     // 印を消す更新もこの錠を使うため、待つ間は錠を取らない。
+    // 更新が途中で落ちて印が残ると待ち続けるので、待ち始めを 1 回だけログに残し、止めの求めでは抜ける（code.md R47）
+    let mut waiting_logged = false;
     let _held = loop {
         while config.update_mark.try_exists().unwrap_or(false) {
+            if config.stop.is_requested() {
+                return;
+            }
+            if !waiting_logged {
+                waiting_logged = true;
+                tracing::warn!(
+                    kind = "backup_now",
+                    reason = "update_mark",
+                    "更新の印が消えるまで今すぐの回を待つ"
+                );
+            }
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         }
         let held = lock.lock().await;
@@ -116,18 +155,10 @@ pub(crate) async fn run_now(
         planned_kind(&config, now)
     };
     let destination = config.destination(true);
-    if let Some(progress) = &progress {
-        if let Ok(mut progress) = progress.lock() {
-            progress.begin_run(now);
-        }
-    }
+    let running = RunningMark::begin(progress, now);
     let result =
         run::run_to_with_origin(&pool, &config, destination, requested, origin, &clock).await;
-    if let Some(progress) = &progress {
-        if let Ok(mut progress) = progress.lock() {
-            progress.finish_run();
-        }
-    }
+    drop(running);
     if origin != SetOrigin::SendNow {
         return;
     }
@@ -669,13 +700,9 @@ impl Schedule {
             let Ok(_held) = self.lock.try_lock() else {
                 return;
             };
-            if let Ok(mut progress) = self.progress.lock() {
-                progress.begin_run((self.clock)());
-            }
+            let running = RunningMark::begin(Some(self.progress.clone()), (self.clock)());
             let result = run_to(&self.pool, &self.config, destination, kind, &self.clock).await;
-            if let Ok(mut progress) = self.progress.lock() {
-                progress.finish_run();
-            }
+            drop(running);
             match result {
                 Ok(set) => Some(set),
                 Err(_) => {
@@ -989,10 +1016,29 @@ pub(crate) fn settles_boot(wait: Wait) -> bool {
 }
 
 #[cfg(all(test, unix))]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
     use std::fs;
     use std::os::unix::fs::PermissionsExt;
+
+    // 回が途中で panic しても「取っています」を下ろす（code.md R52）
+    #[test]
+    fn ch45_running_mark_is_cleared_when_the_round_panics() {
+        let at: DateTime<Utc> = "2026-12-07T18:00:00Z".parse().unwrap();
+        let progress: SharedProgress = Arc::new(Mutex::new(BackupProgress::new(at)));
+        progress.lock().unwrap().settle();
+        let shared = progress.clone();
+        let result = std::panic::catch_unwind(move || {
+            let _running = RunningMark::begin(Some(shared), at);
+            panic!("回の途中で panic した");
+        });
+        assert!(result.is_err());
+        assert!(!progress
+            .lock()
+            .unwrap()
+            .pending(at + chrono::TimeDelta::minutes(1)));
+    }
 
     // 起動の後の再開と試し直しは、回の知らせより前でも、選んだ置き場が読めればそこの組を送る（review R109）
     #[tokio::test]
@@ -1122,9 +1168,11 @@ mod tests {
         fs::rename(chosen.parent().unwrap().parent().unwrap(), &unplugged).unwrap();
 
         let config = site.config();
-        let mut controls = controls::Controls::default();
-        controls.frequency = plan::Frequency::Every12h;
-        controls.hour = 3;
+        let controls = controls::Controls {
+            frequency: plan::Frequency::Every12h,
+            hour: 3,
+            ..Default::default()
+        };
         controls::write(&config.controls_file(), &controls).unwrap();
 
         site.set_now("2026-11-30T03:00:30+09:00".parse().unwrap());

@@ -4674,7 +4674,9 @@ pub async fn server_alerts_get(
     authorize(&app, &headers).await?;
     let now = app.now();
     let user = q.user_id.unwrap_or_default();
-    let backup = backup::settings::current_config(&app).or_else(|| app.backup.clone());
+    let backup = backup::settings::current_config(&app)
+        .await
+        .or_else(|| app.backup.clone());
     let chosen = backup
         .as_ref()
         .and_then(|config| config.chosen_mark())

@@ -52,7 +52,7 @@ async function withLocalOn(page: Page, body: () => Promise<void>): Promise<void>
     if ((await savedLocal(page)).enabled) expect(await putLocal(page, { enabled: false, password: webPassword() })).toBe(200);
   }
 }
-async function answerAlerts(page: Page, alerts: Array<{ alert_id: number; domain: string; kind: string; last_success_at: string }>): Promise<void> {
+async function answerAlerts(page: Page, alerts: { alert_id: number; domain: string; kind: string; last_success_at: string }[]): Promise<void> {
   await page.route("**/api/server-alerts*", (route) => route.fulfill({ json: { status: "ready", judged_at: "2026-12-21T00:00:00Z", alerts } }));
 }
 
@@ -61,7 +61,7 @@ test("バックアップの節と状態の2行", async ({ page }) => { await pag
 // Scenario: タブを切り替えると、選んだ側の操作だけが出る
 test("タブを切り替える", async ({ page }) => { await open(page, settings); const p = panel(page); const local = p.getByRole("tab", { name: "拠点内" }); const offsite = p.getByRole("tab", { name: "拠点外" }); await expect(local).toHaveAttribute("aria-selected", "true"); await offsite.click(); await expect(offsite).toHaveAttribute("aria-selected", "true"); await expect(p.getByTestId("backup-offsite-controls")).toBeVisible(); await expect(p.getByTestId("backup-local-controls")).toHaveCount(0); await local.click(); await expect(p.getByTestId("backup-local-controls")).toBeVisible(); });
 // Scenario: 予定を変えて保存すると、パスワードを聞かずに保存される
-test("予定変更の保存", async ({ page }) => { await open(page, settings); const p = panel(page); const request = page.waitForRequest((r) => r.url().includes("/backup/settings/local") && r.method() === "PUT"); await p.getByLabel("始まりの時刻").fill("4"); await p.getByRole("button", { name: "保存", exact: true }).click(); const sent = await request; const body = JSON.parse(sent.postData() ?? "{}"); expect(body).toMatchObject({ enabled: true, frequency: "daily", hour: 4, full_weekday: "sun" }); expect(body).not.toHaveProperty("password"); await expect(p.getByLabel("ログインのパスワード")).toHaveCount(0); });
+test("予定変更の保存", async ({ page }) => { await open(page, settings); const p = panel(page); const request = page.waitForRequest((r) => r.url().includes("/backup/settings/local") && r.method() === "PUT"); await p.getByLabel("始まりの時刻").fill("4"); await p.getByRole("button", { name: "保存", exact: true }).click(); const sent = await request; const body = JSON.parse(sent.postData() ?? "{}") as Record<string, unknown>; expect(body).toMatchObject({ enabled: true, frequency: "daily", hour: 4, full_weekday: "sun" }); expect(body).not.toHaveProperty("password"); await expect(p.getByLabel("ログインのパスワード")).toHaveCount(0); });
 // Scenario: 切って保存すると、パスワードを聞いてから保存し、先頭に切っていることが出る
 test("切る変更はパスワードを聞く", async ({ page }) => { await withLocalOn(page, async () => { const p = panel(page); await expect(p.getByTestId("backup-status-local")).not.toContainText("切っています"); await p.getByLabel("拠点内のバックアップを入れる").uncheck(); await p.getByRole("button", { name: "保存", exact: true }).click(); await expect(p.getByText("この変更にはログインのパスワードが要ります")).toBeVisible(); const password = p.getByLabel("ログインのパスワード"); await expect(password).toHaveAttribute("type", "password"); await expect(password).toHaveAttribute("autocomplete", "off"); await password.fill(webPassword()); const puts: string[] = []; page.on("request", (r) => { if (r.url().includes("/backup/settings/local") && r.method() === "PUT") puts.push(r.postData() ?? ""); }); const response = page.waitForResponse((r) => r.url().includes("/backup/settings/local") && r.request().method() === "PUT"); await p.getByRole("button", { name: "保存", exact: true }).click(); expect((await response).status()).toBe(200); expect(puts).toHaveLength(1); expect(JSON.parse(puts[0])).toMatchObject({ enabled: false, password: webPassword() }); await expect(p.getByTestId("backup-status-local")).toHaveText(OFF_LINE("拠点内")); await expect(p.getByRole("status").filter({ hasText: "切っています" })).toHaveText(OFF_LINE("")); await expect(p.getByRole("button", { name: "今すぐ取る" })).toBeDisabled(); expect(await savedLocal(page)).toMatchObject({ enabled: false }); expect(puts).toHaveLength(1); }); });
 // Scenario: パスワードが違えば、保存されずに理由が出て、変えた値は残る
@@ -91,7 +91,7 @@ test("鍵の指紋だけを表示する", async ({ page }) => { const keyPresent
 test("送り先の秘密入力の属性", async ({ page }) => {
   // WHEN のとおり URL とパスワードを入れ、ログインのパスワードを入れて保存する。保存の前はパスワードが無い（password_set: false）
   // サーバで、保存が通ると password_set: true を返す。入力が空に戻ることと「保存済み」を、保存の後で観る（review/code.md R2）
-  let saved = false; const puts: Array<Record<string, unknown>> = [];
+  let saved = false; const puts: Record<string, unknown>[] = [];
   await page.route("**/api/backup/settings", (route) => route.fulfill({ json: { ...settings, offsite: { ...settings.offsite, url: null, password_set: saved } } }));
   await page.route("**/api/backup/settings/offsite", async (route) => { puts.push(JSON.parse(route.request().postData() ?? "{}") as Record<string, unknown>); saved = true; await route.fulfill({ status: 200, json: {} }); });
   await open(page); const p = panel(page); await p.getByRole("tab", { name: "拠点外" }).click();

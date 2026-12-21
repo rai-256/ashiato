@@ -20,7 +20,9 @@ use tower::ServiceExt as _;
 
 use crate::backup::controls::{self, Controls};
 use crate::backup::plan::{SetKind, SetOrigin, GIB};
-use crate::backup::run::{run_once, scan_sets, BackupConfig, CompletedSet, DriveSpace};
+use crate::backup::run::{
+    run_once, scan_sets, scan_sets_with_key, BackupConfig, CompletedSet, DriveSpace,
+};
 use crate::offsite::key::OffsiteKey;
 use crate::offsite::restic::Restic;
 use crate::offsite::status::{self as offsite_status, OffsiteSending, OffsiteStatusRecord};
@@ -57,6 +59,8 @@ struct Now {
     day_limit_kib: Option<u64>,
     /// 送り手が区切りごとに昼か夜かを決める壁時計（`None` は本物）。
     wall: Option<fn() -> chrono::DateTime<chrono::Utc>>,
+    /// 拠点内の組を暗号化する（鍵は `put_key` が置く）。
+    encrypt: bool,
     _env: crate::st55_tests::EnvRestore,
     _lock: std::sync::MutexGuard<'static, ()>,
 }
@@ -73,6 +77,7 @@ impl Now {
             offsite: Offsite::None,
             day_limit_kib: None,
             wall: None,
+            encrypt: false,
             _env: env,
             _lock: lock,
         }
@@ -168,6 +173,9 @@ impl Now {
         }
         if let Some(limit) = self.day_limit_kib {
             settings.insert("ASHIATO_OFFSITE_DAY_LIMIT_KIB".into(), limit.to_string());
+        }
+        if self.encrypt {
+            settings.insert("ASHIATO_BACKUP_ENCRYPT".into(), "true".into());
         }
         settings
     }
@@ -471,6 +479,59 @@ async fn ch45_now_scenario_second_request_while_waiting_is_busy() {
     now.never_connected();
 }
 
+// 更新の印がある間は今すぐの組を取らず、印が消えると取る（review/code.md R47。待ちを観る試験。印は置かない）
+#[tokio::test]
+async fn ch45_now_take_waits_while_the_update_mark_is_present() {
+    let now = Now::new().await;
+    let app = now.app("2026-12-01T10:00:00");
+    let cookie = cookie(&app).await;
+    let mark = now.config().update_mark;
+    std::fs::create_dir_all(mark.parent().unwrap()).unwrap();
+    std::fs::write(&mark, b"updating").unwrap();
+
+    let (status, _) = post(&app, TAKE, Auth::Cookie(&cookie), JSON).await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    real_sleep(300).await;
+    assert!(
+        now.sets().is_empty(),
+        "更新の印がある間に今すぐの組を取った"
+    );
+    assert!(app.backup_now.is_pending());
+
+    std::fs::remove_file(&mark).unwrap();
+    settle(&app).await;
+
+    let sets = now.sets();
+    assert_eq!(sets.len(), 1);
+    assert_eq!(sets[0].manifest.origin, SetOrigin::Now);
+}
+
+// 暗号化した置き場でも、今すぐ取った組は鍵で読める（目録を平文で書き直さない。review/code.md R22・R48。印は置かない）
+#[tokio::test]
+async fn ch45_now_take_with_encryption_leaves_a_readable_set() {
+    let mut now = Now::new().await;
+    now.put_key();
+    now.encrypt = true;
+    let app = now.app("2026-12-01T10:00:00");
+    let cookie = cookie(&app).await;
+
+    let (status, _) = post(&app, TAKE, Auth::Cookie(&cookie), JSON).await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    settle(&app).await;
+
+    let key = now.config().local_read_key.expect("暗号化の鍵");
+    let scan = scan_sets_with_key(&now.site.sets_dir(), Some(&key)).unwrap();
+    assert!(
+        scan.unreadable.is_empty(),
+        "読めない組: {:?}",
+        scan.unreadable
+    );
+    assert_eq!(scan.sets.len(), 1);
+    assert!(!scan.sets[0].metadata_only);
+    assert_eq!(scan.sets[0].manifest.kind, SetKind::Full);
+    assert_eq!(scan.sets[0].manifest.origin, SetOrigin::Now);
+}
+
 // Scenario: 余白が残らなければ、今すぐ取るも取らずに失敗を残す
 #[tokio::test]
 async fn ch45_now_scenario_take_without_room_records_no_space() {
@@ -622,7 +683,7 @@ async fn ch45_now_scenario_send_full_does_not_shift_the_weekly_full() {
     assert_eq!(tuesday.manifest.kind, SetKind::Full);
     assert_eq!(tuesday.manifest.origin, SetOrigin::SendNow);
 
-    let _hold = freeze();
+    let hold = freeze();
     let mut server = Server::boot_with(
         &now.site,
         "2026-12-06T01:58:00",
@@ -640,6 +701,44 @@ async fn ch45_now_scenario_send_full_does_not_shift_the_weekly_full() {
         .expect("日曜の 2:00 に組を取っていない");
     assert_eq!(sunday.manifest.kind, SetKind::Full);
     assert_eq!(sunday.manifest.origin, SetOrigin::Scheduled);
+
+    // 火曜の筋書きでは日曜 2:00 が曜日で必ず完全になり、今すぐの完全を予定の完全に数えても区別が付かない
+    // （review/code.md R49）。次の週は日曜 2:00 の回を逃し（サーバが止まっている）、同じ日の 10:00 に
+    // 今すぐ送るで完全を取る。月曜 2:00 の予定の回は、その週の予定の完全がまだ無いので完全である
+    // （今すぐの完全を数えると増分になる）
+    drop(hold);
+    tokio::time::resume();
+    let app = {
+        now.site.set_now(jst("2026-12-13T10:00:00"));
+        crate::App::for_test(now.site.pool.clone(), TOKEN)
+            .with_backup(Some(now.config()))
+            .at(jst("2026-12-13T10:00:00"))
+    };
+    let (status, _) = post(&app, SEND, Auth::Cookie(&cookie), JSON).await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    settle(&app).await;
+    let missed_sunday = now.sets().pop().unwrap();
+    assert_eq!(missed_sunday.manifest.kind, SetKind::Full);
+    assert_eq!(missed_sunday.manifest.origin, SetOrigin::SendNow);
+
+    let _hold = freeze();
+    let mut server = Server::boot_with(
+        &now.site,
+        "2026-12-14T01:58:00",
+        now.local_config(),
+        MaintenanceLock::default(),
+    )
+    .await;
+    server.run_until("2026-12-14T02:01:00").await;
+    drop(server);
+
+    let monday = now
+        .sets()
+        .into_iter()
+        .find(|set| set.manifest.taken_at == jst("2026-12-14T02:00:00"))
+        .expect("月曜の 2:00 に組を取っていない");
+    assert_eq!(monday.manifest.origin, SetOrigin::Scheduled);
+    assert_eq!(monday.manifest.kind, SetKind::Full);
     now.never_connected();
 }
 

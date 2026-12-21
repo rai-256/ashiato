@@ -108,13 +108,13 @@ export function BackupPanel(): React.ReactElement {
   return <section data-testid="backup-section" aria-labelledby="backup-title" style={sectionStyle(c, c.surface1)}>
     <h2 id="backup-title" style={{ font: font(TYPE.body, 600), margin: "0 0 6px" }}>{m.title}</h2>
     {settings.controls_unreadable === true && <p role="status" data-testid="backup-controls-unreadable">{m.controlsUnreadable}</p>}
-    <p data-testid="backup-status-local" style={{ margin: "0 0 4px" }}>{m.local}: {localLine}</p>
-    <p data-testid="backup-status-offsite" style={{ margin: "0 0 8px" }}>{m.offsite}: {offsiteLine}</p>
+    <p data-testid="backup-status-local" style={{ margin: "0 0 4px" }}>{m.statusLine(m.local, localLine)}</p>
+    <p data-testid="backup-status-offsite" style={{ margin: "0 0 8px" }}>{m.statusLine(m.offsite, offsiteLine)}</p>
     <div role="tablist" aria-label={m.tabs} style={{ display: "flex", gap: SPACE.targetGap, marginBottom: 8 }}>
       <button role="tab" aria-selected={tab === "local"} onClick={() => setTab("local")} {...{ [FOCUS_ATTR]: "" }} style={tab === "local" ? primaryStyle(c) : controlStyle(c)}>{m.local}</button>
       <button role="tab" aria-selected={tab === "offsite"} onClick={() => setTab("offsite")} {...{ [FOCUS_ATTR]: "" }} style={tab === "offsite" ? primaryStyle(c) : controlStyle(c)}>{m.offsite}</button>
     </div>
-    {(tab === "local" ? localOff : offsiteOff) && <p role="status" style={{ margin: "0 0 8px" }}>{m.disabled}{(tab === "local" ? local.off_since : offsite.off_since) ? `（${dateTime(tab === "local" ? local.off_since : offsite.off_since)} から）` : ""}</p>}
+    {(tab === "local" ? localOff : offsiteOff) && <p role="status" style={{ margin: "0 0 8px" }}>{offSince(tab === "local" ? local.off_since : offsite.off_since)}</p>}
     {tab === "local" ? <div data-testid="backup-local-controls">
       <label style={{ display: "block", marginBottom: 6 }}>{m.enabled}<input type="checkbox" aria-label={m.localEnabled} checked={local.enabled} onChange={(e) => updateLocal({ enabled: e.target.checked })} /></label>
       <label style={{ display: "block", marginBottom: 6 }}>{m.frequency}<select aria-label={m.frequency} value={local.frequency} onChange={(e) => updateLocal({ frequency: e.target.value as typeof local.frequency })} style={inputStyle(c)}><option value="daily">{m.daily}</option><option value="every_12h">{m.every12h}</option><option value="every_6h">{m.every6h}</option></select></label>
