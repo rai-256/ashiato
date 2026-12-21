@@ -78,13 +78,13 @@
 
 ## Task 8: 収集アプリと見張りの通知（7 日を超えた種類だけ）
 
-- [ ] 8.1 PC の収集アプリと見張り（`crates/collector-windows`。D16）: 文言の表に `backup_off_long`・`offsite_off_long` を足し、`backup_off`・`offsite_off`・`offsite_no_source` を通知に出さず音の判断にも数えない種類にする。
+- [x] 8.1 PC の収集アプリと見張り（`crates/collector-windows`。D16）: 文言の表に `backup_off_long`・`offsite_off_long` を足し、`backup_off`・`offsite_off`・`offsite_no_source` を通知に出さず音の判断にも数えない種類にする。
   試験（印）: 「切っていることの異常を、帯はすぐに出し、OS の通知は 7 日を超えてから出す」の `切ってから 7 日を超えると、PC にも通知が 1 回出る`・`PC の収集アプリが止まっていれば、見張りが切っていることを 7 日を超えてから知らせる`、`拠点外へ送る写しが無いことは、通知に出さない`（PC の側）
   検証: `bash -c 'scripts/quiet-run wu -- cargo test -p ashiato-collector-windows --lib ch45_notice_ && test "$(cargo test -p ashiato-collector-windows --lib ch45_notice_ -- --list 2>/dev/null | grep -c ": test$")" -ge 3'` rc=0（`-- --list` で 3 本以上）
-- [ ] 8.2 携帯の収集アプリ（`collector-android`。D16）: 同じ表の変更。
+- [x] 8.2 携帯の収集アプリ（`collector-android`。D16）: 同じ表の変更。
   試験（印）: `切ってから 7 日までは、携帯に通知を出さない`・`切ってから 7 日を超えると、携帯に音つきの通知が 1 通出る`、`拠点外へ送る写しが無いことは、通知に出さない`（携帯の側）
   検証: `bash -c 'scripts/quiet-run unit -- ./collector-android/gradlew -p collector-android :app:testDebugUnitTest --tests "*Ch45OffNoticeTest*" && test "$(cat collector-android/app/build/test-results/testDebugUnitTest/TEST-*Ch45OffNoticeTest*.xml | grep -c "<testcase ")" -ge 3'` rc=0（3 本以上）
-- [ ] 8.3 CH39 の通知の試験が変わっていないことを確かめる
+- [x] 8.3 CH39 の通知の試験が変わっていないことを確かめる
   検証: `bash -c 'scripts/quiet-run wu -- cargo test -p ashiato-collector-windows --lib ch39_notice_ && test "$(cargo test -p ashiato-collector-windows --lib ch39_notice_ -- --list 2>/dev/null | grep -c ": test$")" -ge 19'` rc=0（`-- --list` で 19 本以上） / `bash -c 'scripts/quiet-run unit -- ./collector-android/gradlew -p collector-android :app:testDebugUnitTest --tests "*Ch39ServerAlertNoticeTest*" && test "$(cat collector-android/app/build/test-results/testDebugUnitTest/TEST-*Ch39ServerAlertNoticeTest*.xml | grep -c "<testcase ")" -ge 23'` rc=0（23 本以上）
 
 ## Task 9: インストーラ（サーバが作った置き場を受ける・repair の案内・`controls.json` に触れない）
