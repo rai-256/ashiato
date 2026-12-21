@@ -59,6 +59,7 @@
 - 判定: ADDRESSED（re-review 2 @0343c26956b90f09a56e5c729eb5f75c0807ad88）
 - 判定: NOT ADDRESSED（re-review 6 @9202e345b22fd27b76cdf43e155d9d827c8d21c8）: web/e2e/ch45-backup-controls.spec.ts:89-90 の Scenario の試験が毎回落ちる。拠点内のタブに無い「今すぐ送る」（BackupPanel.tsx:123-128）を待つため。logs/20261222-055056-e2e45.log:105-152 は 1 failed / 18 passed。後ろの「1 回だけ」「押せるように戻る」は実行されず、CI（ci.yml:439）も赤になる
 - 判定: NOT ADDRESSED（re-review 7 @f49739d7163f7ce10d18c3bc94070954b7cf1610）: web/e2e/ch45-backup-controls.spec.ts:91 の Scenario「保存した rest-server のパスワードは、入力に戻らず、保存済みと出る」の試験は、URL とパスワードを入れて保存する操作が無いまま（指摘の 1 項目め。spec.md:606-609 の WHEN / THEN）。toHaveValue("") は開いた直後の空を見るだけで、web/src/BackupPanel.tsx:73 の setOffsitePassword("") を消しても落ちる試験が無い（コードから読んだもの）。:95 の落ちる試験は直り（20 passed）、指摘の 3 か所の削除は検出される。
+- 判定: ADDRESSED（re-review 8 @9c641b2f779fed04843842890aa26fdbc0b519ad）
 
 ## R3. `controls.json` が壊れると、画面から直す道が無く、バックアップは止まったままになる（D18 の「画面で保存し直せば読める形に書き直す」が無い）
 - 処置: fixed 5.1
