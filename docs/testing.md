@@ -232,7 +232,7 @@ CH46 の実行時試験は `tools/runtime-tests/` に置く。製品のコード
 
 | 試験の種類 | 置き場 | 走らせ方 |
 |---|---|---|
-| まっさらな Windows への導入 | 本人の Windows 側の Windows Sandbox（網を切ったもの）。確認バッチの準備では PR の入口から走る | `tools/runtime-tests/sandbox-install.sh --path fresh --zips <置き場>`。更新経路は `--path upgrade`（前の版の zip も渡す）。Sandbox と `gh` が必要な入口は `tools/workbox.json` の `host_only` で作業箱の外へ出す |
+| まっさらな Windows への導入 | 本人の Windows 側の Windows Sandbox（網を切ったもの）。確認バッチの準備では PR の入口から走る | `tools/runtime-tests/sandbox-install.sh --path fresh --zips <置き場>`。更新経路は `--path upgrade --zips <置き場> --commit <sha> [--prev-zips <置き場>]`（`--commit` は今の版の commit。`--prev-zips` を省くと前の版の配布物は台本が取る）。手では `tools/runtime-tests/sandbox-install.sh <commit>` で、CI の配布物を取って両方の経路を走らせる。Sandbox と `gh` が必要な入口は `tools/workbox.json` の `host_only` で作業箱の外へ出す |
 | 本物の大きさのデータ | 夜間の `runtime-nightly.yml`。PC は Linux の本物の DB、携帯は Android エミュレータ | `tools/runtime-tests/volume-pc.sh` と `tools/runtime-tests/volume-android.sh`。後者は `am instrument -e ashiatoVolumeRows <量>` で専用の計測テストを呼ぶ。自己試験は各スクリプトの `--self-test` |
 | 異常終了と再起動 | 夜間の `runtime-nightly.yml` の Windows runner（PR と `runtime-check/**` の push でも起動） | `tools/runtime-tests/crash-restart.sh <サーバの zip> <収集アプリの zip>`。収集アプリを 25 秒後・5 分後に起こす場面、サーバの再起動、6 時間超の未送信通知を確かめる |
 
