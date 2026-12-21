@@ -503,8 +503,10 @@ mod tests {
     #[test]
     // ch45 boundary: unconfigured offsite is silent
     fn ch45_alert_offsite_unconfigured_is_silent() {
-        let mut c = AlertControls::default();
-        c.local_enabled = false;
+        let c = AlertControls {
+            local_enabled: false,
+            ..Default::default()
+        };
         let alerts = judge_with_controls(
             &running(),
             Ok(None),
