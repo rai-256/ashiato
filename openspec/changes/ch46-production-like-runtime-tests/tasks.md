@@ -196,8 +196,8 @@
   検証: `tools/runtime-tests/check-reverted.sh --self-test` rc=0
 - [ ] 10.2 design D2 の表のとおり、7 件それぞれを戻した版（`$TMPDIR` の `git worktree` で直しの commit を `git revert --no-commit`。CH28 は zip から DLL を抜く。CH34 は D2 の条件で型を作り出す側に替えることがある）で組み、
   当てた試験を走らせて落ちること、今の版（この change の木）で通ることを記録し、`openspec/changes/ch46-production-like-runtime-tests/evidence/reverted.md` に書く。
-  まっさらな Windows の 3 件は本人の PC の Sandbox（戻した木で `tools/tsukau/build-pc.sh` を走らせて組んだ zip を `sandbox-install.sh --no-report --path fresh --zips`。design D12）、
-  CH34 は `volume-pc.sh`（戻した木の例）、CH33 は `volume-android.sh --rows <件数>`（戻した木の APK と今の木の APK。件数は今の版で `MainActivity` 経由の起動が通る件数で、`- 戻し方:` に書く。design D17。xfail の印は `volume-android` の名前に付くので、証跡の rc は 7.1 が印を当てる前に出す `試験の rc=<n>` の行を写す）、CH35・CH37 は `evidence-run.sh`（戻した木と今の木をそれぞれ `runtime-check/` の枝で）。
+  まっさらな Windows の 3 件は本人の PC の Sandbox（戻した木で `tools/tsukau/build-pc.sh` を走らせて組んだ zip を、CH28・CH29 は `sandbox-install.sh --no-report --path fresh --zips`、CH44 は前の版から更新する経路 `--path upgrade --zips … --prev-zips … --commit …`。design D12・D18）、
+  CH34 は `volume-pc.sh`（戻した木の例。両方の版に同じ小さめの量のファイルを `RUNTIME_TESTS_VOLUMES` で渡し、その量を `- 戻し方:` に書く。design D18）、CH33 は `volume-android.sh --rows <件数>`（戻した木の APK と今の木の APK。件数は今の版で `MainActivity` 経由の起動が通る件数で、`- 戻し方:` に書く。design D17。xfail の印は `volume-android` の名前に付くので、証跡の rc は 7.1 が印を当てる前に出す `試験の rc=<n>` の行を写す）、CH35・CH37 は `evidence-run.sh`（戻した木と今の木をそれぞれ `runtime-check/` の枝で）。
   戻す commit が衝突したら型を作り出す側に替え、その旨を `- 戻し方:` に書く。戻した木と組んだ物と一時の枝は、終わったら消す。
   検証: `tools/runtime-tests/check-reverted.sh openspec/changes/ch46-production-like-runtime-tests/evidence/reverted.md` rc=0
   検証: `bash -c 'test -z "$(git ls-remote --heads origin "runtime-check/*")"'` rc=0（一時の枝が残っていない）

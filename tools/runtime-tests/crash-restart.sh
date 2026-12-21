@@ -191,48 +191,46 @@ db_row_count() {
 }
 
 wait_for_rows_to_grow() {
-  local before=$1 count
-  for _ in $(seq 1 60); do
+  local before=$1 deadline=$((SECONDS + 60)) count
+  while :; do
     count=$(db_row_count) || return 2
     [[ "$count" =~ ^[0-9]+$ ]] || return 2
     (( count > before )) && return 0
+    (( SECONDS < deadline )) || return 1
     sleep 1
   done
-  return 1
 }
 
 # 控えた識別子が全部 DB に入るまで待つ（送る契機は起動の直後と 5 分ごと。待たずに見ると送りかけで外れる）
+# 待ちの上限は秒で数える（回数で数えると、Windows で 1 回の問い合わせが重いときに上限が何倍にも延びる）。
+# 控えた識別子の照合は 1 回の comm で行う（1 件ずつ grep を起こすと Windows では 1 回に十数秒かかった）
 wait_for_ids() {
-  local before=$1 limit=${2:-180} after id missing
-  for _ in $(seq 1 "$limit"); do
+  local before=$1 deadline=$((SECONDS + ${2:-180})) after
+  while :; do
     after=$(db_ids) || return 2
-    missing=0
-    while IFS= read -r id; do
-      [[ -z "$id" ]] || grep -Fxq "$id" <<<"$after" || { missing=1; break; }
-    done <<<"$before"
-    [[ "$missing" == 0 ]] && return 0
-    sleep 1
+    [[ -z "$(comm -23 <(grep -v '^$' <<<"$before" | sort -u) <(sort -u <<<"$after") | head -n 1)" ]] && return 0
+    (( SECONDS < deadline )) || return 1
+    sleep 2
   done
-  return 1
 }
 
 wait_for_downtime() {
-  local since=$1 count
-  for _ in $(seq 1 "${2:-180}"); do
+  local since=$1 deadline=$((SECONDS + ${2:-180})) count
+  while :; do
     count=$(db_downtime "$since") || return 2
     [[ "$count" =~ ^[0-9]+$ ]] && (( count >= 1 )) && return 0
-    sleep 1
+    (( SECONDS < deadline )) || return 1
+    sleep 2
   done
-  return 1
 }
 
 wait_for_notice() {
-  local file=$1
-  for _ in $(seq 1 "${2:-120}"); do
+  local file=$1 deadline=$((SECONDS + ${2:-120}))
+  while :; do
     notification_ok "$file" && return 0
+    (( SECONDS < deadline )) || return 1
     sleep 1
   done
-  return 1
 }
 
 # 未送信を積む。第 3 引数が append なら、置き場に残っている未送信の後ろに足す（強制終了の後に残った

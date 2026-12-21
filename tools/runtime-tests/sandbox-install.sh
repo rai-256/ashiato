@@ -9,7 +9,8 @@ xfail=$root/tools/runtime-tests/xfail.sh
 report=${RUNTIME_TESTS_REPORT:-$root/tools/runtime-tests/report.sh}
 tmp=$(printenv TMPDIR || true); [ -n "$tmp" ] || tmp=/tmp
 work=
-trap '[ -z "$work" ] || rm -rf "$work"' EXIT
+# RUNTIME_TESTS_KEEP=<置き場> なら、消す前に作業場所（Sandbox の出力・icacls の答え・控えた識別子）を写す（落ちた理由を追うため）
+trap '[ -z "$work" ] || { [ -z "${RUNTIME_TESTS_KEEP:-}" ] || cp -r "$work" "$RUNTIME_TESTS_KEEP"/ 2>/dev/null || true; rm -rf "$work"; }' EXIT
 gh_bin() { local v; v=$(printenv RUNTIME_TESTS_GH || true); [ -n "$v" ] || v=gh; printf '%s' "$v"; }
 
 usage() { echo "使い方: $0 [<commit>] [--zips <置き場>] [--path fresh|upgrade|both] [--prev-zips <置き場>] [--commit <sha>] [--no-report] | --self-test" >&2; exit 2; }
@@ -131,6 +132,9 @@ updater_acl_stage() {
   share=$(cat "$state/share-dir")
   { printf '\xEF\xBB\xBF'; printf '%s\r\n' 'icacls C:\ProgramData\ashiato /T /C'; } >"$share/pc/ch46-acl.ps1"
   out=$(TSUKAU_STATE=$state "$pc" run System ch46-acl.ps1 2>/dev/null | tr -d '\r') || out=
+  # 落ちた・通った理由を追えるよう、ashiato のサービスの登録の有無を別に残す（判定には使わない）
+  { printf '\xEF\xBB\xBF'; printf '%s\r\n' 'Get-Service ashiato* | Format-Table -AutoSize Name,Status,StartType | Out-String -Width 200'; } >"$share/pc/ch46-services.ps1"
+  TSUKAU_STATE=$state "$pc" run System ch46-services.ps1 >"$state/services.out" 2>&1 || true
   printf '%s\n' "$out" >"$state/icacls.out"
   # 更新の置き場（update）の行が無ければ、そこを読めていない（空の答え・断られた答え）
   if ! grep -Fq 'ashiato\update' <<<"$out" || grep -Eq 'Access is denied|アクセスが拒否' <<<"$out"; then echo '状態の置き場の ACL を読めない'; return 1; fi
@@ -254,39 +258,40 @@ run_upgrade() {
     "$hook" down "$root" "$state" pc >/dev/null 2>&1 || true; wait "$up_pid" 2>/dev/null || true; echo 'upgrade: 走らなかった（前の版の記録を控えられない）'; return 2
   fi
   printf '%s\n' "$before" >"$state/before.ids"
-  # 起動時に read-only で map した前版の zip 置き場は、Sandbox 起動後の
-  # ホスト側の差し替えが中から見えないことがある。書き込み可能な共有を
-  # 経由して現行版を Sandbox 内の C:\tsukau\zips へ明示的に入れる。
+  # 起動時に割り当てた前版の zip 置き場（C:\tsukau\zips）は読み取り専用で、中から差し替えられない
+  # （2026-12-22 の実測: Access is denied のまま前の版を入れ直して「通った」になっていた）。
+  # 今の版の zip は書ける共有の下に置き、入れる台本にその置き場を渡す。
   local share update_zips
   share=$(cat "$state/share-dir")
   update_zips="$share/in/update-zips"
   mkdir -p "$update_zips"
   cp "$current"/ashiato-server-*.zip "$current"/ashiato-collector-windows-*.zip "$update_zips/" || { rc=1; stage='更新する段'; }
-  if [ "$rc" -eq 0 ]; then
-    TSUKAU_STATE=$state "$pc" exec 'Remove-Item C:\tsukau\zips\ashiato-*.zip -Force; Copy-Item C:\tsukau\share\in\update-zips\*.zip C:\tsukau\zips\ -Force' \
-      >"$state/upgrade-zips.out" 2>&1 || { rc=1; stage='更新する段'; }
-  fi
   if [ "$rc" -eq 0 ] && ! manifest_ok_zip "$(server_zip "$current" || true)" "$state/current.manifest"; then rc=1; stage='DB の初期化'; fi
   pw=$(openssl rand -hex 24); printf '%s\n%s\n' "$pw" "$pw" >"$(cat "$state/share-dir")/in/pw.txt"
-  [ "$rc" -ne 0 ] || TSUKAU_STATE=$state "$pc" run System install-server.ps1 >"$state/upgrade-install.out" 2>&1 || { rc=1; stage='DB の初期化'; }
-  if [ "$rc" -eq 0 ] && ! grep -q 'server=ok' "$state/upgrade-install.out"; then rc=1; stage='DB の初期化'; fi
+  [ "$rc" -ne 0 ] || TSUKAU_STATE=$state "$pc" run System install-server.ps1 'C:\tsukau\share\in\update-zips' >"$state/upgrade-install.out" 2>&1 || { rc=1; stage='更新する段'; }
+  if [ "$rc" -eq 0 ] && { ! grep -q 'server=ok' "$state/upgrade-install.out" || grep -q '^wrap-error:' "$state/upgrade-install.out"; }; then rc=1; stage='更新する段'; fi
   rm -f "$(cat "$state/share-dir")/in/pw.txt"
   if [ "$rc" -eq 0 ]; then
     # install-server.ps1 はサーバだけを更新するため、今の版の collector zip を
     # Sandbox 内の起動場所へ明示的に入れ替える。
-    TSUKAU_STATE=$state "$pc" exec '$z = Get-ChildItem C:\tsukau\zips\ashiato-collector-windows-*.zip | Select-Object -First 1; Remove-Item C:\tsukau\collector -Recurse -Force; New-Item -ItemType Directory -Path C:\tsukau\collector | Out-Null; Expand-Archive -LiteralPath $z.FullName -DestinationPath C:\tsukau\collector -Force' \
+    TSUKAU_STATE=$state "$pc" exec '$z = Get-ChildItem C:\tsukau\share\in\update-zips\ashiato-collector-windows-*.zip | Select-Object -First 1; Remove-Item C:\tsukau\collector -Recurse -Force; New-Item -ItemType Directory -Path C:\tsukau\collector | Out-Null; Expand-Archive -LiteralPath $z.FullName -DestinationPath C:\tsukau\collector -Force' \
       >"$state/upgrade-collector-install.out" 2>&1 || { rc=1; stage='収集アプリの起動'; }
+    # pc.sh exec は台本が throw しても rc=0 で戻ることがある（失敗は出力の wrap-error: にだけ出る）
+    if grep -q '^wrap-error:' "$state/upgrade-collector-install.out"; then rc=1; stage='収集アプリの起動'; fi
   fi
   if [ "$rc" -eq 0 ]; then
     TSUKAU_STATE=$state "$pc" run ExistingLogin start-collector.ps1 >"$state/upgrade-collector.out" 2>&1 || { rc=1; stage='収集アプリの起動'; }
+    if grep -q '^wrap-error:' "$state/upgrade-collector.out"; then rc=1; stage='収集アプリの起動'; fi
   fi
   if [ "$rc" -eq 0 ]; then
     # 同じセッションで前景の変化を作る。窓ができる前の AppActivate は
     # 例外になるため、Notepad のメイン窓を待って Win32 API で前景化し、
     # CH21 の案内どおり SendKeys を使う。
     # Sandbox には notepad.exe が無いことがある（2026-12-20 の実測）。無ければ cmd.exe の窓を使う。
-    TSUKAU_STATE=$state "$pc" exec '$exe = if (Get-Command notepad.exe -ErrorAction SilentlyContinue) { "notepad.exe" } else { "cmd.exe" }; $p = Start-Process $exe -PassThru; for ($i = 0; $i -lt 20; $i++) { $p.Refresh(); if ($p.MainWindowHandle -ne 0) { break }; Start-Sleep -Milliseconds 500 }; if ($p.MainWindowHandle -eq 0) { throw "Notepad の窓ができない" }; Add-Type -TypeDefinition "using System; using System.Runtime.InteropServices; public static class Ch46Window { [DllImport(`"user32.dll`")] public static extern bool SetForegroundWindow(IntPtr hWnd); }"; if (-not [Ch46Window]::SetForegroundWindow($p.MainWindowHandle)) { throw "Notepad を前景にできない" }; Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait("ashiato{ENTER}"); Start-Sleep -Seconds 10' \
+    TSUKAU_STATE=$state "$pc" exec '$exe = if (Get-Command notepad.exe -ErrorAction SilentlyContinue) { "notepad.exe" } else { "cmd.exe" }; $p = Start-Process $exe -PassThru; for ($i = 0; $i -lt 20; $i++) { $p.Refresh(); if ($p.MainWindowHandle -ne 0) { break }; Start-Sleep -Milliseconds 500 }; if ($p.MainWindowHandle -eq 0) { throw "Notepad の窓ができない" }; Add-Type -TypeDefinition "using System; using System.Runtime.InteropServices; public static class Ch46Window { [DllImport(`"user32.dll`")] public static extern bool SetForegroundWindow(IntPtr hWnd); }"; if (-not [Ch46Window]::SetForegroundWindow($p.MainWindowHandle)) { "foreground-not-set" }; Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait("ashiato{ENTER}"); Start-Sleep -Seconds 10' \
       >"$state/upgrade-observation.out" 2>&1 || { rc=1; stage='更新後の収集アプリ'; }
+    # 前景にできなかったこと自体では落とさない（成否は下の更新の前後の記録で決める）。窓が作れない等の失敗は落とす
+    if grep -q '^wrap-error:' "$state/upgrade-observation.out"; then rc=1; stage='更新後の収集アプリ'; fi
   fi
   after=
   if [ "$rc" -eq 0 ]; then

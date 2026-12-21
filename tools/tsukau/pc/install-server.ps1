@@ -1,7 +1,11 @@
 ﻿# Sandbox の中へ配る形のサーバを入れる（-r System。合言葉は共有のフォルダの in\pw.txt から読んで消す）。
 # 入れたら loopback で応えるまで待ち、収集アプリの置き場と環境（in\collector-env.json）を作る。
+# 引数で配る zip の置き場を替えられる（既定は起動時に読み取り専用で割り当てた C:\tsukau\zips。
+# 前の版から更新する経路は、今の版の zip を書ける共有の下に置いてここに渡す）
+param([string]$Zips = 'C:\tsukau\zips')
+# 引数なしでも wrap.ps1 は空の 1 行を渡すので、空なら既定に戻す
+if (-not $Zips) { $Zips = 'C:\tsukau\zips' }
 $ErrorActionPreference = 'Stop'
-$zips = 'C:\tsukau\zips'
 $share = 'C:\tsukau\share'
 $server = Get-ChildItem "$zips\ashiato-server-*-windows-x86_64.zip" | Select-Object -First 1
 $collector = Get-ChildItem "$zips\ashiato-collector-windows-*.zip" | Select-Object -First 1
