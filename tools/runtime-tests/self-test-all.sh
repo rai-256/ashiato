@@ -8,7 +8,8 @@ self_test_all() {
   local script rc=0
   echo '== Scenario: 自己試験は、作り出した型で判定が落ちることを毎回確かめる'
   for script in "$runtime_dir"/*.sh; do
-    [[ "$(basename "$script")" != self-test-all.sh ]] || continue
+    # stats.sh は Docker が要るので、下の分岐だけで走らせる
+    case "$(basename "$script")" in self-test-all.sh|stats.sh) continue ;; esac
     [[ -x "$script" ]] || { echo "実行できない: $script" >&2; rc=1; continue; }
     echo "== $script --self-test"
     if ! "$script" --self-test; then

@@ -50,6 +50,12 @@ server_restart_ok() {
   done <<<"$before"
 }
 
+# 控えのうち DB にまだ無いものがあるか。サーバを止めた時点でこれが無ければ、取り込みの最中に止めていない
+ids_remaining() {
+  local before=$1 after=$2
+  [[ -n "$(comm -23 <(grep -v '^$' <<<"$before" | sort -u) <(sort -u <<<"$after"))" ]]
+}
+
 # 場面 3 の観測（design D10。2026-12-22 に観測先を替えた）: 試験の組み立ての通知の書き出し
 # （ASHIATO_COLLECTOR_TEST_TOAST_LOG）は起動の知らせにしか繋がっておらず、送れない通知（CH35）は書かない。
 # 送れない通知は、出せたときに置き場の unsent-notice.json へ出した時刻（notified_at）を覚える（出せなければ覚えない）。
@@ -242,26 +248,28 @@ wait_for_notice() {
 }
 
 # 未送信を積む。第 3 引数が append なら、置き場に残っている未送信の後ろに足す（強制終了の後に残った
-# 送りかけを消さない）。それ以外は置き場を積み直す。
+# 送りかけを消さない）。それ以外は置き場を積み直す。第 4 引数（件数）があれば、雛形を繰り返してその件数を積む。
 seed_backlog() {
-  local state_dir=$1 rows=$2 mode=${3:-replace} template=${ASHIATO_CRASH_RESTART_BACKLOG_TEMPLATE:-}
+  local state_dir=$1 rows=$2 mode=${3:-replace} count=${4:-0} template=${ASHIATO_CRASH_RESTART_BACKLOG_TEMPLATE:-}
   [[ -n "$state_dir" ]] || { echo '未送信の置き場（ASHIATO_CRASH_RESTART_STATE_DIR）が無い' >&2; return 2; }
   [[ -n "$template" && -r "$template" ]] || { echo "未送信の雛形を読めない: ${template:-（未設定）}" >&2; return 2; }
   mkdir -p "$state_dir" || { echo "未送信の置き場を作れない: $state_dir" >&2; return 2; }
   # 積むたびに識別子・時刻・本文を新しくする。雛形のままだと前の場面と同じ識別子になり、受け口が重ねて入れず
   # 行数が増えない（場面の「送り始めた」を見られない）。本文が同じだと content_hash の重複に数えられる
   local err=${work:-${TMPDIR:-/tmp}}/seed.err
-  python3 - "$template" "$state_dir/outbox.jsonl" "$state_dir/outbox.enq.jsonl" "$mode" "$rows" 2>"$err" <<'PY' || { echo "未送信を積めない: $(head -c 400 "$err" | tr '\n' ' ')" >&2; return 1; }
+  python3 - "$template" "$state_dir/outbox.jsonl" "$state_dir/outbox.enq.jsonl" "$mode" "$rows" "$count" 2>"$err" <<'PY' || { echo "未送信を積めない: $(head -c 400 "$err" | tr '\n' ' ')" >&2; return 1; }
 import json, sys, uuid
 from datetime import datetime, timedelta, timezone
-template, outbox, enq, mode, limit = sys.argv[1:6]
+template, outbox, enq, mode, limit, count = sys.argv[1:7]
 now = datetime.now(timezone.utc)
 nonce = uuid.uuid4().hex
 rows = []
 with open(template, encoding="utf-8") as src:
-    for i, line in enumerate(l for l in src if l.strip()):
-        row = json.loads(line)
-        at = now - timedelta(seconds=60 - i)
+    lines = [l for l in src if l.strip()]
+    total = int(count) or len(lines)
+    for i in range(total if lines else 0):
+        row = json.loads(lines[i % len(lines)])
+        at = now - timedelta(seconds=max(60, total) - i)
         row["id"] = str(uuid.uuid4())
         row["event_time"] = at.strftime("%Y-%m-%dT%H:%M:%S.") + "%03dZ" % (at.microsecond // 1000)
         # 本文は収集アプリが組む前景の窓の記録と同じ形（kind・at）。題に回ごとの印を入れて重ならないようにする
@@ -374,7 +382,10 @@ run_windows() {
   local scenario_server='取り込みの最中にサーバを強制終了して起こし直しても、欠けも重複も無く届く'
   local scenario_notice='サーバが止まったまま未送信が 6 時間を超えると、PC が届いていないことを知らせる'
   local scenario_pid='強制終了は、試験が起こしたプロセスにだけ向く'
-  fail_scenario() { echo "$1" >&2; rc=1; }
+  # 「落ちた場面: 」の行は evidence-run.sh が job のログから抜く
+  fail_scenario() { echo "落ちた場面: $1" >&2; rc=1; }
+  # 場面の型を作れなかった（判定していない）。落ちた場面があれば rc=1 のまま
+  skip_scenario() { echo "走らなかった（$1）" >&2; [[ "$rc" == 1 ]] || rc=2; }
   . "$root/tools/runtime-tests/guard.sh"
   runtime_guard || return $?
   work=$(mktemp -d "${TMPDIR:-/tmp}/ashiato-crash-restart.XXXXXX")
@@ -395,7 +406,7 @@ run_windows() {
   powershell.exe -NoProfile -NonInteractive -Command \
     "\$env:ASHIATO_STATE_DIR = '$(ps_quote "$(native_path "$work/other-state")")'; \$env:ASHIATO_DEVICE_ID = 'runtime-other'; (Start-Process -FilePath '$(ps_quote "$(native_path "$other_exe")")' -ArgumentList '--collect' -PassThru).Id" >"$work/other.pid"
   other_pid=$(tr -d '\r\n' <"$work/other.pid")
-  [[ "$other_pid" =~ ^[0-9]+$ ]] || { echo "$scenario_pid" >&2; return 1; }
+  [[ "$other_pid" =~ ^[0-9]+$ ]] || { fail_scenario "$scenario_pid"; return 1; }
 
   state_dir=${ASHIATO_CRASH_RESTART_STATE_DIR:-}
   backlog_rows=${ASHIATO_CRASH_RESTART_BACKLOG_ROWS:-400}
@@ -450,15 +461,26 @@ run_windows() {
   kill_owned_pid "$owned_pid" || true
 
   # (2) 取り込み中のサーバをサービスの PID で終了し、サービスを起こし直す。
+  # 収集アプリは 1 回の送る契機で 1 束（200 件まで）しか送らないので、複数の束になる件数を積んで、
+  # 最初の束が入り始めた所で止める
   echo "== 場面: $scenario_server"
-  seed_backlog "$state_dir" "$backlog_rows" || fail_scenario "$scenario_server（積めない）"
+  seed_backlog "$state_dir" "$backlog_rows" replace "$backlog_rows" || fail_scenario "$scenario_server（積めない）"
   before=$(outbox_ids "$state_dir") || fail_scenario "$scenario_server（控えられない）"
+  # 基準の行数は起こす前に数える（起こした後だと、最初の束が先に入ると増えなくなる）
+  local rows_before
+  rows_before=$(db_row_count) || fail_scenario "$scenario_server（DB を読めない）"
   owned_pid=$(start_collector "$collector" "$work/collector-server.out")
-  if wait_for_rows_to_grow "$(db_row_count)"; then
+  if wait_for_rows_to_grow "$rows_before"; then
     server_pid=$(service_pid)
     if [[ "$server_pid" =~ ^[0-9]+$ && "$server_pid" != 0 ]]; then
       kill_owned_pid "$server_pid" || fail_scenario "$scenario_server（止められない）"
       sleep 3
+      # サーバは止まっているか起き直した直後で、次の送る契機（5 分後）はまだ来ていない
+      if after=$(db_ids); then
+        ids_remaining "$before" "$after" || skip_scenario "$scenario_server: 止めた時点で控えが全部 DB にあった"
+      else
+        fail_scenario "$scenario_server（DB を読めない）"
+      fi
       service_running_after_start || fail_scenario "$scenario_server（起こし直せない）"
     else
       fail_scenario "$scenario_server（サーバの PID が無い）"
@@ -466,8 +488,9 @@ run_windows() {
   else
     fail_scenario "$scenario_server（送り始めない）"
   fi
-  # 収集アプリは動いたまま。断られた束は次の送る契機（5 分ごと）で送り直す。動いている収集アプリの置き場には書き足さない
-  wait_for_ids "$before" 420 || true
+  # 収集アプリは動いたまま。残りの束と断られた束は次の送る契機（5 分ごと）で 1 束ずつ送る。止めた束の
+  # 送り直しと残りの束で 2 契機かかりうる。動いている収集アプリの置き場には書き足さない
+  wait_for_ids "$before" 720 || true
   after=$(db_ids) || fail_scenario "$scenario_server（DB を読めない）"
   duplicate=$(db_duplicates) || fail_scenario "$scenario_server（DB を読めない）"
   server_restart_ok "$(effective_before "$before" "$after")" "$after" "$duplicate" ||
@@ -539,6 +562,21 @@ EOF
   [[ "$(unmatched_ids $'a\nb\nc' $'c')" == b ]] || return 1
   server_restart_ok "$(effective_before $'a\nc' $'c')" $'c' 0 || return 1
   if server_restart_ok "$(effective_before $'a\nb\nc' $'c')" $'c' 0; then return 1; fi
+  # 止めた時点で控えが全部 DB にあれば、取り込みの最中に止めていない
+  ids_remaining $'a\nb\nc' $'a\nc' || return 1
+  if ids_remaining $'a\nb' $'a\nb\nc'; then return 1; fi
+  # 件数を指定すると雛形を繰り返して積む。識別子と本文は重ならず、時刻は過去
+  printf '%s\n' '{"id":"t1"}' '{"id":"t2"}' >"$self_work/template.jsonl"
+  ASHIATO_CRASH_RESTART_BACKLOG_TEMPLATE="$self_work/template.jsonl" seed_backlog "$self_work/state" 400 replace 400 || return 1
+  python3 - "$self_work/state/outbox.jsonl" <<'PY' || return 1
+import json, sys
+from datetime import datetime, timezone
+rows = [json.loads(l) for l in open(sys.argv[1], encoding="utf-8")]
+assert len(rows) == 400, len(rows)
+assert len({r["id"] for r in rows}) == 400 and len({r["raw"] for r in rows}) == 400
+now = datetime.now(timezone.utc)
+assert all(datetime.fromisoformat(r["event_time"].replace("Z", "+00:00")) < now for r in rows)
+PY
   echo '== Scenario: サーバが止まったまま未送信が 6 時間を超えると、PC が届いていないことを知らせる'
   # 通知を出した覚え（unsent-notice.json の notified_at）があれば通り、無い・空・null なら落ちる
   printf '%s\n' '{"notified_at":"2026-12-22T00:00:00Z"}' >"$self_work/unsent-notice.json"

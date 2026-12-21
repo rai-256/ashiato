@@ -26,7 +26,7 @@ cleanup_branch() {
 }
 
 run_evidence() {
-  local branch sha run_id status conclusion url failed_stage
+  local branch sha run_id status conclusion url failed_stage failed_ids job scenes
   branch="$(branch_for "$1")" || { echo '枝の名前が不正' >&2; return 2; }
   [[ "$branch" != */ && "$branch" != */.* ]] || { echo '枝の名前が不正' >&2; return 2; }
   sha="$($git_command rev-parse HEAD)"
@@ -47,13 +47,22 @@ run_evidence() {
   "$gh_command" run watch "$run_id" --exit-status --interval 30
   status=$?
   set -e
-  read -r url conclusion failed_stage < <(
+  read -r url conclusion failed_stage failed_ids < <(
     "$gh_command" run view "$run_id" --json url,conclusion,jobs \
-      --jq '[.url, .conclusion, ([.jobs[] | select(.conclusion == "failure") | .name] | join(","))] | @tsv'
+      --jq '[.url, .conclusion, ([.jobs[] | select(.conclusion == "failure") | .name] | join(",")), ([.jobs[] | select(.conclusion == "failure") | .databaseId] | join(","))] | @tsv'
   )
   printf 'url=%s conclusion=%s' "$url" "$conclusion"
   [[ -n "$failed_stage" ]] && printf ' failed-stage=%s' "$failed_stage"
   printf '\n'
+  # 落ちた場面は job のログから抜く（試験の step は continue-on-error なので --log-failed には出ない）
+  for job in ${failed_ids//,/ }; do
+    scenes="$("$gh_command" run view "$run_id" --job "$job" --log | grep -oE '(落ちた場面: |落ちた（|走らなかった（).*' | awk '!seen[$0]++')" || scenes=''
+    if [[ -z "$scenes" ]]; then
+      echo "failed-scene: （job $job のログから場面の行を取れない）"
+    else
+      sed 's/^/failed-scene: /' <<<"$scenes"
+    fi
+  done
   [[ "$status" == 0 && "$conclusion" == success ]] && return 0
   [[ "$conclusion" == failure ]] && return 1
   return 2
@@ -82,7 +91,8 @@ case "$*" in
   *--workflow*) echo 'HTTP 404: workflow not found on the default branch' >&2; exit 1 ;;
   'run list'*) echo 42 ;;
   'run watch'*) exit 1 ;;
-  'run view'*) printf 'https://example.invalid/runs/42\tfailure\tcrash-restart\n' ;;
+  'run view 42 --job 7 --log') printf 'crash-restart\ttest\t2026-12-22T00:00:00Z == 場面: 場面A\ncrash-restart\ttest\t2026-12-22T00:00:01Z 落ちた場面: 場面B（欠けか重複）\n' ;;
+  'run view'*) printf 'https://example.invalid/runs/42\tfailure\tcrash-restart\t7\n' ;;
 esac
 FAKE
   chmod +x "$work/git" "$work/gh"
@@ -92,6 +102,7 @@ FAKE
   set -e
   [[ "$rc" == 1 ]] || { echo "NG: 落ちた run の rc が $rc（1 のはず）: $out" >&2; return 1; }
   grep -q 'conclusion=failure failed-stage=crash-restart' <<<"$out" || { echo "NG: 結論の行が無い: $out" >&2; return 1; }
+  grep -qx 'failed-scene: 落ちた場面: 場面B（欠けか重複）' <<<"$out" || { echo "NG: 落ちた場面が出ない: $out" >&2; return 1; }
   grep -q 'push origin --delete runtime-check/smoke' "$work/log" || { echo 'NG: 一時枝を消していない' >&2; return 1; }
   ! grep -q -- '--workflow' "$work/log" || { echo 'NG: --workflow で引いている' >&2; return 1; }
   echo 'OK: evidence-run self-test'
