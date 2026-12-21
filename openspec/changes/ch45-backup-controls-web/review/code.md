@@ -1,1 +1,111 @@
 <!-- 処置の判定: re-review -->
+# code-verify — ch45-backup-controls-web（2026-12-22。HEAD 9fbd677f9。d03bc309c 以降にコードの変更は無い: `git diff --stat d03bc309c..HEAD -- . ':!openspec' ':!.superpowers'` が空）
+
+## 申告: 20/21（`[x]` 20・人間の確認待ち 13.1 が 1）・検証コマンド一覧と実測
+
+| 項目 | 検証コマンド（tasks.md のまま） | 申告 | 実測（この席で走らせた結果） |
+|---|---|---|---|
+| 1.1 | `cargo test -p ashiato-server ch45_plan_` ＋ list ≥12 | PASS | 16 本。`ch45_` の全体（156 本）で緑。一致 |
+| 1.2 | `st30_` ＋ list ≥250 | PASS | rc=0（44s）。一致 |
+| 2.1 | `ch45_retain_` ＋ list ≥5 | PASS | 6 本。`ch45_` の全体で緑。一致 |
+| 3.1 | `ch45_offsite_`（rest-server つき）＋ list ≥10 | PASS | 22 本。**何も壊さずに 4 回流して 1 回落ちた**（R4）。不一致（揺らぎ） |
+| 4.1 | `ch45_now_` ＋ list ≥13 / `check-openapi.sh` | PASS | 20 本は緑。`check-openapi.sh` は rc=0。一致 |
+| 5.1 | `ch45_settings_` ＋ list ≥19 / `check-openapi.sh` | PASS | 25 本は緑。一致 |
+| 5.2 | `st59_` ＋ list ≥10 | PASS | rc=0（67s）。一致 |
+| 6.1 | `ch45_place_` ＋ list ≥13 / windows-gnu clippy（server） | PASS | 14 本は緑。clippy は rc=0。**ただし Windows の判定は実物で通らない**（R1）。不一致 |
+| 7.1 | `ch45_alert_` ＋ list ≥16 / `check-openapi.sh` | PASS | 28 本は緑。一致 |
+| 7.2 | `ch39_judge_`（--lib）≥22 / `ch39_ledger_` ≥8 | PASS | rc=0 / rc=0。一致 |
+| 8.1 | `ashiato-collector-windows --lib ch45_notice_` ≥3 | PASS | rc=0。一致 |
+| 8.2 | gradle `*Ch45OffNoticeTest*` ≥3 | PASS | rc=0（82s）。一致 |
+| 8.3 | `ch39_notice_` ≥19 / gradle `*Ch39ServerAlertNoticeTest*` ≥23 | PASS | rc=0 / rc=0。一致 |
+| 9.1 | `ashiato-setup ch45_` ≥3 / windows-gnu clippy（setup） | PASS | rc=0 / rc=0。一致 |
+| 10.1 | `backup-install.sh --self-test` / `--list` に 13 の名前 | PASS | rc=0 / rc=0。**`install-windows` はこのブランチで一度も走っていない**（`gh run list --branch feat/ch45-backup-controls-web` が空、`git ls-remote origin feat/ch45-backup-controls-web` が空、evidence.jsonl に 10.1 の行が無い）。self-test は偽の道具で動くので R1 を見ない。不一致 |
+| 11.1 | vitest `backup-panel.test.tsx` / `tsc --noEmit` | PASS | 15 passed rc=0 / rc=0。一致 |
+| 11.2 | playwright `ch45-backup-controls.spec.ts` ≥18 | PASS | 18 passed rc=0。**画面の 3 か所を壊しても 18 passed**（R2）。不一致（観ていない） |
+| 11.3 | playwright `ch39-server-alert-band.spec.ts` ≥8 | PASS | rc=0（100s）。一致 |
+| 12.1 | `grep` ×3 / `check_chain.py` | PASS | rc=0 / rc=0。一致 |
+| 12.2 | `check_scenarios.py` / workspace test / workspace clippy / 全 e2e | PASS | `check_scenarios.py` は rc=0（`scenarios: OK`）。workspace test・workspace clippy・全 e2e はこの席では流していない（evidence.jsonl の d03bc309c の PASS。以降コードの変更は無い） |
+| 13.1 | 人間の確認（本物の外付け） | `[ ]` | 見ていない |
+
+## R1. サーバが作る置き場の権限は、サーバ自身の読み返しの比べ方で「既定の置き場と違う」になる（Windows では画面で選んだ置き場が `place_unusable` / `permissions` で断られる見込み）
+- 成果物: `crates/server/src/backup/place.rs:348`（作る SDDL）/ `crates/server/src/backup/place.rs:51-64`（`same_acl`）/ `crates/installer/src/backup_dir.rs:265-270`（インストーラの `same_acl`）/ `tools/release/backup-install.sh:224-230`
+- 根拠: `place.rs` の `same_acl` を書き換えずに抜き出して計算した → P1 の既定の置き場と `place.rs:348` で作る形の比較が `server_created_same=false`、インストーラの試験の値の組も `installer_vectors_same=false`（詳しくは下）
+  - `place.rs:348` は ACE に継承の印を付けずに作る: `D:P(A;;0x1301bf;;;{service})(A;;0x1200a9;;;{owner})`。P1 の実測（`premise-checks/p1-result-2026-12-19.txt`）とインストーラ（`backup_dir.rs:277` の `(A;OICI;…)`）は `OICI` で作っている
+  - `place.rs` の `same_acl`・`acl_entries`・`normalize_ace` を書き換えずに抜き出し、`$TMPDIR` の外の作業場で `$TMPDIR/ch45v/acl/` で `rustc` に掛けて実行した（作業ツリーのソースには触れていない。Linux での計算で、本物の Windows では走らせていない）:
+    - P1 で読み返した既定の置き場 `D:P(A;OICI;0x1200a9;;;<本人>)(A;OICI;0x1301bf;;;<svc>)` と、`place.rs:348` で作った形 → `server_created_same=false`
+    - 同じ既定の置き場と `OICI` 付きの形 → `oici_same=true`
+    - インストーラの試験が使う既定の置き場 `D:AI(A;OICIID;…)`（`backup_dir.rs:1011`）と、インストーラが作る置き場 `D:P(A;OICI;…)`（`:1012`。インストーラの `check_existing_acl` は ok と判定する） → `installer_vectors_same=false`。サーバ側は `!default_protected` でも false を返す（`place.rs:58`）。本物の既定の置き場は受け継ぎ（`(I)`）を持つ前提である（`backup-install.sh:228` の `sed 's/(I)//'`）。そうなら、インストーラが作った置き場を画面から選び直しても断られる
+  - Linux の試験は `ASHIATO_BACKUP_TEST_ACL` の差し込みで `acl_values` を差し替えるので、この組み合わせを通らない。`install-windows` は一度も走っていない（上の表 10.1）
+  - 継承の無い ACE で作ると、中に作る組のフォルダは本人の読み（`0x1200a9`）を受け継がない（SDDL の意味から言える。実物では確かめていない）
+- kind: technical
+- 提案: `place.rs:348` を `(A;OICI;…)` にする。サーバの `same_acl` は、インストーラと同じく「選んだ側が保護されていること」だけを見る（既定の置き場の `AI`・`ID` は許す）。上の 2 組（P1 の値・インストーラの試験の値）を `place.rs` の単体試験に入れ、merge の前に `install-windows` を緑にする
+
+## R2. 画面の e2e が、印を置いた Scenario の主張の一部しか観ていない（3 か所を消しても、その 3 か所を観る試験は落ちない）
+- 成果物: `web/e2e/ch45-backup-controls.spec.ts:78-87` / `web/src/BackupPanel.tsx:50,122,128`
+- 根拠: `BackupPanel.tsx` の 3 か所を一度に消した。`{offsite.password_set && <p>{m.passwordSaved}</p>}` → `{null}`、状態の 1 行目の `${status.local.taking !== null ? m.taking : ""}` → 空、残っている写しの前の置き場の行 → `null`。その上で `npx playwright test e2e/ch45-backup-controls.spec.ts` を走らせると **`18 passed`・rc=0** だった（`git checkout` で戻し、前後の `git diff | md5sum` は同じ `d41d8cd9…`）。
+  対照の実験: 同じ 3 か所に加えて、鍵の指紋の行（`{offsite.key_fingerprint && …}`）も消して流した。結果は **`1 failed`（`鍵の指紋だけを表示する`）・`17 passed`** で、落ちたのは指紋の 1 本だけだった。`tools/stack.sh` は変えたソースから画面を作り直している（ログに `== 画面を build`）。消した 3 か所が本物のブラウザに届いたうえで、どの試験も観ていない。戻した後に流し直すと `18 passed`。Scenario ごとに観ていないもの:
+  - 「保存した rest-server のパスワードは、入力に戻らず、保存済みと出る」（`:79`）: URL とパスワードを入れて保存する操作が無い。「保存済み（変えるときだけ入れる）」を見ていない。見ているのは入力の属性と空の値だけ
+  - 「今すぐ取るを押すと求めが 1 回送られ、待つ間はボタンが押せない」（`:83`）: 「取っています」も「今すぐ送る」が押せないことも見ていない。`waitForRequest` は 1 回を待つだけで、2 回目が無いことは数えていない
+  - 「前の置き場と元の保管庫が残っていることが節に出る」（`:85`）: GIVEN の前の置き場 `E:\ashiato-backups\sets` を置いていない（元の保管庫だけ）
+  - 「携帯の幅でも…横にスクロールせず、押せる所は 24 px 以上」（`:87`）: spec は「2 つのタブを順に開く」と言うが、試験は拠点外のタブを開かない
+- kind: technical
+- 提案: 4 本の試験を Scenario の WHEN / THEN のとおりに書き直す（保存した後の「保存済み」、取っている間の 1 行目の「取っています」と両方のボタンの `disabled`、PUT の数、前の置き場の行、拠点外のタブの 360 px）
+
+## R3. `controls.json` が壊れると、画面から直す道が無く、バックアップは止まったままになる（D18 の「画面で保存し直せば読める形に書き直す」が無い）
+- 成果物: `crates/server/src/backup/settings.rs:185-192,520-523,699-702` / design.md D18（仮）
+- 根拠: `ch45_settings_tests.rs` の末尾に使い捨ての試験を 1 本足して走らせ、`git checkout` で戻した（前後の `git diff | md5sum` は同じ）。`controls.json` を `{` にして画面のログインで叩いた結果は次のとおり。
+  - `GET /backup/settings` → `500 {"error":"not_configured"}`
+  - `PUT /backup/settings/local {"hour":4}` → `500 not_configured`
+  - `PUT /backup/settings/local`（予定の全部・`enabled:true`・正しいパスワード） → `500 not_configured`
+  - `PUT /backup/settings/offsite`（`enabled:true`・正しいパスワード） → `500 not_configured`
+  - 終わった後の `controls.json` は `"{"` のまま
+
+  どの PUT も、書く前に `response_settings` が `controls::read_or_default` の誤りで 500 を返す。画面は節を読めず（`loadFailed`）、帯は `backup_unreadable` を出し続ける。予定の回は取らない（D18）。`controls.json` を書けるのはサーバのサービスだけなので（distribution の Requirement）、本人が直すには管理者で消すしかない。消すと、入切・切った時刻・残っている写しの一覧（前の置き場・元の保管庫の URL）を失う
+- kind: technical
+- 提案: PUT は `controls.json` が読めないとき、既定に倒さず、本文で全部の値（予定と入切）を送らせて書き直す（D18 のとおり）。残っている写しの一覧は戻せないので、壊れたファイルは消さずに `controls.json.broken-<時刻>` へ退避する。この経路を観る試験を 1 本足す
+
+## R4. 拠点外の保持の試験が、何も壊さなくても 4 回に 1 回落ちた（3.1 の検証の一部）
+- 成果物: `crates/server/src/st31_offsite_tests.rs:623-654`（`ch45_offsite_disabled_retention_retries_after_unreachable`）
+- 根拠: 作業ツリーを変えずに `cargo test -p ashiato-server ch45_` を 3 回続けて流した（rest-server つき）。1 回目は **rc=101、155 passed・1 failed**（`finished in 158.59s`）、2・3 回目は rc=0（17〜19s）。この席の最初の 1 回も rc=0 だったので、合わせて 4 回中 1 回落ちた。落ちた所: `st31_offsite_tests.rs:235` `次日の保持 が来ない: OffsiteStatusRecord { … last_failure: Some(OffsiteFailure { at: 2026-12-20T17:00:00Z, kind: Unreachable }), … last_retention_only: Some(2026-12-20T17:00:00Z) … }`。12/22 の `tick` の後、120 秒待っても 12/22 の保持だけの回が来ていない。ほかに、関係の無い壊し方（`alert.rs` の 7 日を 8 日に、`Every6h` を 8 時間に）の回でも、同じ試験と `ch45_offsite_disabled_full_is_not_sent`（`:495` `拠点外を切っても拠点内の完全は取る` left 0 right 1）が落ちた。仕組みが試験の待ち方なのか、送る仕事の「1 日 1 回」の扱いなのかは確かめていない
+- kind: technical
+- 提案: 落ちた回の状態から原因を切り分ける。試験の待ち方なら、`tick` が前の失敗の処理を終えてから進むよう直す。送る仕事の側なら、前の日の失敗の後に次の日の保持だけの回を落とさないよう直す。直したら `ch45_offsite_` を 10 回続けて流して緑を見る
+
+## R5. ST33 の e2e「書き終えた後の操作できる要素」の守りから、バックアップの節がまるごと外れた
+- 成果物: `web/e2e/settings-export.spec.ts:515-517`
+- 根拠: 実行で確かめた。バックアップの節の「保存」ボタンに `download: "x.zip"` を付け（R2 の対照の実験と同じ回。戻した）、`npx playwright test e2e/settings-export.spec.ts -g "書き終えた後の操作できる要素"` を流すと **`1 passed`・rc=0**。`download` 属性の付いた要素があっても、ST33 の守りは落ちない。差分は `git diff fa0529f8..HEAD -- web/e2e/settings-export.spec.ts` で見た。`els.filter((el) => el.closest('[data-testid="backup-section"]') === null)` が足されていて、節の中の要素は `download` 属性・`file:` のリンク・`.zip` のリンクの検査からも外れる（外す理由として書かれているのは「保存」の文字だけ）。st30・st31・ch39 の既存の試験の行は消えていない（`git diff … | grep '^-'` は空。`collector_scope_tests.rs` は path の引数の値を 1 行足しただけ）
+- kind: technical
+- 提案: 外すのは文字の検査（`/保存/`）だけにして、`download`・`file:`・`.zip` の検査は節の中にも掛ける
+
+## 手 1: 固定値の再計算
+- 再計算した値: `place.rs` の `same_acl` を P1 の実測の値とインストーラの試験の値で計算した（R1）
+- ほかの固定値: ch45 の試験の固定値（`0x1301bf`・`0x1200a9` の SDDL、`test-token-…`）はハッシュではなく入力。`hash_is_pinned` 型の直書きは見つからなかった（`grep -E '[0-9a-f]{16,}|sha256'` を `ch45_*.rs`・`place.rs`・`backup_dir.rs` に掛けた）
+
+## 手 2・手 4: ガードと本人の決定をわざと壊す（7 件。どれも `git checkout` で戻し、前後の `git diff | md5sum` が同じ `d41d8cd9…`）
+| 壊したもの | 本人の決定 | 実行 | 結果 |
+|---|---|---|---|
+| `alert.rs:76` 7 日 → 8 日 | Q2 7 日で OS の通知 | `cargo test -p ashiato-server ch45_` | rc=101、7 failed（`ch45_alert_local_off_changes_after_seven_days` ほか） |
+| `alert.rs:6` 50 時間 → 51 時間 | Q4 50 時間は変えない | `… -- ch45_ ch39_` | rc=101、7 failed（`ch39_judge_stale_after_fifty_hours_not_at_boundary` ほか） |
+| `settings.rs` URL を変えてもパスワードを求めない | 守りの弱まる変更 | `ch45_` | rc=101（`ch45_settings_http_round_trip_…`） |
+| `settings.rs` 暗号化を切ってもパスワードを求めない | 同上 | `ch45_` | rc=101（同上） |
+| `settings.rs` rest-server のパスワードを変えても求めない | 同上 | `ch45_` | rc=101（同上） |
+| `settings.rs` 置き場を変えても求めない | 同上 | `ch45_` | rc=101（同上） |
+| `plan.rs` `Every6h => 6` → 8 | Q4 6 時間ごと | `ch45_` | rc=101、4 failed（`ch45_plan_six_hour_schedule_wraps_to_the_next_day` ほか。4 件のうち `ch45_offsite_disabled_full_is_not_sent` は R4 の揺らぎの可能性があり、数えていない） |
+
+壊していない決定（試験の名前で担保を grep だけした）: Q5 今すぐ取るは予定と同じ種類（`ch45_now_take_uses_the_scheduled_kind`）・Q8 今すぐ送るは完全（`ch45_now_send_is_full`）・Q7 切っている間も最新を残す（`ch45_retain_disabled_local_keeps_the_latest_chain`）・Q2 短い種類は通知しない（`ch45_notice_offsite_no_source_is_ignored`・`Ch45OffNoticeTest`）・Q3 パスワードを返さない（`ch45_settings_password_is_not_returned`）。画面の部品は R2 のとおり 3 か所を壊しても e2e が落ちなかった（対照の鍵の指紋は落ちた）。`tools/release/backup-install.sh --self-test` は rc=0 だが、偽の道具で動くので R1 を見ない
+
+## 手 3: Scenario と試験の突き合わせ
+`python3 scripts/check_scenarios.py . ch45-backup-controls-web` → rc=0（`scenarios: OK`。4821 件・担保あり 4819・人間の確認待ち 2 はどちらも別の capability）。印の先を見たずれは R2（画面の 4 本）。R1 の Windows の 6 本は、印が `backup-install.sh` にあるのに一度も走っていない。
+1 件ずつ印の先と spec を突き合わせたのは、e2e の 18 本のうち 12 本（`ch45-backup-controls.spec.ts` の 54・56・58・60・66・76・78・82・84・86・90・92 行の印）と、壊して確かめた試験（手 2・4 の表）だけ。e2e の残り 6 本（62・64・72・74・80・88 行の印）と、サーバ側の印およそ 105 本（`ch45_scenario_tests.rs` の全部を含む）は、印が全部あることを機械で見ただけで、主張の階層までは読んでいない
+
+## 手 5: `[x]` と実体
+表のとおり。挙がったテストのファイルとターゲットは全部ある（`web/e2e/ch45-backup-controls.spec.ts`・`web/src/__tests__/backup-panel.test.tsx`・`tools/seed.d/ch45.sh`・`Ch45OffNoticeTest.kt`・`tools/check-openapi.sh`）。`--test <名前>` 型の検証は無い
+
+## 手 6: 隙間
+R3（壊れた `controls.json` から戻る道が無い。退避しないと残っている写しの一覧を失う）。拠点外の Story（ST31）の範囲には、この席で新しく見つけた隙間は無い
+
+## 手 7: 該当なし（確かめた範囲: `python3 scripts/plan_fix.py pending openspec/changes/ch45-backup-controls-web` → `[]`・rc=0。`correction-review.md` は作っていない）
+
+## code-verify の結論
+- 結論: 不一致（5 件。R1 サーバが作る置き場の権限が、サーバ自身の比べ方で既定と違うになる（Windows で断られる見込み。実物は未確認） / R2 画面の e2e が Scenario の一部しか観ていない / R3 壊れた controls.json から画面で戻れない / R4 拠点外の保持の試験が 4 回に 1 回落ちた / R5 ST33 の e2e の守りがバックアップの節から外れた）
+- 確かめた範囲: 書かれたとおりに走らせたのは 1.2・5.2・7.2・8.1〜8.3・9.1・6.1 の clippy・`check-openapi.sh`・10.1・11.1〜11.3・12.1・12.2 の `check_scenarios.py`。1.1〜7.1 の `ch45_<区分>_` は、`ch45_` をまとめて 4 回流したものと `--list` の本数で代えた。壊して確かめたのはサーバ 7 件と画面 3 件（対照つき）と ST33 の守り 1 件。ほかに、壊れた controls.json を使い捨ての試験 1 本で見た。`same_acl` は抜き出して計算した。既存の試験の差分・evidence.jsonl・CI の走った跡も読んだ
+- 見ていない範囲: e2e の印 6 本と、サーバ側の印およそ 105 本（`ch45_scenario_tests.rs` を含む）の主張の階層。本物の Windows（`install-windows` は未実行で、R1 の実物の挙動・継承の無い ACE の下の組の権限も見ていない）、本物の外付け（13.1）、12.2 の workspace の全試験・workspace clippy・全 e2e（この席では流していない。evidence の d03bc309c の PASS だけ）、`DELETE /backup/leftovers/repos/{index}` の番号が読み直しの間にずれる経路（読んだだけで実行していないので指摘にしていない）、R4 の原因
