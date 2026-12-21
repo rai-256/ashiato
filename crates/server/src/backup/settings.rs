@@ -232,9 +232,18 @@ fn place_from_values(
 
 #[allow(clippy::unwrap_used)]
 fn response_settings(app: &crate::App) -> Result<BackupSettings, StatusCode> {
-    let values = load_server(settings_path().as_deref())?;
-    let config = refreshed_config(app, &values);
+    let loaded = load_server(settings_path().as_deref())?;
+    let (config, foreign) = match refreshed(app, &loaded) {
+        Some((config, foreign)) => (Some(config), foreign),
+        None => (None, false),
+    };
     let config_ref = config.as_deref();
+    // 別の Site の `server.json`（並走する試験の `ASHIATO_SETTINGS_PATH`）の値は、表示にも
+    // この App の `controls.json` への記録にも使わない。表示は起動した設定から組む（code.md R51）
+    let values = match config_ref.filter(|_| foreign) {
+        Some(started) => values_of_started(started),
+        None => loaded,
+    };
     let _guard = controls_guard();
     let (mut controls, controls_unreadable) = match config_ref {
         Some(c) => read_controls_for_change(&c.controls_file())
@@ -243,7 +252,7 @@ fn response_settings(app: &crate::App) -> Result<BackupSettings, StatusCode> {
     };
     let mut unreachable_places = std::collections::BTreeSet::new();
     // 読めない間は一覧を数え直さず、書きもしない（壊れたファイルは保存し直す時に退避する。D18）
-    if let Some(config) = config_ref.filter(|_| !controls_unreadable) {
+    if let Some(config) = config_ref.filter(|_| !controls_unreadable && !foreign) {
         let retained = controls
             .retained
             .iter()
@@ -343,7 +352,11 @@ fn response_settings(app: &crate::App) -> Result<BackupSettings, StatusCode> {
             encrypt: values
                 .get("ASHIATO_BACKUP_ENCRYPT")
                 .is_some_and(|v| v == "true"),
-            place: place_from_values(config_ref, &values),
+            place: if foreign {
+                place_from_config(config_ref)
+            } else {
+                place_from_values(config_ref, &values)
+            },
         },
         offsite: OffsiteSettings {
             enabled: controls.offsite.enabled,
@@ -417,16 +430,44 @@ async fn response_settings_off_runtime(app: &crate::App) -> Result<BackupSetting
 
 /// `server.json` は設定口が書き換えるため、表示のたびに起動時の値を再利用しない。
 /// 破損した途中の設定は表示を 500 にせず、従来の起動時設定で既存の状態を読めるようにする。
-#[allow(clippy::question_mark)]
 fn refreshed_config<'a>(
     app: &'a crate::App,
     server_values: &BTreeMap<String, String>,
 ) -> Option<std::borrow::Cow<'a, super::run::BackupConfig>> {
+    refreshed(app, server_values).map(|(config, _)| config)
+}
+
+/// 起動した設定にだけ残っている、表示に要る値（`response_settings` が `server.json` から読む鍵の形）。
+/// `server.json` が別の Site のものだったときに、その代わりに使う（code.md R51）。
+fn values_of_started(config: &super::run::BackupConfig) -> BTreeMap<String, String> {
+    let mut values = BTreeMap::new();
+    if config.local_encryption_requested {
+        values.insert("ASHIATO_BACKUP_ENCRYPT".to_owned(), "true".to_owned());
+    }
+    if let Some(url) = &config.offsite.repository {
+        values.insert("ASHIATO_OFFSITE_URL".to_owned(), url.clone());
+    }
+    if !config.offsite.rest_password.is_empty() {
+        values.insert(
+            "ASHIATO_OFFSITE_PASSWORD".to_owned(),
+            config.offsite.rest_password.clone(),
+        );
+    }
+    values
+}
+
+/// `refreshed_config` に、`server.json` が別の Site のもの（状態の置き場が違う）だったかを添える。
+/// 真なら設定は起動したものを返し、呼び手は `server_values` を使ってはならない（code.md R51）。
+#[allow(clippy::question_mark)]
+fn refreshed<'a>(
+    app: &'a crate::App,
+    server_values: &BTreeMap<String, String>,
+) -> Option<(std::borrow::Cow<'a, super::run::BackupConfig>, bool)> {
     let Some(started) = app.backup.as_ref() else {
         return None;
     };
     if settings_path().is_none() {
-        return Some(std::borrow::Cow::Borrowed(started));
+        return Some((std::borrow::Cow::Borrowed(started), false));
     }
     let mut values: BTreeMap<String, String> = std::env::vars().collect();
     values.extend(server_values.clone());
@@ -436,13 +477,13 @@ fn refreshed_config<'a>(
         // 異なる設定は、この App の更新ではないので混ぜない（code.md R40）。
         // 表示（`response_settings`）も「今すぐ」・状態も、ここを通る（code.md R51）。
         Ok(config) if config.state_dir != started.state_dir => {
-            Some(std::borrow::Cow::Borrowed(started))
+            Some((std::borrow::Cow::Borrowed(started), true))
         }
         Ok(mut config) => {
             super::status::retain_size_cache(&mut config, started);
-            Some(std::borrow::Cow::Owned(config))
+            Some((std::borrow::Cow::Owned(config), false))
         }
-        Err(_) => Some(std::borrow::Cow::Borrowed(started)),
+        Err(_) => Some((std::borrow::Cow::Borrowed(started), false)),
     }
 }
 
@@ -1048,6 +1089,44 @@ mod tests {
         let config = refreshed_config(&app, &other.settings()).unwrap();
         assert_eq!(config.state_dir, site.config().state_dir);
         assert_ne!(config.state_dir, other.config().state_dir);
+    }
+
+    // 表示（`response_settings`）は、別の Site の `server.json` の値を表示に使わず、
+    // この App の `controls.json` にも書かない（code.md R51）
+    #[cfg(unix)]
+    #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
+    async fn ch45_settings_response_ignores_values_of_another_state_dir() {
+        let _lock = crate::st55_tests::env_lock();
+        let _env = crate::st55_tests::EnvRestore::save(&["ASHIATO_SETTINGS_PATH"]);
+        let site = crate::st30_tests::run::Site::new().await;
+        let other = crate::st30_tests::run::Site::new().await;
+        let mut other_values = other.settings();
+        other_values.insert(
+            "ASHIATO_OFFSITE_URL".to_owned(),
+            "rest:http://other-site:8000/repo".to_owned(),
+        );
+        other_values.insert("ASHIATO_BACKUP_ENCRYPT".to_owned(), "true".to_owned());
+        let other_settings = other.path("settings/server.json");
+        std::fs::create_dir_all(other_settings.parent().unwrap()).unwrap();
+        std::fs::write(
+            &other_settings,
+            serde_json::to_string(&other_values).unwrap(),
+        )
+        .unwrap();
+        std::env::set_var("ASHIATO_SETTINGS_PATH", &other_settings);
+        let started = site.config();
+        let controls_file = started.controls_file();
+        let before = std::fs::read(&controls_file).ok();
+        let app = crate::App::for_test(site.pool.clone(), "test-token-0123456789abcdef")
+            .with_backup(Some(started.clone()));
+
+        let shown = response_settings(&app).unwrap();
+
+        assert_eq!(shown.offsite.url, started.offsite.repository);
+        assert_eq!(shown.local.encrypt, started.local_encryption_requested);
+        assert_eq!(shown.local.place, place_from_config(Some(&started)));
+        assert_eq!(std::fs::read(&controls_file).ok(), before);
     }
 
     #[test]

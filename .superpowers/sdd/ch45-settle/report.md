@@ -119,3 +119,11 @@
   - `run_now` の後で目録を平文で書き直す（R22 の退行を作る）→ `ch45_now_take_with_encryption_leaves_a_readable_set` が FAILED（`.superpowers/sdd/logs/20261222-064101-r48-break.log`）。
 - `python3 scripts/check_scenarios.py . ch45-backup-controls-web` — `scenarios: OK`。
 - `python3 scripts/review_triage.py . ch45-backup-controls-web --no-verdict` — `triage: OK`。
+
+## re-review 9 の後（R51）
+
+- R51: `refreshed_config` の中身を `refreshed`（設定と「`server.json` が別の Site のもの＝状態の置き場が違う」の印を返す）に移し、`refreshed_config` はその薄い包みにした。`response_settings` は印が立ったとき、読み込んだ `server.json` の値を捨て、表示の値を起動した設定から組む（`values_of_started`: 暗号化の求め・保管先の URL・rest-server のパスワードの有無。置き場は `place_from_config`）。前の置き場・保管先の記録（`controls.json` を書く区画）も印が立っている間は走らせない（settings.rs の `.filter(|_| !controls_unreadable && !foreign)`）。本番は `ASHIATO_SETTINGS_PATH` を 1 つしか持たないので印は立たず、振る舞いは変わらない。
+- 試験 `ch45_settings_response_ignores_values_of_another_state_dir`: 別の Site の `server.json`（保管先の URL と暗号化を入れたもの）を `ASHIATO_SETTINGS_PATH` に指させ、`response_settings` の戻り値の URL・暗号化・置き場が起動した設定のものであること、この App の `controls.json` が呼ぶ前と同じであることを観る。
+- 壊すと落ちるか: 値の差し替え・記録の区画の印・置き場の分岐の 3 つを外す → 同じ試験が FAILED（`left: Some("rest:http://other-site:8000/repo")`, `right: None`。`.superpowers/sdd/logs/20261222-070820-r51-break.log`）。元に戻して ok（`20261222-070720-r51.log`、`ch45_settings_re` の 11 本 passed）。
+- `cargo fmt --all --check` rc=0。`cargo clippy --workspace --all-targets -- -D warnings` rc=0（`20261222-070907-clippyall.log`）。windows-gnu の clippy rc=0（`20261222-070926-clippywin.log`）。
+- `cargo test -p ashiato-server --lib`（`tools/st31-offsite-env.sh up` の rest-server あり）rc=0、3254 passed・4 ignored（`.superpowers/sdd/logs/20261222-070957-srvlib.log`）。
