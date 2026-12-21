@@ -101,13 +101,13 @@
 
 ## Task 11: 設定画面のバックアップの節と帯の文言
 
-- [ ] 11.1 `web/src/backup.ts`（型・文言）・`web/src/BackupPanel.tsx`（D12・D13）を書き、`SettingsView.tsx` の書き出しの節の次に置く。`ServerAlertBand.tsx` の文言の表に 5 つの種類を足す。単体（jsdom）は文言と、保存の求めにパスワードを付けるかの判定（どの値の変化でパスワードを求めるか）までにする。
+- [x] 11.1 `web/src/backup.ts`（型・文言）・`web/src/BackupPanel.tsx`（D12・D13）を書き、`SettingsView.tsx` の書き出しの節の次に置く。`ServerAlertBand.tsx` の文言の表に 5 つの種類を足す。単体（jsdom）は文言と、保存の求めにパスワードを付けるかの判定（どの値の変化でパスワードを求めるか）までにする。
   検証: `bash -o pipefail -c 'cd web && npx vitest run src/__tests__/backup-panel.test.tsx 2>&1 | tee "$TMPDIR/vt.log" && grep -Eq "Tests +[1-9][0-9]* passed" "$TMPDIR/vt.log"'` rc=0 / `bash -c 'cd web && npx tsc --noEmit'` rc=0
-- [ ] 11.2 e2e `web/e2e/ch45-backup-controls.spec.ts`（本物の Chromium。スタックのサーバへ偽の状態を置く差し込みは `tools/seed.d/ch45.sh` に置く）: 画面の Scenario は全部ここで担保する。数値と経路（実寸・横スクロール量・フォーカスの位置・送った求めの数と本文・入力の指定）をアサートする。
+- [x] 11.2 e2e `web/e2e/ch45-backup-controls.spec.ts`（本物の Chromium。スタックのサーバへ偽の状態を置く差し込みは `tools/seed.d/ch45.sh` に置く）: 画面の Scenario は全部ここで担保する。数値と経路（実寸・横スクロール量・フォーカスの位置・送った求めの数と本文・入力の指定）をアサートする。
   試験（印）: 「設定画面にバックアップの節があり、…」の 16 本 /「切っていることの異常を、帯はすぐに出し、…」の `拠点内を切ると、どの頁の帯にも切っていることが出る`・`拠点内だけを切っていると、帯に拠点外へ送る写しが無いことも出る`
   検証: `bash -o pipefail -c 'set -a; [ -f .env ] && . ./.env; set +a; cd web && npx playwright test e2e/ch45-backup-controls.spec.ts 2>&1 | tee "$TMPDIR/et.log" && test "$(grep -Eo "[0-9]+ passed" "$TMPDIR/et.log" | tail -1 | cut -d" " -f1)" -ge 18'` rc=0（18 本以上）
   絞った検証: `bash -o pipefail -c 'set -a; [ -f .env ] && . ./.env; set +a; cd web && npx playwright test e2e/ch45-backup-controls.spec.ts'` rc=0
-- [ ] 11.3 CH39 の帯の e2e が変わっていないことを確かめる
+- [x] 11.3 CH39 の帯の e2e が変わっていないことを確かめる
   検証: `bash -o pipefail -c 'set -a; [ -f .env ] && . ./.env; set +a; cd web && npx playwright test e2e/ch39-server-alert-band.spec.ts 2>&1 | tee "$TMPDIR/et39.log" && test "$(grep -Eo "[0-9]+ passed" "$TMPDIR/et39.log" | tail -1 | cut -d" " -f1)" -ge 8'` rc=0（8 本以上）
 
 ## Task 12: 文書と全体の確かめ
