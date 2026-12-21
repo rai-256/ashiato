@@ -91,6 +91,8 @@ mod ch39_backup_tests;
 #[cfg(test)]
 mod ch39_ledger_tests;
 #[cfg(test)]
+mod ch48_ai_satellite_tests;
+#[cfg(test)]
 mod clock_tests;
 pub mod collector_scope;
 #[cfg(test)]

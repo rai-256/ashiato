@@ -35,5 +35,35 @@
    "osv-scanner.toml",
    "openspec/changes/ch47-vulns-nightly-vite-minimatch/**"
   ]
+ },
+ "diff": {
+  "ok": true,
+  "why": [],
+  "reason": "same",
+  "base": "a3d99c648a09868367f58f513514b1c01a77c2eb",
+  "head": "85717a395ef776e15aae617b314e9335e0f2b4ae",
+  "paths": [
+   "osv-scanner.toml",
+   "web/package-lock.json"
+  ],
+  "classes": [
+   "deps",
+   "screen"
+  ],
+  "code": [
+   "osv-scanner.toml",
+   "web/package-lock.json"
+  ],
+  "code_tasks": 1,
+  "seats": {
+   "task_review": "常に",
+   "code_review": "常に",
+   "merge_gate": "常に",
+   "code_verify": "本番のコードに触れる（osv-scanner.toml, web/package-lock.json）",
+   "security_review": "deps に触れる",
+   "recording": "screen に触れる"
+  },
+  "grounds": [],
+  "at": "2026-12-20T03:05:11+00:00"
  }
 }

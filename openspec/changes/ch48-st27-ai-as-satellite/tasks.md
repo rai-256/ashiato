@@ -24,7 +24,7 @@
 
 ## Task 1: AI の衛星が読む形と、本体に AI の API が無いことを試験で固定する
 
-- [ ] 1.1 `crates/server/src/ch48_ai_satellite_tests.rs` を置き、`lib.rs` に `#[cfg(test)]` と `mod ch48_ai_satellite_tests;` の 2 行を足す。
+- [x] 1.1 `crates/server/src/ch48_ai_satellite_tests.rs` を置き、`lib.rs` に `#[cfg(test)]` と `mod ch48_ai_satellite_tests;` の 2 行を足す。
   DB を使う 4 本（主観を読む・印の記録が返らない・台帳に残る・MCP の URL パスを呼ぶ）は `st45_read_tests.rs` の `World` と同じく使い捨ての DB でサーバの router に投げる。
   「AI の衛星が読んだ記録は、ほかの衛星と同じ台帳に残る」は、`core.satellite_read_request` に増えた 1 行の `satellite_id`（ローカル AI）・`credential_id`（発行した資格情報）・`endpoint`（`/satellite/v1/records`）・種類（`location`）・`result`（`ok`）・`returned`（2）と、`core.satellite_read_record` がそのリクエストの行を指して 2 行増え、返した 2 件の記録の識別子を持つことを見る。
   「AI の資格情報で MCP の URL パスを呼んでも、記録は返らない」は、4 つのリクエスト（`GET /mcp`・`POST /mcp`・`GET /satellite/v1/mcp`・`POST /satellite/v1/mcp`）のそれぞれで、
@@ -32,19 +32,19 @@
   契約を読む 2 本（MCP のエンドポイントが無い・語で探すエンドポイントが無い）は、リポジトリの `docs/openapi.json` と `docs/satellite-api/v1/openapi.json` を読み、
   パス（大文字と小文字を区別しない `mcp`・`search`）とクエリパラメータの名前（`q`・`query`・`search`・`text`・`word`）を見る。どちらの契約も `paths` が 1 つ以上あることも確かめる（読めずに空で通らないように）。
   検証: `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server ch48_ && test "$(cargo test -p ashiato-server ch48_ -- --list 2>/dev/null | grep -c ": test$")" -ge 6'` rc=0
-- [ ] 1.2 衛星の読み出しの API と台帳の既存の試験が今のまま通ることを確かめる（`World::builtin` などを `pub(crate)` にしただけで、ほかは変えていない）。
+- [x] 1.2 衛星の読み出しの API と台帳の既存の試験が今のまま通ることを確かめる（`World::builtin` などを `pub(crate)` にしただけで、ほかは変えていない）。
   検証: `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server st45_ && test "$(cargo test -p ashiato-server st45_ -- --list 2>/dev/null | grep -c ": test$")" -ge 40'` rc=0
   絞った検証: `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server st45_read_ && test "$(cargo test -p ashiato-server st45_read_ -- --list 2>/dev/null | grep -c ": test$")" -ge 21'` rc=0
-- [ ] 1.3 この change の 6 本の Scenario に試験の印があることを、Scenario の照合で確かめる。
+- [x] 1.3 この change の 6 本の Scenario に試験の印があることを、Scenario の照合で確かめる。
   検証: `python3 scripts/check_scenarios.py . ch48-st27-ai-as-satellite` rc=0
 
 ## Task 2: 文書と正典の整合を確かめる
 
-- [ ] 2.1 ST27 の requires が `[ST45]` だけになり、INDEX の ST27 の題が `stories.json` と同じで、ST36 の requires が `[ST26]` のままで、`docs/stories/` が `stories.json` から作り直したものと一致することを確かめる。
+- [x] 2.1 ST27 の requires が `[ST45]` だけになり、INDEX の ST27 の題が `stories.json` と同じで、ST36 の requires が `[ST26]` のままで、`docs/stories/` が `stories.json` から作り直したものと一致することを確かめる。
   検証: `bash -c 'python3 -c "import json;d={s[\"id\"]:s for s in json.load(open(\"docs/stories/stories.json\",encoding=\"utf-8\"))};assert d[\"ST27\"][\"requires\"]==[\"ST45\"],d[\"ST27\"][\"requires\"];assert d[\"ST36\"][\"requires\"]==[\"ST26\"],d[\"ST36\"][\"requires\"];assert (\"| [ST27](ST27.md) | %s |\" % d[\"ST27\"][\"title\"]) in open(\"docs/stories/INDEX.md\",encoding=\"utf-8\").read(),\"INDEX の ST27 の題が stories.json と違う\"" && grep -qF "| ST45 | 4, 15, 26 |" docs/stories/INDEX.md && grep -q "^requires: \[ST45\]$" docs/stories/ST27.md && d="${TMPDIR:?}/ch48-regen" && mkdir -p "$d/docs" "$d/tools" && cp -r docs/stories docs/requirements.md "$d/docs/" && cp tools/lanes.json "$d/tools/" && python3 scripts/make_story.py "$d" docs/stories/stories.json >/dev/null && diff -r docs/stories "$d/docs/stories"'` rc=0
-- [ ] 2.2 旧要件の FR-58・FR-59・FR-60 に CH48 の置き換えの印があり、要件と Story の鎖・整合の確認・正典の検査が通ることを確かめる。
+- [x] 2.2 旧要件の FR-58・FR-59・FR-60 に CH48 の置き換えの印があり、要件と Story の鎖・整合の確認・正典の検査が通ることを確かめる。
   検証: `bash -c 'test "$(grep -c "→ CH48（2026-12-20）で FR-5[89]\|→ CH48（2026-12-20）で FR-60" docs/requirements.md)" -eq 3 && python3 scripts/check_chain.py . && openspec validate ch48-st27-ai-as-satellite --strict && python3 scripts/spec_merge.py dropped openspec/changes/ch48-st27-ai-as-satellite'` rc=0
-- [ ] 2.3 触ったファイルが Global Constraints の中だけであることを確かめる（作業ツリーの変更と未追跡のファイルも見る。上流で直した文書は base からの差に入る）。
+- [x] 2.3 触ったファイルが Global Constraints の中だけであることを確かめる（作業ツリーの変更と未追跡のファイルも見る。上流で直した文書は base からの差に入る）。
   検証: `bash -c 'set -o pipefail; base=$(git merge-base origin/main HEAD) || exit 1; files=$( { git diff --name-only "$base" -- . && git ls-files -o --exclude-standard; } ) || exit 1; ! printf "%s\n" "$files" | grep -vE "^(crates/server/src/ch48_ai_satellite_tests\.rs|crates/server/src/lib\.rs|crates/server/src/st45_read_tests\.rs|openspec/changes/ch48-st27-ai-as-satellite/|docs/changes/CH48\.md|docs/requirements\.md|docs/stories/(stories\.json|ST27\.md|INDEX\.md)|docs/handoff/ST27\.md|docs/audit/2026-12-20-ch48-fr59-fr60-consistency\.md|docs/briefs/CH48|\.superpowers/|$)"'` rc=0
-- [ ] 2.4 `lib.rs` の差が試験のモジュールの宣言（`#[cfg(test)]` と `mod ch48_ai_satellite_tests;` の 2 行。説明のコメント `///` は足してよい）だけで、`st45_read_tests.rs` の差が `pub(crate)` を付けただけであることを確かめる。
+- [x] 2.4 `lib.rs` の差が試験のモジュールの宣言（`#[cfg(test)]` と `mod ch48_ai_satellite_tests;` の 2 行。説明のコメント `///` は足してよい）だけで、`st45_read_tests.rs` の差が `pub(crate)` を付けただけであることを確かめる。
   検証: `python3 -c 'import re,subprocess as s;b=s.run(["git","merge-base","origin/main","HEAD"],capture_output=True,text=True,check=True).stdout.strip();df=lambda f:[l for l in s.run(["git","diff","-U0",b,"--",f],capture_output=True,text=True,check=True).stdout.splitlines() if l[:1] in "+-" and l[:3] not in ("+++","---")];L=df("crates/server/src/lib.rs");assert not [l for l in L if l.startswith("-")],"lib.rs の行を消した: %s" % L;A=[l[1:].strip() for l in L];assert "mod ch48_ai_satellite_tests;" in A,"宣言が無い: %s" % A;assert all(a in ("#[cfg(test)]","mod ch48_ai_satellite_tests;") or a.startswith("///") for a in A),"宣言の外の差: %s" % A;T=df("crates/server/src/st45_read_tests.rs");n=lambda l:re.sub(r"\bpub\(crate\) ","",l[1:]).strip();assert sorted(n(l) for l in T if l.startswith("-"))==sorted(n(l) for l in T if l.startswith("+")),"pub(crate) の外の差: %s" % T'` rc=0
