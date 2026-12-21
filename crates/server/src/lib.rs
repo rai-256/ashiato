@@ -97,6 +97,8 @@ mod ch45_scenario_tests;
 #[cfg(test)]
 mod ch45_settings_tests;
 #[cfg(test)]
+mod ch48_ai_satellite_tests;
+#[cfg(test)]
 mod clock_tests;
 pub mod collector_scope;
 #[cfg(test)]
