@@ -97,10 +97,15 @@ fn main() -> anyhow::Result<()> {
     };
     let mut sender = Sender::ingest();
     let mut rounds = 0;
-    while !outbox.is_empty() {
+    // 413 が 1 つでも返ったら、その時点で止めて結果の行を出す（判定は 413 が 0 であること。
+    // 流しきるまで待つと、束が上限を超える版では 1 時間を超えても終わらない。CH46 10.2）。
+    // 200 回で流しきれないときも、残りを left に出して止める（呼び手が left > 0 で落とす）
+    while !outbox.is_empty() && rounds < 200 {
         rounds += 1;
-        anyhow::ensure!(rounds <= 200, "送信が 200 回で終わらない: left={}", outbox.len());
         sender.flush(&mut outbox, &transport, Some(version), &mut |_| {})?;
+        if transport.statuses.borrow().get(&413).copied().unwrap_or(0) > 0 {
+            break;
+        }
     }
     let statuses = transport.statuses.borrow();
     let refused = statuses.get(&413).copied().unwrap_or(0);

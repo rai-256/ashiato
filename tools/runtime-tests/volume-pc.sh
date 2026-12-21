@@ -75,7 +75,8 @@ PY
     echo "self-test: 偽の受け口の /contract が 200 を返さない（$status）" >&2
     return 1
   fi
-  if ! (cd "$root" && "$root/scripts/quiet-run" volume-pc-self-build -- cargo build -q -p ashiato-collector-windows --example volume_backlog) >"$work_self/build.out" 2>&1; then
+  # scripts/quiet-run はハーネスの道具で、CI の checkout には無い。cargo を直に呼び、出力はファイルへ
+  if ! (cd "$root" && cargo build -q -p ashiato-collector-windows --example volume_backlog) >"$work_self/build.out" 2>&1; then
     echo 'self-test: volume_backlog の build に失敗' >&2
     sed -n '1,60p' "$work_self/build.out" >&2
     return 1
@@ -99,18 +100,31 @@ PY
     sed -n '1,40p' "$work_self/example.err" >&2
     return 1
   fi
-  line=$(tail -n 1 "$work_self/example.out")
+  line=$(command tail -n 1 "$work_self/example.out")
   if [[ ! "$line" =~ ^device=([^[:space:]]+)[[:space:]]+sent=([0-9]+)[[:space:]]+413=([0-9]+)[[:space:]]+left=([0-9]+)$ ]]; then
     echo "self-test: example の 1 行出力を読めない（$line）" >&2
     return 1
   fi
   sent=${BASH_REMATCH[2]}; refused=${BASH_REMATCH[3]}; left=${BASH_REMATCH[4]}
-  if [[ "$sent" != 4 || "$refused" == 0 ]]; then
-    echo "self-test: 偽の 413 が example の出力に反映されない（$line）" >&2
+  # 1 回目の POST に 413 を返す受け口: example は最初の 413 で止め、残りを left に出す（流しきるまで待たない）
+  if [[ "$refused" == 0 || "$left" == 0 ]]; then
+    echo "self-test: 偽の 413 で example が早く止まらない（$line）" >&2
     return 1
   fi
   if observation_ok 4 "$sent" 0 "$left" "$refused"; then
     echo 'self-test: 413 を含む偽の観測を正常と判定した' >&2
+    return 1
+  fi
+  # 2 回目からは 200 を返す: 全部送り、413 も残りも 0
+  if ! PC_BACKLOG_ROWS=4 PC_BODY_P50_BYTES=20 PC_BODY_P95_BYTES=20 PC_BODY_MAX_BYTES=20 \
+    "$root/target/debug/examples/volume_backlog" "http://127.0.0.1:$port" self-test >"$work_self/example2.out" 2>"$work_self/example2.err"; then
+    echo 'self-test: 偽の受け口への 2 回目の example 実行に失敗' >&2
+    sed -n '1,40p' "$work_self/example2.err" >&2
+    return 1
+  fi
+  line=$(command tail -n 1 "$work_self/example2.out")
+  if [[ ! "$line" =~ ^device=([^[:space:]]+)[[:space:]]+sent=4[[:space:]]+413=0[[:space:]]+left=0$ ]]; then
+    echo "self-test: 413 の無い受け口で全部を送れない（$line）" >&2
     return 1
   fi
   echo 'OK: volume-pc self-test (413 と DB の各判定を確認)'
@@ -124,7 +138,8 @@ run_volume() {
   . "$root/tools/ports.sh"
   export DATABASE_URL="$(ashiato_db_url "${DATABASE_URL:?DATABASE_URL が無い}")"
   export BIND="127.0.0.1:$ASHIATO_HTTP_PORT"
-  export API_TOKEN="${API_TOKEN:?API_TOKEN が無い}"
+  [[ -n "${API_TOKEN:-}" ]] || { echo '走らなかった（API_TOKEN が無い）' >&2; return 2; }
+  export API_TOKEN
   export STACK_RESET=1 HARNESS_VERIFY=1
   setsid "$root/tools/stack.sh" up >"$work/stack.log" 2>&1 &
   stack_pid=$!
@@ -139,8 +154,9 @@ run_volume() {
     sed -n '1,40p' "$work/stack.log" >&2
     return 2
   }
+  # 量は volumes.env。10.2 の CH34 の証跡だけが、同じ形の別の量のファイルを RUNTIME_TESTS_VOLUMES で渡す（design D2）
   # shellcheck source=/dev/null
-  . "$root/tools/runtime-tests/volumes.env"
+  . "${RUNTIME_TESTS_VOLUMES:-$root/tools/runtime-tests/volumes.env}"
   expected=${PC_BACKLOG_ROWS:?PC_BACKLOG_ROWS が無い}
   export PC_BACKLOG_ROWS PC_BODY_P50_BYTES PC_BODY_P95_BYTES PC_BODY_MAX_BYTES
   if ! cargo build -q -p ashiato-collector-windows --example volume_backlog >"$work/build.log" 2>&1; then
@@ -182,4 +198,5 @@ else
   [[ "$rc" != 0 ]] || run_volume || rc=$?
 fi
 [[ "${1:-}" == --self-test ]] && exit "$rc"
+echo "試験の rc=$rc"
 "$xfail" apply "$test_name" "$rc"
