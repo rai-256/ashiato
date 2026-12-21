@@ -13,6 +13,7 @@ testdb.rs の docstring に散っている」と出たので、ここに寄せ�
 | collector-android（Kotlin） | `src/test`（JUnit4 + Robolectric） | — | `src/androidTest`（エミュレータでも実機でも同じ） | — |
 | 組み立ての印（server・collector-windows・collector-android の `<版番号>+<commit>[.dirty][.debug]`。ST49 の design D5・D6） | 印を組む関数は `crates/build-stamp` の `#[cfg(test)]` | — | — | `tools/check-build-stamp.sh tool\|server\|windows\|android`。節ごとに repo を使い捨ての場所へ clone し、本物の組み立て（cargo / gradle）を走らせて成果物に埋め込まれた印を読む。commit を進めた後・add していない変更の後の差分の組み立てで印が作り直されること（`.dirty`・release の `.debug` なし）と、C-01 では環境変数 `ASHIATO_BUILD_COMMIT` が git の HEAD より先に使われることを担保する（これを見るのはこの台本だけ）。CI の `build-stamp` job が 4 節を走らせる。節ごとに使い捨ての target で組み立てて重い（server・windows は数分）ので、`changes` の `stamp`（`crates/build-stamp/`・2 つの `build.rs`・`app/build.gradle.kts`・この台本・`Cargo.*`・`.github/` が変わったとき）だけで走る。各節は、ほかの部品の木だけの変更で `.dirty` にならず、部品の道の別の場所（S-01 の `migrations/`・`crates/build-stamp`）の変更で `.dirty` になることも見る |
 | web（React） | `src/__tests__`（vitest + jsdom） | — | **`web/e2e`（playwright + 本物の Chromium）**。実寸・スクロール・フォーカスはここ | `tools/stack.sh up`（DB → サーバ → 偽データ → 画面。確認バッチの `run.sh` と**同じもの**） |
+| 本番相当の実行時試験（CH46。§5.5） | 各台本の `--self-test`（`tools/runtime-tests/self-test-all.sh`） | `volume-pc.sh`（Linux の本物の DB とサーバ。**夜間**） | まっさらな Windows は **Windows Sandbox**、携帯の量はエミュレータ、異常終了と再起動は Windows の runner（**夜間**） | — |
 
 **CI は何が変わったかで出し分ける**（2026-09-19）。`changes` job が差分を見て、
 `code`（`docs/` `openspec/` `*.md` 以外）/ `android` / `windows` の 3 つの旗を立てる。
@@ -235,9 +236,9 @@ CH46 の実行時試験は `tools/runtime-tests/` に置く。製品のコード
 | 本物の大きさのデータ | 夜間の `runtime-nightly.yml`。PC は Linux の本物の DB、携帯は Android エミュレータ | `tools/runtime-tests/volume-pc.sh` と `tools/runtime-tests/volume-android.sh`。後者は `am instrument -e ashiatoVolumeRows <量>` で専用の計測テストを呼ぶ。自己試験は各スクリプトの `--self-test` |
 | 異常終了と再起動 | 夜間の `runtime-nightly.yml` の Windows runner（PR と `runtime-check/**` の push でも起動） | `tools/runtime-tests/crash-restart.sh <サーバの zip> <収集アプリの zip>`。収集アプリを 25 秒後・5 分後に起こす場面、サーバの再起動、6 時間超の未送信通知を確かめる |
 
-全スクリプトの終了コードは、`0` = 通った、`1` = 試験が落ちた、`2` = 前提を満たせず走らなかった、`3` = 本番の守りで断った、で統一する。夜間 workflow は rc とログを成果物に保存し、`xfail.sh apply` に渡す。既知の失敗は `tools/runtime-tests/xfail.txt` に `<試験の名前><TAB>#<issue番号>` で置き、`xfail.sh list` の Markdown 表を job summary に出す。印のある rc=1 は既知の失敗として 0 にし、印のある rc=0 は印が古いとして 1 にする。rc=2・3 は置き換えない。
+全スクリプトの終了コードは、`0` = 通った、`1` = 試験が落ちた、`2` = 前提を満たせず走らなかった、`3` = 本番の守りで断った、で統一する。各試験の台本は終わりに自分の rc を `xfail.sh apply` に通す。既知の失敗は `tools/runtime-tests/xfail.txt` に `<試験の名前><TAB>#<issue番号>`（ときどき起きる不具合は、後ろに `<TAB>flaky`）で置く。印のある rc=1 は既知の失敗として 0 にする。印のある rc=0 は印が古いとして 1 にする（`flaky` の印は 0 のままで、issue は開いたままにする）。rc=2・3 は置き換えない。夜間 workflow は rc とログを成果物に保存し、`xfail.sh list` の Markdown 表を job summary に出す。
 
-rc=1 または rc=2 の結果は `tools/runtime-tests/report.sh <試験の名前> <failed|not-run> <段の名前> <ログの URL か置き場>` で受け皿へ送る。同じ表題の開いた issue があれば追記し、無ければラベル `依頼`・`寝かせ中`・`実行時試験` を付けて開く。issue 本文には試験名・段名・結果の種類・ログへのリンクだけを書く。
+rc=1 または rc=2 の結果は `tools/runtime-tests/report.sh <試験の名前> <failed|not-run> <段の名前> <ログの URL か置き場>` で受け皿へ送る。夜間の 3 つの試験は定時の run の `issues` の job が呼び（PR と push の run では送らない）、`sandbox-install.sh` は自分で呼ぶ（`--no-report` と、それを付けて呼ぶ確認バッチの準備では送らず、手順書の冒頭に結果を書く）。同じ表題の開いた issue があれば追記し、無ければラベル `依頼`・`寝かせ中`・`実行時試験` を付けて開く。issue 本文には試験名・段名・結果の種類・ログへのリンクだけを書く。
 
 本番の守りは、入れる・止める処理の前に `runtime_guard` を呼ぶ。Windows Sandbox の `WDAGUtilityAccount` と GitHub Actions runner 以外では、`ashiato-server`・`ashiato-db`・`ashiato-server-dev`・`ashiato-db-dev` の登録を検査し、登録があれば何も変更せず rc=3 で断る。本人の PC の `C:\ProgramData\ashiato`・`C:\Program Files\ashiato`・サービス・動いている収集アプリには触れず、強制終了は試験が起こした PID にだけ `/PID` で向ける。
 
