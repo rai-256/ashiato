@@ -114,6 +114,25 @@ download_release_zips() {
   zip_dir_ok "$dest"
 }
 zip_dir_ok() { compgen -G "$1/ashiato-server-*-windows-x86_64.zip" >/dev/null && compgen -G "$1/ashiato-collector-windows-*.zip" >/dev/null; }
+# 更新係のサービスの SID（インストーラの commands::service_sid と同じ式）。icacls は名前を引けないと SID で出す
+updater_sid() {
+  python3 -c '
+import hashlib, struct, sys
+d = hashlib.sha1(sys.argv[1].upper().encode("utf-16-le")).digest()
+print("S-1-5-80-" + "-".join(str(x) for x in struct.unpack("<5I", d)))
+' ashiato-updater
+}
+# 状態の置き場の ACL に更新係が載っていれば落とす（CH44 の型）。icacls の答えが空なら読めなかったので落とす
+# （2026-12-21: `exec … || true` が空で返り、黙って通っていた）。段の名前を出して 1 を返す
+updater_acl_stage() {
+  local state=$1 out
+  out=$(TSUKAU_STATE=$state "$pc" exec 'icacls C:\ProgramData\ashiato /T' 2>/dev/null) || out=
+  printf '%s\n' "$out" >"$state/icacls.out"
+  if ! grep -q '[^[:space:]]' <<<"$out"; then echo '状態の置き場の ACL を読めない'; return 1; fi
+  if grep -Fq 'NT SERVICE\ashiato-updater' <<<"$out" || grep -Fq "$(updater_sid)" <<<"$out"; then
+    echo '更新係のアカウントが状態の置き場を読めない'; return 1
+  fi
+}
 
 # 出力が空でなく、全行が uuid のときだけ識別子の一覧とみなす（エラーの文面を記録の行と数えない）。
 ids_ok() {
@@ -195,7 +214,7 @@ run_sandbox() {
     if [ "$rc" -eq 0 ] && ! grep -q 'INFO_NET=網を切った' "$state/ready"; then rc=1; stage='網を切った Sandbox'; fi
     if [ "$rc" -eq 0 ]; then rows=$(wait_ids "$state" | sed '/^$/d' | wc -l) || rows=0; [ "$rows" -ge 1 ] || { rc=1; stage='記録が DB に入る'; }; fi
     if [ "$rc" -eq 0 ]; then status=$(original_status "$state"); [[ "$status" =~ ^2[0-9][0-9]$ ]] || { rc=1; stage="原本の受け口（HTTP $status）"; }; fi
-    if [ "$rc" -eq 0 ] && grep -Fq 'NT SERVICE\ashiato-updater' <<<"$(TSUKAU_STATE=$state "$pc" exec 'icacls C:\ProgramData\ashiato /T' 2>/dev/null || true)"; then rc=1; stage='更新係のアカウントが状態の置き場を読めない'; fi
+    if [ "$rc" -eq 0 ] && ! stage=$(updater_acl_stage "$state"); then rc=1; fi
   else
     if [ ! -s "$state/before.ids" ] || [ ! -s "$state/after.ids" ]; then rc=2; stage='前の版の記録を控えられない'; fi
     [ "$rc" -ne 0 ] || upgrade_observation_ok "$(cat "$state/before.ids")" "$(cat "$state/after.ids")" || { rc=1; stage='更新する前後の記録'; }
@@ -276,7 +295,7 @@ run_upgrade() {
     printf '%s\n' "$after" >"$state/after.ids"
     upgrade_observation_ok "$before" "$after" >/dev/null 2>&1 || { rc=1; stage='更新する前後の記録'; }
     if [ "$rc" -eq 0 ]; then status=$(original_status "$state"); [[ "$status" =~ ^2[0-9][0-9]$ ]] || { rc=1; stage="原本の受け口（HTTP $status）"; }; fi
-    if [ "$rc" -eq 0 ] && grep -Fq 'NT SERVICE\ashiato-updater' <<<"$(TSUKAU_STATE=$state "$pc" exec 'icacls C:\ProgramData\ashiato /T' 2>/dev/null || true)"; then rc=1; stage='更新係のアカウントが状態の置き場を読めない'; fi
+    if [ "$rc" -eq 0 ] && ! stage=$(updater_acl_stage "$state"); then rc=1; fi
   fi
   "$hook" down "$root" "$state" pc >/dev/null 2>&1 || down_rc=$?
   wait "$up_pid" 2>/dev/null || true
@@ -362,6 +381,21 @@ EOF
   rc=0; output=$(RUNTIME_TESTS_HOOK="$t/fail-hook" RUNTIME_TESTS_PC="$fake_pc" RUNTIME_TESTS_REPORT="$fake_report" FAIL_HOOK_MARKER="$t/down-called" REPORT_MARKER="$t/fail-report-called" "$0" --path fresh --zips "$t/zips" 2>&1) || rc=$?
   [ "$rc" = 2 ]; grep -Fxq 'fresh: 走らなかった（Sandbox を起こせない）' <<<"$output"; [ "$(grep -c '^fresh:' <<<"$output")" = 1 ]
   [ -f "$t/down-called" ]; grep -Fq 'sandbox-install not-run Windows Sandbox' "$t/fail-report-called"
+  # CH44 の型: 状態の置き場の ACL に更新係（名前か SID）が載る・icacls の答えが空なら、fresh も落ちる
+  cat >"$t/acl-pc" <<'EOF2'
+#!/usr/bin/env bash
+if [ "$1" = run ] && [ "$3" = ch46-db-ids.ps1 ]; then echo 00000000-0000-4000-8000-000000000001
+elif [ "$1" = run ] && [ "$3" = ch46-original.ps1 ]; then : >"${ORIGINAL_MARKER:?}"; echo 201
+elif [ "$1" = exec ]; then printf '%s' "${FAKE_ACL-}"
+fi
+EOF2
+  chmod +x "$t/acl-pc"
+  for acl in 'NT SERVICE\ashiato-updater:(OI)(CI)(RX)' "*$(updater_sid):(OI)(CI)(RX)" ''; do
+    output=; rc=0; FAKE_ACL="$acl" ORIGINAL_MARKER="$original_marker" RUNTIME_TESTS_HOOK="$fake_hook" RUNTIME_TESTS_PC="$t/acl-pc" "$0" --no-report --path fresh --zips "$t/zips" >"$t/acl.out" 2>&1 || rc=$?
+    [ "$rc" = 1 ] || { echo "NG: ACL '$acl' で fresh が落ちない（rc=$rc）" >&2; cat "$t/acl.out" >&2; exit 1; }
+    if [ -n "$acl" ]; then grep -Fxq 'fresh: 落ちた（更新係のアカウントが状態の置き場を読めない）' "$t/acl.out"
+    else grep -Fxq 'fresh: 落ちた（状態の置き場の ACL を読めない）' "$t/acl.out"; fi
+  done
   echo '== Scenario: 前の版を入れてから今の版に更新しても、更新する前の記録が残り、更新の後の記録も届く'; upgrade_observation_ok $'a\nb' $'a\nb\nc'
   echo '== Scenario: 更新する前の記録の行が 1 つでも欠けると、更新する前の記録が残るの判定が落ちる'; must_fail upgrade_observation_ok $'a\nb' $'a\nc'
   echo '== Scenario: 更新の後に新しい記録の行が入らないと、更新の後の記録が入るの判定が落ちる'; must_fail upgrade_observation_ok $'a\nb' $'a\nb'
