@@ -222,6 +222,7 @@ async fn ch39_api_kind_change_is_an_endpoint_response() {
 }
 
 #[tokio::test]
+// Scenario: 入れ直すと、切っていることの異常は直ったとして台帳に残る
 // Scenario: 直ってからまた起きた異常は別の識別子になる
 async fn ch39_api_reopen_is_an_endpoint_response() {
     let (app, _root) = configured_app(Duration::hours(60)).await;

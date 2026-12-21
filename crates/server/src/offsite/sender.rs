@@ -307,7 +307,11 @@ impl Sender {
 
     /// 拠点内または拠点外を切っている間の、送らない保持だけの回。
     pub fn retain_only(&mut self, now: DateTime<Utc>) -> Result<()> {
-        self.persist_status(|record| record.last_retention_only = Some(now));
+        self.persist_status(|record| {
+            record.last_retention_only = Some(now);
+            record.last_retention_deleted = 0;
+            record.last_retention_reason = None;
+        });
         if self.config.configuration_status() != "ok" {
             return Ok(());
         }
@@ -331,7 +335,13 @@ impl Sender {
             }
             super::retention::retain_only(&observed, &self.config.state_dir, now)
         })();
-        result
+        if let Ok(outcome) = &result {
+            self.persist_status(|record| {
+                record.last_retention_deleted = outcome.deleted;
+                record.last_retention_reason = outcome.reason.map(str::to_owned);
+            });
+        }
+        result.map(|_| ())
     }
 
     /// 最も新しい完全を送り、結果を状態とログに残す。失敗したら `now` の 1 時間後まで試し直さない。

@@ -10,6 +10,7 @@ const MARK: &str = "place.json";
 const SETS: &str = "ashiato-backups/sets";
 
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+#[schema(as = BackupDriveView)]
 pub struct DriveView {
     pub name: String,
     pub filesystem: String,

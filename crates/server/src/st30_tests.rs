@@ -3760,6 +3760,10 @@ mod status {
             .collect()
     }
 
+    // Scenario: 状態の口に、次の予定の時刻が出る
+    // Scenario: 切っている間は、次の予定の時刻が空で、切った時刻が出る
+    // Scenario: 保持だけの回の結果が状態に出る
+    // Scenario: 今すぐの求めを待っている間は、状態にそう出る
     // Scenario: 取れた後に状態を読むと最後の時刻と種類が出る
     #[tokio::test]
     async fn st30_status_after_a_set_shows_its_time_and_kind() {

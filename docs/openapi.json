@@ -221,7 +221,7 @@
                 "schema": {
                   "type": "array",
                   "items": {
-                    "$ref": "#/components/schemas/DriveView"
+                    "$ref": "#/components/schemas/BackupDriveView"
                   }
                 }
               }
@@ -3378,6 +3378,53 @@
           }
         }
       },
+      "BackupDriveView": {
+        "type": "object",
+        "required": [
+          "name",
+          "filesystem",
+          "total_bytes",
+          "free_bytes",
+          "kind",
+          "selectable"
+        ],
+        "properties": {
+          "filesystem": {
+            "type": "string"
+          },
+          "free_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "kind": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "place": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "selectable": {
+            "type": "boolean"
+          },
+          "total_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
       "BackupPlace": {
         "type": "string",
         "description": "組の置き場。",
@@ -4450,48 +4497,57 @@
       },
       "DriveView": {
         "type": "object",
+        "description": "監視するドライブ 1 つ。**名前だけ**を載せる（置き場のフォルダの場所は載せない）。",
         "required": [
           "name",
-          "filesystem",
+          "roles",
           "total_bytes",
           "free_bytes",
-          "kind",
-          "selectable"
+          "lines",
+          "daily_bytes",
+          "estimated",
+          "yearly_bytes"
         ],
         "properties": {
-          "filesystem": {
-            "type": "string"
+          "daily_bytes": {
+            "type": "number",
+            "format": "double",
+            "description": "1 日あたりの減り方（バイト。0 以下は減っていない）"
+          },
+          "estimated": {
+            "type": "boolean",
+            "description": "30 日分の記録が無く、置いた原本の量から見積もった"
           },
           "free_bytes": {
             "type": "integer",
             "format": "int64",
             "minimum": 0
           },
-          "kind": {
-            "type": "string"
+          "lines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LineView"
+            }
           },
           "name": {
             "type": "string"
           },
-          "place": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "reason": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "selectable": {
-            "type": "boolean"
+          "roles": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "`original` / `backup`"
           },
           "total_bytes": {
             "type": "integer",
             "format": "int64",
             "minimum": 0
+          },
+          "yearly_bytes": {
+            "type": "number",
+            "format": "double",
+            "description": "年あたりの増え方（バイト）"
           }
         }
       },
@@ -5956,11 +6012,14 @@
             "type": "boolean"
           },
           "last_retention_only": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "date-time"
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/RetentionOnlyStatus"
+              }
+            ]
           },
           "next_due": {
             "type": [
@@ -6583,11 +6642,14 @@
             ]
           },
           "last_retention_only": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "date-time"
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/RetentionOnlyStatus"
+              }
+            ]
           },
           "last_sent": {
             "oneOf": [
@@ -7567,6 +7629,30 @@
           },
           "repository": {
             "type": "string"
+          }
+        }
+      },
+      "RetentionOnlyStatus": {
+        "type": "object",
+        "required": [
+          "at",
+          "deleted"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "deleted": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },

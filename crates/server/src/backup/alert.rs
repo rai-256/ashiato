@@ -46,6 +46,7 @@ pub enum BackupAlertKind {
 pub struct AlertControls {
     pub local_enabled: bool,
     pub local_off_since: Option<DateTime<Utc>>,
+    pub local_enabled_since: Option<DateTime<Utc>>,
     pub offsite_enabled: bool,
     pub offsite_off_since: Option<DateTime<Utc>>,
     pub offsite_configured: bool,
@@ -57,6 +58,7 @@ impl Default for AlertControls {
         Self {
             local_enabled: true,
             local_off_since: None,
+            local_enabled_since: None,
             offsite_enabled: true,
             offsite_off_since: None,
             offsite_configured: false,
@@ -71,7 +73,7 @@ fn switched_off(
     now: DateTime<Utc>,
 ) -> BackupAlert {
     let since = since.or(Some(now));
-    let long = since.is_some_and(|at| now - at >= TimeDelta::days(7));
+    let long = since.is_some_and(|at| now - at > TimeDelta::days(7));
     BackupAlert {
         kind: match (kind, long) {
             (BackupAlertKind::LocalOff, true) => BackupAlertKind::LocalOffLong,
@@ -116,7 +118,6 @@ pub fn judge_with_controls(
                 last_success_at: controls.offsite_last_success_at,
             });
         }
-        return alerts;
     }
     if !controls.offsite_enabled && controls.offsite_configured {
         alerts.push(switched_off(
@@ -125,14 +126,48 @@ pub fn judge_with_controls(
             now,
         ));
     }
-    if alerts.is_empty() {
-        if let Judged::Ready(Some(alert)) =
-            judge(mode, record, newest_manifest_at, progress, chosen, now)
-        {
+    if controls.local_enabled {
+        if let Judged::Ready(Some(alert)) = judge_with_enabled_since(
+            mode,
+            record,
+            newest_manifest_at,
+            progress,
+            chosen,
+            now,
+            controls.local_enabled_since,
+        ) {
             alerts.push(alert);
         }
     }
     alerts
+}
+
+fn judge_with_enabled_since(
+    mode: &BackupState,
+    record: Result<Option<&StatusRecord>, ()>,
+    newest_manifest_at: ManifestTimes,
+    progress: Option<&BackupProgress>,
+    chosen: Chosen,
+    now: DateTime<Utc>,
+    enabled_since: Option<DateTime<Utc>>,
+) -> Judged {
+    let judged = judge(mode, record, newest_manifest_at, progress, chosen, now);
+    let Some(enabled_since) = enabled_since else {
+        return judged;
+    };
+    let Judged::Ready(Some(mut alert)) = judged else {
+        return judged;
+    };
+    if matches!(
+        alert.kind,
+        BackupAlertKind::Stale | BackupAlertKind::ChosenUnavailable
+    ) {
+        alert.since = Some(alert.since.unwrap_or(enabled_since).max(enabled_since));
+        if now - enabled_since <= BACKUP_ALERT_AFTER {
+            return Judged::Ready(None);
+        }
+    }
+    Judged::Ready(Some(alert))
 }
 
 /// 判定と同じ「いま使える最後の成功」を返す。handler はこの値を再計算せず、
@@ -314,6 +349,7 @@ mod tests {
     }
 
     #[test]
+    // Scenario: 拠点内を切ると、取れていないの代わりに切っていることを返す
     // ch45 boundary: local off suppresses stale
     fn ch45_alert_local_off_suppresses_stale() {
         let mut c = controls();
@@ -338,6 +374,7 @@ mod tests {
     }
 
     #[test]
+    // Scenario: 切ってから 7 日を超えると、同じ識別子のまま種類が変わる
     // ch45 boundary: seven-day transition
     fn ch45_alert_local_off_changes_after_seven_days() {
         let mut c = controls();
@@ -352,7 +389,7 @@ mod tests {
             },
             None,
             Chosen::NotSelected,
-            at("2026-12-08T00:00:00Z"),
+            at("2026-12-08T00:01:00Z"),
             Ok(c),
         );
         assert_eq!(alerts[0].kind, BackupAlertKind::LocalOffLong);
@@ -402,6 +439,7 @@ mod tests {
     }
 
     #[test]
+    // Scenario: 拠点外だけを切ると、領域 offsite に切っていることを返す
     // ch45 boundary: offsite off
     fn ch45_alert_offsite_off() {
         let mut c = controls();
@@ -437,13 +475,14 @@ mod tests {
             },
             None,
             Chosen::NotSelected,
-            at("2026-12-08T00:00:00Z"),
+            at("2026-12-08T00:01:00Z"),
             Ok(c),
         );
         assert_eq!(alerts[0].kind, BackupAlertKind::OffsiteOffLong);
     }
 
     #[test]
+    // Scenario: 拠点内だけを切ると、拠点外に送る写しが無いことも返す
     // ch45 boundary: offsite has no new source
     fn ch45_alert_offsite_no_source() {
         let mut c = controls();
@@ -467,6 +506,7 @@ mod tests {
     }
 
     #[test]
+    // Scenario: 拠点外が設定されていなければ、切っても領域 offsite は返さない
     // ch45 boundary: unconfigured offsite is silent
     fn ch45_alert_offsite_unconfigured_is_silent() {
         let mut c = AlertControls::default();
@@ -525,6 +565,7 @@ mod tests {
     }
 
     #[test]
+    // Scenario: 開発用にバックアップを切っていれば、画面の入切に依らず何も返さない
     // ch45 boundary: environment backup off
     fn ch45_alert_backup_off_is_silent() {
         let mut c = controls();
@@ -605,7 +646,7 @@ mod tests {
             at("2026-12-02T00:00:00Z"),
             Ok(c),
         );
-        assert!(!alerts.iter().any(|a| a.kind == BackupAlertKind::Stale));
+        assert!(alerts.iter().any(|a| a.kind == BackupAlertKind::Stale));
     }
 
     #[test]
@@ -627,6 +668,41 @@ mod tests {
             Ok(c),
         );
         assert_eq!(alerts[0].kind, BackupAlertKind::LocalOff);
+    }
+
+    #[test]
+    // Scenario: 入れ直した直後は、切っていた間のことで取れていないと判定しない
+    fn ch45_alert_reenabled_uses_enabled_since_as_stale_floor() {
+        let mut c = controls();
+        c.local_enabled_since = Some(at("2026-12-10T09:00:00Z"));
+        let before = judge_with_controls(
+            &running(),
+            Ok(Some(&record(Some(at("2026-12-01T00:00:00Z"))))),
+            ManifestTimes {
+                default: None,
+                chosen: None,
+            },
+            None,
+            Chosen::NotSelected,
+            at("2026-12-12T10:00:00Z"),
+            Ok(c),
+        );
+        assert!(before.is_empty());
+
+        let after = judge_with_controls(
+            &running(),
+            Ok(Some(&record(Some(at("2026-12-01T00:00:00Z"))))),
+            ManifestTimes {
+                default: None,
+                chosen: None,
+            },
+            None,
+            Chosen::NotSelected,
+            at("2026-12-12T12:00:01Z"),
+            Ok(c),
+        );
+        assert_eq!(after[0].kind, BackupAlertKind::Stale);
+        assert_eq!(after[0].since, Some(at("2026-12-10T09:00:00Z")));
     }
 
     #[test]
@@ -677,7 +753,7 @@ mod tests {
             },
             None,
             Chosen::NotSelected,
-            at("2026-12-08T00:00:00Z"),
+            at("2026-12-08T00:01:00Z"),
             Ok(c),
         );
         assert_ne!(short[0].kind, long[0].kind);

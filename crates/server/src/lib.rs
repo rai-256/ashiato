@@ -4735,6 +4735,7 @@ pub async fn server_alerts_get(
                 backup::alert::AlertControls {
                     local_enabled: controls.local.enabled,
                     local_off_since: controls.local.off_since,
+                    local_enabled_since: controls.local.enabled_since,
                     offsite_enabled: controls.offsite.enabled,
                     offsite_off_since: controls.offsite.off_since,
                     offsite_configured: config.offsite.configuration_status() == "ok",
@@ -4761,7 +4762,7 @@ pub async fn server_alerts_get(
         controls.map_err(|_| ()),
     );
     let mut alerts = Vec::new();
-    if !judged.iter().any(|alert| {
+    let has_backup = judged.iter().any(|alert| {
         matches!(
             alert.kind,
             backup::alert::BackupAlertKind::Stale
@@ -4770,18 +4771,34 @@ pub async fn server_alerts_get(
                 | backup::alert::BackupAlertKind::LocalOff
                 | backup::alert::BackupAlertKind::LocalOffLong
         )
-    }) {
-        alerts.extend(
-            server_alert_store::judge_and_record(
-                &app.pool,
-                user,
-                now,
-                q.device_id.as_deref(),
-                backup::alert::Judged::Ready(None),
-            )
-            .await
-            .map_err(|e| internal_at("server_alerts.judge", e))?,
-        );
+    });
+    let has_offsite = judged.iter().any(|alert| {
+        matches!(
+            alert.kind,
+            backup::alert::BackupAlertKind::OffsiteOff
+                | backup::alert::BackupAlertKind::OffsiteOffLong
+                | backup::alert::BackupAlertKind::OffsiteNoSource
+        )
+    });
+    for domain in ["backup", "offsite"] {
+        let present = if domain == "backup" {
+            has_backup
+        } else {
+            has_offsite
+        };
+        if !present {
+            alerts.extend(
+                server_alert_store::close_domain(
+                    &app.pool,
+                    user,
+                    now,
+                    q.device_id.as_deref(),
+                    domain,
+                )
+                .await
+                .map_err(|e| internal_at("server_alerts.judge", e))?,
+            );
+        }
     }
     for alert in judged {
         alerts.extend(

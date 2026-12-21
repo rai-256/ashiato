@@ -35,6 +35,35 @@ pub async fn judge_and_record(
     device_id: Option<&str>,
     judged: Judged,
 ) -> Result<Vec<ServerAlert>, sqlx::Error> {
+    judge_and_record_in_domain(pool, user, now, device_id, judged, None).await
+}
+
+pub async fn close_domain(
+    pool: &sqlx::PgPool,
+    user: uuid::Uuid,
+    now: DateTime<Utc>,
+    device_id: Option<&str>,
+    domain: &str,
+) -> Result<Vec<ServerAlert>, sqlx::Error> {
+    judge_and_record_in_domain(
+        pool,
+        user,
+        now,
+        device_id,
+        Judged::Ready(None),
+        Some(domain),
+    )
+    .await
+}
+
+async fn judge_and_record_in_domain(
+    pool: &sqlx::PgPool,
+    user: uuid::Uuid,
+    now: DateTime<Utc>,
+    device_id: Option<&str>,
+    judged: Judged,
+    domain_override: Option<&str>,
+) -> Result<Vec<ServerAlert>, sqlx::Error> {
     let mut tx = pool.begin().await?;
     sqlx::query(
         "SELECT pg_advisory_xact_lock(hashtextextended('server_alert_ledger:' || $1::text, 0))",
@@ -48,9 +77,12 @@ pub async fn judge_and_record(
         return Ok(Vec::new());
     }
 
-    let domain = match judged {
-        Judged::Ready(Some(alert)) => kind_name(alert.kind).0,
-        _ => "backup",
+    let domain = match domain_override {
+        Some(domain) => domain,
+        None => match judged {
+            Judged::Ready(Some(alert)) => kind_name(alert.kind).0,
+            _ => "backup",
+        },
     };
 
     let current: Option<(i64, String, DateTime<Utc>)> = sqlx::query_as(
@@ -80,10 +112,11 @@ pub async fn judge_and_record(
             if let Some((id, _, _)) = current {
                 sqlx::query(
                     "INSERT INTO core.server_alert_ledger (user_id, alert_id, event, domain, judged_at)
-                     VALUES ($1, $2, 'closed', 'backup', $3)",
+                     VALUES ($1, $2, 'closed', $3, $4)",
                 )
                 .bind(user)
                 .bind(id)
+                .bind(domain)
                 .bind(now)
                 .execute(&mut *tx)
                 .await?;

@@ -19,7 +19,7 @@ use super::files::tree_bytes;
 use super::plan::{SetKind, SetName, DEFAULT_MARK};
 use super::run::{
     place_of, set_folders, taken_at_in_place, BackupConfig, LastFailure, ManifestStamp, PlaceAt,
-    RetentionSkipped, StatusRecord,
+    RetentionOnly, RetentionSkipped, StatusRecord,
 };
 use crate::offsite::status::{
     self as offsite_state, OffsiteFailure, OffsitePruneSkipped, OffsiteSending, OffsiteSent,
@@ -66,7 +66,7 @@ pub struct BackupStatus {
 pub struct OffsiteStatus {
     pub enabled: bool,
     pub off_since: Option<DateTime<Utc>>,
-    pub last_retention_only: Option<DateTime<Utc>>,
+    pub last_retention_only: Option<RetentionOnlyStatus>,
     pub status: String,
     pub last_sent: Option<OffsiteSent>,
     pub sending: Option<OffsiteSending>,
@@ -109,7 +109,22 @@ pub struct LocalBackupStatus {
     pub next_due: Option<DateTime<Utc>>,
     pub taking: Option<DateTime<Utc>>,
     pub now_pending: bool,
-    pub last_retention_only: Option<DateTime<Utc>>,
+    pub last_retention_only: Option<RetentionOnlyStatus>,
+}
+
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+pub struct RetentionOnlyStatus {
+    pub at: DateTime<Utc>,
+    pub deleted: u64,
+    pub reason: Option<String>,
+}
+
+fn retention_only(value: RetentionOnly) -> RetentionOnlyStatus {
+    RetentionOnlyStatus {
+        at: value.at,
+        deleted: value.deleted,
+        reason: value.reason.map(|reason| reason.as_str().to_owned()),
+    }
 }
 
 impl Default for LocalBackupStatus {
@@ -187,6 +202,9 @@ pub async fn get(State(app): State<crate::App>) -> Json<BackupStatus> {
     };
     let now = app.now();
     let next_due = controls.as_ref().and_then(|controls| {
+        if !controls.local.enabled {
+            return None;
+        }
         let due = super::plan::last_due(now, controls.schedule(), app.channel)?;
         Some(due + chrono::TimeDelta::hours(controls.frequency.hours() as i64))
     });
@@ -199,7 +217,7 @@ pub async fn get(State(app): State<crate::App>) -> Json<BackupStatus> {
         next_due,
         taking: progress,
         now_pending: app.backup_now.is_pending(),
-        last_retention_only: record.last_retention_only.map(|value| value.at),
+        last_retention_only: record.last_retention_only.map(retention_only),
     };
     status.offsite = read_offsite(app.backup.as_ref());
     Json(status)
@@ -228,7 +246,11 @@ fn read_offsite(config: Option<&BackupConfig>) -> OffsiteStatus {
         off_since: super::controls::read_or_default(&config.controls_file())
             .ok()
             .and_then(|controls| controls.offsite.off_since),
-        last_retention_only: record.last_retention_only,
+        last_retention_only: record.last_retention_only.map(|at| RetentionOnlyStatus {
+            at,
+            deleted: record.last_retention_deleted,
+            reason: record.last_retention_reason,
+        }),
         status,
         last_sent: record.last_sent,
         sending: record.sending,

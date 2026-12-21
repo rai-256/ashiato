@@ -36,3 +36,32 @@ Task の範囲に限定した。既存の CH39 の判定・台帳テストは書
 - `scripts/verify-run 7.1` — 7.1 の `ch45_alert_`（16 本以上）と `./tools/check-openapi.sh` の両方が PASS。
 - `scripts/verify-run 7.2` — `ch39_judge_` 24 本と `ch39_ledger_`（8 本以上）が PASS。
 - 証跡は `openspec/changes/ch45-backup-controls-web/evidence.jsonl` に記録した。
+
+## Fix round 1 report
+
+### 修正内容
+
+- F1/F2: 担保する Scenario 印を API/状態の試験側へ移し、部分的な純粋関数試験に付いていた印を除いた。
+- F3: 入れ直した時刻を判定へ渡し、再有効化から 50 時間を数えるようにした。
+- F4: 7 日ちょうどは短い種類、1 分後から `_long` にする境界へ修正した。
+- F5/F6: 拠点内の判定と拠点外の判定を独立して組み立て、同時に返せるようにした。
+- F7: 台帳の close を領域引数で行い、`backup` と `offsite` を別々に閉じるようにした。
+- F8: 拠点内を切っている間は `next_due` を `null` にした。
+- F9: 保持だけの回を時刻・削除数・理由の応答型へ変更し、拠点外にも削除数・理由を状態記録して返すようにした。
+- F10: `backup::place::DriveView` を `BackupDriveView` schema として分離し、OpenAPI を再生成した。
+
+### TDD Evidence
+
+- RED: `scripts/quiet-run ch45-alert-red -- cargo test -p ashiato-server ch45_alert_` — 7 日ちょうどを `_long` とする既存期待、および拠点外停止時に stale を抑止する既存期待が失敗し、境界・領域分離の欠陥を確認した。
+- GREEN: `scripts/quiet-run ch45-final-focused -- cargo test -p ashiato-server --lib ch45_alert_` — 19/19 passing。
+- `scripts/verify-run 7.1` — PASS（`ch45_alert_` の件数条件、OpenAPI）。
+- `scripts/verify-run 7.2` — PASS（`ch39_judge_` 24 本、`ch39_ledger_` 件数条件）。
+- 全体 `cargo test -p ashiato-server --lib` は ST44/ST31 の既存テスト資材・rest-server 環境不足で失敗。Task 7 の focused test と正式 verify-run は PASS。
+
+### 変更ファイル
+
+`crates/server/src/backup/alert.rs`, `crates/server/src/backup/place.rs`, `crates/server/src/backup/status.rs`, `crates/server/src/ch39_api_tests.rs`, `crates/server/src/lib.rs`, `crates/server/src/offsite/retention.rs`, `crates/server/src/offsite/sender.rs`, `crates/server/src/offsite/status.rs`, `crates/server/src/server_alert_store.rs`, `crates/server/src/st30_tests.rs`, `docs/openapi.json`, `openspec/changes/ch45-backup-controls-web/evidence.jsonl`
+
+### 自己レビュー
+
+Task 7 の指摘 F1〜F10 に限定して修正した。OpenAPI と evidence は修正後の木で再生成・再検証済み。

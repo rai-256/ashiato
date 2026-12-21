@@ -35,6 +35,12 @@ pub enum RetentionOutcome {
     SourceUnreadable,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RetentionOnlyResult {
+    pub deleted: u64,
+    pub reason: Option<&'static str>,
+}
+
 pub fn twelve_months_before(date: NaiveDate) -> NaiveDate {
     let year = date.year() - 1;
     let month = date.month();
@@ -537,7 +543,11 @@ pub fn verify_and_retain_with_status_file(
 }
 
 /// 送らずに保管庫へ繋ぐ回の保持。最後に送れた完全は残し、古い完全と送りかけの区切りだけを外す。
-pub fn retain_only(restic: &Restic, state_dir: &Path, now: DateTime<Utc>) -> Result<()> {
+pub fn retain_only(
+    restic: &Restic,
+    state_dir: &Path,
+    now: DateTime<Utc>,
+) -> Result<RetentionOnlyResult> {
     let current_date = japan_date(now);
     let boundary = twelve_months_before(current_date);
     let receipt = super::target::read_receipt(state_dir)?;
@@ -547,7 +557,10 @@ pub fn retain_only(restic: &Restic, state_dir: &Path, now: DateTime<Utc>) -> Res
         .is_some_and(|last| japan_date(last) > current_date)
     {
         record_prune_skipped(state_dir, "clock_behind");
-        return Ok(());
+        return Ok(RetentionOnlyResult {
+            deleted: 0,
+            reason: Some("clock_behind"),
+        });
     }
     let snapshots = restic.snapshots()?;
     let last_sent = receipt
@@ -566,11 +579,15 @@ pub fn retain_only(restic: &Restic, state_dir: &Path, now: DateTime<Utc>) -> Res
             (old_full || abandoned_part).then(|| id.clone())
         })
         .collect::<Vec<_>>();
+    let deleted = ids.len() as u64;
     if !ids.is_empty() {
         restic.forget_ids(&ids)?;
         restic.prune()?;
     }
-    Ok(())
+    Ok(RetentionOnlyResult {
+        deleted,
+        reason: None,
+    })
 }
 
 #[cfg(test)]

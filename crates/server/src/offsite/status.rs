@@ -75,6 +75,10 @@ pub struct OffsiteStatusRecord {
     pub repository_bytes: u64,
     pub prune_skipped: Option<OffsitePruneSkipped>,
     pub last_retention_only: Option<DateTime<Utc>>,
+    #[serde(default)]
+    pub last_retention_deleted: u64,
+    #[serde(default)]
+    pub last_retention_reason: Option<String>,
     pub key_fingerprint: Option<String>,
     pub local_encryption: bool,
 }
