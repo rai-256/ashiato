@@ -109,3 +109,29 @@ R3（壊れた `controls.json` から戻る道が無い。退避しないと残�
 - 結論: 不一致（5 件。R1 サーバが作る置き場の権限が、サーバ自身の比べ方で既定と違うになる（Windows で断られる見込み。実物は未確認） / R2 画面の e2e が Scenario の一部しか観ていない / R3 壊れた controls.json から画面で戻れない / R4 拠点外の保持の試験が 4 回に 1 回落ちた / R5 ST33 の e2e の守りがバックアップの節から外れた）
 - 確かめた範囲: 書かれたとおりに走らせたのは 1.2・5.2・7.2・8.1〜8.3・9.1・6.1 の clippy・`check-openapi.sh`・10.1・11.1〜11.3・12.1・12.2 の `check_scenarios.py`。1.1〜7.1 の `ch45_<区分>_` は、`ch45_` をまとめて 4 回流したものと `--list` の本数で代えた。壊して確かめたのはサーバ 7 件と画面 3 件（対照つき）と ST33 の守り 1 件。ほかに、壊れた controls.json を使い捨ての試験 1 本で見た。`same_acl` は抜き出して計算した。既存の試験の差分・evidence.jsonl・CI の走った跡も読んだ
 - 見ていない範囲: e2e の印 6 本と、サーバ側の印およそ 105 本（`ch45_scenario_tests.rs` を含む）の主張の階層。本物の Windows（`install-windows` は未実行で、R1 の実物の挙動・継承の無い ACE の下の組の権限も見ていない）、本物の外付け（13.1）、12.2 の workspace の全試験・workspace clippy・全 e2e（この席では流していない。evidence の d03bc309c の PASS だけ）、`DELETE /backup/leftovers/repos/{index}` の番号が読み直しの間にずれる経路（読んだだけで実行していないので指摘にしていない）、R4 の原因
+
+## security review（fa0529f..65c5ec7）
+
+見た経路:
+- 新しい 7 本の口（`GET /backup/settings`・`GET /backup/drives`・`PUT /backup/settings/local`・`PUT /backup/settings/offsite`・`DELETE /backup/leftovers/repos/{index}`・`POST /backup/take-now`・`POST /backup/offsite/send-now`。`lib.rs:5477-5489`）→ `authorize_web`（`backup/settings.rs:351`）/ `begin`（`backup/now.rs:71`）→ `Caller::WebSession` 以外は 401/403（4）
+- 画面のログインはあるがパスワードを打ち直さない求め（拾った携帯の形）→ `setting_changes_local` / `setting_changes_offsite` → `password_gate`（`settings.rs:367`）→ 403 / 429、`server.json` は変わらない（4）
+- 置き場の値 → `is_drive_value`（`backup/place.rs:46`。2 文字のドライブ文字だけ）→ `drive_root(value).join("ashiato-backups/sets")`。求めのパスは使わず、`../` や UNC が入る道は無い（3）
+- 保管先の URL → `valid_url`（`settings.rs:120`）→ `server.json`。restic を呼ぶたびに `Restic::command` が `pin_private` を通す（`offsite/restic.rs:553`）。保持だけの回（`offsite/sender.rs:312`）も `ensure_private` と保管庫の id の照合を済ませてから `forget`（2）
+- rest-server のパスワード → `server.json` だけ。`GET` は `password_set`、ログは項目の名前だけ（`log_settings_changed`、`settings.rs:781`）。既存の `ch45_scenario_rest_password_is_never_shown` が、応答・ログ・`core.access_log` に PROBE が出ないことを見ている（2）
+- `controls.json` → `controls::write`（`backup/controls.rs:113`。unix は 0o600 で書きかけを作ってから名前を替える）。`server.json` は前の mode を受け継ぐ（`service.rs:320`）（2）
+- 試験の差し込み `ASHIATO_BACKUP_TEST_DRIVES` / `_ACL` → `#[cfg(ashiato_test_build)]` の中だけ。この cfg は `ASHIATO_RELEASE!=1` のときだけ立ち（`build.rs:38`）、配る組み立ては `tools/release/build.sh:89` で立てない（2）
+- `DELETE /backup/leftovers/repos/{index}` → `controls.retained.remove(index)`（`settings.rs:668`）。行の種類（前の置き場か元の保管庫か）を見ない → R6（4）
+- 画面 `BackupPanel.tsx` → 値は React の文字として出すだけ（`dangerouslySetInnerHTML` 無し）。パスワードの 2 つの入力は `type="password"`・`autoComplete="off"`（`BackupPanel.tsx:121,126`）（2）
+- 依存: 足したのは `windows-sys` の feature だけ（`crates/winsvc/Cargo.toml`）。crate・npm・gradle の依存は増えていない。`Cargo.lock` も変わっていない（2）
+
+安全の決め手: 新しい 7 本の口はどれも、ハンドラの最初に `crate::authorize` を呼び、`Caller::WebSession` だけを通す（`settings.rs:351` / `now.rs:71`）。守りの弱まる変更は、そのうえで `password_gate` を通る —— 確かさ 4。`ch45_scenario_tests.rs` に使い捨ての試験 3 本を足して `cargo test -p ashiato-server secrev_ch45 -- --nocapture --test-threads=1` を走らせ、3 passed（rc=0）。そのあと `git checkout` で戻し、md5 が前と同じことを確かめた。
+  - (a) 7 本の口 × {印なし・収集アプリの token・衛星の資格情報・偽の cookie} の 28 求めが、それぞれ 401・403・403・401。`server.json` と `controls.json` のバイト列は変わらない
+  - (b) ログインの cookie はあるがパスワードが無い・違う求め 11 通りが、すべて 403 `wrong_password`（最後は 429）。拠点内・拠点外を切る、暗号化を切る、`E:` と `e:` を選ぶ、URL を変える、rest のパスワードを変える。ログインのパスワードを rest のパスワードの欄（`password`）へ入れて URL を変える、もこれに含む。`server.json` は変わらず、読み直しても両方とも入ったまま
+
+見ていない範囲: 本物の Windows で `create_secure_directory_tree` が付ける DACL と、`ashiato-backups` の親フォルダ（外付けの根では Authenticated Users が作れる）を、ほかの利用者が先に作ったときの扱い。インストーラの `trusted_owners` の変更（`installer/src/backup_dir.rs`）。`tools/release/backup-install.sh`。収集アプリの通知の文言の表（固定の文だけと読んだ）。今すぐを押し続けて置き場の空きを使い切らせる経路（DoS として扱い、追っていない）
+
+## R6. 「片付けた」の口が元の保管庫の行に限らず、前の置き場の行も消せる。そのため、ログイン中の端末を拾った人が、前の置き場に記録の写しが残っているという案内を、パスワードなしで消せる
+- 成果物: crates/server/src/backup/settings.rs
+- 根拠: `delete_leftover_repo`（`settings.rs:650-674`）は、番号が範囲の中かだけを見て `controls.retained.remove(index)` する。spec は、この口で外すのを「元の保管庫の行」（`specs/data-durability/spec.md:478`）に限っている。前の置き場の行は「目録のある組が無くなったら一覧から外す」（同 :475）で、サーバが数えて外すものとしている。使い捨ての試験で確かめた: 前の置き場 `E:\…\sets` に組 `set-1` を置き、一覧が `retained:[{place:"…/E/ashiato-backups/sets",repository:""}]` の状態で、cookie だけを付けて `DELETE /backup/leftovers/repos/0` を送った。結果は 200 で、次の `GET /backup/settings` は `retained:[]`。置き場には `place.json`・`set-1` が残ったまま。置き場を変えた後は、前の置き場の組は保持で外れない（D11）。この案内は、後で消した記録を含む写しがそこに残っていることを本人が知る、ただ 1 つの道になる（確かさ 4）
+- kind: technical
+- 提案: `delete_leftover_repo` で `controls.retained[index].place` が空でない（前の置き場の）行は 404 か 400 で断り、試験を 1 本足す。画面の番号と、サーバが読み直した一覧の番号がずれる場合にも備えて、番号でなく保管庫の URL を照らして外す形も検討する
