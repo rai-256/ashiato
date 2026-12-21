@@ -72,6 +72,7 @@
 - 判定: ADDRESSED（re-review 1 @2a422cba62857f0c988660a010f139af3f482681）
 - 判定: ADDRESSED（re-review 2 @0343c26956b90f09a56e5c729eb5f75c0807ad88）
 - 判定: ADDRESSED（re-review 3 @754d538fc2ac366882a2a1ea3a36e8bd845aad74）
+- 判定: ADDRESSED（re-review 4 @11e4fcd2fccd7e2fe39d963b6dbb2266e049fc50）
 
 ## R4. 拠点外の保持の試験が、何も壊さなくても 4 回に 1 回落ちた（3.1 の検証の一部）
 - 処置: fixed 3.1
@@ -152,6 +153,7 @@ R3（壊れた `controls.json` から戻る道が無い。退避しないと残�
 - 判定: ADDRESSED（re-review 1 @2a422cba62857f0c988660a010f139af3f482681）
 - 判定: ADDRESSED（re-review 2 @0343c26956b90f09a56e5c729eb5f75c0807ad88）
 - 判定: ADDRESSED（re-review 3 @754d538fc2ac366882a2a1ea3a36e8bd845aad74）
+- 判定: ADDRESSED（re-review 4 @11e4fcd2fccd7e2fe39d963b6dbb2266e049fc50）
 
 ## /code-review（fa0529f..9f29199）
 
@@ -173,6 +175,7 @@ R3（壊れた `controls.json` から戻る道が無い。退避しないと残�
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 判定: ADDRESSED（re-review 1 @2a422cba62857f0c988660a010f139af3f482681）
+- 判定: ADDRESSED（re-review 4 @11e4fcd2fccd7e2fe39d963b6dbb2266e049fc50）
 
 ## R9. `retry_offsite` now starts a blocking task on every review, and each task waits on the sender lock with `lock_sender`. The old code used `try_lock` and spawned nothing while the sender was busy. During a long offsite send, one blocked thread piles up per POLL. They can fill tokio's blocking pool, which stalls every other `spawn_blocking` (status reads, set scans, alert reads). Fix: keep the `try_lock` guard and skip the review while the sender is held.
 - 処置: fixed D4
@@ -182,6 +185,7 @@ R3（壊れた `controls.json` から戻る道が無い。退避しないと残�
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 判定: ADDRESSED（re-review 1 @2a422cba62857f0c988660a010f139af3f482681）
 - 判定: ADDRESSED（re-review 2 @0343c26956b90f09a56e5c729eb5f75c0807ad88）
+- 判定: ADDRESSED（re-review 4 @11e4fcd2fccd7e2fe39d963b6dbb2266e049fc50）
 
 ## R10. When local is on and offsite is off, `retention_only_due` decides from the offsite `last_retention_only`. Only `sender.retain_only` writes that value. If no sender exists (`self.sender` is None because `Sender::new` failed), the value never updates and `review` returns early on every pass after the daily start time. Scheduled local backups then never run while offsite is off. Fix: in that branch, skip the retention-only path (or record the timestamp) when there is no sender, and keep it from blocking the scheduled backup decision.
 - 処置: fixed D5
@@ -191,6 +195,7 @@ R3（壊れた `controls.json` から戻る道が無い。退避しないと残�
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 判定: NOT ADDRESSED（re-review 1 @2a422cba62857f0c988660a010f139af3f482681）: mod.rs:730-765 retention_only_due は offsite.repository.is_none() だけを見て self.sender の有無を見ない。sender が None だと :574 の更新が走らず last_retention_only が進まず、review が :563 の枝で毎回戻る。拠点外を切り sender が無いと拠点内の予定の取得が止まる。
 - 判定: ADDRESSED（re-review 2 @0343c26956b90f09a56e5c729eb5f75c0807ad88）
+- 判定: ADDRESSED（re-review 4 @11e4fcd2fccd7e2fe39d963b6dbb2266e049fc50）
 
 ## R11. controls.json is written read-modify-write from several places with no lock between them: GET /backup/settings (`response_settings`, which prunes and appends retained entries), put_local, put_offsite and delete_leftover_repo. Every writer also uses the same temp file `controls.json.tmp`. Two concurrent requests can lose an update, such as an off switch being reverted, or leave a corrupted file. A corrupted file makes the scheduler stop with `Wait::Unreadable` and raises an Unreadable alert. Fix: serialize controls.json updates behind one mutex in App (re-read inside the lock) and use a unique temp name per write.
 - 処置: fixed 5.1
@@ -201,6 +206,7 @@ R3（壊れた `controls.json` から戻る道が無い。退避しないと残�
 - 判定: ADDRESSED（re-review 1 @2a422cba62857f0c988660a010f139af3f482681）
 - 判定: ADDRESSED（re-review 2 @0343c26956b90f09a56e5c729eb5f75c0807ad88）
 - 判定: ADDRESSED（re-review 3 @754d538fc2ac366882a2a1ea3a36e8bd845aad74）
+- 判定: ADDRESSED（re-review 4 @11e4fcd2fccd7e2fe39d963b6dbb2266e049fc50）
 
 ## R12. `delete_leftover_repo` removes `controls.retained[index]` by position and does not check that the entry is a repository entry (place empty). Each GET can reorder or shrink the list (it drops empty places and appends snapshots), so an index the UI took from an earlier GET can point at a different entry, including a local place. It also asks for no password, unlike other destructive changes. Fix: identify the entry by its content (place and repository), reject entries whose place is not empty, and reconsider the password gate.
 - 処置: fixed D11
@@ -211,6 +217,7 @@ R3（壊れた `controls.json` から戻る道が無い。退避しないと残�
 - 判定: ADDRESSED（re-review 1 @2a422cba62857f0c988660a010f139af3f482681）
 - 判定: ADDRESSED（re-review 2 @0343c26956b90f09a56e5c729eb5f75c0807ad88）
 - 判定: ADDRESSED（re-review 3 @754d538fc2ac366882a2a1ea3a36e8bd845aad74）
+- 判定: ADDRESSED（re-review 4 @11e4fcd2fccd7e2fe39d963b6dbb2266e049fc50）
 
 ## R13. Once a drive has been chosen, no place radio button is checked. The server reports `local.place` as a full path (`<root>\ashiato-backups\<name>`, from `place_from_values`), while the radio values are drive names such as `E:`. `checked={local.place === drive.name}` is never true, so the UI looks as if neither default nor the chosen drive is selected. Fix: mark the drive checked using `drive.place` or a match on the drive root, or have the API return the drive name.
 - 処置: fixed D13
@@ -246,6 +253,7 @@ R3（壊れた `controls.json` から戻る道が無い。退避しないと残�
 - 判定: ADDRESSED（re-review 1 @2a422cba62857f0c988660a010f139af3f482681）
 - 判定: ADDRESSED（re-review 2 @0343c26956b90f09a56e5c729eb5f75c0807ad88）
 - 判定: ADDRESSED（re-review 3 @754d538fc2ac366882a2a1ea3a36e8bd845aad74）
+- 判定: ADDRESSED（re-review 4 @11e4fcd2fccd7e2fe39d963b6dbb2266e049fc50）
 
 ## R17. The CH45 Windows release check asserts values the server never produces, so the real run always fails. `assert_ch45_drive_view` expects an exFAT drive to have reason `no_permissions`, but `place::drives` reports `filesystem`. The PUT check reads `json["reason"] == "permissions"`, but the handler returns `{"error": ...}`, and the reason for an exFAT drive is `filesystem` (from `selected_sets`). The Linux self-test only feeds fabricated `no_permissions` data, so it passes. Fix: assert `reason == "filesystem"` in the drive view and read `["error"] == "filesystem"` from the PUT response.
 - 処置: fixed 10.1
@@ -264,6 +272,7 @@ R3（壊れた `controls.json` から戻る道が無い。退避しないと残�
 - 判定: ADDRESSED（re-review 1 @2a422cba62857f0c988660a010f139af3f482681）
 - 判定: ADDRESSED（re-review 2 @0343c26956b90f09a56e5c729eb5f75c0807ad88）
 - 判定: ADDRESSED（re-review 3 @754d538fc2ac366882a2a1ea3a36e8bd845aad74）
+- 判定: ADDRESSED（re-review 4 @11e4fcd2fccd7e2fe39d963b6dbb2266e049fc50）
 
 ## settle_review（re-review 1 @2a422cb）: 処置の直しが新しく壊したもの
 
@@ -274,6 +283,7 @@ R3（壊れた `controls.json` から戻る道が無い。退避しないと残�
 - 処置: fixed D11
 - 判定: ADDRESSED（re-review 2 @0343c26956b90f09a56e5c729eb5f75c0807ad88）
 - 判定: ADDRESSED（re-review 3 @754d538fc2ac366882a2a1ea3a36e8bd845aad74）
+- 判定: ADDRESSED（re-review 4 @11e4fcd2fccd7e2fe39d963b6dbb2266e049fc50）
 
 ## settle_review（re-review 2 @0343c26）: 処置の直しが新しく壊したもの
 
@@ -290,6 +300,7 @@ R3（壊れた `controls.json` から戻る道が無い。退避しないと残�
 - kind: technical
 - 処置: fixed 6.1
 - 判定: ADDRESSED（re-review 3 @754d538fc2ac366882a2a1ea3a36e8bd845aad74）
+- 判定: ADDRESSED（re-review 4 @11e4fcd2fccd7e2fe39d963b6dbb2266e049fc50）
 
 ## final review（fa0529f..2dc738a）
 
@@ -304,6 +315,7 @@ reviewer の判定: Ready to merge = No（直してから）。R22 と R23 は�
 - 根拠: `finish()`（`run.rs:2566-2568`）は鍵があれば目録を `encrypt_bytes` で書く。今すぐの回は取り終えた後に `origin` を差し替えた目録を平文で `fs::write` し直す。`scan_sets_with_key`（`run.rs:649-653`）は `encryption.json` があると age で目録を解くので、平文の目録は `scan.unreadable` に入る。今すぐ送るは取ったばかりの完全を送れず、その組は戻すことも鎖の親にすることもできない。`run_now` を最後まで走らせる試験は無い（`run_now(` を呼ぶのは `now.rs:132` だけ）。Task 4 F10 と同じ所
 - kind: technical
 - 提案: `origin` を `take()` に渡して `finish()` で 1 回だけ書く。暗号化した Site で今すぐの回を走らせ、`scan_sets_with_key` で読めることを見る試験を足す
+- 判定: ADDRESSED（re-review 4 @11e4fcd2fccd7e2fe39d963b6dbb2266e049fc50）
 
 ## R23. PC と携帯の収集アプリが領域 `offsite` の知らせを捨てるので、拠点外を切って 7 日を超えた OS 通知（`offsite_off_long`）が出ない（Critical）
 - 処置: fixed 8.1 / 8.2
@@ -311,6 +323,7 @@ reviewer の判定: Ready to merge = No（直してから）。R22 と R23 は�
 - 根拠: サーバは `offsite_*` を領域 `offsite` で返す（`crates/server/src/server_alert_store.rs:23-25`、`ch39_api_tests.rs:163`）。収集アプリは `domain == "backup"` で絞る（見張りも同じ `decide` を通る）。試験の材料が `"backup"` で作るので素通りした。Scenario「切ってから 7 日を超えると、PC にも通知が 1 回出る」は本物の経路で成り立たない。Task 11 F1 は web だけで直され、収集アプリに同じ欠陥が残った
 - kind: technical
 - 提案: 種類ごとに領域を照らす（`offsite_*` は `offsite`）。試験の材料はサーバの応答の形（領域 `offsite`）で作る
+- 判定: ADDRESSED（re-review 4 @11e4fcd2fccd7e2fe39d963b6dbb2266e049fc50）
 
 ## R24. R13 の直しが本物のサーバでは効かない。`/backup/drives` が既定の置き場を「今の置き場」として渡すので、選んだドライブのラジオが選ばれない
 - 処置: fixed D13
@@ -318,6 +331,7 @@ reviewer の判定: Ready to merge = No（直してから）。R22 と R23 は�
 - 根拠: `get_drives` は `app.backup.sets_dir`（起動時の既定の置き場。`run.rs:144-147`）を `drives(current)` に渡す。`place.rs:122-128` の `drive.place` は選んだドライブと一致せず、`local.place === drive.place` が成り立たない。D13 の「インストーラで選んだフォルダを選んだ形で一番上に出す」も成り立たない。e2e は `/backup/drives` を差し替えているので気づけない（R13 の判定は ADDRESSED）
 - kind: technical
 - 提案: `refreshed_config` の `chosen.sets_dir` を渡す。サーバの試験で、選んだ後の `/backup/drives` の `place` が `local.place` と一致することを見る
+- 判定: ADDRESSED（re-review 4 @11e4fcd2fccd7e2fe39d963b6dbb2266e049fc50）
 
 ## R25. インストーラで置き場・送り先を変えたことの検出が、画面の PUT が書いた控えにしか依らない。足した後に控えを揃えないので、片付けた行が次の GET で戻る
 - 処置: fixed D11
@@ -325,6 +339,7 @@ reviewer の判定: Ready to merge = No（直してから）。R22 と R23 は�
 - 根拠: `chosen_place_snapshot` と `offsite_url_snapshot` を書くのは画面の PUT だけ。spec の「控えた保管庫の URL」（`specs/**/spec.md:477`。ST31 の `target::read_receipt`）を読まないので、画面で URL を一度も保存していない利用者では `offsite-dest` で変えても元の保管庫が一覧に出ない（試験は控えを手で置く: `ch45_place_tests.rs:182-183`）。足した後も控えを今の値に揃えないため、元の保管庫を「片付けた」で外しても次の GET（`:292-307`）でまた足され、前の置き場の組が無くなって外した行（`:259-273`）も同じ GET で足し直される（`:278-289`）
 - kind: technical
 - 提案: 一覧に足したら控えを今の値にする。拠点外の変更は receipt と照らして検出する。「片付けた後の GET で戻らない」試験を足す
+- 判定: ADDRESSED（re-review 4 @11e4fcd2fccd7e2fe39d963b6dbb2266e049fc50）
 
 ## R26. 今すぐ取るの途中で画面に「・取っています」が出ない（`run_now` が `progress.begin_run` を呼ばない）
 - 処置: fixed D17
@@ -332,6 +347,7 @@ reviewer の判定: Ready to merge = No（直してから）。R22 と R23 は�
 - 根拠: `status.local.taking` は今すぐの回の間ずっと null。画面は `taking` だけを見るので spec:620 の THEN が本物の経路で成り立たない。e2e は `taking` を入れた偽の状態（`web/e2e/ch45-backup-controls.spec.ts:12-13`）と 409 でしか見ていない（R2 の判定は ADDRESSED）
 - kind: technical
 - 提案: `run_now` でも `begin_run` を立てる。サーバの試験で、今すぐの回の間の `/backup-status` に `taking` が出ることを見る
+- 判定: ADDRESSED（re-review 4 @11e4fcd2fccd7e2fe39d963b6dbb2266e049fc50）
 
 ## R27. R8 と同じ型の残り: 状態と異常の判定が、起動したときの設定を使い続ける
 - 処置: fixed D8
@@ -339,6 +355,7 @@ reviewer の判定: Ready to merge = No（直してから）。R22 と R23 は�
 - 根拠: どれも起動したときの `app.backup` を使う。画面で置き場や送り先を変えても、サーバを起こし直すまで `backup_chosen_unavailable`・拠点外の異常（`offsite_off` / `offsite_no_source`）・状態の組の数が古い値で判定される
 - kind: technical
 - 提案: R8 と同じく `refreshed_config`（`reload_config_from_settings`）で読み直した設定を使う
+- 判定: NOT ADDRESSED（re-review 4 @11e4fcd2fccd7e2fe39d963b6dbb2266e049fc50）: backup/settings.rs:637-641 の no_key は今も起動時の app.backup.local_read_key を見る（status.rs:179 と lib.rs:4677 は直った）
 
 ## R28. now.rs の Scenario の印が、Scenario の全部を観ない試験に付いている（Global Constraints の「印は全部を観る試験にだけ」）
 - 処置: fixed 12.2
@@ -346,6 +363,7 @@ reviewer の判定: Ready to merge = No（直してから）。R22 と R23 は�
 - 根拠: `now.rs:300-338`（増分の組が 1 つできる／完全を取る）は `kind_for` と 202 だけで組ができたことを見ない。`:341-349`（終わってから取る）は錠の取得と解放だけ。`:358-367`（余白が残らなければ）は `has_room` と 202 だけ。`:419-433`（確かめが通らなければ送らない）は `!notice.verified` の同語反復。`:436-457`（ずらさない）は組 1 つの `kind_for`。`:460-469` は「切っている」を含む Scenario で `offsite_off` を試していない。code-verify はサーバ側の印を読んでいない。R22 が見つからなかったのはこのため
 - kind: technical
 - 提案: 本物の `run_now` を最後まで走らせる結合試験（暗号化あり・なし）を足し、組ができる・読める・`taking` に出ることを見る。全部を観ない試験からは印を外す
+- 判定: NOT ADDRESSED（re-review 4 @11e4fcd2fccd7e2fe39d963b6dbb2266e049fc50）: now.rs:256,266,366,426: 結合試験は無く、印は錠や定数だけを見る試験へ移った
 
 ## R29. 更新の途中の印があると、今すぐの求めを 202 を返した後で黙って捨てる
 - 処置: fixed D6
@@ -353,6 +371,7 @@ reviewer の判定: Ready to merge = No（直してから）。R22 と R23 は�
 - 根拠: spec:208 は「待たせ、終わってから取る」。202 を返した後なので、ログにも状態にも残らない（Task 4 の ⚠️ と F16 が今も成り立つ）。同じ所で種類を錠の前に決めている（Task 4 F12）
 - kind: technical
 - 提案: 更新の印が消えるまで待ってから取る（または 409 で断る）。種類は錠を取った後に決める
+- 判定: ADDRESSED（re-review 4 @11e4fcd2fccd7e2fe39d963b6dbb2266e049fc50）
 
 ## R30. Task ごとの Minor のうち、全体で確かめて今も成り立つもの（まとめ。Minor）
 - 処置: fixed 12.1
@@ -372,7 +391,45 @@ reviewer の判定: Ready to merge = No（直してから）。R22 と R23 は�
   - 解消を確かめたもの: T1 F7（API は `weekday_name`）。T7 ⚠️ now_pending（走っている間も true。ボタンを押せなくする用途には問題ない）。R19〜R21 の URL の問い合わせ文字列はログに出ない（`access_log` が MatchedPath）
 - kind: technical
 - 提案: settle が項目ごとに直すか、理由を付けて見送るかを決める。`docs/install.md` の食い違い（T12 F4）は利用者に見える文なので直す
+- 判定: NOT ADDRESSED（re-review 4 @11e4fcd2fccd7e2fe39d963b6dbb2266e049fc50）: controls.rs:118-121（T1 F13）、mod.rs:580（T2 F6）、now.rs:150,159（T4 F13）、server_alert_notice.rs:571（T8 F1）が残り、見送る理由も無い
 
 ## final review の付記（指摘ではない）
 - HEAD での workspace の試験の緑は未確認。evidence.jsonl の最後の PASS は d03bc309c（settle の直し a5addade1 より前）。reviewer の別の worktree では DB が起動しておらず、`ch45_` の 60 本が基盤の理由で落ち、DB を使わない 100 本は通った
 - `install-windows` はこのブランチで一度も走っていない（R1 の提案と code-verify の 10.1 の行と同じ）
+
+## settle_review（re-review 4 @11e4fcd）: 処置の直しが新しく壊したもの
+
+## R31. `cargo clippy -p ashiato-server --lib -- -D warnings` が 2 件のエラーで落ちる。`let result = result;`（redundant_locals）と、run.rs:1474 の `take` の引数 8 個（too_many_arguments）。CI（.github/workflows/ci.yml:159）も `-D warnings` で走らせる。
+- 成果物: crates/server/src/backup/run.rs
+- 根拠: crates/server/src/backup/run.rs:1157（re-review 4 の New Breakage。Important）
+- kind: technical
+
+## R32. `drives()` に今の置き場を渡すため、`same_drive`（place.rs:128-131）が選んだドライブに付く。E: を選ぶと E: に「同じドライブです。ドライブの故障は守りません」と出て、状態の置き場の C: からは消える。spec:390・586 に反する。今の置き場と状態の置き場を分けて渡す。
+- 成果物: crates/server/src/backup/settings.rs
+- 根拠: crates/server/src/backup/settings.rs:393（re-review 4 の New Breakage。Important）
+- kind: technical
+
+## R33. `current_config` は ASHIATO_SETTINGS_PATH があると設定を作り直し、`sizes` が毎回空になる（run.rs:359）。本番では /backup-status のたびに全部の組の大きさを数え直す。`app.backup` の `sizes` を引き継ぐ。
+- 成果物: crates/server/src/backup/status.rs
+- 根拠: crates/server/src/backup/status.rs:179（re-review 4 の New Breakage。Important）
+- kind: technical
+
+## R34. Scenario の印が NowGate の錠だけを見る試験（:256, :266, :366）と定数どうしを比べる試験（:426）へ移った。組も送りも作らない試験が Scenario を担保していることになり、Global Constraints の「印は全部を観る試験にだけ」に反する。
+- 成果物: crates/server/src/backup/now.rs
+- 根拠: crates/server/src/backup/now.rs:256（re-review 4 の New Breakage。Important）
+- kind: technical
+
+## R35. 保守の錠を取ったまま、更新の印が消えるのを上限なしで待つ。錠は削除後の詰め直しと共有している（lib.rs:5812-5850）ので、印が残ると保守が止まり、NowGate も busy のままになる。錠の外で待ち、錠を取った後に確かめ直す。この待ちを観る試験も無い。
+- 成果物: crates/server/src/backup/mod.rs
+- 根拠: crates/server/src/backup/mod.rs:102（re-review 4 の New Breakage。Important）
+- kind: technical
+
+## R36. 足した試験の Site の設定には ASHIATO_OFFSITE_URL が無い（st30_tests.rs:693-723）。`repository.is_none()` だけで false になるので、`!has_sender` を消しても通る。
+- 成果物: crates/server/src/backup/mod.rs
+- 根拠: crates/server/src/backup/mod.rs:1094（re-review 4 の New Breakage。Minor）
+- kind: technical
+
+## R37. ASHIATO_OFFSITE_URL が無く receipt がある場合、控えは None に戻り、次の GET で receipt から行がまた足される。「片付けた」行が戻る。
+- 成果物: crates/server/src/backup/settings.rs
+- 根拠: crates/server/src/backup/settings.rs:295（re-review 4 の New Breakage。Minor）
+- kind: technical
