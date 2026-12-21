@@ -17,7 +17,8 @@
     "libcairo2",
     "fonts-noto-cjk",
     "liblzma-dev",
-    "libbz2-dev"
+    "libbz2-dev",
+    "gcc-mingw-w64-x86-64"
   ],
   "memory": "6g",
   "cpus": 6,

@@ -171,16 +171,19 @@ impl Sender {
         } else {
             None
         };
-        let sender = Self {
+        let mut sender = Self {
             status: initial_status,
             config,
             clock_notices: Vec::new(),
             retry_after,
             pending_clock: ClockDecision::Normal,
             pending_previous: None,
-            reconcile_on_review: true,
+            reconcile_on_review: false,
             last_offsite_enabled: false,
         };
+        // 起動は入れ直しではない（spec: 送るのは「拠点外を入れ直す」とき）。起動の時点の入切を基準にし、
+        // 起動しただけで未送の完全を送らない（ST31 の「増分の回は送らない」を保つ。診断 CH45）
+        sender.last_offsite_enabled = sender.offsite_enabled();
         sender.persist_status(|record| {
             record.status = sender.status.to_owned();
             // 前の起動で止まった送りの「送っている」は、この起動の送りではない（すぐ試し直す。review R99）
@@ -1182,9 +1185,17 @@ mod tests {
     }
 
     #[test]
-    fn ch45_offsite_reconciles_only_at_start_or_when_switch_changes() {
-        let (_root, mut sender) = sender_with_offsite_switch(Some(true));
-        assert!(sender.should_reconcile_on_review());
+    fn ch45_offsite_reconciles_only_when_switch_changes() {
+        let (root, mut sender) = sender_with_offsite_switch(Some(true));
+        assert!(!sender.should_reconcile_on_review(), "起動は入れ直しではない");
+        let file = root.path().join("state/backups/controls.json");
+        let mut controls = crate::backup::controls::read_or_default(&file).unwrap();
+        controls.offsite.enabled = false;
+        crate::backup::controls::write(&file, &controls).unwrap();
+        assert!(!sender.should_reconcile_on_review(), "切ったときは送らない");
+        controls.offsite.enabled = true;
+        crate::backup::controls::write(&file, &controls).unwrap();
+        assert!(sender.should_reconcile_on_review(), "入れ直したら 1 度だけ");
         assert!(!sender.should_reconcile_on_review());
     }
 

@@ -512,8 +512,9 @@ test("Scenario 9.5: 書き終えた後の操作できる要素にダウンロー
   await expect(page.getByTestId("export-progress")).toBeVisible({ timeout: 60_000 });
   await expect(page.getByTestId("export-progress")).toBeHidden({ timeout: 90_000 });
   await expect(page.getByTestId("export-last")).toContainText("ファイル:");
+  // バックアップの節（CH45）の「保存」は設定の保存で、書き出したファイルを受け取る操作ではないので外す
   const ops = await page.locator("a, button, [download]").evaluateAll((els) =>
-    els.map((el) => ({
+    els.filter((el) => el.closest('[data-testid="backup-section"]') === null).map((el) => ({
       text: (el.textContent ?? "").trim(),
       download: el.hasAttribute("download"),
       href: el.getAttribute("href") ?? "",
