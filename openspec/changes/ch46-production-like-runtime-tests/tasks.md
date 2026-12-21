@@ -216,7 +216,7 @@
 
 ## Task 12: 統計のスクリプトが、権限の設定を戻さずに写しを戻す（design D7。【Q15】）
 
-- [ ] 12.1 `tools/runtime-tests/stats.sh` の `pg_dump` のカスタム形式の写しを戻す `pg_restore` に `--no-acl` を足す（`--no-owner --no-acl --exit-on-error`）。ほかの戻し方（`pg_basebackup` の写し・平文の SQL）と集計の SQL は変えない。
+- [x] 12.1 `tools/runtime-tests/stats.sh` の `pg_dump` のカスタム形式の写しを戻す `pg_restore` に `--no-acl` を足す（`--no-owner --no-acl --exit-on-error`）。ほかの戻し方（`pg_basebackup` の写し・平文の SQL）と集計の SQL は変えない。
   `--self-test` に足す: 偽の記録の写しを作る DB で、使い捨ての DB に無いロール（`ch46_absent_reader` など。偽の写しを作った後、戻す側のコンテナには作らない）を作って記録の表に `GRANT SELECT` し、カスタム形式で書き出した写しで統計のスクリプトが rc=0 で通り、出力の JSON が数と日付だけ、の場合。
   あわせて、戻しの段で SQLSTATE の形の行が無いときは、いまの代わりの値 `XX000` ではなく戻しの道具の終了コードを出す（spec の「SQLSTATE か終了コード」と design D7 のとおり。`戻し: rc=<n>` の形）。`--self-test` の (b) の場合（SQLSTATE が出る）は変えない。`--self-test` に、SQLSTATE の形の行を出さずに戻しの道具が落ちる場合（壊れた写し。`PGDMP` で始まり中身が壊れたファイル）で `戻し: rc=<n>` の形が出て `XX000` が出ない、を足す。
   この項目では本番の写しに当てない（Task 13。このレビューが通ってから）。
