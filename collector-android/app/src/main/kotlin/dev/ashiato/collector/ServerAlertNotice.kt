@@ -79,7 +79,12 @@ class ServerAlertNotice(private val prefs: SharedPreferences) {
             val all = result.alerts
             val ids = all.map { it.alertId }.toSet()
             val known = all
-                .filter { it.domain == "backup" && ServerAlertKind.parse(it.kind) != null }
+                .filter {
+                    ServerAlertKind.parse(it.kind) != null && when (it.kind) {
+                        "offsite_off_long" -> it.domain == "offsite"
+                        else -> it.domain == "backup"
+                    }
+                }
                 .filterNot {
                     storageLevel == StorageLevel.BACKUP_STOPPED &&
                         it.kind == ServerAlertKind.STALE.wire

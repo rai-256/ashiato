@@ -4674,8 +4674,8 @@ pub async fn server_alerts_get(
     authorize(&app, &headers).await?;
     let now = app.now();
     let user = q.user_id.unwrap_or_default();
-    let chosen = app
-        .backup
+    let backup = backup::settings::current_config(&app).or_else(|| app.backup.clone());
+    let chosen = backup
         .as_ref()
         .and_then(|config| config.chosen_mark())
         .map(|mark| backup::alert::Chosen::Selected {
@@ -4706,7 +4706,7 @@ pub async fn server_alerts_get(
         }));
     }
 
-    let (record, manifests) = if let Some(config) = app.backup.clone() {
+    let (record, manifests) = if let Some(config) = backup.clone() {
         tokio::task::spawn_blocking(move || {
             (
                 backup::status::read_record_for_alert(&config),
@@ -4729,8 +4729,7 @@ pub async fn server_alerts_get(
             },
         )
     };
-    let controls = app
-        .backup
+    let controls = backup
         .as_ref()
         .map(|config| {
             backup::controls::read_or_default(&config.controls_file()).map(|controls| {

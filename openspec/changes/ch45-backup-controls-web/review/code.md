@@ -299,54 +299,63 @@ Task ごとの Minor と ⚠️ も全体で確かめた。申し送り `docs/ha
 reviewer の判定: Ready to merge = No（直してから）。R22 と R23 はこの席（final）でもコードを開いて確かめた。
 
 ## R22. 暗号化が入っていると、「今すぐ取る」で取った組の目録が平文で書き直され、その組が読めなくなる（Critical）
+- 処置: fixed 4.1
 - 成果物: `crates/server/src/backup/run.rs:1154-1173`
 - 根拠: `finish()`（`run.rs:2566-2568`）は鍵があれば目録を `encrypt_bytes` で書く。今すぐの回は取り終えた後に `origin` を差し替えた目録を平文で `fs::write` し直す。`scan_sets_with_key`（`run.rs:649-653`）は `encryption.json` があると age で目録を解くので、平文の目録は `scan.unreadable` に入る。今すぐ送るは取ったばかりの完全を送れず、その組は戻すことも鎖の親にすることもできない。`run_now` を最後まで走らせる試験は無い（`run_now(` を呼ぶのは `now.rs:132` だけ）。Task 4 F10 と同じ所
 - kind: technical
 - 提案: `origin` を `take()` に渡して `finish()` で 1 回だけ書く。暗号化した Site で今すぐの回を走らせ、`scan_sets_with_key` で読めることを見る試験を足す
 
 ## R23. PC と携帯の収集アプリが領域 `offsite` の知らせを捨てるので、拠点外を切って 7 日を超えた OS 通知（`offsite_off_long`）が出ない（Critical）
+- 処置: fixed 8.1 / 8.2
 - 成果物: `crates/collector-windows/src/server_alert_notice.rs:463` / `collector-android/app/src/main/kotlin/dev/ashiato/collector/ServerAlertNotice.kt:82` / 試験の材料 `crates/collector-windows/src/server_alert_notice.rs:9`・`collector-android/app/src/test/**/Ch45OffNoticeTest.kt:51-53`
 - 根拠: サーバは `offsite_*` を領域 `offsite` で返す（`crates/server/src/server_alert_store.rs:23-25`、`ch39_api_tests.rs:163`）。収集アプリは `domain == "backup"` で絞る（見張りも同じ `decide` を通る）。試験の材料が `"backup"` で作るので素通りした。Scenario「切ってから 7 日を超えると、PC にも通知が 1 回出る」は本物の経路で成り立たない。Task 11 F1 は web だけで直され、収集アプリに同じ欠陥が残った
 - kind: technical
 - 提案: 種類ごとに領域を照らす（`offsite_*` は `offsite`）。試験の材料はサーバの応答の形（領域 `offsite`）で作る
 
 ## R24. R13 の直しが本物のサーバでは効かない。`/backup/drives` が既定の置き場を「今の置き場」として渡すので、選んだドライブのラジオが選ばれない
+- 処置: fixed D13
 - 成果物: `crates/server/src/backup/settings.rs:379` / `web/src/BackupPanel.tsx:116`
 - 根拠: `get_drives` は `app.backup.sets_dir`（起動時の既定の置き場。`run.rs:144-147`）を `drives(current)` に渡す。`place.rs:122-128` の `drive.place` は選んだドライブと一致せず、`local.place === drive.place` が成り立たない。D13 の「インストーラで選んだフォルダを選んだ形で一番上に出す」も成り立たない。e2e は `/backup/drives` を差し替えているので気づけない（R13 の判定は ADDRESSED）
 - kind: technical
 - 提案: `refreshed_config` の `chosen.sets_dir` を渡す。サーバの試験で、選んだ後の `/backup/drives` の `place` が `local.place` と一致することを見る
 
 ## R25. インストーラで置き場・送り先を変えたことの検出が、画面の PUT が書いた控えにしか依らない。足した後に控えを揃えないので、片付けた行が次の GET で戻る
+- 処置: fixed D11
 - 成果物: `crates/server/src/backup/settings.rs:259-307`（`response_settings`）/ `crates/server/src/backup/settings.rs:658,719,865,881`
 - 根拠: `chosen_place_snapshot` と `offsite_url_snapshot` を書くのは画面の PUT だけ。spec の「控えた保管庫の URL」（`specs/**/spec.md:477`。ST31 の `target::read_receipt`）を読まないので、画面で URL を一度も保存していない利用者では `offsite-dest` で変えても元の保管庫が一覧に出ない（試験は控えを手で置く: `ch45_place_tests.rs:182-183`）。足した後も控えを今の値に揃えないため、元の保管庫を「片付けた」で外しても次の GET（`:292-307`）でまた足され、前の置き場の組が無くなって外した行（`:259-273`）も同じ GET で足し直される（`:278-289`）
 - kind: technical
 - 提案: 一覧に足したら控えを今の値にする。拠点外の変更は receipt と照らして検出する。「片付けた後の GET で戻らない」試験を足す
 
 ## R26. 今すぐ取るの途中で画面に「・取っています」が出ない（`run_now` が `progress.begin_run` を呼ばない）
+- 処置: fixed D17
 - 成果物: `crates/server/src/backup/mod.rs`（`run_now`）/ `crates/server/src/backup/status.rs:200,218` / `web/src/BackupPanel.tsx:50`
 - 根拠: `status.local.taking` は今すぐの回の間ずっと null。画面は `taking` だけを見るので spec:620 の THEN が本物の経路で成り立たない。e2e は `taking` を入れた偽の状態（`web/e2e/ch45-backup-controls.spec.ts:12-13`）と 409 でしか見ていない（R2 の判定は ADDRESSED）
 - kind: technical
 - 提案: `run_now` でも `begin_run` を立てる。サーバの試験で、今すぐの回の間の `/backup-status` に `taking` が出ることを見る
 
 ## R27. R8 と同じ型の残り: 状態と異常の判定が、起動したときの設定を使い続ける
+- 処置: fixed D8
 - 成果物: `crates/server/src/lib.rs:4709-4745`（`manifest_times_for_alert`・`offsite_configured`）/ `crates/server/src/backup/status.rs:179-222`（`read_places`・`read_offsite`）/ `crates/server/src/backup/settings.rs:618-625`（`no_key`）
 - 根拠: どれも起動したときの `app.backup` を使う。画面で置き場や送り先を変えても、サーバを起こし直すまで `backup_chosen_unavailable`・拠点外の異常（`offsite_off` / `offsite_no_source`）・状態の組の数が古い値で判定される
 - kind: technical
 - 提案: R8 と同じく `refreshed_config`（`reload_config_from_settings`）で読み直した設定を使う
 
 ## R28. now.rs の Scenario の印が、Scenario の全部を観ない試験に付いている（Global Constraints の「印は全部を観る試験にだけ」）
+- 処置: fixed 12.2
 - 成果物: `crates/server/src/backup/now.rs:300-469`（試験）
 - 根拠: `now.rs:300-338`（増分の組が 1 つできる／完全を取る）は `kind_for` と 202 だけで組ができたことを見ない。`:341-349`（終わってから取る）は錠の取得と解放だけ。`:358-367`（余白が残らなければ）は `has_room` と 202 だけ。`:419-433`（確かめが通らなければ送らない）は `!notice.verified` の同語反復。`:436-457`（ずらさない）は組 1 つの `kind_for`。`:460-469` は「切っている」を含む Scenario で `offsite_off` を試していない。code-verify はサーバ側の印を読んでいない。R22 が見つからなかったのはこのため
 - kind: technical
 - 提案: 本物の `run_now` を最後まで走らせる結合試験（暗号化あり・なし）を足し、組ができる・読める・`taking` に出ることを見る。全部を観ない試験からは印を外す
 
 ## R29. 更新の途中の印があると、今すぐの求めを 202 を返した後で黙って捨てる
+- 処置: fixed D6
 - 成果物: `crates/server/src/backup/mod.rs:101-104`（`run_now` の `update_mark` で return）
 - 根拠: spec:208 は「待たせ、終わってから取る」。202 を返した後なので、ログにも状態にも残らない（Task 4 の ⚠️ と F16 が今も成り立つ）。同じ所で種類を錠の前に決めている（Task 4 F12）
 - kind: technical
 - 提案: 更新の印が消えるまで待ってから取る（または 409 で断る）。種類は錠を取った後に決める
 
 ## R30. Task ごとの Minor のうち、全体で確かめて今も成り立つもの（まとめ。Minor）
+- 処置: fixed 12.1
 - 成果物: `crates/server/src/backup/controls.rs:118,143` / `crates/server/src/backup/mod.rs`（review の `begin_run`・`reload_settings`）/ `crates/server/src/backup/offsite/sender.rs:123-126,300-305` / `crates/server/src/backup/run.rs:1217` / `crates/server/src/backup/now.rs:137,146` / `crates/server/src/service.rs:287-311` / `crates/server/src/backup/settings.rs:238-257,272,288,306,410,526,648` / `crates/server/src/backup/status.rs:194-198` / `crates/collector-windows/src/server_alert_notice.rs:561` / `collector-android/app/src/main/kotlin/dev/ashiato/collector/ServerAlertNotifier.kt:69-70` / `crates/installer/src/backup_dir.rs:835` / `docs/install.md` / `web/src/BackupPanel.tsx`
 - 根拠:
   - T1 F10: 名前を替えた後の dir sync が無い（`controls.rs:143`）。T1 F13: 壊れたファイルの上では予定の変更時刻を残さない（`controls.rs:118`。R3 の退避の経路でも記録しない）

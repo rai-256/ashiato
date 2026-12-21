@@ -36,6 +36,16 @@ class Ch45OffNoticeTest {
     }
 
     @Test
+    fun `拠点外を7日超え切ると領域offsiteの通知を出す`() {
+        val decision = ServerAlertNotice.decide(
+            ServerAlertNoticeState(),
+            ready(alert(1, "offsite_off_long", "offsite")),
+            null,
+        )
+        assertTrue((decision.action as ServerAlertNoticeAction.Show).sound)
+    }
+
+    @Test
     fun `拠点外へ送る写しが無い異常は通知しない`() { // Scenario: 拠点外へ送る写しが無いことは、通知に出さない
         val decision = ServerAlertNotice.decide(
             ServerAlertNoticeState(),
@@ -48,9 +58,9 @@ class Ch45OffNoticeTest {
 
     private fun ready(vararg alerts: ServerAlert) = ServerAlertResult.Ready(alerts.toList())
 
-    private fun alert(id: Long, kind: String) = ServerAlert(
+    private fun alert(id: Long, kind: String, domain: String = "backup") = ServerAlert(
         id,
-        "backup",
+        domain,
         kind,
         Instant.parse("2026-12-08T17:00:00Z"),
         null,

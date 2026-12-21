@@ -325,15 +325,13 @@ mod tests {
     // Scenario: 切ってから 7 日を超えると、PC にも通知が 1 回出る
     #[test]
     fn ch45_notice_offsite_off_long_sounds_once() {
-        let before = decide(
-            &NoticeState::default(),
-            &ready(vec![item(1, "offsite_off", None)]),
-        );
+        let mut short = item(1, "offsite_off", None);
+        short.domain = "offsite".into();
+        let before = decide(&NoticeState::default(), &ready(vec![short]));
         assert_eq!(before.action, NoticeAction::Nothing);
-        let after = decide(
-            &before.next,
-            &ready(vec![item(1, "offsite_off_long", None)]),
-        );
+        let mut long = item(1, "offsite_off_long", None);
+        long.domain = "offsite".into();
+        let after = decide(&before.next, &ready(vec![long]));
         assert_eq!(sound(&after.action), Some(true));
         assert_eq!(
             title(&item(1, "offsite_off_long", None)),
@@ -460,7 +458,19 @@ pub fn decide(state: &NoticeState, result: &ServerAlertResult) -> NoticeDecision
     };
     let known: Vec<ServerAlert> = all
         .iter()
-        .filter(|a| a.domain == "backup" && AlertKind::parse(&a.kind).is_some())
+        .filter(|a| {
+            AlertKind::parse(&a.kind).is_some()
+                && matches!(
+                    (a.domain.as_str(), a.kind.as_str()),
+                    (
+                        "backup",
+                        "backup_chosen_unavailable"
+                            | "backup_stale"
+                            | "backup_unreadable"
+                            | "backup_off_long"
+                    ) | ("offsite", "offsite_off_long")
+                )
+        })
         .cloned()
         .collect();
     let ids: std::collections::BTreeSet<i64> = all.iter().map(|a| a.alert_id).collect();

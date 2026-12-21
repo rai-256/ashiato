@@ -1147,31 +1147,14 @@ pub async fn run_to_with_origin(
     let holding = target.clone();
     let held = blocking(move || hold_mark(&holding)).await.flatten();
     let result = if held.is_some() {
-        take(pool, config, &target, requested, restored, &status, started).await
+        take(
+            pool, config, &target, requested, restored, &status, started, origin,
+        )
+        .await
     } else {
         Err(FailureReason::DbCopyFailed)
     };
-    let result = if origin == SetOrigin::Scheduled {
-        result
-    } else {
-        match result {
-            Ok(mut set) => {
-                set.manifest.origin = origin;
-                let manifest = serde_json::to_vec_pretty(&set.manifest)
-                    .map_err(|_| FailureReason::ManifestUnwritable)?;
-                let path = target.dir.join(set.name.as_str()).join(SET_MANIFEST);
-                if blocking(move || fs::write(path, manifest))
-                    .await
-                    .is_none_or(|r| r.is_err())
-                {
-                    Err(FailureReason::ManifestUnwritable)
-                } else {
-                    Ok(set)
-                }
-            }
-            Err(error) => Err(error),
-        }
-    };
+    let result = result;
     // サーバが止まるので途中でやめた回は、途中で落ちた回と同じに数える（失敗に残さない。D55（仮））
     if result.is_err() && config.stop.is_requested() {
         return result;
@@ -1496,6 +1479,7 @@ async fn take(
     restored: bool,
     status: &StatusRecord,
     started: DateTime<Utc>,
+    origin: SetOrigin,
 ) -> Result<CompletedSet, FailureReason> {
     let mut written = None;
     let result = write_set(
@@ -1507,6 +1491,7 @@ async fn take(
         status,
         started,
         &mut written,
+        origin,
     )
     .await;
     if let (Err(_), Some(part)) = (&result, written) {
@@ -1532,6 +1517,7 @@ async fn write_set(
     status: &StatusRecord,
     started: DateTime<Utc>,
     written: &mut Option<PathBuf>,
+    origin: SetOrigin,
 ) -> Result<CompletedSet, FailureReason> {
     use FailureReason::{DbCopyFailed, ManifestUnwritable, MediaCopyFailed, VerifyFailed};
 
@@ -1884,7 +1870,7 @@ async fn write_set(
         taken_at,
         db_manifest_sha256,
         place: target.mark.clone(),
-        origin: SetOrigin::Scheduled,
+        origin,
         files,
     };
     if let Some(key) = config.local_encryption.as_ref() {

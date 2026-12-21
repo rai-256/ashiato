@@ -145,7 +145,11 @@ pub fn write(file: &Path, controls: &Controls) -> io::Result<()> {
     if result.is_err() {
         let _ = fs::remove_file(&next);
     }
-    result
+    result?;
+    // リネーム後も親を同期して、電源断後に古い controls.json へ戻らないようにする。
+    #[cfg(unix)]
+    fs::File::open(file.parent().unwrap_or_else(|| Path::new(".")))?.sync_all()?;
+    Ok(())
 }
 
 #[cfg(test)]

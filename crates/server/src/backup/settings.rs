@@ -267,9 +267,9 @@ fn response_settings(app: &crate::App) -> Result<BackupSettings, StatusCode> {
             .filter(|(index, _)| !removable.contains(index))
             .map(|(_, copy)| copy.clone())
             .collect::<Vec<_>>();
-        if next != controls.retained {
+        let mut changed = next != controls.retained;
+        if changed {
             controls.retained = next;
-            let _ = controls::write(&config.controls_file(), &controls);
         }
         let current_place = config
             .chosen
@@ -285,15 +285,21 @@ fn response_settings(app: &crate::App) -> Result<BackupSettings, StatusCode> {
                     place: old,
                     repository: String::new(),
                 });
-                let _ = controls::write(&config.controls_file(), &controls);
+                changed = true;
             }
         }
+        if controls.chosen_place_snapshot != current_place {
+            controls.chosen_place_snapshot = current_place;
+            changed = true;
+        }
         let current_url = values.get("ASHIATO_OFFSITE_URL").cloned();
-        if let Some(old) = controls
-            .offsite_url_snapshot
-            .clone()
-            .filter(|old| Some(old) != current_url.as_ref())
-        {
+        let previous_url = controls.offsite_url_snapshot.clone().or_else(|| {
+            crate::offsite::target::read_receipt(&config.offsite.state_dir)
+                .ok()
+                .flatten()
+                .map(|receipt| receipt.url)
+        });
+        if let Some(old) = previous_url.filter(|old| Some(old) != current_url.as_ref()) {
             if !controls
                 .retained
                 .iter()
@@ -303,8 +309,15 @@ fn response_settings(app: &crate::App) -> Result<BackupSettings, StatusCode> {
                     place: String::new(),
                     repository: old,
                 });
-                let _ = controls::write(&config.controls_file(), &controls);
+                changed = true;
             }
+        }
+        if controls.offsite_url_snapshot != current_url {
+            controls.offsite_url_snapshot = current_url;
+            changed = true;
+        }
+        if changed {
+            let _ = controls::write(&config.controls_file(), &controls);
         }
     }
     let key_fingerprint = config_ref
@@ -375,9 +388,14 @@ pub async fn get_drives(State(app): State<crate::App>, headers: HeaderMap) -> Re
     if let Err(response) = authorize_web(&app, &headers).await {
         return response;
     }
+    let app = app.clone();
     off_runtime(move || {
-        let current = app.backup.as_ref().map(|config| config.sets_dir.as_path());
-        Json(super::place::drives(current)).into_response()
+        let current_config = current_config(&app);
+        let current_place = current_config.as_ref().map(|config| config.current_place());
+        Json(super::place::drives(
+            current_place.as_ref().map(|place| place.dir.as_path()),
+        ))
+        .into_response()
     })
     .await
 }

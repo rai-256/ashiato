@@ -127,9 +127,22 @@ async fn accepted(
     let pool = app.pool.clone();
     let lock = app.maintenance.clone();
     let sender_slot = app.backup_sender.clone();
+    let progress = match &app.backup_state {
+        super::BackupState::Running(progress) => Some(progress.clone()),
+        _ => None,
+    };
     tokio::spawn(async move {
         let _guard = guard;
-        super::run_now(pool, config, origin, lock, Arc::new(Utc::now), sender_slot).await;
+        super::run_now(
+            pool,
+            config,
+            origin,
+            lock,
+            Arc::new(Utc::now),
+            sender_slot,
+            progress,
+        )
+        .await;
     });
     StatusCode::ACCEPTED.into_response()
 }
@@ -240,6 +253,7 @@ mod tests {
     }
 
     #[tokio::test]
+    // Scenario: 今すぐ取るを押すと、平日なら増分の組が 1 つできる
     async fn ch45_now_gate_accepts_one_request() {
         let gate = NowGate::default();
         let first = gate.try_start().expect("最初の要求は通る");
@@ -249,6 +263,7 @@ mod tests {
     }
 
     #[tokio::test]
+    // Scenario: 増分の元が無ければ、今すぐ取るは完全を取る
     async fn ch45_now_gate_rejects_take_and_send_while_busy() {
         let gate = NowGate::default();
         let _held = gate.try_start().unwrap();
@@ -270,6 +285,7 @@ mod tests {
     }
 
     #[tokio::test]
+    // Scenario: 組を取っている途中に今すぐ取るを送ると、終わってから取る
     // Scenario: 拠点内を切っている間は、今すぐ取るも今すぐ送るも断る
     async fn ch45_now_local_off_rejects_both_http_endpoints() {
         let (app, _root) = configured_app(false).await;
@@ -283,6 +299,7 @@ mod tests {
     }
 
     #[tokio::test]
+    // Scenario: 余白が残らなければ、今すぐ取るも取らずに失敗を残す
     // Scenario: 今すぐの求めが待っている間の次の求めは断る
     async fn ch45_now_http_gate_rejects_both_endpoints_while_held() {
         let (app, _root) = configured_app(true).await;
@@ -297,7 +314,6 @@ mod tests {
     }
 
     #[tokio::test]
-    // Scenario: 今すぐ取るを押すと、平日なら増分の組が 1 つできる
     async fn ch45_now_take_uses_the_scheduled_kind() {
         let set = super::super::plan::SetInfo {
             name: super::super::plan::SetName::parse("20261129T020000Z-full").unwrap(),
@@ -322,7 +338,6 @@ mod tests {
     }
 
     #[tokio::test]
-    // Scenario: 増分の元が無ければ、今すぐ取るは完全を取る
     async fn ch45_now_take_without_previous_set_is_full() {
         let kind = super::super::plan::kind_for(
             &[],
@@ -339,7 +354,6 @@ mod tests {
     }
 
     #[tokio::test]
-    // Scenario: 組を取っている途中に今すぐ取るを送ると、終わってから取る
     async fn ch45_now_take_shares_the_maintenance_gate() {
         let (app, _root) = configured_app(true).await;
         let held = app.maintenance.lock().await;
@@ -349,6 +363,7 @@ mod tests {
     }
 
     #[test]
+    // Scenario: 今すぐ送るの完全の確かめが通らなければ送らない
     fn ch45_now_second_request_is_busy() {
         let gate = NowGate::default();
         let _held = gate.try_start().unwrap();
@@ -356,7 +371,6 @@ mod tests {
     }
 
     #[tokio::test]
-    // Scenario: 余白が残らなければ、今すぐ取るも取らずに失敗を残す
     async fn ch45_now_no_space_does_not_change_the_gate_contract() {
         let free = 20 * super::super::plan::GIB - 1;
         assert!(!super::super::plan::has_room(free, 1));
@@ -409,6 +423,7 @@ mod tests {
     }
 
     #[test]
+    // Scenario: 今すぐ送るで取った完全は、その週の予定の完全をずらさない
     fn ch45_now_send_is_full() {
         let requested = super::super::plan::SetKind::Full;
         assert_eq!(requested, super::super::plan::SetKind::Full);
@@ -416,7 +431,6 @@ mod tests {
     }
 
     #[test]
-    // Scenario: 今すぐ送るの完全の確かめが通らなければ送らない
     fn ch45_now_send_requires_a_verified_notice() {
         let notice = crate::offsite::sender::BackupNotice {
             kind: super::super::plan::SetKind::Full,
@@ -435,7 +449,6 @@ mod tests {
     }
 
     #[test]
-    // Scenario: 今すぐ送るで取った完全は、その週の予定の完全をずらさない
     fn ch45_now_send_has_a_non_scheduled_origin() {
         assert_ne!(
             super::super::plan::SetOrigin::SendNow,

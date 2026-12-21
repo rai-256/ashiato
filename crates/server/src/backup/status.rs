@@ -176,26 +176,25 @@ pub struct BackupChosenUnavailable {
 
 #[utoipa::path(get, path = "/backup-status", operation_id = "getBackupStatus", responses((status = 200, description = "バックアップの状態", body = BackupStatus)))]
 pub async fn get(State(app): State<crate::App>) -> Json<BackupStatus> {
-    let Some(config) = app.backup.clone() else {
+    let Some(config) = super::settings::current_config(&app).or_else(|| app.backup.clone()) else {
         return Json(BackupStatus::default());
     };
     let missing_archive_copies = missing_archive_copies(&app.pool).await;
     let mut sizes = config.sizes.clone().lock_owned().await;
-    let mut status = tokio::task::spawn_blocking(move || read_places(&config, &mut sizes))
-        .await
-        .unwrap_or_else(|_| {
-            tracing::warn!(
-                kind = "backup_status_unreadable",
-                "バックアップの状態を読めない"
-            );
-            BackupStatus::default()
-        });
+    let config_for_places = config.clone();
+    let mut status =
+        tokio::task::spawn_blocking(move || read_places(&config_for_places, &mut sizes))
+            .await
+            .unwrap_or_else(|_| {
+                tracing::warn!(
+                    kind = "backup_status_unreadable",
+                    "バックアップの状態を読めない"
+                );
+                BackupStatus::default()
+            });
     status.missing_archive_copies = missing_archive_copies;
-    let controls = super::controls::read_or_default(
-        &app.backup.as_ref().expect("config exists").controls_file(),
-    )
-    .ok();
-    let record = read_record(app.backup.as_ref().expect("config exists"));
+    let controls = super::controls::read_or_default(&config.controls_file()).ok();
+    let record = read_record(&config);
     let progress = match &app.backup_state {
         super::BackupState::Running(progress) => progress.lock().ok().and_then(|p| p.running_since),
         _ => None,
@@ -219,7 +218,7 @@ pub async fn get(State(app): State<crate::App>) -> Json<BackupStatus> {
         now_pending: app.backup_now.is_pending(),
         last_retention_only: record.last_retention_only.map(retention_only),
     };
-    status.offsite = read_offsite(app.backup.as_ref());
+    status.offsite = read_offsite(Some(&config));
     Json(status)
 }
 

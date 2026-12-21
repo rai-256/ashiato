@@ -96,21 +96,33 @@ pub(crate) async fn run_now(
     lock: MaintenanceLock,
     clock: Clock,
     sender_slot: SenderSlot,
+    progress: Option<SharedProgress>,
 ) {
-    let now = clock();
     let previous_started_at = read_status(&config).last_attempt;
+    let _held = lock.lock().await;
+    // 更新の書き換えと競合した要求は捨てず、印が消えてから同じ錠の下で判定する。
+    while config.update_mark.try_exists().unwrap_or(false) {
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    let now = clock();
     let requested = if origin == SetOrigin::SendNow {
         plan::SetKind::Full
     } else {
         planned_kind(&config, now)
     };
-    if config.update_mark.try_exists().unwrap_or(false) {
-        return;
-    }
     let destination = config.destination(true);
-    let _held = lock.lock().await;
+    if let Some(progress) = &progress {
+        if let Ok(mut progress) = progress.lock() {
+            progress.begin_run(now);
+        }
+    }
     let result =
         run::run_to_with_origin(&pool, &config, destination, requested, origin, &clock).await;
+    if let Some(progress) = &progress {
+        if let Ok(mut progress) = progress.lock() {
+            progress.finish_run();
+        }
+    }
     if origin != SetOrigin::SendNow {
         return;
     }
