@@ -276,6 +276,15 @@ with open(outbox, flag, encoding="utf-8", newline="\n") as out, open(enq, flag, 
 PY
 }
 
+# 落ちたときに、控えた識別子の数・DB に無い数・重複・置き場に残る数を 1 行で出す（どちらで落ちたかを追うため）
+missing_summary() {
+  local before=$1 after=$2 duplicate=$3 state_dir=$4 n missing left
+  n=$(grep -c . <<<"$before" || true)
+  missing=$(comm -23 <(grep -v '^$' <<<"$before" | sort -u) <(sort -u <<<"$after") | grep -c . || true)
+  left=$(outbox_ids "$state_dir" 2>/dev/null | grep -c . || true)
+  printf '控え=%s DB に無い=%s 重複=%s 置き場に残る=%s' "$n" "$missing" "$duplicate" "$left"
+}
+
 outbox_ids() {
   local state_dir=$1
   (python3 - "$state_dir/outbox.jsonl" <<'PY'
@@ -351,10 +360,12 @@ run_windows() {
   status=refused
   collector_alive_after_start "$owned_pid" && status=started
   collector_started_ok "$status" || fail_scenario "$scenario_fast（起こした収集アプリが断った）"
-  wait_for_ids "$before" || true
+  # 送る契機は起動の直後と 5 分ごと。強制終了の後は起動の直後の 1 回で送りきれないことがあるので、5 分の契機を 1 回含めて待つ
+  wait_for_ids "$before" 420 || true
   after=$(db_ids) || fail_scenario "$scenario_fast（DB を読めない）"
   duplicate=$(db_duplicates) || fail_scenario "$scenario_fast（DB を読めない）"
-  collector_restart_ok "$before" "$after" "$duplicate" 0 0 || fail_scenario "$scenario_fast（欠けか重複）"
+  collector_restart_ok "$before" "$after" "$duplicate" 0 0 ||
+    fail_scenario "$scenario_fast（欠けか重複。$(missing_summary "$before" "$after" "$duplicate" "$state_dir")）"
   kill_owned_pid "$owned_pid" || true
 
   # (1') 5 分おいて起こす。止まっていた期間の記録が 1 件残る
@@ -400,7 +411,8 @@ run_windows() {
   wait_for_ids "$before" 420 || true
   after=$(db_ids) || fail_scenario "$scenario_server（DB を読めない）"
   duplicate=$(db_duplicates) || fail_scenario "$scenario_server（DB を読めない）"
-  server_restart_ok "$before" "$after" "$duplicate" || fail_scenario "$scenario_server（欠けか重複）"
+  server_restart_ok "$before" "$after" "$duplicate" ||
+    fail_scenario "$scenario_server（欠けか重複。$(missing_summary "$before" "$after" "$duplicate" "$state_dir")）"
   kill_owned_pid "$owned_pid" || true
 
   # (3) サーバを止め、7 時間前に積んだ未送信を置いて起こす。送れない通知を出した覚えが残る
