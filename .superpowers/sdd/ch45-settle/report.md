@@ -36,3 +36,13 @@
 - `cargo fmt` / `git diff --check` — PASS
 - `cd web && npx tsc --noEmit` — PASS
 - `scripts/quiet-run ch45-settle-rust -- cargo test -p ashiato-server ch45_` — この実行環境では 30 秒後に結果を返さずプロセスも継続しなかったため、完了結果を取得できなかった（ログ: `.superpowers/sdd/logs/20261222-041747-ch45-settle-rust.log`）。
+
+## settle 3（R20・R21）
+
+- R20/R21: `DELETE /backup/leftovers/repos/{index}` は、URL で元の保管庫を照合して別行を外さないまま、指定された表示番号が `controls.retained` の範囲外なら 404 にするようにした。これにより、存在しない番号と URL だけで片付けることはできず、パスの番号も API 契約どおり検証される。
+
+検証:
+
+- `scripts/quiet-run ch45-r20-r21 -- cargo test -p ashiato-server ch45_scenario_clearing_repository_requires_web_login` — PASS（1 passed）
+- `scripts/quiet-run ch45-r19-regression -- cargo test -p ashiato-server ch45_scenario_changed_destination_lists_old_repository_until_cleared` — PASS（1 passed）
+- `git diff --check` — PASS

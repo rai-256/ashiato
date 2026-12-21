@@ -752,7 +752,7 @@ fn changed_local(request: &LocalSettingsRequest) -> Vec<&'static str> {
 pub async fn delete_leftover_repo(
     State(app): State<crate::App>,
     headers: HeaderMap,
-    axum::extract::Path(_index): axum::extract::Path<usize>,
+    axum::extract::Path(index): axum::extract::Path<usize>,
     Query(query): Query<RepositoryCleanupQuery>,
 ) -> Response {
     if let Err(response) = authorize_web(&app, &headers).await {
@@ -767,6 +767,12 @@ pub async fn delete_leftover_repo(
             Ok(value) => value,
             Err(_) => return error(StatusCode::INTERNAL_SERVER_ERROR, "not_saved"),
         };
+        // index は画面が表示した残存コピーの番号である。読み直しで行の順序が
+        // 動いても別の行を外さないため repository でも照合するが、存在しない
+        // 番号を URL だけで受け入れては API 契約に反する（R20・R21）。
+        if index >= controls.retained.len() {
+            return error(StatusCode::NOT_FOUND, "not_found");
+        }
         // 表示時の index は GET の読み直しで変わり得る。元の保管庫そのものを
         // 照合して外す。前の置き場の行はサーバが組を数えて外す（spec・code.md R6）。
         let Some(index) = controls

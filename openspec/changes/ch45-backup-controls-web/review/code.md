@@ -274,8 +274,10 @@ R3（壊れた `controls.json` から戻る道が無い。退避しないと残�
 - 成果物: crates/server/src/ch45_scenario_tests.rs
 - 根拠: crates/server/src/ch45_scenario_tests.rs:~340（re-review 2 の New Breakage。Important）
 - kind: technical
+- 処置: fixed 6.1
 
 ## R21. パスの index を受けて使わない。API 契約の「表示したときの残存コピーの番号」と実装が食い違う。
 - 成果物: crates/server/src/backup/settings.rs（delete_leftover_repo）
 - 根拠: crates/server/src/backup/settings.rs（delete_leftover_repo）（re-review 2 の New Breakage。Minor）
 - kind: technical
+- 処置: fixed 6.1
