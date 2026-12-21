@@ -68,18 +68,27 @@ fn main() -> anyhow::Result<()> {
         } else {
             p50_bytes
         };
+        // 1 文字ずつ足して直列化し直すと、件数 × 大きさの回数だけ直列化し、15 KB × 14,000 件では
+        // 流し始める前に何十分もかかった（2026-12-21 の 10.2 の診断）。足りない分を一度に足す
+        // （'x' は JSON で 1 バイトのまま。足した後に測り直し、足りなければもう一度足す）
         let mut title = format!("row-{n:05} ");
-        while serde_json::to_string(&IngestRequest::of(
-            &payload,
-            user_id,
-            &device_id,
-            at,
-            &zone,
-        )?)?
-        .len()
-            < target_bytes
-        {
-            title.push('x');
+        payload.title = Some(title.clone());
+        let mut last = 0;
+        loop {
+            let len = serde_json::to_string(&IngestRequest::of(
+                &payload,
+                user_id,
+                &device_id,
+                at,
+                &zone,
+            )?)?
+            .len();
+            if len >= target_bytes {
+                break;
+            }
+            anyhow::ensure!(len > last, "本文が {len} バイトから大きくならない");
+            last = len;
+            title.push_str(&"x".repeat(target_bytes - len));
             payload.title = Some(title.clone());
         }
         records.push(IngestRequest::of(&payload, user_id, &device_id, at, &zone)?);
