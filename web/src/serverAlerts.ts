@@ -3,7 +3,7 @@ import { msg } from "./messages";
 import { tokyoMinute } from "./OutageBand";
 
 /** 画面が知っている種類（領域はどれも `backup`）。 */
-const KINDS = ["backup_stale", "backup_chosen_unavailable", "backup_unreadable"] as const;
+const KINDS = ["backup_stale", "backup_chosen_unavailable", "backup_unreadable", "backup_off", "backup_off_long", "offsite_off", "offsite_off_long", "offsite_no_source"] as const;
 
 /** 帯に出すサーバの異常の 1 件。 */
 export type ServerAlertLine = { alertId: number; kind: (typeof KINDS)[number]; lastSuccessAt: string | null };

@@ -1,0 +1,59 @@
+// SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-ashiato-play-services
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { BackupPanel } from "../BackupPanel";
+
+const settings = {
+  local: { enabled: true, off_since: null, frequency: "daily", hour: 2, full_weekday: "sun", encrypt: true, place: "default" },
+  offsite: { enabled: true, off_since: null, url: "rest:https://backup.example/repo", password_set: true, key_fingerprint: "ab12cd34" },
+  retained: [],
+  settings_changeable: true,
+};
+const status = {
+  local: { enabled: true, off_since: null, schedule: null, next_due: "2026-12-16T17:00:00Z", taking: null, now_pending: false },
+  last_success: { at: "2026-12-15T17:00:00Z", kind: "incremental", place: "default" },
+  offsite: { enabled: true, off_since: null, last_sent: { at: "2026-12-14T02:00:00Z", kind: "full" }, sending: null, status: "ok", key_fingerprint: "ab12cd34" },
+};
+
+const response = (body: unknown): Response => ({ ok: true, status: 200, json: () => Promise.resolve(body) } as Response);
+
+describe("設定のバックアップの節", () => {
+  beforeEach(() => {
+    vi.stubGlobal("fetch", vi.fn((path: string, init?: RequestInit) => {
+      if (path === "/api/backup/settings") return Promise.resolve(response(settings));
+      if (path === "/api/backup-status") return Promise.resolve(response(status));
+      if (path === "/api/backup/drives") return Promise.resolve(response([]));
+      if (init?.method === "PUT") return Promise.resolve(response({ ok: true }));
+      return Promise.resolve(response({ ok: true }));
+    }));
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  // Scenario: 設定画面に、書き出しの次にバックアップの節があり、状態が 2 行で出る
+  it("状態を2行で表示する", async () => {
+    render(<BackupPanel />);
+    expect(await screen.findByRole("heading", { name: "バックアップ" })).toBeTruthy();
+    expect(screen.getByTestId("backup-status-local").textContent).toContain("最後に取れた 12/16 02:00");
+    expect(screen.getByTestId("backup-status-offsite").textContent).toContain("最後に送れた 12/14 の完全");
+  });
+
+  // Scenario: 予定を変えて保存すると、パスワードを聞かずに保存される
+  it("予定だけの変更はパスワードを聞かず保存する", async () => {
+    render(<BackupPanel />);
+    await screen.findByRole("heading", { name: "バックアップ" });
+    fireEvent.change(screen.getByLabelText("始まりの時刻"), { target: { value: "4" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    await waitFor(() => expect(screen.getByText("保存しました。次の回から効きます")).toBeTruthy());
+    expect(screen.queryByLabelText("ログインのパスワード")).toBeNull();
+  });
+
+  // Scenario: 切って保存すると、パスワードを聞いてから保存し、先頭に切っていることが出る
+  it("切る変更はパスワードを求める", async () => {
+    render(<BackupPanel />);
+    await screen.findByRole("heading", { name: "バックアップ" });
+    fireEvent.click(screen.getByLabelText("拠点内のバックアップを入れる"));
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    expect(screen.getByText("この変更にはログインのパスワードが要ります")).toBeTruthy();
+    expect(screen.getByLabelText("ログインのパスワード").getAttribute("type")).toBe("password");
+  });
+});
