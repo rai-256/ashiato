@@ -749,13 +749,17 @@ impl Schedule {
         }
         let config = self.config.clone();
         let local = controls.local.enabled;
+        let has_sender = self.sender.is_some();
         tokio::task::spawn_blocking(move || {
             if !local {
                 return read_status(&config)
                     .last_attempt
                     .is_none_or(|last| last < due);
             }
-            if config.offsite.repository.is_none() {
+            // sender が無いと retain_only は last_retention_only を進められない。
+            // 拠点外を切っている間にここへ入ると、毎回 review を保持だけで終え、
+            // 拠点内の予定の回まで止めてしまう（code.md R10）。
+            if config.offsite.repository.is_none() || !has_sender {
                 return false;
             }
             crate::offsite::status::read(&config.offsite.state_dir)
@@ -1072,6 +1076,28 @@ mod tests {
 
         assert_eq!(site.status().last_attempt, Some(now));
         assert_eq!(site.status().last_retention_only.unwrap().at, now);
+    }
+
+    #[tokio::test]
+    async fn ch45_schedule_without_sender_does_not_block_local_backup_with_retention_only() {
+        let site = crate::st30_tests::run::Site::new().await;
+        let config = site.config();
+        let mut controls = controls::Controls::default();
+        controls.offsite.enabled = false;
+        controls::write(&config.controls_file(), &controls).unwrap();
+        let now = (site.clock())();
+        let schedule = Schedule {
+            pool: site.pool.clone(),
+            config,
+            lock: MaintenanceLock::default(),
+            clock: site.clock(),
+            booted_at: now - chrono::TimeDelta::hours(3),
+            progress: Arc::new(Mutex::new(BackupProgress::new(now))),
+            sender: None,
+            settings_bytes: None,
+        };
+
+        assert!(!schedule.retention_only_due().await);
     }
 
     #[tokio::test]

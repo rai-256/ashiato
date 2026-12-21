@@ -243,11 +243,20 @@
           {
             "name": "index",
             "in": "path",
-            "description": "残存コピーの番号",
+            "description": "表示したときの残存コピーの番号",
             "required": true,
             "schema": {
               "type": "integer",
               "minimum": 0
+            }
+          },
+          {
+            "name": "repository",
+            "in": "query",
+            "description": "表示した元の保管庫。位置が変わっても別の行を外さないために照合する。",
+            "required": true,
+            "schema": {
+              "type": "string"
             }
           }
         ],

@@ -2,7 +2,7 @@
 
 use axum::{
     body::Bytes,
-    extract::State,
+    extract::{Query, State},
     http::{header, HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     Json,
@@ -76,6 +76,12 @@ pub struct RetainedCopyView {
     pub unreachable: bool,
     /// 元の保管庫の行に添える、手で消す案内（保管庫の行だけ）。
     pub notice: Option<String>,
+}
+
+#[derive(Debug, Deserialize, utoipa::IntoParams)]
+pub struct RepositoryCleanupQuery {
+    /// 表示した元の保管庫。位置が変わっても別の行を外さないために照合する。
+    pub repository: String,
 }
 
 /// 元の保管庫の行に添える案内（spec「置き場や送り先を変えた後に、…出し続ける」）。
@@ -742,11 +748,12 @@ fn changed_local(request: &LocalSettingsRequest) -> Vec<&'static str> {
     changed
 }
 
-#[utoipa::path(delete, path = "/backup/leftovers/repos/{index}", operation_id = "deleteBackupLeftoverRepository", params(("index" = usize, Path, description = "残存コピーの番号")), responses((status = 200), (status = 400), (status = 404)))]
+#[utoipa::path(delete, path = "/backup/leftovers/repos/{index}", operation_id = "deleteBackupLeftoverRepository", params(("index" = usize, Path, description = "表示したときの残存コピーの番号"), RepositoryCleanupQuery), responses((status = 200), (status = 400), (status = 404)))]
 pub async fn delete_leftover_repo(
     State(app): State<crate::App>,
     headers: HeaderMap,
-    axum::extract::Path(index): axum::extract::Path<usize>,
+    axum::extract::Path(_index): axum::extract::Path<usize>,
+    Query(query): Query<RepositoryCleanupQuery>,
 ) -> Response {
     if let Err(response) = authorize_web(&app, &headers).await {
         return response;
@@ -760,13 +767,15 @@ pub async fn delete_leftover_repo(
             Ok(value) => value,
             Err(_) => return error(StatusCode::INTERNAL_SERVER_ERROR, "not_saved"),
         };
-        if index >= controls.retained.len() {
+        // 表示時の index は GET の読み直しで変わり得る。元の保管庫そのものを
+        // 照合して外す。前の置き場の行はサーバが組を数えて外す（spec・code.md R6）。
+        let Some(index) = controls
+            .retained
+            .iter()
+            .position(|copy| copy.place.is_empty() && copy.repository == query.repository)
+        else {
             return error(StatusCode::NOT_FOUND, "not_found");
-        }
-        // 外せるのは元の保管庫の行だけ。前の置き場の行はサーバが組を数えて外す（spec・code.md R6）
-        if !controls.retained[index].place.is_empty() {
-            return error(StatusCode::NOT_FOUND, "not_found");
-        }
+        };
         controls.retained.remove(index);
         if controls::write(&config.controls_file(), &controls).is_err() {
             return error(StatusCode::INTERNAL_SERVER_ERROR, "not_saved");

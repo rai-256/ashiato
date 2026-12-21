@@ -254,3 +254,4 @@ R3（壊れた `controls.json` から戻る道が無い。退避しないと残�
 - 成果物: crates/server/src/backup/settings.rs
 - 根拠: crates/server/src/backup/settings.rs:763（re-review 1 の New Breakage。Minor）
 - kind: technical
+- 処置: fixed D11

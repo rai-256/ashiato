@@ -700,10 +700,25 @@ async fn ch45_scenario_changed_destination_lists_old_repository_until_cleared() 
         assert_eq!(rows[0].1["notice"], notice);
         index = Some(rows[0].0);
     }
+    // 最初の表示の index は 0 だったが、その後の GET が別の保管庫を先に並べた。
+    // 片付ける対象は index でなく、画面が表示した URL で照合する（code.md R19）。
+    let mut controls = crate::backup::controls::read_or_default(&site.controls()).unwrap();
+    controls.retained.insert(
+        0,
+        crate::backup::controls::RetainedCopy {
+            place: String::new(),
+            repository: "rest:https://other.example:443/repo".to_owned(),
+        },
+    );
+    crate::backup::controls::write(&site.controls(), &controls).unwrap();
     let (status, _) = send(
         &app,
         Method::DELETE,
-        &format!("/backup/leftovers/repos/{}", index.unwrap()),
+        &format!(
+            "/backup/leftovers/repos/{}?repository={}",
+            index.unwrap(),
+            old_url
+        ),
         Auth::Cookie(&cookie),
         None,
         "",
@@ -711,7 +726,14 @@ async fn ch45_scenario_changed_destination_lists_old_repository_until_cleared() 
     .await;
     assert_eq!(status, StatusCode::OK);
     let settings = get_settings(&app, &cookie).await;
-    assert!(repository_rows(&settings).is_empty(), "{settings}");
+    assert_eq!(
+        repository_rows(&settings),
+        vec![(
+            0,
+            serde_json::json!({"place":"", "repository":"rest:https://other.example:443/repo", "unreachable":false, "notice":notice})
+        )],
+        "{settings}"
+    );
     assert!(!settings.to_string().contains(&old_url));
     never_connected(&old);
     never_connected(&new);
@@ -737,22 +759,22 @@ async fn ch45_scenario_clearing_repository_requires_web_login() {
     for (auth, uri, expected) in [
         (
             Auth::None,
-            "/backup/leftovers/repos/0",
+            "/backup/leftovers/repos/0?repository=rest%3Ahttps%3A%2F%2Fold.example%3A443%2Frepo",
             StatusCode::UNAUTHORIZED,
         ),
         (
             Auth::Bearer(TOKEN),
-            "/backup/leftovers/repos/0",
+            "/backup/leftovers/repos/0?repository=rest%3Ahttps%3A%2F%2Fold.example%3A443%2Frepo",
             StatusCode::FORBIDDEN,
         ),
         (
             Auth::Bearer(&satellite_token),
-            "/backup/leftovers/repos/0",
+            "/backup/leftovers/repos/0?repository=rest%3Ahttps%3A%2F%2Fold.example%3A443%2Frepo",
             StatusCode::FORBIDDEN,
         ),
         (
             Auth::Cookie(&cookie),
-            "/backup/leftovers/repos/5",
+            "/backup/leftovers/repos/5?repository=rest%3Ahttps%3A%2F%2Fold.example%3A443%2Frepo",
             StatusCode::NOT_FOUND,
         ),
     ] {

@@ -9,6 +9,11 @@ const settings = {
   offsite: { enabled: true, off_since: null, url: "rest:https://backup.example/repo", password_set: true, key_fingerprint: "ab12cd34" },
   retained: [], settings_changeable: true,
 };
+const takingStatus = {
+  local: { enabled: true, off_since: null, next_due: null, taking: "2026-12-21T02:00:00Z", now_pending: false },
+  last_success: { at: "2026-12-20T02:00:00Z", kind: "incremental", place: "default" },
+  offsite: { enabled: true, off_since: null, last_sent: null, sending: null, status: "ready", key_fingerprint: "ab12cd34" },
+};
 async function open(page: Page, givenSettings?: unknown): Promise<void> {
   if (givenSettings !== undefined) {
     await page.route("**/api/backup/settings", (route) => route.fulfill({ json: givenSettings }));
@@ -52,7 +57,7 @@ async function answerAlerts(page: Page, alerts: Array<{ alert_id: number; domain
 }
 
 // Scenario: 設定画面に、書き出しの次にバックアップの節があり、状態が 2 行で出る
-test("バックアップの節と状態の2行", async ({ page }) => { await open(page); const exportHeading = page.getByRole("heading", { name: "全記録の書き出し" }); await expect(exportHeading).toBeVisible(); const p = panel(page); await expect(p.getByRole("heading", { name: "バックアップ" })).toBeVisible(); await expect(p.locator("[data-testid^=backup-status]")).toHaveCount(2); await expect(p.getByTestId("backup-status-local")).toContainText("拠点内:"); await expect(p.getByTestId("backup-status-offsite")).toContainText("拠点外:"); expect(await exportHeading.evaluate((node) => Boolean(node.compareDocumentPosition(document.querySelector('[data-testid="backup-section"]')!) & 4))).toBe(true); });
+test("バックアップの節と状態の2行", async ({ page }) => { await page.route("**/api/backup-status", (route) => route.fulfill({ json: takingStatus })); await open(page, settings); const exportHeading = page.getByRole("heading", { name: "全記録の書き出し" }); await expect(exportHeading).toBeVisible(); const p = panel(page); await expect(p.getByRole("heading", { name: "バックアップ" })).toBeVisible(); await expect(p.locator("[data-testid^=backup-status]")).toHaveCount(2); await expect(p.getByTestId("backup-status-local")).toContainText("拠点内:"); await expect(p.getByTestId("backup-status-local")).toContainText("・取っています"); await expect(p.getByTestId("backup-status-offsite")).toContainText("拠点外:"); expect(await exportHeading.evaluate((node) => Boolean(node.compareDocumentPosition(document.querySelector('[data-testid="backup-section"]')!) & 4))).toBe(true); });
 // Scenario: タブを切り替えると、選んだ側の操作だけが出る
 test("タブを切り替える", async ({ page }) => { await open(page, settings); const p = panel(page); const local = p.getByRole("tab", { name: "拠点内" }); const offsite = p.getByRole("tab", { name: "拠点外" }); await expect(local).toHaveAttribute("aria-selected", "true"); await offsite.click(); await expect(offsite).toHaveAttribute("aria-selected", "true"); await expect(p.getByTestId("backup-offsite-controls")).toBeVisible(); await expect(p.getByTestId("backup-local-controls")).toHaveCount(0); await local.click(); await expect(p.getByTestId("backup-local-controls")).toBeVisible(); });
 // Scenario: 予定を変えて保存すると、パスワードを聞かずに保存される
