@@ -58,6 +58,7 @@
 - 判定: NOT ADDRESSED（re-review 1 @2a422cba62857f0c988660a010f139af3f482681）: 状態 1 行目の「・取っています」(BackupPanel.tsx:50, messages.ts:151)を観る試験が web/e2e にも web/src/__tests__ にも無い（grep が空）。3 か所のうち 1 か所は消しても落ちない。
 - 判定: ADDRESSED（re-review 2 @0343c26956b90f09a56e5c729eb5f75c0807ad88）
 - 判定: NOT ADDRESSED（re-review 6 @9202e345b22fd27b76cdf43e155d9d827c8d21c8）: web/e2e/ch45-backup-controls.spec.ts:89-90 の Scenario の試験が毎回落ちる。拠点内のタブに無い「今すぐ送る」（BackupPanel.tsx:123-128）を待つため。logs/20261222-055056-e2e45.log:105-152 は 1 failed / 18 passed。後ろの「1 回だけ」「押せるように戻る」は実行されず、CI（ci.yml:439）も赤になる
+- 判定: NOT ADDRESSED（re-review 7 @f49739d7163f7ce10d18c3bc94070954b7cf1610）: web/e2e/ch45-backup-controls.spec.ts:91 の Scenario「保存した rest-server のパスワードは、入力に戻らず、保存済みと出る」の試験は、URL とパスワードを入れて保存する操作が無いまま（指摘の 1 項目め。spec.md:606-609 の WHEN / THEN）。toHaveValue("") は開いた直後の空を見るだけで、web/src/BackupPanel.tsx:73 の setOffsitePassword("") を消しても落ちる試験が無い（コードから読んだもの）。:95 の落ちる試験は直り（20 passed）、指摘の 3 か所の削除は検出される。
 
 ## R3. `controls.json` が壊れると、画面から直す道が無く、バックアップは止まったままになる（D18 の「画面で保存し直せば読める形に書き直す」が無い）
 - 処置: fixed 5.1
@@ -175,6 +176,7 @@ R3（壊れた `controls.json` から戻る道が無い。退避しないと残�
 - 判定: ADDRESSED（re-review 1 @2a422cba62857f0c988660a010f139af3f482681）
 - 判定: ADDRESSED（re-review 2 @0343c26956b90f09a56e5c729eb5f75c0807ad88）
 - 判定: ADDRESSED（re-review 6 @9202e345b22fd27b76cdf43e155d9d827c8d21c8）
+- 判定: ADDRESSED（re-review 7 @f49739d7163f7ce10d18c3bc94070954b7cf1610）
 
 ## R8. After the user changes the backup place in the UI, take-now and send-now still write to the old place. `begin` clones `app.backup`, the config fixed at startup. The scheduler reloads its config from server.json (`reload_settings`), but `run_now`, `planned_kind` and the send-now `set_dir` keep the stale `chosen` sets_dir. Fix: rebuild the config with `reload_config_from_settings` (or `refreshed_config`) before calling `run_now`, as the scheduler does.
 - 処置: fixed D13
@@ -244,6 +246,7 @@ R3（壊れた `controls.json` から戻る道が無い。退避しないと残�
 - 判定: ADDRESSED（re-review 1 @2a422cba62857f0c988660a010f139af3f482681）
 - 判定: ADDRESSED（re-review 2 @0343c26956b90f09a56e5c729eb5f75c0807ad88）
 - 判定: ADDRESSED（re-review 6 @9202e345b22fd27b76cdf43e155d9d827c8d21c8）
+- 判定: ADDRESSED（re-review 7 @f49739d7163f7ce10d18c3bc94070954b7cf1610）
 
 ## R14. On Windows, the place the user just chose is listed as a leftover copy on every page load. `SETS = "ashiato-backups/sets"` is joined in one piece, so `selection.sets.display()` is `E:\ashiato-backups/sets` with a forward slash. `put_local` stores that string in `chosen_place_snapshot` and compares it in `retain(copy.place != now_place)`. `response_settings` compares it as a string against `config.chosen.sets_dir`, which is `E:\ashiato-backups\sets`. The strings never match, so each GET pushes the current place into `retained`, and because it holds sets it is never pruned. Fix: build the path with `.join("ashiato-backups").join(sets_name)`, or compare `Path`s instead of display strings.
 - 処置: fixed D13
@@ -366,6 +369,7 @@ reviewer の判定: Ready to merge = No（直してから）。R22 と R23 は�
 - 判定: ADDRESSED（re-review 4 @11e4fcd2fccd7e2fe39d963b6dbb2266e049fc50）
 - 判定: NOT ADDRESSED（re-review 5 @52552d6342495578d584a669fe048ac913d5d4fb）: ドライブ直下は直った（settings.rs:395-396）。インストーラで選んだフォルダ（E:\keep）は place.rs:124 の drive.place に一致せず、BackupPanel.tsx:116 は既定とドライブの行しか描かないので、選んだ形で出ない（D13・指摘の根拠の後半）
 - 判定: ADDRESSED（re-review 6 @9202e345b22fd27b76cdf43e155d9d827c8d21c8）
+- 判定: ADDRESSED（re-review 7 @f49739d7163f7ce10d18c3bc94070954b7cf1610）
 
 ## R25. インストーラで置き場・送り先を変えたことの検出が、画面の PUT が書いた控えにしか依らない。足した後に控えを揃えないので、片付けた行が次の GET で戻る
 - 処置: fixed D11
@@ -386,6 +390,7 @@ reviewer の判定: Ready to merge = No（直してから）。R22 と R23 は�
 - 判定: ADDRESSED（re-review 4 @11e4fcd2fccd7e2fe39d963b6dbb2266e049fc50）
 - 判定: ADDRESSED（re-review 5 @52552d6342495578d584a669fe048ac913d5d4fb）
 - 判定: ADDRESSED（re-review 6 @9202e345b22fd27b76cdf43e155d9d827c8d21c8）
+- 判定: ADDRESSED（re-review 7 @f49739d7163f7ce10d18c3bc94070954b7cf1610）
 
 ## R27. R8 と同じ型の残り: 状態と異常の判定が、起動したときの設定を使い続ける
 - 処置: fixed D8
@@ -438,6 +443,7 @@ reviewer の判定: Ready to merge = No（直してから）。R22 と R23 は�
 - 判定: NOT ADDRESSED（re-review 4 @11e4fcd2fccd7e2fe39d963b6dbb2266e049fc50）: controls.rs:118-121（T1 F13）、mod.rs:580（T2 F6）、now.rs:150,159（T4 F13）、server_alert_notice.rs:571（T8 F1）が残り、見送る理由も無い
 - 判定: NOT ADDRESSED（re-review 5 @52552d6342495578d584a669fe048ac913d5d4fb）: T1 F13: controls.rs:118 は変わらない。T4 F13: docs/openapi.json が未更新で take-now/send-now は 202/403/409 のまま
 - 判定: ADDRESSED（re-review 6 @9202e345b22fd27b76cdf43e155d9d827c8d21c8）
+- 判定: ADDRESSED（re-review 7 @f49739d7163f7ce10d18c3bc94070954b7cf1610）
 
 ## final review の付記（指摘ではない）
 - HEAD での workspace の試験の緑は未確認。evidence.jsonl の最後の PASS は d03bc309c（settle の直し a5addade1 より前）。reviewer の別の worktree では DB が起動しておらず、`ch45_` の 60 本が基盤の理由で落ち、DB を使わない 100 本は通った
@@ -536,3 +542,4 @@ reviewer の判定: Ready to merge = No（直してから）。R22 と R23 は�
 - 成果物: web/src/BackupPanel.tsx
 - 根拠: web/src/BackupPanel.tsx:140（re-review 6 の New Breakage。Minor）
 - kind: technical
+- 判定: ADDRESSED（re-review 7 @f49739d7163f7ce10d18c3bc94070954b7cf1610）
