@@ -476,8 +476,12 @@ run_windows() {
 
   # (3) サーバを止め、7 時間前に積んだ未送信を置いて起こす。送れない通知を出した覚えが残る
   echo "== 場面: $scenario_notice"
-  sc.exe stop ashiato-server >/dev/null || fail_scenario "$scenario_notice（サーバを止められない）"
+  # サーバのサービスには回復（10 秒後に起こし直す。自分で止まったときも効く failureflag）があり、止めても
+  # 起き直すことがある（2026-12-22 run 50898552712: 止めた後に収集アプリが送れていた）。場面の間は無効にして止める
+  sc.exe config ashiato-server start= disabled >/dev/null || fail_scenario "$scenario_notice（サーバを無効にできない）"
+  sc.exe stop ashiato-server >/dev/null || true
   for _ in $(seq 1 60); do sc.exe query ashiato-server | tr -d '\r' | grep -q 'STOPPED' && break; sleep 1; done
+  sc.exe query ashiato-server | tr -d '\r' | grep -q 'STOPPED' || fail_scenario "$scenario_notice（サーバが止まらない）"
   rm -f "$state_dir/unsent-notice.json"
   seed_backlog "$state_dir" "$backlog_rows" || fail_scenario "$scenario_notice（積めない）"
   age_enqueue_ledger "$state_dir" || fail_scenario "$scenario_notice（控えを古くできない）"
@@ -488,7 +492,10 @@ run_windows() {
     if process_alive "$notice_pid"; then echo '収集アプリ: 動いている' >&2; else echo '収集アプリ: 止まっている' >&2; fi
     grep -hE 'unsent_notice|send|refused|already' "$state_dir/collector.log" 2>/dev/null | tail -n 10 >&2 || true
   }
+  # 場面の間にサーバが起き直していないか（起き直していれば送れてしまい、通知の判定が意味を持たない）
+  sc.exe query ashiato-server | tr -d '\r' | grep -q 'STOPPED' || fail_scenario "$scenario_notice（場面の間にサーバが起き直した）"
   kill_owned_pid "$notice_pid" || true
+  sc.exe config ashiato-server start= auto >/dev/null || true
   service_running_after_start || true
 
   echo "== 場面: $scenario_pid"
