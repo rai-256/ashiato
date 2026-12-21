@@ -131,9 +131,12 @@ start_collector() {
   native_exe=$(native_path "$exe")
   native_log=$(native_path "$log")
   native_err=$(native_path "$log.err")
+  # PID はファイルに受けて読む。リダイレクトつきの Start-Process は子に handle を継承させるので、
+  # $(...) の pipe に直に書かせると、収集アプリが生きている間 pipe が閉じず止まる（2026-12-22 run 50867970620）
   powershell.exe -NoProfile -NonInteractive -Command \
-    "(Start-Process -FilePath '$(ps_quote "$native_exe")' -ArgumentList '--collect' -RedirectStandardOutput '$(ps_quote "$native_log")' -RedirectStandardError '$(ps_quote "$native_err")' -PassThru).Id" |
-    tr -d '\r\n'
+    "(Start-Process -FilePath '$(ps_quote "$native_exe")' -ArgumentList '--collect' -RedirectStandardOutput '$(ps_quote "$native_log")' -RedirectStandardError '$(ps_quote "$native_err")' -PassThru).Id" \
+    >"$log.pid" 2>"$log.pid.err" </dev/null
+  tr -d '\r\n' <"$log.pid"
 }
 
 # 引数なしの起動は「起こす側」の窓で、見回りの子（--collect）を起こして結果を待ち、終わる。
