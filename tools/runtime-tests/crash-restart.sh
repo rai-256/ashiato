@@ -11,7 +11,10 @@ test_name=crash-restart
 xfail="$root/tools/runtime-tests/xfail.sh"
 work=
 
+other_pid=
 cleanup() {
+  # 途中で返ったときも、試験が起こした別プロセスを残さない（残ると置き場を消せない）
+  [[ -z "$other_pid" ]] || taskkill.exe /F /PID "$other_pid" >/dev/null 2>&1 || true
   [[ -z "$work" ]] || rm -rf "$work"
 }
 trap cleanup EXIT
@@ -53,11 +56,11 @@ server_restart_ok() {
 notification_ok() {
   local file=$1
   [[ -s "$file" ]] || return 1
-  python3 -c '
+  python3 - "$file" 2>/dev/null <<'PY'
 import json, sys
 data = json.load(open(sys.argv[1], encoding="utf-8"))
 sys.exit(0 if isinstance(data, dict) and isinstance(data.get("notified_at"), str) and data["notified_at"] else 1)
-' "$file" 2>/dev/null
+PY
 }
 
 collector_started_ok() {
@@ -110,6 +113,17 @@ service_pid() {
     toupper($1) ~ /PID/ { gsub(/ /, "", $2); print $2; exit }'
 }
 
+# サービスを起こし直して RUNNING になるまで待つ。強制終了の後はサービスの回復の設定で既に起きていることがある
+# （そのとき sc start は「既に動いている」で落ちる）ので、sc start の rc でなく状態で見る
+service_running_after_start() {
+  sc.exe start ashiato-server >/dev/null 2>&1 || true
+  for _ in $(seq 1 90); do
+    sc.exe query ashiato-server | tr -d '\r' | grep -q 'RUNNING' && return 0
+    sleep 1
+  done
+  return 1
+}
+
 start_collector() {
   local exe=$1 log=$2
   local native_exe native_log native_err
@@ -157,10 +171,16 @@ db_duplicates() {
   db_query "SELECT count(*) - count(DISTINCT content_hash) FROM core.event WHERE logical_source = 'c02-window' AND device_id = '$device'"
 }
 
+# 止まっていた期間は、起こした収集アプリが前の印（last-seen）から今までを powered-off の記録で送る
+# （marker::powered_off_span）。core.coverage_span は端末を持たないので使わない。起こし直した時刻より後に入った分を数える
+db_now() {
+  db_query "SELECT now()::text"
+}
+
 db_downtime() {
-  local device=${ASHIATO_CRASH_RESTART_DEVICE_ID:-}
-  [[ -n "$device" ]] || return 2
-  db_query "SELECT count(*) FROM core.coverage_span c JOIN core.source s ON s.logical_source = c.logical_source WHERE s.device_id = '$device' AND c.kind = 'stopped' AND c.started_at >= now() - interval '10 minutes'"
+  local since=$1 device=${ASHIATO_CRASH_RESTART_DEVICE_ID:-}
+  [[ -n "$device" && -n "$since" ]] || return 2
+  db_query "SELECT count(*) FROM core.event WHERE logical_source = 'c02-window' AND device_id = '$device' AND payload->>'kind' = 'powered-off' AND ingest_time >= '$since'::timestamptz"
 }
 
 db_row_count() {
@@ -196,9 +216,9 @@ wait_for_ids() {
 }
 
 wait_for_downtime() {
-  local count
-  for _ in $(seq 1 "${1:-180}"); do
-    count=$(db_downtime) || return 2
+  local since=$1 count
+  for _ in $(seq 1 "${2:-180}"); do
+    count=$(db_downtime "$since") || return 2
     [[ "$count" =~ ^[0-9]+$ ]] && (( count >= 1 )) && return 0
     sleep 1
   done
@@ -218,11 +238,13 @@ wait_for_notice() {
 # 送りかけを消さない）。それ以外は置き場を積み直す。
 seed_backlog() {
   local state_dir=$1 rows=$2 mode=${3:-replace} template=${ASHIATO_CRASH_RESTART_BACKLOG_TEMPLATE:-}
-  [[ -n "$state_dir" && -n "$template" && -r "$template" ]] || return 2
-  mkdir -p "$state_dir"
+  [[ -n "$state_dir" ]] || { echo '未送信の置き場（ASHIATO_CRASH_RESTART_STATE_DIR）が無い' >&2; return 2; }
+  [[ -n "$template" && -r "$template" ]] || { echo "未送信の雛形を読めない: ${template:-（未設定）}" >&2; return 2; }
+  mkdir -p "$state_dir" || { echo "未送信の置き場を作れない: $state_dir" >&2; return 2; }
   # 積むたびに識別子・時刻・本文を新しくする。雛形のままだと前の場面と同じ識別子になり、受け口が重ねて入れず
   # 行数が増えない（場面の「送り始めた」を見られない）。本文が同じだと content_hash の重複に数えられる
-  python3 -c '
+  local err=${work:-${TMPDIR:-/tmp}}/seed.err
+  python3 - "$template" "$state_dir/outbox.jsonl" "$state_dir/outbox.enq.jsonl" "$mode" "$rows" 2>"$err" <<'PY' || { echo "未送信を積めない: $(head -c 400 "$err" | tr '\n' ' ')" >&2; return 1; }
 import json, sys, uuid
 from datetime import datetime, timedelta, timezone
 template, outbox, enq, mode, limit = sys.argv[1:6]
@@ -246,7 +268,7 @@ with open(outbox, flag, encoding="utf-8", newline="\n") as out, open(enq, flag, 
     for row in rows:
         out.write(json.dumps(row, separators=(",", ":"), ensure_ascii=False) + "\n")
         led.write(json.dumps({"id": row["id"], "at": stamp}) + "\n")
-' "$template" "$state_dir/outbox.jsonl" "$state_dir/outbox.enq.jsonl" "$mode" "$rows"
+PY
 }
 
 outbox_ids() {
@@ -299,7 +321,7 @@ run_windows() {
   mkdir -p "${other_exe%/*}" "$work/other-state"; cp "$collector" "$other_exe"
   powershell.exe -NoProfile -NonInteractive -Command \
     "\$env:ASHIATO_STATE_DIR = '$(ps_quote "$(native_path "$work/other-state")")'; \$env:ASHIATO_DEVICE_ID = 'runtime-other'; (Start-Process -FilePath '$(ps_quote "$(native_path "$other_exe")")' -ArgumentList '--collect' -PassThru).Id" >"$work/other.pid"
-  local other_pid; other_pid=$(tr -d '\r\n' <"$work/other.pid")
+  other_pid=$(tr -d '\r\n' <"$work/other.pid")
   [[ "$other_pid" =~ ^[0-9]+$ ]] || { echo "$scenario_pid" >&2; return 1; }
 
   state_dir=${ASHIATO_CRASH_RESTART_STATE_DIR:-}
@@ -340,12 +362,14 @@ run_windows() {
   sleep 300
   seed_backlog "$state_dir" "$backlog_rows" append || fail_scenario "$scenario_late（積めない）"
   before=$(printf '%s\n%s\n' "$before" "$(outbox_ids "$state_dir")")
+  local restarted_at
+  restarted_at=$(db_now) || fail_scenario "$scenario_late（DB を読めない）"
   owned_pid=$(start_collector "$collector" "$work/collector-late-restart.out")
   wait_for_ids "$before" || true
-  wait_for_downtime || true
+  wait_for_downtime "$restarted_at" || true
   after_late=$(db_ids) || fail_scenario "$scenario_late（DB を読めない）"
   duplicate=$(db_duplicates) || fail_scenario "$scenario_late（DB を読めない）"
-  downtime=$(db_downtime) || fail_scenario "$scenario_late（DB を読めない）"
+  downtime=$(db_downtime "$restarted_at") || fail_scenario "$scenario_late（DB を読めない）"
   collector_restart_ok "$before" "$after_late" "$duplicate" "$([[ "$downtime" =~ ^[0-9]+$ && "$downtime" -ge 1 ]] && echo 1 || echo 0)" 1 \
     || fail_scenario "$scenario_late（欠けか重複か止まっていた期間が無い: downtime=$downtime）"
   kill_owned_pid "$owned_pid" || true
@@ -360,7 +384,7 @@ run_windows() {
     if [[ "$server_pid" =~ ^[0-9]+$ && "$server_pid" != 0 ]]; then
       kill_owned_pid "$server_pid" || fail_scenario "$scenario_server（止められない）"
       sleep 3
-      sc.exe start ashiato-server >/dev/null || fail_scenario "$scenario_server（起こし直せない）"
+      service_running_after_start || fail_scenario "$scenario_server（起こし直せない）"
     else
       fail_scenario "$scenario_server（サーバの PID が無い）"
     fi
@@ -377,6 +401,7 @@ run_windows() {
   # (3) サーバを止め、7 時間前に積んだ未送信を置いて起こす。送れない通知を出した覚えが残る
   echo "== 場面: $scenario_notice"
   sc.exe stop ashiato-server >/dev/null || fail_scenario "$scenario_notice（サーバを止められない）"
+  for _ in $(seq 1 60); do sc.exe query ashiato-server | tr -d '\r' | grep -q 'STOPPED' && break; sleep 1; done
   rm -f "$state_dir/unsent-notice.json"
   seed_backlog "$state_dir" "$backlog_rows" || fail_scenario "$scenario_notice（積めない）"
   age_enqueue_ledger "$state_dir" || fail_scenario "$scenario_notice（控えを古くできない）"
@@ -387,7 +412,7 @@ run_windows() {
     grep -h 'unsent_notice' "$state_dir/collector.log" 2>/dev/null | tail -n 5 >&2 || true
   }
   kill_owned_pid "$notice_pid" || true
-  sc.exe start ashiato-server >/dev/null 2>&1 || true
+  service_running_after_start || true
 
   echo "== 場面: $scenario_pid"
   other_state=alive
