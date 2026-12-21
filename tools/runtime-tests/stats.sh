@@ -87,18 +87,28 @@ restore_dump() {
       dirs=(/sets/$(basename "$copy")/db)
       input_root="$(dirname "$copy")"
     fi
-    mkdir -p "$work/pgdata"
-    docker run --rm --name "ashiato-runtime-stats-combine-$$" \
-      --user "$(id -u):$(id -g)" -v "$input_root:/sets:ro" -v "$work:/work" "$image" \
-      pg_combinebackup "${dirs[@]}" -o /work/pgdata >"$stdout_file" 2>"$stderr_file" \
-      || fail_stage "戻し" "$stderr_file"
+    # 写しも組み直した DB も、ホストのフォルダでなく docker の volume に置く。ホストのフォルダへ別の uid の
+    # コンテナが書くと、作業箱（dind。uid の対応がずれる）の中で読めず消せない（2026-12-22 の verify-run 10.3）。
+    # 写しは docker cp で入れる（読むのは docker の CLI。持ち主はコンテナの root になる）。
     docker rm -f "$container" >/dev/null 2>&1 || true
     docker volume rm "$volume" >/dev/null 2>&1 || true
-    container=''
-    volume=''
+    docker volume create "$volume" >/dev/null
     container="ashiato-runtime-stats-$$"
-    docker run -d --name "$container" --user "$(id -u):$(id -g)" \
-      -v "$work/pgdata:/var/lib/postgresql/data" "$image" >/dev/null \
+    docker run -d --name "$container" -v "$volume:/var/lib/postgresql/data" \
+      --entrypoint sleep "$image" infinity >/dev/null 2>"$stderr_file" || fail_stage "戻し" "$stderr_file"
+    local dir
+    for dir in "${dirs[@]}"; do
+      name=${dir#/sets/}; name=${name%/db}
+      docker exec "$container" mkdir -p "/sets/$name" 2>"$stderr_file" || fail_stage "戻し" "$stderr_file"
+      docker cp "$input_root/$name/db" "$container:/sets/$name/db" >/dev/null 2>"$stderr_file" \
+        || fail_stage "戻し" "$stderr_file"
+    done
+    docker exec "$container" pg_combinebackup "${dirs[@]}" -o /var/lib/postgresql/data \
+      >"$stdout_file" 2>"$stderr_file" || fail_stage "戻し" "$stderr_file"
+    docker exec "$container" sh -c 'chown -R postgres:postgres /var/lib/postgresql/data && chmod 700 /var/lib/postgresql/data' \
+      >"$stdout_file" 2>"$stderr_file" || fail_stage "戻し" "$stderr_file"
+    docker rm -f "$container" >/dev/null 2>&1 || true
+    docker run -d --name "$container" -v "$volume:/var/lib/postgresql/data" "$image" >/dev/null \
       2>"$stderr_file" || fail_stage "戻し" "$stderr_file"
     wait_for_db || fail_stage "戻し" "$stderr_file"
     return 0
