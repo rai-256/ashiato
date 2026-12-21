@@ -568,8 +568,15 @@ where
         (AlertKind::OffsiteOffLong, Some(at)) => {
             format!("{at} から送っていません。設定のバックアップで入れ直せます")
         }
-        (AlertKind::BackupOffLong | AlertKind::OffsiteOffLong, None) => unreachable!(),
-        (AlertKind::Unreadable, _) => unreachable!(),
+        (AlertKind::BackupOffLong, None) => {
+            "拠点内のバックアップを切っています。設定のバックアップで入れ直せます".into()
+        }
+        (AlertKind::OffsiteOffLong, None) => {
+            "拠点外へのバックアップを切っています。設定のバックアップで入れ直せます".into()
+        }
+        (AlertKind::Unreadable, _) => {
+            "サーバのバックアップの設定か状態の記録を確かめてください".into()
+        }
     }
 }
 

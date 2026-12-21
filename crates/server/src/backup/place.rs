@@ -116,7 +116,7 @@ pub fn format_drive(
 }
 
 /// テスト差し込みまたは実機からドライブ一覧を作る。
-pub fn drives(current: Option<&Path>) -> Vec<DriveView> {
+pub fn drives(current: Option<&Path>, state: Option<&Path>) -> Vec<DriveView> {
     let mut result = test_drives().unwrap_or_else(real_drives);
     for drive in &mut result {
         drive.place = current.and_then(|path| {
@@ -125,7 +125,7 @@ pub fn drives(current: Option<&Path>) -> Vec<DriveView> {
                 .filter(|sets| path == sets)
                 .map(|p| p.display().to_string())
         });
-        if let (Some(path), Some(root)) = (current, drive_root(&drive.name)) {
+        if let (Some(path), Some(root)) = (state, drive_root(&drive.name)) {
             if path.starts_with(root) {
                 drive.reason = Some("same_drive".to_owned());
             }
@@ -257,7 +257,7 @@ pub fn selected_sets(value: &str, sets_name: &str) -> Result<PathBuf, &'static s
         return Err("invalid");
     }
     let root = drive_root(value).ok_or("not_ready")?;
-    if let Some(drive) = drives(None)
+    if let Some(drive) = drives(None, None)
         .into_iter()
         .find(|drive| drive.name.eq_ignore_ascii_case(value))
     {

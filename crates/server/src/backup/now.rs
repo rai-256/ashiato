@@ -147,7 +147,7 @@ async fn accepted(
     StatusCode::ACCEPTED.into_response()
 }
 
-#[utoipa::path(post, path = "/backup/take-now", operation_id = "takeBackupNow", request_body = (), responses((status = 202), (status = 409)))]
+#[utoipa::path(post, path = "/backup/take-now", operation_id = "takeBackupNow", request_body = (), responses((status = 202), (status = 401), (status = 403), (status = 409), (status = 415)))]
 pub async fn take_now(
     State(app): State<crate::App>,
     headers: HeaderMap,
@@ -156,7 +156,7 @@ pub async fn take_now(
     accepted(State(app), headers, body, SetOrigin::Now).await
 }
 
-#[utoipa::path(post, path = "/backup/offsite/send-now", operation_id = "sendBackupNow", request_body = (), responses((status = 202), (status = 409)))]
+#[utoipa::path(post, path = "/backup/offsite/send-now", operation_id = "sendBackupNow", request_body = (), responses((status = 202), (status = 401), (status = 403), (status = 409), (status = 415)))]
 pub async fn send_now(
     State(app): State<crate::App>,
     headers: HeaderMap,

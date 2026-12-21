@@ -19,3 +19,19 @@
 - `cargo test -p ashiato-server --lib ch45_controls_` — rc=0、5 passed。
 - `cargo test -p ashiato-collector-windows --lib ch45_notice_` — rc=0、3 passed。
 - Android の `*Ch45OffNoticeTest*` は Gradle のコンパイル完了まで進んだが、この sandbox の実行枠がテスト完了前に切れた。ログ: `.superpowers/sdd/logs/20261222-045525-ch45-settle-android.log`。
+
+## R27–R37（re-review 4 の再処置）
+
+- 設定を読み直した後の `no_key` 判定と状態のサイズキャッシュを、起動時の設定ではなく現在の設定と共有キャッシュに揃えた（R27, R33）。
+- ドライブの選択済み表示と「状態の置き場と同じドライブ」の表示を別の基準で渡し、選んだ E: に誤って `same_drive` が付かないようにした（R32）。
+- 更新印を待つ間は保守ロックを保持せず、取得後に印を再確認するようにした。保持だけの回は取得中表示を立てない（R30, R35）。
+- OpenAPI の今すぐ操作の応答を実装と一致させ、通知本文の到達不能分岐を安全な文言へ替え、clippy の警告を解消した（R30, R31）。
+- 送り先が無いとき receipt から残存コピーを再作成しないようにし、送り手を作れないが送り先設定はある経路を試験した（R36, R37）。
+
+## 実行した検証（re-review 4）
+
+- `cargo clippy -p ashiato-server --lib -- -D warnings` — rc=0。
+- `cargo test -p ashiato-server --lib backup::now::tests::ch45_now_` — rc=0、19 passed。
+- `cargo test -p ashiato-server --lib backup::tests::ch45_schedule_without_sender_does_not_block_local_backup_with_retention_only` — rc=0、1 passed。
+- `cargo test -p ashiato-collector-windows --lib ch45_notice_` — rc=0、3 passed。
+- `cargo test -p ashiato-server --lib ch45_` — rc=1。ST31 rest-server が未起動の 9 本と既存の環境依存 2 本が失敗（ログ: `.superpowers/sdd/logs/20261222-050601-ch45-settle-server.log`）。

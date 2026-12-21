@@ -168,6 +168,11 @@ pub struct BackupSets {
     pub bytes: u64,
 }
 
+/// 設定を読み直しても、状態の口が持つ組の大きさの控えは引き継ぐ。
+pub(crate) fn retain_size_cache(config: &mut BackupConfig, previous: &BackupConfig) {
+    config.sizes = previous.sizes.clone();
+}
+
 /// 選んだ置き場に届かなかった回。
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct BackupChosenUnavailable {

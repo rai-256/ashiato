@@ -1154,7 +1154,6 @@ pub async fn run_to_with_origin(
     } else {
         Err(FailureReason::DbCopyFailed)
     };
-    let result = result;
     // サーバが止まるので途中でやめた回は、途中で落ちた回と同じに数える（失敗に残さない。D55（仮））
     if result.is_err() && config.stop.is_requested() {
         return result;
@@ -1471,6 +1470,7 @@ fn delete_sets(sets_dir: &Path, names: &[SetName]) -> io::Result<()> {
 
 /// 1 つの組を書く。失敗した回の置き場が印の合う置き場でなくなっていれば、書きかけを残さない
 /// （替わった先のフォルダに DB と原本の写しを置いていかない。code.md R34）。
+#[allow(clippy::too_many_arguments)]
 async fn take(
     pool: &PgPool,
     config: &BackupConfig,

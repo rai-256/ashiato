@@ -400,36 +400,43 @@ reviewer の判定: Ready to merge = No（直してから）。R22 と R23 は�
 ## settle_review（re-review 4 @11e4fcd）: 処置の直しが新しく壊したもの
 
 ## R31. `cargo clippy -p ashiato-server --lib -- -D warnings` が 2 件のエラーで落ちる。`let result = result;`（redundant_locals）と、run.rs:1474 の `take` の引数 8 個（too_many_arguments）。CI（.github/workflows/ci.yml:159）も `-D warnings` で走らせる。
+- 処置: fixed 12.2
 - 成果物: crates/server/src/backup/run.rs
 - 根拠: crates/server/src/backup/run.rs:1157（re-review 4 の New Breakage。Important）
 - kind: technical
 
 ## R32. `drives()` に今の置き場を渡すため、`same_drive`（place.rs:128-131）が選んだドライブに付く。E: を選ぶと E: に「同じドライブです。ドライブの故障は守りません」と出て、状態の置き場の C: からは消える。spec:390・586 に反する。今の置き場と状態の置き場を分けて渡す。
+- 処置: fixed D13
 - 成果物: crates/server/src/backup/settings.rs
 - 根拠: crates/server/src/backup/settings.rs:393（re-review 4 の New Breakage。Important）
 - kind: technical
 
 ## R33. `current_config` は ASHIATO_SETTINGS_PATH があると設定を作り直し、`sizes` が毎回空になる（run.rs:359）。本番では /backup-status のたびに全部の組の大きさを数え直す。`app.backup` の `sizes` を引き継ぐ。
+- 処置: fixed D8
 - 成果物: crates/server/src/backup/status.rs
 - 根拠: crates/server/src/backup/status.rs:179（re-review 4 の New Breakage。Important）
 - kind: technical
 
 ## R34. Scenario の印が NowGate の錠だけを見る試験（:256, :266, :366）と定数どうしを比べる試験（:426）へ移った。組も送りも作らない試験が Scenario を担保していることになり、Global Constraints の「印は全部を観る試験にだけ」に反する。
+- 処置: fixed 12.2
 - 成果物: crates/server/src/backup/now.rs
 - 根拠: crates/server/src/backup/now.rs:256（re-review 4 の New Breakage。Important）
 - kind: technical
 
 ## R35. 保守の錠を取ったまま、更新の印が消えるのを上限なしで待つ。錠は削除後の詰め直しと共有している（lib.rs:5812-5850）ので、印が残ると保守が止まり、NowGate も busy のままになる。錠の外で待ち、錠を取った後に確かめ直す。この待ちを観る試験も無い。
+- 処置: fixed D6
 - 成果物: crates/server/src/backup/mod.rs
 - 根拠: crates/server/src/backup/mod.rs:102（re-review 4 の New Breakage。Important）
 - kind: technical
 
 ## R36. 足した試験の Site の設定には ASHIATO_OFFSITE_URL が無い（st30_tests.rs:693-723）。`repository.is_none()` だけで false になるので、`!has_sender` を消しても通る。
+- 処置: fixed 3.1
 - 成果物: crates/server/src/backup/mod.rs
 - 根拠: crates/server/src/backup/mod.rs:1094（re-review 4 の New Breakage。Minor）
 - kind: technical
 
 ## R37. ASHIATO_OFFSITE_URL が無く receipt がある場合、控えは None に戻り、次の GET で receipt から行がまた足される。「片付けた」行が戻る。
+- 処置: fixed D11
 - 成果物: crates/server/src/backup/settings.rs
 - 根拠: crates/server/src/backup/settings.rs:295（re-review 4 の New Breakage。Minor）
 - kind: technical

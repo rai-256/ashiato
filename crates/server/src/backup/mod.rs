@@ -99,11 +99,16 @@ pub(crate) async fn run_now(
     progress: Option<SharedProgress>,
 ) {
     let previous_started_at = read_status(&config).last_attempt;
-    let _held = lock.lock().await;
-    // 更新の書き換えと競合した要求は捨てず、印が消えてから同じ錠の下で判定する。
-    while config.update_mark.try_exists().unwrap_or(false) {
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-    }
+    // 印を消す更新もこの錠を使うため、待つ間は錠を取らない。
+    let _held = loop {
+        while config.update_mark.try_exists().unwrap_or(false) {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        let held = lock.lock().await;
+        if !config.update_mark.try_exists().unwrap_or(false) {
+            break held;
+        }
+    };
     let now = clock();
     let requested = if origin == SetOrigin::SendNow {
         plan::SetKind::Full
@@ -576,9 +581,6 @@ impl Schedule {
             let Ok(_held) = self.lock.try_lock() else {
                 return;
             };
-            if let Ok(mut progress) = self.progress.lock() {
-                progress.begin_run((self.clock)());
-            }
             let started = (self.clock)();
             if let Err(_error) = run::run_retention_only(&self.config, started).await {
                 tracing::warn!(kind = "backup_retention_failed", "保持だけの回に失敗");
@@ -596,9 +598,6 @@ impl Schedule {
                     }
                 })
                 .await;
-            }
-            if let Ok(mut progress) = self.progress.lock() {
-                progress.finish_run();
             }
             return;
         }
@@ -1093,7 +1092,9 @@ mod tests {
     #[tokio::test]
     async fn ch45_schedule_without_sender_does_not_block_local_backup_with_retention_only() {
         let site = crate::st30_tests::run::Site::new().await;
-        let config = site.config();
+        let mut config = site.config();
+        // ASHIATO_OFFSITE_URL があっても送り手を作れなかった場合を再現する。
+        config.offsite.repository = Some("rest:http://example.invalid/repository".to_owned());
         let mut controls = controls::Controls::default();
         controls.offsite.enabled = false;
         controls::write(&config.controls_file(), &controls).unwrap();

@@ -294,10 +294,12 @@ fn response_settings(app: &crate::App) -> Result<BackupSettings, StatusCode> {
         }
         let current_url = values.get("ASHIATO_OFFSITE_URL").cloned();
         let previous_url = controls.offsite_url_snapshot.clone().or_else(|| {
-            crate::offsite::target::read_receipt(&config.offsite.state_dir)
-                .ok()
-                .flatten()
-                .map(|receipt| receipt.url)
+            current_url.as_ref().and_then(|_| {
+                crate::offsite::target::read_receipt(&config.offsite.state_dir)
+                    .ok()
+                    .flatten()
+                    .map(|receipt| receipt.url)
+            })
         });
         if let Some(old) = previous_url.filter(|old| Some(old) != current_url.as_ref()) {
             if !controls
@@ -390,10 +392,14 @@ pub async fn get_drives(State(app): State<crate::App>, headers: HeaderMap) -> Re
     }
     let app = app.clone();
     off_runtime(move || {
-        let current_config = current_config(&app);
+        let current_config = current_config(&app).or_else(|| app.backup.clone());
         let current_place = current_config.as_ref().map(|config| config.current_place());
+        let state_place = current_config
+            .as_ref()
+            .map(|config| config.state_dir.as_path());
         Json(super::place::drives(
             current_place.as_ref().map(|place| place.dir.as_path()),
+            state_place,
         ))
         .into_response()
     })
@@ -424,7 +430,10 @@ fn refreshed_config<'a>(
     let mut values: BTreeMap<String, String> = std::env::vars().collect();
     values.extend(server_values.clone());
     match super::run::BackupConfig::from_values(app.channel, &values) {
-        Ok(config) => Some(std::borrow::Cow::Owned(config)),
+        Ok(mut config) => {
+            super::status::retain_size_cache(&mut config, started);
+            Some(std::borrow::Cow::Owned(config))
+        }
         Err(_) => Some(std::borrow::Cow::Borrowed(started)),
     }
 }
@@ -634,10 +643,9 @@ pub async fn put_local(State(app): State<crate::App>, headers: HeaderMap, body: 
         }
     }
     if request.encrypt == Some(true)
-        && app
-            .backup
-            .as_ref()
-            .and_then(|c| c.local_read_key.as_ref())
+        && current_config(&app)
+            .or_else(|| app.backup.clone())
+            .and_then(|c| c.local_read_key)
             .is_none()
     {
         return error(StatusCode::CONFLICT, "no_key");
