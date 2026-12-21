@@ -544,3 +544,76 @@ reviewer の判定: Ready to merge = No（直してから）。R22 と R23 は�
 - 根拠: web/src/BackupPanel.tsx:140（re-review 6 の New Breakage。Minor）
 - kind: technical
 - 判定: ADDRESSED（re-review 7 @f49739d7163f7ce10d18c3bc94070954b7cf1610）
+
+## final review（fa0529f..265e92f）
+
+見た: `superpowers:requesting-code-review` の `code-reviewer.md` をそのまま（whole-branch の 2 回目。`.superpowers/sdd/tasks/review-fa0529f82..265e92fa1.diff`）。settle の範囲 `2dc738a..265e92f` の 20 ファイルは全部読んだ。R1〜R42 と Task ごとの Minor・⚠️ を渡し、重ねて書かないようにした。申し送り `docs/handoff/CH45.md` は無い。
+読んでいない範囲: インストーラ（`crates/installer`）・`winsvc/filesystem.rs`・`backup/alert.rs`・`tools/release/backup-install.sh`・web の vitest・`messages.ts` / `serverAlerts.ts`・`ServerAlertNotifier.kt`。Task の ⚠️ のうち T9・T5・T3・T6 は確かめていない。
+走らせたもの: `cargo fmt --all --check` rc=0、`tools/check-openapi.sh` rc=0、`cargo clippy --workspace --all-targets -- -D warnings` 41 件で落ちる（`.superpowers/sdd/logs/20261222-061859-clippyall.log`）、Windows の cross clippy の server 側 rc=101（`.superpowers/sdd/logs/20261222-062417-clippywin.log`。collector-windows 側は通った）、`npm run lint` 12 件で落ちる。`cargo test` と e2e は走らせていない。
+reviewer の判定: Ready to merge = With fixes。R22〜R42 は実質直っている。CI の 3 つの job がこのブランチの変更で落ちる（R43〜R45）。
+
+## R43. `cargo clippy --workspace --all-targets -- -D warnings`（ci.yml:159）が 41 件の `unwrap_used` で落ちる。R31 の直しは `--lib` だけで確かめていた（Critical。CI が赤になる）
+- 成果物: `crates/server/src/backup/mod.rs`（試験 `ch45_schedule_*` 付近 1094〜1150。24 件）/ `crates/server/src/st31_offsite_tests.rs`（`mod wired` に足した試験。17 件）
+- 根拠: `.superpowers/sdd/logs/20261222-061859-clippyall.log`。起点 fa0529f と main には `backup/mod.rs` の `ch45_` 試験も `st31_offsite_tests.rs` の `unwrap()` も無い（53ab620d8 / 8e63158e3 / 263e37cbf / 8c1fc065c / a5c671aba / ed2a9f83f / 0343c2695 が持ち込んだ）。`Cargo.toml:34` が `unwrap_used` を deny にしている。settle の報告の「`--all-targets` は既存の指摘で落ちる」は誤り
+- kind: technical
+- 提案: 2 つの試験モジュールに `#![allow(clippy::unwrap_used)]` を付ける（`now_scenarios.rs` と同じ形）。確かめるときは CI と同じ `--workspace --all-targets` で走らせる
+
+## R44. Windows 向けの cross clippy（ci.yml:309）が `offsite/sender.rs` の `with_wall_clock` の `dead_code` で落ちる（Critical。CI が赤になる）
+- 成果物: `crates/server/src/offsite/sender.rs:122`
+- 根拠: `.superpowers/sdd/logs/20261222-062417-clippywin.log`。9202e345b で足した関数の印は `#[cfg(test)]` なのに、呼ぶのは `#[cfg(all(test, unix))]` の `crates/server/src/backup/now_scenarios.rs` だけなので、Windows では使われない
+- kind: technical
+- 提案: `#[cfg(all(test, unix))]` にする
+
+## R45. `npm run lint`（ci.yml:409）が 12 件で落ちる。settle の報告の「今回触っていない行の既存の 11 件」は誤りで、どれもこのブランチが足したファイルにある（Critical。CI が赤になる）
+- 成果物: `web/src/BackupPanel.tsx:111,112,117` / `web/src/backup.ts:70-71` / `web/e2e/ch45-backup-controls.spec.ts:55,64,94`
+- 根拠: `BackupPanel.tsx` と `backup.ts` には画面の文言の直書きがある（製造準備 A-2 の規則）。`ch45-backup-controls.spec.ts:55,64` は array-type と no-unsafe-assignment、`:94` は 9c641b2f7 で増えた array-type（`Array<Record<…>>`）
+- kind: technical
+- 提案: 文言は `web/src/messages.ts` へ移す。配列は `T[]` の形で書き、`any` で受けている所には型を付ける
+
+## R46. `current_config()` が非同期の worker の上で同期の I/O をする。よく呼ばれる口に入ったので、呼ぶたびに拠点外の鍵を資格情報ストアから読み出す（Important。R16 / T7 F12 と同じ型）
+- 成果物: `crates/server/src/backup/status.rs:184`（`/backup-status`）/ `crates/server/src/lib.rs:4677`（`server_alerts_get`。PC と携帯の収集アプリが定期的に叩く）/ `crates/server/src/backup/settings.rs:658`（`put_local`）
+- 根拠: `current_config` は呼ぶたびに `server.json` を読み、`BackupConfig::from_values` を作る。その中の `offsite::key::read_stored` が Windows では資格情報ストアを読む（`crates/server/src/offsite/key.rs:92-103`）。`get_drives` は `off_runtime` で包んでいるが、この 3 か所は包んでいない。状態と異常を読むたびに鍵の秘密がメモリへ展開され、tokio の worker が塞がる
+- kind: technical
+- 提案: `spawn_blocking` / `off_runtime` で包む。あるいは鍵を読まずに置き場と送り先だけを読み直す軽い関数を分ける。入口の `current_config` 自体を async にして中で blocking へ逃がすと、同じ型の指摘がまた出るのを防げる
+
+## R47. 今すぐの回は、更新の印を待つ間に上限なく黙って止まりうる。この待ちを観る試験も無い（Important。R35 の後半「この待ちを観る試験も無い」が今も成り立つ）
+- 成果物: `crates/server/src/backup/mod.rs:103-111` / `crates/server/src/backup/now_scenarios.rs`
+- 根拠: 更新が途中で落ちて印が残ると、202 を返した求めがずっと待つ。NowGate は busy のままなので、以後の今すぐ取る・今すぐ送るはどちらも 409 `busy` になり、ログにも状態にも何も残らない。`run_now` の経路で `update_mark` を置く試験は無い（あるのは予定の回の `st30_tests.rs:3421` と `ch39_backup_tests.rs:256` だけ）
+- kind: technical
+- 提案: 待ち始めに 1 回だけログを出し、`config.stop` を見て抜ける。`now_scenarios.rs` に「印がある間は組ができず、印を消すと取る」試験を足す
+
+## R48. R22 の提案のうち、暗号化した Site で今すぐの回を走らせる試験が無い（Minor）
+- 成果物: `crates/server/src/backup/now_scenarios.rs`（または `crates/server/src/backup/now.rs`）
+- 根拠: `ch45_now_take_runs_to_a_readable_full_set`（`crates/server/src/backup/now.rs:270`）も `now_scenarios.rs` も暗号化なしで走る。`encryption_tests.rs` には `run_now` / `SetOrigin::Now` が無い。構造上は直っているが、同じ退行を捕まえる試験が無い
+- kind: technical
+- 提案: 暗号化した Site で `run_now` を最後まで走らせ、`scan_sets_with_key` で読めることを見る試験を足す
+
+## R49. Scenario「今すぐ送るで取った完全は、その週の予定の完全をずらさない」の筋書きでは、壊しても印の付いた試験が落ちない（Minor。spec 側の問題）
+- 成果物: `openspec/changes/ch45-backup-controls-web/specs/**/spec.md:258` 以下 / `crates/server/src/backup/now_scenarios.rs`
+- 根拠: 筋書きは「火曜に送り、日曜 2:00」なので、日曜 2:00 は必ず完全になる。`kind_for`（`crates/server/src/backup/plan.rs`）が今すぐの完全を予定の完全に数えるよう壊しても、印の付いた試験は落ちない（settle の報告も認めている）。区別できるのは、印の無い `crates/server/src/backup/now.rs:470` の単体だけ
+- kind: technical
+- 提案: Scenario を「日曜 2:00 を逃し、同じ日に今すぐ送る」のような、区別の付く筋書きに直すかを spec の持ち主が決める
+
+## R50. `controls::write` が、名前の付け替えに成功した後に親フォルダの sync の失敗で Err を返しうる。画面には「保存できませんでした」が出るのに、実際は保存されている（Minor）
+- 成果物: `crates/server/src/backup/controls.rs:155-157`
+- 根拠: 付け替えの後の sync の失敗をそのまま Err で返している
+- kind: technical
+- 提案: sync の失敗はログに残して Ok を返す
+
+## R51. R40 の守り（状態の置き場が違う設定を捨てる）は `current_config` にしか無く、`response_settings` は守られない（Minor）
+- 成果物: `crates/server/src/backup/settings.rs:235`
+- 根拠: `response_settings` は `refreshed_config` を直接呼ぶ。本番では効かないが、並走する試験で R40 と同じ揺れが残りうる
+- kind: technical
+- 提案: `response_settings` も `current_config` を通す
+
+## R52. `progress.finish_run()` は `run_to_with_origin` が戻った後にしか呼ばれないので、途中で panic すると `RUNNING_LIMIT` までの間「取っています」が残る（Minor。予定の回も同じ形）
+- 成果物: `crates/server/src/backup/mod.rs:125-129`
+- 根拠: `begin_run` と `finish_run` が対になる守り（drop の guard）になっていない
+- kind: technical
+- 提案: drop で `finish_run` を呼ぶ guard にする
+
+## R53. `docs/openapi.json` で、take-now / send-now の 403 の説明（「API の合言葉では通らない」）が空になった（Minor）
+- 成果物: `docs/openapi.json` / 注釈の置き場 `crates/server/src/backup/now.rs:143,152`
+- 根拠: R39 の作り直しで、注釈に description が無いまま生成された
+- kind: technical
+- 提案: 注釈の 403 に description を付けて作り直す
