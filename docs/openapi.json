@@ -3463,6 +3463,10 @@
           "settings_changeable"
         ],
         "properties": {
+          "controls_unreadable": {
+            "type": "boolean",
+            "description": "予定と入切の置き場（`controls.json`）を読めない。表示の値は既定で、保存し直すとその値で書き直す（D18）。"
+          },
           "local": {
             "$ref": "#/components/schemas/LocalSettings"
           },

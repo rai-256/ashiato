@@ -24,6 +24,8 @@ export type BackupSettings = {
   offsite: OffsiteBackupSettings;
   retained: { place: string; repository: string; unreachable?: boolean; notice?: string | null }[];
   settings_changeable: boolean;
+  // 予定と入切の置き場を読めない（表示は既定の値。保存し直すとその値で書き直す。design D18）
+  controls_unreadable?: boolean;
 };
 export type BackupDrive = {
   name: string;

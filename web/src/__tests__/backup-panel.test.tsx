@@ -59,6 +59,24 @@ describe("設定のバックアップの節", () => {
     expect(screen.getByLabelText("ログインのパスワード").getAttribute("type")).toBe("password");
   });
 
+  // 予定と入切の置き場が壊れていても節を出し、保存し直せば書き直すことを知らせる（design D18・code.md R3）
+  it("予定と入切を読めないときは、既定の値で書き直すことを知らせる", async () => {
+    vi.stubGlobal("fetch", vi.fn((path: string) => {
+      if (path === "/api/backup/settings") return Promise.resolve(response({ ...settings, controls_unreadable: true }));
+      if (path === "/api/backup-status") return Promise.resolve(response(status));
+      return Promise.resolve(response([]));
+    }));
+    render(<BackupPanel />);
+    expect((await screen.findByTestId("backup-controls-unreadable")).textContent).toContain("予定と入切の設定を読めません");
+    expect(screen.getByRole("button", { name: "保存" })).toBeTruthy();
+  });
+
+  it("予定と入切を読めるときは、読めない知らせを出さない", async () => {
+    render(<BackupPanel />);
+    await screen.findByRole("heading", { name: "バックアップ" });
+    expect(screen.queryByTestId("backup-controls-unreadable")).toBeNull();
+  });
+
   it.each([
     ["local off", "local", { local: { enabled: false } }, true],
     ["local encryption off", "local", { local: { encrypt: false } }, true],

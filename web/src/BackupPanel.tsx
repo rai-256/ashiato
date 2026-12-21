@@ -98,6 +98,7 @@ export function BackupPanel(): React.ReactElement {
 
   return <section data-testid="backup-section" aria-labelledby="backup-title" style={sectionStyle(c, c.surface1)}>
     <h2 id="backup-title" style={{ font: font(TYPE.body, 600), margin: "0 0 6px" }}>{m.title}</h2>
+    {settings.controls_unreadable === true && <p role="status" data-testid="backup-controls-unreadable">{m.controlsUnreadable}</p>}
     <p data-testid="backup-status-local" style={{ margin: "0 0 4px" }}>{m.local}: {localLine}</p>
     <p data-testid="backup-status-offsite" style={{ margin: "0 0 8px" }}>{m.offsite}: {offsiteLine}</p>
     <div role="tablist" aria-label={m.tabs} style={{ display: "flex", gap: SPACE.targetGap, marginBottom: 8 }}>

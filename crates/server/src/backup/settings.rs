@@ -22,6 +22,49 @@ pub struct BackupSettings {
     pub offsite: OffsiteSettings,
     pub retained: Vec<RetainedCopyView>,
     pub settings_changeable: bool,
+    /// 予定と入切の置き場（`controls.json`）を読めない。表示の値は既定で、保存し直すとその値で書き直す（D18）。
+    #[serde(default)]
+    pub controls_unreadable: bool,
+}
+
+/// `controls.json` を読んで書き直す経路（表示・拠点内・拠点外・片付け）を 1 つずつ通す（code.md R11）。
+/// 読み直しは錠の中でする。錠を持つ間に `.await` しない。
+static CONTROLS_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+pub(crate) fn controls_guard() -> std::sync::MutexGuard<'static, ()> {
+    CONTROLS_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// 予定と入切を読む。読めない（壊れた）ときは既定の値と「読めない」を返す（D18）。
+fn read_controls_for_change(file: &Path) -> std::io::Result<(Controls, bool)> {
+    match controls::read_or_default(file) {
+        Ok(value) => Ok((value, false)),
+        Err(error)
+            if error.kind() == std::io::ErrorKind::InvalidData
+                || error.kind() == std::io::ErrorKind::Other =>
+        {
+            Ok((Controls::default(), true))
+        }
+        Err(error) => Err(error),
+    }
+}
+
+/// 画面で保存し直すとき、壊れた `controls.json` は消さずに `controls.json.broken-<時刻>` へ写して残す
+/// （残っている写しの一覧は戻せないので、手で読めるように残す。書き直しに失敗しても元は壊れたまま残る。code.md R3）。
+fn keep_broken_controls(file: &Path) -> std::io::Result<()> {
+    let stamp = Utc::now().format("%Y%m%dT%H%M%S%.3fZ");
+    let mut name = file.file_name().unwrap_or_default().to_os_string();
+    name.push(format!(".broken-{stamp}"));
+    std::fs::copy(file, file.with_file_name(name)).map(|_| ())
+}
+
+/// 求めの処理のうち、ファイル・ドライブを触る部分を worker の外で走らせる（code.md R16）。
+async fn off_runtime(work: impl FnOnce() -> Response + Send + 'static) -> Response {
+    tokio::task::spawn_blocking(work)
+        .await
+        .unwrap_or_else(|_| error(StatusCode::INTERNAL_SERVER_ERROR, "not_saved"))
 }
 
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
@@ -186,13 +229,15 @@ fn response_settings(app: &crate::App) -> Result<BackupSettings, StatusCode> {
     let values = load_server(settings_path().as_deref())?;
     let config = refreshed_config(app, &values);
     let config_ref = config.as_deref();
-    let mut controls = match config_ref {
-        Some(c) => controls::read_or_default(&c.controls_file())
+    let _guard = controls_guard();
+    let (mut controls, controls_unreadable) = match config_ref {
+        Some(c) => read_controls_for_change(&c.controls_file())
             .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
-        None => Controls::default(),
+        None => (Controls::default(), false),
     };
     let mut unreachable_places = std::collections::BTreeSet::new();
-    if let Some(config) = config_ref {
+    // 読めない間は一覧を数え直さず、書きもしない（壊れたファイルは保存し直す時に退避する。D18）
+    if let Some(config) = config_ref.filter(|_| !controls_unreadable) {
         let retained = controls
             .retained
             .iter()
@@ -297,6 +342,7 @@ fn response_settings(app: &crate::App) -> Result<BackupSettings, StatusCode> {
             })
             .collect(),
         settings_changeable: settings_path().is_some(),
+        controls_unreadable,
     })
 }
 
@@ -323,8 +369,19 @@ pub async fn get_drives(State(app): State<crate::App>, headers: HeaderMap) -> Re
     if let Err(response) = authorize_web(&app, &headers).await {
         return response;
     }
-    let current = app.backup.as_ref().map(|config| config.sets_dir.as_path());
-    Json(super::place::drives(current)).into_response()
+    off_runtime(move || {
+        let current = app.backup.as_ref().map(|config| config.sets_dir.as_path());
+        Json(super::place::drives(current)).into_response()
+    })
+    .await
+}
+
+/// 表示の値を worker の外で組む（前の置き場を数える・ドライブを読む。code.md R16）。
+async fn response_settings_off_runtime(app: &crate::App) -> Result<BackupSettings, StatusCode> {
+    let app = app.clone();
+    tokio::task::spawn_blocking(move || response_settings(&app))
+        .await
+        .unwrap_or(Err(StatusCode::INTERNAL_SERVER_ERROR))
 }
 
 /// `server.json` は設定口が書き換えるため、表示のたびに起動時の値を再利用しない。
@@ -502,7 +559,7 @@ pub async fn get(State(app): State<crate::App>, headers: HeaderMap) -> Response 
     if let Err(response) = authorize_web(&app, &headers).await {
         return response;
     }
-    match response_settings(&app) {
+    match response_settings_off_runtime(&app).await {
         Ok(value) => Json(value).into_response(),
         Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "not_configured"),
     }
@@ -525,7 +582,7 @@ pub async fn put_local(State(app): State<crate::App>, headers: HeaderMap, body: 
         Ok(v) => v,
         Err(_) => return error(StatusCode::BAD_REQUEST, "invalid_schedule"),
     };
-    let current = match response_settings(&app) {
+    let current = match response_settings_off_runtime(&app).await {
         Ok(v) => v,
         Err(_) => return error(StatusCode::INTERNAL_SERVER_ERROR, "not_configured"),
     };
@@ -561,18 +618,41 @@ pub async fn put_local(State(app): State<crate::App>, headers: HeaderMap, body: 
     {
         return error(StatusCode::CONFLICT, "no_key");
     }
+    // 置き場を選ぶ（ドライブを読む・フォルダを作る）・書き直すのは worker の外で（R16）。
+    // ログインの確認の permit（`_permit`）は書き終えるまでこの frame が持つ
+    // ログは求めを受けた側で出す（書き直しは別のスレッド。保存できた回だけ）
+    let changed = changed_local(&request);
+    let response = off_runtime(move || save_local(&app, &current, &request)).await;
+    if response.status() == StatusCode::OK {
+        log_settings_changed(&changed);
+    }
+    response
+}
+
+/// `put_local` の、読んで書き直す部分（`controls.json` の錠の中。R11）。
+fn save_local(
+    app: &crate::App,
+    current: &BackupSettings,
+    request: &LocalSettingsRequest,
+) -> Response {
     let Some(config) = app.backup.as_ref() else {
         return error(StatusCode::CONFLICT, "not_configured");
     };
+    let _guard = controls_guard();
     let old_server = settings_path().and_then(|path| std::fs::read(path).ok());
-    let mut next = match controls::read_or_default(&config.controls_file()) {
-        Ok(value) => value,
+    let mut next = match read_controls_for_change(&config.controls_file()) {
+        Ok((value, false)) => value,
+        // 読めない置き場は、画面の値で書き直す前に退避する（D18・R3）
+        Ok((value, true)) => match keep_broken_controls(&config.controls_file()) {
+            Ok(()) => value,
+            Err(_) => return error(StatusCode::INTERNAL_SERVER_ERROR, "not_saved"),
+        },
         Err(_) => return error(StatusCode::INTERNAL_SERVER_ERROR, "not_saved"),
     };
     next.chosen_place_snapshot =
         (current.local.place != "default").then_some(current.local.place.clone());
     let chosen_place = request.place.as_deref().filter(|place| *place != "default");
-    if apply_local(&mut next, &request).is_err() {
+    if apply_local(&mut next, request).is_err() {
         return error(StatusCode::BAD_REQUEST, "invalid_schedule");
     }
     let chosen = if let Some(place) = chosen_place {
@@ -610,7 +690,7 @@ pub async fn put_local(State(app): State<crate::App>, headers: HeaderMap, body: 
         );
         next.retained.retain(|copy| copy.place != now_place);
     }
-    let replacements = replacements_for_local(&request);
+    let replacements = replacements_for_local(request);
     let mut replacements = replacements;
     if let Some(selection) = chosen.as_ref() {
         let root = selection
@@ -642,6 +722,10 @@ pub async fn put_local(State(app): State<crate::App>, headers: HeaderMap, body: 
         }
         return error(StatusCode::INTERNAL_SERVER_ERROR, "not_saved");
     }
+    Json(json!({"ok": true})).into_response()
+}
+
+fn changed_local(request: &LocalSettingsRequest) -> Vec<&'static str> {
     let mut changed = Vec::new();
     if request.frequency.is_some() || request.hour.is_some() || request.full_weekday.is_some() {
         changed.push("schedule");
@@ -655,8 +739,7 @@ pub async fn put_local(State(app): State<crate::App>, headers: HeaderMap, body: 
     if request.place.is_some() {
         changed.push("place");
     }
-    log_settings_changed(&changed);
-    Json(json!({"ok": true})).into_response()
+    changed
 }
 
 #[utoipa::path(delete, path = "/backup/leftovers/repos/{index}", operation_id = "deleteBackupLeftoverRepository", params(("index" = usize, Path, description = "残存コピーの番号")), responses((status = 200), (status = 400), (status = 404)))]
@@ -668,24 +751,29 @@ pub async fn delete_leftover_repo(
     if let Err(response) = authorize_web(&app, &headers).await {
         return response;
     }
-    let Some(config) = app.backup.as_ref() else {
-        return error(StatusCode::CONFLICT, "not_configured");
-    };
-    let mut controls = match controls::read_or_default(&config.controls_file()) {
-        Ok(value) => value,
-        Err(_) => return error(StatusCode::INTERNAL_SERVER_ERROR, "not_saved"),
-    };
-    if index >= controls.retained.len() {
-        return error(StatusCode::NOT_FOUND, "not_found");
-    }
-    if !controls.retained[index].place.is_empty() {
-        return error(StatusCode::NOT_FOUND, "not_found");
-    }
-    controls.retained.remove(index);
-    if controls::write(&config.controls_file(), &controls).is_err() {
-        return error(StatusCode::INTERNAL_SERVER_ERROR, "not_saved");
-    }
-    Json(json!({"ok": true})).into_response()
+    off_runtime(move || {
+        let Some(config) = app.backup.as_ref() else {
+            return error(StatusCode::CONFLICT, "not_configured");
+        };
+        let _guard = controls_guard();
+        let mut controls = match controls::read_or_default(&config.controls_file()) {
+            Ok(value) => value,
+            Err(_) => return error(StatusCode::INTERNAL_SERVER_ERROR, "not_saved"),
+        };
+        if index >= controls.retained.len() {
+            return error(StatusCode::NOT_FOUND, "not_found");
+        }
+        // 外せるのは元の保管庫の行だけ。前の置き場の行はサーバが組を数えて外す（spec・code.md R6）
+        if !controls.retained[index].place.is_empty() {
+            return error(StatusCode::NOT_FOUND, "not_found");
+        }
+        controls.retained.remove(index);
+        if controls::write(&config.controls_file(), &controls).is_err() {
+            return error(StatusCode::INTERNAL_SERVER_ERROR, "not_saved");
+        }
+        Json(json!({"ok": true})).into_response()
+    })
+    .await
 }
 
 #[utoipa::path(put, path = "/backup/settings/offsite", operation_id = "putBackupOffsiteSettings", request_body = OffsiteSettingsRequest, responses((status = 200), (status = 400), (status = 403), (status = 409), (status = 415), (status = 500)))]
@@ -705,7 +793,7 @@ pub async fn put_offsite(
         Err(_) => return error(StatusCode::UNSUPPORTED_MEDIA_TYPE, "unsupported_media_type"),
     };
     drop(body);
-    let current = match response_settings(&app) {
+    let current = match response_settings_off_runtime(&app).await {
         Ok(v) => v,
         Err(_) => return error(StatusCode::INTERNAL_SERVER_ERROR, "not_configured"),
     };
@@ -730,16 +818,37 @@ pub async fn put_offsite(
     if request.url.as_deref().is_some_and(|u| !valid_url(u)) {
         return error(StatusCode::BAD_REQUEST, "invalid_url");
     }
+    // ログインの確認の permit（`_permit`）は書き終えるまでこの frame が持つ
+    let changed = changed_offsite(&request);
+    let response = off_runtime(move || save_offsite(&app, &current, &request)).await;
+    if response.status() == StatusCode::OK {
+        log_settings_changed(&changed);
+    }
+    response
+}
+
+/// `put_offsite` の、読んで書き直す部分（`controls.json` の錠の中。R11）。
+fn save_offsite(
+    app: &crate::App,
+    current: &BackupSettings,
+    request: &OffsiteSettingsRequest,
+) -> Response {
     let Some(config) = app.backup.as_ref() else {
         return error(StatusCode::CONFLICT, "not_configured");
     };
+    let _guard = controls_guard();
     let old_server = settings_path().and_then(|path| std::fs::read(path).ok());
-    let mut controls = match controls::read_or_default(&config.controls_file()) {
-        Ok(value) => value,
+    let mut controls = match read_controls_for_change(&config.controls_file()) {
+        Ok((value, false)) => value,
+        // 読めない置き場は、画面の値で書き直す前に退避する（D18・R3）
+        Ok((value, true)) => match keep_broken_controls(&config.controls_file()) {
+            Ok(()) => value,
+            Err(_) => return error(StatusCode::INTERNAL_SERVER_ERROR, "not_saved"),
+        },
         Err(_) => return error(StatusCode::INTERNAL_SERVER_ERROR, "not_saved"),
     };
     controls.offsite_url_snapshot = current.offsite.url.clone();
-    apply_offsite(&mut controls, &request);
+    apply_offsite(&mut controls, request);
     let mut replacements = BTreeMap::new();
     let mut added = Vec::new();
     if let Some(url) = request.url.clone() {
@@ -769,6 +878,11 @@ pub async fn put_offsite(
     {
         return error(StatusCode::INTERNAL_SERVER_ERROR, "not_saved");
     }
+    // 元の保管庫を足したら、その URL と手で消す案内を応答にも返す
+    Json(json!({"ok": true, "retained": added})).into_response()
+}
+
+fn changed_offsite(request: &OffsiteSettingsRequest) -> Vec<&'static str> {
     let mut changed = Vec::new();
     if request.url.is_some() {
         changed.push("offsite_url");
@@ -779,9 +893,7 @@ pub async fn put_offsite(
     if request.enabled.is_some() {
         changed.push("offsite_enabled");
     }
-    log_settings_changed(&changed);
-    // 元の保管庫を足したら、その URL と手で消す案内を応答にも返す
-    Json(json!({"ok": true, "retained": added})).into_response()
+    changed
 }
 
 fn replacements_for_local(request: &LocalSettingsRequest) -> BTreeMap<String, String> {
@@ -989,7 +1101,8 @@ mod tests {
                 },
                 offsite: current,
                 retained: vec![],
-                settings_changeable: true
+                settings_changeable: true,
+                controls_unreadable: false,
             },
             &request
         ));
@@ -1015,6 +1128,7 @@ mod tests {
             },
             retained: vec![],
             settings_changeable: true,
+            controls_unreadable: false,
         };
         assert!(setting_changes_local(
             &current,
@@ -1050,6 +1164,7 @@ mod tests {
             },
             retained: vec![],
             settings_changeable: true,
+            controls_unreadable: false,
         };
         assert!(!setting_changes_local(
             &current,

@@ -54,6 +54,7 @@
 - 提案: 4 本の試験を Scenario の WHEN / THEN のとおりに書き直す（保存した後の「保存済み」、取っている間の 1 行目の「取っています」と両方のボタンの `disabled`、PUT の数、前の置き場の行、拠点外のタブの 360 px）
 
 ## R3. `controls.json` が壊れると、画面から直す道が無く、バックアップは止まったままになる（D18 の「画面で保存し直せば読める形に書き直す」が無い）
+- 処置: fixed 5.1
 - 成果物: `crates/server/src/backup/settings.rs:185-192,520-523,699-702` / design.md D18（仮）
 - 根拠: `ch45_settings_tests.rs` の末尾に使い捨ての試験を 1 本足して走らせ、`git checkout` で戻した（前後の `git diff | md5sum` は同じ）。`controls.json` を `{` にして画面のログインで叩いた結果は次のとおり。
   - `GET /backup/settings` → `500 {"error":"not_configured"}`
@@ -67,6 +68,7 @@
 - 提案: PUT は `controls.json` が読めないとき、既定に倒さず、本文で全部の値（予定と入切）を送らせて書き直す（D18 のとおり）。残っている写しの一覧は戻せないので、壊れたファイルは消さずに `controls.json.broken-<時刻>` へ退避する。この経路を観る試験を 1 本足す
 
 ## R4. 拠点外の保持の試験が、何も壊さなくても 4 回に 1 回落ちた（3.1 の検証の一部）
+- 処置: fixed 3.1
 - 成果物: `crates/server/src/st31_offsite_tests.rs:623-654`（`ch45_offsite_disabled_retention_retries_after_unreachable`）
 - 根拠: 作業ツリーを変えずに `cargo test -p ashiato-server ch45_` を 3 回続けて流した（rest-server つき）。1 回目は **rc=101、155 passed・1 failed**（`finished in 158.59s`）、2・3 回目は rc=0（17〜19s）。この席の最初の 1 回も rc=0 だったので、合わせて 4 回中 1 回落ちた。落ちた所: `st31_offsite_tests.rs:235` `次日の保持 が来ない: OffsiteStatusRecord { … last_failure: Some(OffsiteFailure { at: 2026-12-20T17:00:00Z, kind: Unreachable }), … last_retention_only: Some(2026-12-20T17:00:00Z) … }`。12/22 の `tick` の後、120 秒待っても 12/22 の保持だけの回が来ていない。ほかに、関係の無い壊し方（`alert.rs` の 7 日を 8 日に、`Every6h` を 8 時間に）の回でも、同じ試験と `ch45_offsite_disabled_full_is_not_sent`（`:495` `拠点外を切っても拠点内の完全は取る` left 0 right 1）が落ちた。仕組みが試験の待ち方なのか、送る仕事の「1 日 1 回」の扱いなのかは確かめていない
 - kind: technical
@@ -134,6 +136,7 @@ R3（壊れた `controls.json` から戻る道が無い。退避しないと残�
 見ていない範囲: 本物の Windows で `create_secure_directory_tree` が付ける DACL と、`ashiato-backups` の親フォルダ（外付けの根では Authenticated Users が作れる）を、ほかの利用者が先に作ったときの扱い。インストーラの `trusted_owners` の変更（`installer/src/backup_dir.rs`）。`tools/release/backup-install.sh`。収集アプリの通知の文言の表（固定の文だけと読んだ）。今すぐを押し続けて置き場の空きを使い切らせる経路（DoS として扱い、追っていない）
 
 ## R6. 「片付けた」の口が元の保管庫の行に限らず、前の置き場の行も消せる。そのため、ログイン中の端末を拾った人が、前の置き場に記録の写しが残っているという案内を、パスワードなしで消せる
+- 処置: fixed 5.1
 - 成果物: crates/server/src/backup/settings.rs
 - 根拠: `delete_leftover_repo`（`settings.rs:650-674`）は、番号が範囲の中かだけを見て `controls.retained.remove(index)` する。spec は、この口で外すのを「元の保管庫の行」（`specs/data-durability/spec.md:478`）に限っている。前の置き場の行は「目録のある組が無くなったら一覧から外す」（同 :475）で、サーバが数えて外すものとしている。使い捨ての試験で確かめた: 前の置き場 `E:\…\sets` に組 `set-1` を置き、一覧が `retained:[{place:"…/E/ashiato-backups/sets",repository:""}]` の状態で、cookie だけを付けて `DELETE /backup/leftovers/repos/0` を送った。結果は 200 で、次の `GET /backup/settings` は `retained:[]`。置き場には `place.json`・`set-1` が残ったまま。置き場を変えた後は、前の置き場の組は保持で外れない（D11）。この案内は、後で消した記録を含む写しがそこに残っていることを本人が知る、ただ 1 つの道になる（確かさ 4）
 - kind: technical
@@ -172,6 +175,7 @@ R3（壊れた `controls.json` から戻る道が無い。退避しないと残�
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 
 ## R11. controls.json is written read-modify-write from several places with no lock between them: GET /backup/settings (`response_settings`, which prunes and appends retained entries), put_local, put_offsite and delete_leftover_repo. Every writer also uses the same temp file `controls.json.tmp`. Two concurrent requests can lose an update, such as an off switch being reverted, or leave a corrupted file. A corrupted file makes the scheduler stop with `Wait::Unreadable` and raises an Unreadable alert. Fix: serialize controls.json updates behind one mutex in App (re-read inside the lock) and use a unique temp name per write.
+- 処置: fixed 5.1
 - 成果物: crates/server/src/backup/settings.rs:196
 - 根拠: The panel reloads (GET, which drops an empty retained entry and writes controls) while a PUT that turns local off is in flight. The GET read controls before the PUT and writes after it, so local.enabled is back to true and backups resume against the user's choice.（確かさ 2）
 - kind: technical
@@ -206,6 +210,7 @@ R3（壊れた `controls.json` から戻る道が無い。退避しないと残�
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 
 ## R16. `get_drives`, `put_local` (through `select_place` → `selected_sets` → `drives(None)`) and `response_settings` (through `count_retained` on every retained place) make blocking filesystem and Win32 calls directly on the async runtime. `GetVolumeInformationW` on a disconnected network or removable drive, or `read_dir` on an unplugged USB place, can stall for seconds or longer and block a tokio worker. Elsewhere the codebase moves such calls off the runtime on purpose (code.md R47). Fix: wrap the drive enumeration, place selection and retained counting in `spawn_blocking`.
+- 処置: fixed 5.1
 - 成果物: crates/server/src/backup/settings.rs:327
 - 根拠: A mapped network drive N: is offline. Opening the settings page calls /backup/drives, and GetVolumeInformationW on N:\\ blocks the worker thread for the SMB timeout. Other requests on that worker (alerts, ingest) stall meanwhile.（確かさ 2）
 - kind: technical

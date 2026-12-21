@@ -154,7 +154,15 @@ async fn ch45_place_http_scenarios_use_drive_and_acl_hooks() {
         )
         .await
         .unwrap();
-    assert_eq!(response.status(), axum::http::StatusCode::OK);
+    // 前の置き場の行は「片付けた」で外せない（組が残っている案内を消させない。code.md R6）
+    assert_eq!(response.status(), axum::http::StatusCode::NOT_FOUND);
+    let still =
+        super::backup::controls::read_or_default(&app.backup.as_ref().unwrap().controls_file())
+            .unwrap();
+    assert!(still
+        .retained
+        .iter()
+        .any(|copy| copy.place.contains("ashiato-backups")));
 
     assert_eq!(put("E:").await.status(), axum::http::StatusCode::OK);
     assert_ne!(

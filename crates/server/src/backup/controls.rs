@@ -123,7 +123,10 @@ pub fn write(file: &Path, controls: &Controls) -> io::Result<()> {
     if let Some(parent) = file.parent() {
         fs::create_dir_all(parent)?;
     }
-    let next = file.with_extension("json.tmp");
+    // 書きかけの名前は書くたびに変える。同時に 2 つ書いても互いの書きかけを上書きしない（code.md R11）
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let next = file.with_extension(format!("json.tmp-{}-{seq}", std::process::id()));
     let bytes = serde_json::to_vec_pretty(&controls).map_err(io::Error::other)?;
     let mut options = fs::OpenOptions::new();
     options.write(true).create(true).truncate(true);
@@ -133,10 +136,16 @@ pub fn write(file: &Path, controls: &Controls) -> io::Result<()> {
         options.mode(0o600);
     }
     use std::io::Write as _;
-    let mut target = options.open(&next)?;
-    target.write_all(&bytes)?;
-    target.sync_all()?;
-    fs::rename(next, file)
+    let result = (|| {
+        let mut target = options.open(&next)?;
+        target.write_all(&bytes)?;
+        target.sync_all()?;
+        fs::rename(&next, file)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&next);
+    }
+    result
 }
 
 #[cfg(test)]
@@ -161,6 +170,28 @@ mod tests {
         assert!(file.is_file());
         assert!(!dir.path().join("controls.json.tmp").exists());
         assert_eq!(read(&file).unwrap(), Controls::default());
+    }
+
+    #[test]
+    fn ch45_controls_concurrent_writes_do_not_share_a_temporary_file() {
+        let dir = TempDir::new().unwrap();
+        let file = dir.path().join("controls.json");
+        let threads = (0..16u8)
+            .map(|n| {
+                let file = file.clone();
+                std::thread::spawn(move || {
+                    let mut value = Controls::default();
+                    value.hour = n % 24;
+                    write(&file, &value)
+                })
+            })
+            .collect::<Vec<_>>();
+        for thread in threads {
+            thread.join().unwrap().unwrap();
+        }
+        read(&file).unwrap();
+        let left = fs::read_dir(dir.path()).unwrap().count();
+        assert_eq!(left, 1, "書きかけが残った");
     }
 
     #[test]

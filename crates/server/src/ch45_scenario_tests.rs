@@ -806,3 +806,85 @@ async fn ch45_scenario_settings_change_logs_only_field_names() {
         "{text}"
     );
 }
+
+#[tokio::test]
+// 壊れた予定と入切の置き場は、画面で保存し直せば読める形に書き直す（design D18・code.md R3）
+async fn ch45_settings_unreadable_controls_are_rewritten_from_the_screen() {
+    let site = Site::service(serde_json::json!({"API_TOKEN":"t"})).await;
+    std::fs::create_dir_all(site.controls().parent().unwrap()).unwrap();
+    std::fs::write(site.controls(), b"{").unwrap();
+    let app = site.boot();
+    let cookie = testdb::web_cookie(&app, app.web_password_for_test()).await;
+    let password = app.web_password_for_test().to_owned();
+
+    // 表示は読めないことを示し、既定の値で節を出す。表示では書き直さない
+    let settings = get_settings(&app, &cookie).await;
+    assert_eq!(settings["controls_unreadable"], true, "{settings}");
+    assert_eq!(settings["local"]["enabled"], true);
+    assert_eq!(std::fs::read(site.controls()).unwrap(), b"{");
+
+    // 画面の値で保存し直すと、その値で書き直し、壊れた中身は消さずに退避する
+    let (status, body) = put_json(
+        &app,
+        &cookie,
+        "/backup/settings/local",
+        serde_json::json!({"enabled": false, "frequency": "daily", "hour": 4,
+            "full_weekday": "sun", "encrypt": false, "place": "default", "password": password}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let controls = crate::backup::controls::read(&site.controls()).unwrap();
+    assert!(!controls.local.enabled);
+    assert_eq!(controls.hour, 4);
+    let kept = std::fs::read_dir(site.controls().parent().unwrap())
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| {
+            path.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("controls.json.broken-")
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    assert_eq!(std::fs::read(&kept[0]).unwrap(), b"{");
+    let settings = get_settings(&app, &cookie).await;
+    assert_eq!(settings["controls_unreadable"], false, "{settings}");
+    assert_eq!(settings["local"]["enabled"], false);
+}
+
+#[tokio::test]
+// 予定と入切の置き場を読んで書き直す口は、1 つずつ通る（code.md R11）
+async fn ch45_settings_controls_updates_wait_for_each_other() {
+    let site = Site::service(serde_json::json!({"API_TOKEN":"t"})).await;
+    let app = site.boot();
+    let cookie = testdb::web_cookie(&app, app.web_password_for_test()).await;
+    let password = app.web_password_for_test().to_owned();
+
+    let held = crate::backup::settings::controls_guard();
+    let put = {
+        let app = app.clone();
+        let cookie = cookie.clone();
+        tokio::spawn(async move {
+            put_json(
+                &app,
+                &cookie,
+                "/backup/settings/local",
+                serde_json::json!({"enabled": false, "password": password}),
+            )
+            .await
+        })
+    };
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert!(!put.is_finished(), "錠を持つ間に書き直した");
+    assert!(!site.controls().exists());
+    drop(held);
+    let (status, body) = put.await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(
+        !crate::backup::controls::read(&site.controls())
+            .unwrap()
+            .local
+            .enabled
+    );
+}

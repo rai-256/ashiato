@@ -153,7 +153,7 @@ pub async fn send_now(
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
+#[allow(clippy::unwrap_used, clippy::await_holding_lock)]
 mod tests {
     use super::*;
     use axum::body::Body;
@@ -164,7 +164,18 @@ mod tests {
     use tempfile::TempDir;
     use tower::ServiceExt as _;
 
-    async fn configured_app(local_enabled: bool) -> (crate::App, TempDir) {
+    /// 試験の置き場と、環境の錠。「今すぐ」は設定のファイル（`ASHIATO_SETTINGS_PATH`）を読み直すので、
+    /// 環境を書き換える試験と並べない（錠の前に戻す順で落とす）。
+    struct Held {
+        _root: TempDir,
+        _env: crate::st55_tests::EnvRestore,
+        _lock: std::sync::MutexGuard<'static, ()>,
+    }
+
+    async fn configured_app(local_enabled: bool) -> (crate::App, Held) {
+        let lock = crate::st55_tests::env_lock();
+        let env = crate::st55_tests::EnvRestore::save(&["ASHIATO_SETTINGS_PATH"]);
+        std::env::remove_var("ASHIATO_SETTINGS_PATH");
         let pool = crate::testdb::pool().await;
         let root = tempfile::tempdir().unwrap();
         let state = root.path().join("state");
@@ -183,7 +194,14 @@ mod tests {
         super::super::controls::write(&config.controls_file(), &controls).unwrap();
         let app =
             crate::App::for_test(pool, "test-token-0123456789abcdef").with_backup(Some(config));
-        (app, root)
+        (
+            app,
+            Held {
+                _root: root,
+                _env: env,
+                _lock: lock,
+            },
+        )
     }
 
     async fn post(app: &crate::App, uri: &str, cookie: &str) -> (StatusCode, Value) {

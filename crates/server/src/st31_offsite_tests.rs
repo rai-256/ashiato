@@ -53,6 +53,12 @@ mod wired {
         url: String,
         password: String,
         executable: PathBuf,
+        // 予定の仕事は見直しのたびに `ASHIATO_SETTINGS_PATH` の設定を読み直し、変わっていれば設定を組み直す。
+        // 画面の設定の試験が並んでこの値を書き換えると、別の試験の `server.json` で組み直した設定（別の
+        // 予定と入切・状態の置き場）で見直し、保持だけの回や完全を取りこぼす（code.md R4）。試験の間は空にして持つ。
+        // 錠より前に戻す（宣言の順に落ちる）
+        _env: crate::st55_tests::EnvRestore,
+        _env_lock: std::sync::MutexGuard<'static, ()>,
     }
 
     pub(super) fn date(text: &str) -> NaiveDate {
@@ -65,7 +71,15 @@ mod wired {
 
     impl Wired {
         /// 保管庫を作って控え、組の日付 `dates` の完全の写しを置く（この回の前から保管庫にある写し）。
+        #[allow(clippy::await_holding_lock)]
         pub(super) async fn new(name: &str, dates: &[&str]) -> Self {
+            let env_lock = crate::st55_tests::env_lock();
+            let env = crate::st55_tests::EnvRestore::save(&[
+                "ASHIATO_SERVICE_MODE",
+                "ASHIATO_SETTINGS_PATH",
+            ]);
+            std::env::remove_var("ASHIATO_SERVICE_MODE");
+            std::env::remove_var("ASHIATO_SETTINGS_PATH");
             let site = Site::new().await;
             let (executable, url, password) = test_restic_target(name);
             let key = test_key();
@@ -113,6 +127,8 @@ mod wired {
                 url,
                 password,
                 executable,
+                _env: env,
+                _env_lock: env_lock,
             }
         }
 
