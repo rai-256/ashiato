@@ -208,7 +208,7 @@
 
 ## Task 11: 文書と範囲の確かめ（design D14）
 
-- [ ] 11.1 `docs/testing.md` に節 `## 5.5 本番相当の実行時試験（CH46）` を足し、3 種の試験の置き場（Sandbox・夜間）・走らせ方・終了コード・xfail の表・受け皿のラベル・本番の守りを書く。
+- [x] 11.1 `docs/testing.md` に節 `## 5.5 本番相当の実行時試験（CH46）` を足し、3 種の試験の置き場（Sandbox・夜間）・走らせ方・終了コード・xfail の表・受け皿のラベル・本番の守りを書く。
   `docs/changes/CH46.md` の「完了の判定」の各項目に、確かめた Task の番号を添える。
   Scenario: `この change の差分に、製品のコードが無い`（この印は 11.1 の 1 つ目の検証の bash に `echo` で置く）
   検証: `bash -c 'echo "== Scenario: この change の差分に、製品のコードが無い"; base=$(git merge-base origin/main HEAD) || exit 1; out=$(git diff --name-only "$base" -- crates collector-android/app/src/main web/src migrations | grep -vE "^crates/[^/]+/(examples|tests)/|_tests\.rs$" || true); [ -z "$out" ] || { echo "製品のコードに差分: $out"; exit 1; }'` rc=0
