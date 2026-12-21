@@ -70,10 +70,10 @@
 
 ## Task 7: 切っていることの異常と、状態の口の欄
 
-- [ ] 7.1 `backup/alert.rs`（D14・D15・D18）: 領域 `backup` の `backup_off`・`backup_off_long`（切ってから 7 日で替わる。同じ識別子）、領域 `offsite` の `offsite_off`・`offsite_off_long`・`offsite_no_source`、切っている間は `backup_stale` などを返さない、入れ直した時刻より前から数えない、`controls.json` が読めなければ `backup_unreadable`、`ASHIATO_BACKUP=off` は今のまま。台帳（CH39）は今の規則のまま領域を足す。`GET /backup-status` の欄（D17）。`docs/openapi.json` を作り直す。
+- [x] 7.1 `backup/alert.rs`（D14・D15・D18）: 領域 `backup` の `backup_off`・`backup_off_long`（切ってから 7 日で替わる。同じ識別子）、領域 `offsite` の `offsite_off`・`offsite_off_long`・`offsite_no_source`、切っている間は `backup_stale` などを返さない、入れ直した時刻より前から数えない、`controls.json` が読めなければ `backup_unreadable`、`ASHIATO_BACKUP=off` は今のまま。台帳（CH39）は今の規則のまま領域を足す。`GET /backup-status` の欄（D17）。`docs/openapi.json` を作り直す。
   試験（印）: 「本人が切っている間は、取れていないの代わりに…種類を変える」の 8 本 /「バックアップの状態の口に、…を足す」の `設定を変えるとログに項目の名前だけが残る` を除く 4 本 /「本人は拠点内と拠点外のバックアップを、…」の `拠点内を切ると、予定の時刻にも取り直しにも組を取らない` / distribution「走らせ直し・更新・repair・…」の `予定と入切のファイルが読めなければ、取らずに状態を読めないと返す` / MODIFIED で足した `予定と入切の置き場が読めなければ、状態を読めないと判定する`・`切っていることの 1 件は、切った時刻を数え始めに持ち、最後に取れた時刻は空`
   検証: `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server ch45_alert_ && test "$(cargo test -p ashiato-server ch45_alert_ -- --list 2>/dev/null | grep -c ": test$")" -ge 16'` rc=0（`-- --list` で 16 本以上） / `./tools/check-openapi.sh` rc=0
-- [ ] 7.2 CH39 の判定と台帳が変わっていないことを確かめる
+- [x] 7.2 CH39 の判定と台帳が変わっていないことを確かめる
   検証: `bash -c 'scripts/quiet-run ct -- cargo test -p ashiato-server --lib ch39_judge_ && test "$(cargo test -p ashiato-server --lib ch39_judge_ -- --list 2>/dev/null | grep -c ": test$")" -ge 22'` rc=0（`-- --list` で 22 本以上） / `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server ch39_ledger_ && test "$(cargo test -p ashiato-server ch39_ledger_ -- --list 2>/dev/null | grep -c ": test$")" -ge 8'` rc=0（`-- --list` で 8 本以上）
 
 ## Task 8: 収集アプリと見張りの通知（7 日を超えた種類だけ）
