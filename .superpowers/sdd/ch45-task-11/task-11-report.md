@@ -89,3 +89,23 @@
 
 - F1、F2、F3、F4、F5、F6、F7 の指摘に対応した。
 - 検証時に `verify-run` が記録した一時フォルダの警告（Node/Playwright のキャッシュとログ）は、アプリのテストが手動作成した一時ファイルではない。
+
+## Fix round 3 report
+
+### 修正内容
+
+- `web/e2e/ch45-backup-controls.spec.ts` の 18 本を、Scenario の GIVEN、保存・即時実行の要求本文と回数、表示文、帯の行数と見出しとの位置、24px の実寸、キーボードフォーカスまで検証するよう修正した。
+- `open()` から共有サーバ状態の変更を外し、テスト間の状態持ち越しをなくした。残存写しは設定応答の差し込みで GIVEN を作り、削除の URL と再読み込み後の表示消失を検証する。
+- `tools/seed.d/ch45.sh` で開発版 `controls-dev.json` に拠点内・拠点外の初期状態と残存する元の保管庫を作るようにした。
+
+### 検証
+
+- GREEN: `scripts/verify-run 11.1` — Vitest 13 passed、TypeScript PASS。
+- GREEN: `scripts/verify-run 11.2 --focused` — 18 passed。
+- GREEN: `scripts/verify-run 11.2` — 18 passed、rc=0。
+- GREEN: `scripts/verify-run 11.3` — 8 passed、rc=0。
+
+### 自己レビューと懸念
+
+- F2、F3、F11 の未解決指摘だけを修正した。
+- 帯のサーバ実装・応答形の最終確認は、レビュー記録が指定したとおり final review の対象として変更していない。
