@@ -208,10 +208,13 @@ wait_for_rows_to_grow() {
 # 待ちの上限は秒で数える（回数で数えると、Windows で 1 回の問い合わせが重いときに上限が何倍にも延びる）。
 # 控えた識別子の照合は 1 回の comm で行う（1 件ずつ grep を起こすと Windows では 1 回に十数秒かかった）
 wait_for_ids() {
-  local before=$1 deadline=$((SECONDS + ${2:-180})) after
+  local before=$1 deadline=$((SECONDS + ${2:-180})) after missing
   while :; do
     after=$(db_ids) || return 2
-    [[ -z "$(comm -23 <(grep -v '^$' <<<"$before" | sort -u) <(sort -u <<<"$after") | head -n 1)" ]] && return 0
+    # 識別子で揃ったら終わる。欠けが 5 件以下なら内容でも引く（内容で入っていれば欠けではない）
+    missing=$(comm -23 <(grep -v '^$' <<<"$before" | sort -u) <(sort -u <<<"$after") | grep -c . || true)
+    (( missing == 0 )) && return 0
+    (( missing <= 5 )) && [[ -z "$(unmatched_ids "$before" "$after" | head -n 1)" ]] && return 0
     (( SECONDS < deadline )) || return 1
     sleep 2
   done
@@ -276,22 +279,63 @@ with open(outbox, flag, encoding="utf-8", newline="\n") as out, open(enq, flag, 
 PY
 }
 
+# 識別子で DB に無い控えのうち、内容（event_time と raw）でも DB に無いものだけを出す。
+# サーバは重複を内容の鍵（logical_source・event_time・raw）で弾くので、同じ内容の記録が別の識別子で先に入っていれば、
+# 後から送った識別子は DB に残らない（強制終了の後に収集アプリが同じ記録を別の識別子で積み直したときに起きる。
+# 2026-12-22 run 50891869461 の場面 1 の 2 件）。これは欠けではない
+unmatched_ids() {
+  local before=$1 after=$2 id t m n
+  comm -23 <(grep -v '^$' <<<"$before" | sort -u) <(sort -u <<<"$after") | while IFS= read -r id; do
+    [[ -n "$id" ]] || continue
+    IFS=$'\t' read -r t m < <(content_key "$id") || { echo "$id"; continue; }
+    [[ -n "$t" && -n "$m" ]] || { echo "$id"; continue; }
+    n=$(db_query "SELECT count(*) FROM core.event WHERE logical_source = 'c02-window' AND event_time = '$t'::timestamptz AND md5(raw) = '$m'") || { echo "$id"; continue; }
+    [[ "$n" =~ ^[0-9]+$ && "$n" -ge 1 ]] || echo "$id"
+  done
+}
+
+# 控えた行（outbox-seen.jsonl）から、識別子の event_time と raw の md5 を出す（Windows の Python でも UTF-8 で読む）
+content_key() {
+  [[ -n "${work:-}" && -f "$work/outbox-seen.jsonl" ]] || return 1
+  PYTHONUTF8=1 python3 - "$work/outbox-seen.jsonl" "$1" <<'PY'
+import hashlib, json, sys
+path, wanted = sys.argv[1:3]
+with open(path, encoding="utf-8") as src:
+    for line in src:
+        try:
+            r = json.loads(line)
+        except ValueError:
+            continue
+        if r.get("id") == wanted and isinstance(r.get("raw"), str) and r.get("event_time"):
+            print("%s\t%s" % (r["event_time"], hashlib.md5(r["raw"].encode("utf-8")).hexdigest()))
+            sys.exit(0)
+sys.exit(1)
+PY
+}
+
+# 識別子でも内容でも DB に無い控えを除いた控え（欠けの判定に渡す）。内容で見つかったものは除く
+effective_before() {
+  local before=$1 after=$2 unmatched id
+  unmatched=$(unmatched_ids "$before" "$after")
+  while IFS= read -r id; do
+    [[ -z "$id" ]] && continue
+    if grep -Fxq "$id" <<<"$after" || grep -Fxq "$id" <<<"$unmatched"; then echo "$id"; fi
+  done <<<"$before"
+}
+
 # 落ちたときに、控えた識別子の数・DB に無い数・重複・置き場に残る数を 1 行で出す（どちらで落ちたかを追うため）
 missing_summary() {
-  local before=$1 after=$2 duplicate=$3 state_dir=$4 n missing left
+  local before=$1 after=$2 duplicate=$3 state_dir=$4 n missing lost left
   n=$(grep -c . <<<"$before" || true)
   missing=$(comm -23 <(grep -v '^$' <<<"$before" | sort -u) <(sort -u <<<"$after") | grep -c . || true)
+  lost=$(unmatched_ids "$before" "$after" | grep -c . || true)
   left=$(outbox_ids "$state_dir" 2>/dev/null | grep -c . || true)
-  printf '控え=%s DB に無い=%s 重複=%s 置き場に残る=%s' "$n" "$missing" "$duplicate" "$left"
-  # DB に無い識別子の記録の種別と時刻（題は 60 字まで）を標準エラーに出す
+  printf '控え=%s 識別子で DB に無い=%s 内容でも無い=%s 重複=%s 置き場に残る=%s' "$n" "$missing" "$lost" "$duplicate" "$left"
+  # 識別子でも内容でも DB に無い記録の種別と時刻を標準エラーに出す（Python を使わず grep で。題は出さない）
   if [[ -n "${work:-}" && -f "$work/outbox-seen.jsonl" ]]; then
-    comm -23 <(grep -v '^$' <<<"$before" | sort -u) <(sort -u <<<"$after") | head -n 5 | while IFS= read -r id; do
-      grep -F "\"id\":\"$id\"" "$work/outbox-seen.jsonl" | head -n 1 | python3 -c '
-import json, sys
-for line in sys.stdin:
-    r = json.loads(line); p = r.get("payload") or {}
-    print("DB に無い: id=%s source=%s event_time=%s kind=%s title=%s" % (r.get("id"), r.get("logical_source"), r.get("event_time"), p.get("kind"), str(p.get("title", ""))[:60]))
-' >&2 2>/dev/null || echo "DB に無い: id=$id（控えに行が無い）" >&2
+    unmatched_ids "$before" "$after" | head -n 5 | while IFS= read -r id; do
+      line=$(grep -F "\"id\":\"$id\"" "$work/outbox-seen.jsonl" | head -n 1)
+      echo "DB に無い: id=$id $(grep -o '"event_time":"[^"]*"' <<<"$line" | head -n 1) $(grep -o '\\"kind\\":\\"[^\\]*\\"' <<<"$line" | head -n 1 | tr -d '\\')" >&2
     done
   fi
 }
@@ -377,7 +421,7 @@ run_windows() {
   wait_for_ids "$before" 420 || true
   after=$(db_ids) || fail_scenario "$scenario_fast（DB を読めない）"
   duplicate=$(db_duplicates) || fail_scenario "$scenario_fast（DB を読めない）"
-  collector_restart_ok "$before" "$after" "$duplicate" 0 0 ||
+  collector_restart_ok "$(effective_before "$before" "$after")" "$after" "$duplicate" 0 0 ||
     fail_scenario "$scenario_fast（欠けか重複。$(missing_summary "$before" "$after" "$duplicate" "$state_dir")）"
   kill_owned_pid "$owned_pid" || true
 
@@ -399,7 +443,7 @@ run_windows() {
   after_late=$(db_ids) || fail_scenario "$scenario_late（DB を読めない）"
   duplicate=$(db_duplicates) || fail_scenario "$scenario_late（DB を読めない）"
   downtime=$(db_downtime "$restarted_at") || fail_scenario "$scenario_late（DB を読めない）"
-  collector_restart_ok "$before" "$after_late" "$duplicate" "$([[ "$downtime" =~ ^[0-9]+$ && "$downtime" -ge 1 ]] && echo 1 || echo 0)" 1 \
+  collector_restart_ok "$(effective_before "$before" "$after_late")" "$after_late" "$duplicate" "$([[ "$downtime" =~ ^[0-9]+$ && "$downtime" -ge 1 ]] && echo 1 || echo 0)" 1 \
     || fail_scenario "$scenario_late（欠けか重複か止まっていた期間が無い: downtime=$downtime）"
   kill_owned_pid "$owned_pid" || true
 
@@ -424,7 +468,7 @@ run_windows() {
   wait_for_ids "$before" 420 || true
   after=$(db_ids) || fail_scenario "$scenario_server（DB を読めない）"
   duplicate=$(db_duplicates) || fail_scenario "$scenario_server（DB を読めない）"
-  server_restart_ok "$before" "$after" "$duplicate" ||
+  server_restart_ok "$(effective_before "$before" "$after")" "$after" "$duplicate" ||
     fail_scenario "$scenario_server（欠けか重複。$(missing_summary "$before" "$after" "$duplicate" "$state_dir")）"
   kill_owned_pid "$owned_pid" || true
 
@@ -479,6 +523,13 @@ EOF
   server_restart_ok $'a\nb\nc' $'a\nb\nc' 0 || return 1
   if server_restart_ok $'a\nb\nc' $'a\nb\nc' 1; then return 1; fi
   if server_restart_ok $'a\nb\nc' $'a\nb' 0; then return 1; fi
+  # 識別子で DB に無くても、同じ内容（event_time と raw）が DB にあれば欠けに数えない。内容でも無ければ欠けに数える
+  work=$self_work
+  printf '%s\n' '{"id":"a","event_time":"2026-12-21T00:00:01.000Z","raw":"{\"kind\":\"x\"}"}' '{"id":"b","event_time":"2026-12-21T00:00:02.000Z","raw":"{\"kind\":\"y\"}"}' >"$work/outbox-seen.jsonl"
+  db_query() { [[ "$1" == *"$(printf '%s' '{"kind":"x"}' | md5sum | cut -d' ' -f1)"* ]] && echo 1 || echo 0; }
+  [[ "$(unmatched_ids $'a\nb\nc' $'c')" == b ]] || return 1
+  server_restart_ok "$(effective_before $'a\nc' $'c')" $'c' 0 || return 1
+  if server_restart_ok "$(effective_before $'a\nb\nc' $'c')" $'c' 0; then return 1; fi
   echo '== Scenario: サーバが止まったまま未送信が 6 時間を超えると、PC が届いていないことを知らせる'
   # 通知を出した覚え（unsent-notice.json の notified_at）があれば通り、無い・空・null なら落ちる
   printf '%s\n' '{"notified_at":"2026-12-22T00:00:00Z"}' >"$self_work/unsent-notice.json"
