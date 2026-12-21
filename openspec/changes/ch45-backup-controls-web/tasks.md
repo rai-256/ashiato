@@ -89,7 +89,7 @@
 
 ## Task 9: インストーラ（サーバが作った置き場を受ける・repair の案内・`controls.json` に触れない）
 
-- [ ] 9.1 `crates/installer/src/backup_dir.rs`（D7）: `replace_command` の受ける持ち主にサーバのサービスの SID を足し、選び直したら持ち主を管理者へ付け替える。ほかの持ち主は今のまま断る。`repair` の案内に「画面の設定のバックアップの節」を足す。インストール・走らせ直し・更新・`repair`・消すが `backups\controls.json` を書かず消さないことを、命令を組む純粋な関数の試験で見る（消す・`repair` が組む命令の一覧に、そのファイルの場所が無い）。
+- [x] 9.1 `crates/installer/src/backup_dir.rs`（D7）: `replace_command` の受ける持ち主にサーバのサービスの SID を足し、選び直したら持ち主を管理者へ付け替える。ほかの持ち主は今のまま断る。`repair` の案内に「画面の設定のバックアップの節」を足す。インストール・走らせ直し・更新・`repair`・消すが `backups\controls.json` を書かず消さないことを、命令を組む純粋な関数の試験で見る（消す・`repair` が組む命令の一覧に、そのファイルの場所が無い）。
   試験（印）: distribution MODIFIED で足した `ほかの利用者が持ち主の置き場は、backup-dir で選ばない`（持ち主の受け方の判定。命令を組む純粋な関数で全部を観られる）。`画面で選んだ置き場を、backup-dir で選び直せる` と `repair の後も、予定と入切は変わらず、案内に画面が出る` は Task 10 で印を置き、ここでは試験の名前（`ch45_setup_trusted_owner_`・`ch45_setup_repair_hint_`）だけにする
   検証: `bash -c 'scripts/quiet-run ct -- cargo test -p ashiato-setup ch45_ && test "$(cargo test -p ashiato-setup ch45_ -- --list 2>/dev/null | grep -c ": test$")" -ge 3'` rc=0（`-- --list` で 3 本以上） / `cargo clippy -p ashiato-setup --all-targets --target x86_64-pc-windows-gnu -- -D warnings` rc=0
 
