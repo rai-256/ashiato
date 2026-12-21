@@ -80,3 +80,12 @@
   - 「今すぐ送る」の `disabled` から `busy` を外す → `今すぐ取るのボタン` が FAILED（拠点外のタブで「今すぐ送る」が enabled）。ログ: `.superpowers/sdd/logs/*e2e45-break2.log`。
 - `npx tsc --noEmit -p .` — rc=0。`npx vitest run src/__tests__` — 616 passed。
 - `npx eslint src/BackupPanel.tsx e2e/ch45-backup-controls.spec.ts` — 前からある 6 件（BackupPanel.tsx の直書きの文言 4 件は 4 行ずれて 111・112・117、e2e の :55・:64）。今回足した行には出ていない。
+
+## R2（re-review 7 の再処置）
+
+- 試験「送り先の秘密入力の属性」（`web/e2e/ch45-backup-controls.spec.ts`、Scenario「保存した rest-server のパスワードは、入力に戻らず、保存済みと出る」）を WHEN / THEN のとおりに書き直した。GET はパスワードの無い（`password_set: false`・`url: null`）設定を返し、PUT `/api/backup/settings/offsite` が通ると `password_set: true` を返す。拠点外のタブで URL とパスワード（`rest-secret`）を入れ、「保存」→ ログインのパスワードを聞かれ（聞く欄は `type=password` の 1 つだけ、節に `autocomplete=username` / `type=email` の欄は無い）、正しいログインのパスワードを入れて保存する。その後で、PUT が 1 回で本文が `url`・`password`・`login_password` を持つこと、「保存しました」、パスワードの入力が空に戻ったこと（保存の前は `rest-secret` だったことも見る）、`type=password`・`autocomplete=off`、「保存済み（変えるときだけ入れる）」が保存の前は無く後で出ることを見る。
+
+## 実行した検証（re-review 7 の再処置）
+
+- `scripts/quiet-run e2e45 -- bash -c 'cd web && npx playwright test e2e/ch45-backup-controls.spec.ts'` — rc=0、20 passed（ログ: `.superpowers/sdd/logs/20261222-061009-e2e45.log`）。
+- 壊すと落ちるかの確かめ: `web/src/BackupPanel.tsx:73` の `setOffsitePassword("");` を消して `-g "送り先の秘密入力の属性"` を流すと rc=1、`toHaveValue` で `Expected: ""`・`Received: "rest-secret"`（ログ: `.superpowers/sdd/logs/20261222-061157-e2e45-break-r2.log`）。戻した後に `cmp` で元と同じことを確かめた。

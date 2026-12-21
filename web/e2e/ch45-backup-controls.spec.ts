@@ -88,7 +88,27 @@ test("暗号化の操作を表示する", async ({ page }) => { const keyPresent
 // Scenario: 鍵があれば指紋だけが出て、鍵そのものは出ない
 test("鍵の指紋だけを表示する", async ({ page }) => { const keyPresent = { ...settings, offsite: { ...settings.offsite, key_fingerprint: "ab12cd34" } }; await open(page, keyPresent); const p = panel(page); await p.getByRole("tab", { name: "拠点外" }).click(); await expect(p.getByTestId("backup-offsite-controls")).toBeVisible(); await expect(p.getByText("暗号化の鍵の指紋: ab12cd34")).toBeVisible(); await expect(p.getByText("拠点外へ送るには、PC で ashiato-setup.exe offsite-key new を走らせて暗号化の鍵を作ってください。")).toHaveCount(0); });
 // Scenario: 保存した rest-server のパスワードは、入力に戻らず、保存済みと出る
-test("送り先の秘密入力の属性", async ({ page }) => { await open(page, settings); const p = panel(page); await p.getByRole("tab", { name: "拠点外" }).click(); const input = p.getByLabel("rest-server のパスワード"); await expect(input).toHaveAttribute("type", "password"); await expect(input).toHaveAttribute("autocomplete", "off"); await expect(input).toHaveValue(""); await expect(input).not.toHaveAttribute("name"); await expect(p.getByText("保存済み（変えるときだけ入れる）")).toBeVisible(); });
+test("送り先の秘密入力の属性", async ({ page }) => {
+  // WHEN のとおり URL とパスワードを入れ、ログインのパスワードを入れて保存する。保存の前はパスワードが無い（password_set: false）
+  // サーバで、保存が通ると password_set: true を返す。入力が空に戻ることと「保存済み」を、保存の後で観る（review/code.md R2）
+  let saved = false; const puts: Array<Record<string, unknown>> = [];
+  await page.route("**/api/backup/settings", (route) => route.fulfill({ json: { ...settings, offsite: { ...settings.offsite, url: null, password_set: saved } } }));
+  await page.route("**/api/backup/settings/offsite", async (route) => { puts.push(JSON.parse(route.request().postData() ?? "{}") as Record<string, unknown>); saved = true; await route.fulfill({ status: 200, json: {} }); });
+  await open(page); const p = panel(page); await p.getByRole("tab", { name: "拠点外" }).click();
+  const input = p.getByLabel("rest-server のパスワード"); await expect(input).toHaveAttribute("type", "password"); await expect(input).toHaveAttribute("autocomplete", "off"); await expect(input).not.toHaveAttribute("name");
+  await expect(p.getByText("保存済み（変えるときだけ入れる）")).toHaveCount(0);
+  await p.getByLabel("保管先の URL").fill("rest:https://backup.example/repo"); await input.fill("rest-secret"); await expect(input).toHaveValue("rest-secret");
+  await p.getByRole("button", { name: "保存", exact: true }).click();
+  const confirm = p.getByTestId("backup-password-confirm"); await expect(confirm).toBeVisible();
+  // 同じ形の中にログインの名前の欄は無い: 聞く欄はパスワードの 1 つだけで、節の中に名前を入れる欄も無い
+  await expect(confirm.locator("input")).toHaveCount(1); await expect(confirm.locator("input")).toHaveAttribute("type", "password");
+  await expect(p.locator('input[autocomplete="username"], input[type="email"]')).toHaveCount(0);
+  await p.getByLabel("ログインのパスワード").fill(webPassword()); await confirm.getByRole("button", { name: "保存", exact: true }).click();
+  await expect(p.getByText("保存しました。次の回から効きます")).toBeVisible();
+  expect(puts).toHaveLength(1); expect(puts[0]).toMatchObject({ url: "rest:https://backup.example/repo", password: "rest-secret", login_password: webPassword() });
+  await expect(input).toHaveValue(""); await expect(input).toHaveAttribute("type", "password"); await expect(input).toHaveAttribute("autocomplete", "off");
+  await expect(p.getByText("保存済み（変えるときだけ入れる）")).toBeVisible();
+});
 // Scenario: 拠点内だけを切っていると、拠点外の行にそう出る
 test("拠点外タブを表示する", async ({ page }) => { const localOff = { ...settings, local: { ...settings.local, enabled: false, off_since: "2026-12-10T00:00:00Z" } }; await open(page, localOff); const p = panel(page); await p.getByRole("tab", { name: "拠点外" }).click(); await expect(p.getByTestId("backup-status-offsite")).toContainText("拠点外: 拠点内を切っているので、送る新しい写しがありません"); await expect(p.getByTestId("backup-offsite-controls")).toBeVisible(); });
 // Scenario: 今すぐ取るを押すと求めが 1 回送られ、待つ間はボタンが押せない
