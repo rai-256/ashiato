@@ -64,7 +64,7 @@
 
 ## Task 6: 画面で選ぶ置き場（ドライブの一覧・サーバが作って読み返す）と、残っている写しの一覧
 
-- [ ] 6.1 `crates/server/src/backup/place.rs`（D7・D13）: ドライブの一覧（`GET /backup/drives`。ファイルシステムの名前・種類・空き・選べる理由）、置き場を作る（受け継ぎを切った DACL を作る瞬間に付ける）・前からある置き場の受け方（持ち主・項目・中身）・並べ替えに依らない読み返しの比べ方・この回に作ったものだけを消す・新しい印。Windows の呼び出しは試験の差し込み（`ASHIATO_BACKUP_TEST_DRIVES`・`ASHIATO_BACKUP_TEST_ACL`）の後ろに置き、Linux の試験は差し込みで走らせる。`PUT /backup/settings/local` の置き場の値をここへ繋ぐ。残っている写しの一覧（D11）: 前の置き場を足す・読むたびに数えて外す・届かなければ「確かめられない」、保管先の URL を変えたら控えた保管庫の URL を足す、`DELETE /backup/leftovers/repos/{index}`。
+- [x] 6.1 `crates/server/src/backup/place.rs`（D7・D13）: ドライブの一覧（`GET /backup/drives`。ファイルシステムの名前・種類・空き・選べる理由）、置き場を作る（受け継ぎを切った DACL を作る瞬間に付ける）・前からある置き場の受け方（持ち主・項目・中身）・並べ替えに依らない読み返しの比べ方・この回に作ったものだけを消す・新しい印。Windows の呼び出しは試験の差し込み（`ASHIATO_BACKUP_TEST_DRIVES`・`ASHIATO_BACKUP_TEST_ACL`）の後ろに置き、Linux の試験は差し込みで走らせる。`PUT /backup/settings/local` の置き場の値をここへ繋ぐ。残っている写しの一覧（D11）: 前の置き場を足す・読むたびに数えて外す・届かなければ「確かめられない」、保管先の URL を変えたら控えた保管庫の URL を足す、`DELETE /backup/leftovers/repos/{index}`。
   試験（印）: 「画面で拠点内の置き場をドライブから選ぶと、…読み返す」のうち Linux で全部を観られる 6 本（`権限の読み返しが食い違えば、作ったフォルダを消して断る`・`既定の置き場に戻すと、設定から選んだ置き場が外れ、前の組は残る`・`インストーラで選んだフォルダは、画面にそのまま出る`・`前に選んでいた置き場を選び直すと、印は新しくなり、前の組は残る`・`印の無い中身がある置き場は選ばない`・`ドライブの文字でない置き場の値は受けない`。Windows の権限・持ち主・ファイルシステムで観る 6 本は Task 10）/「置き場や送り先を変えた後に、…出し続ける」の 7 本（`インストーラで置き場を変えても、前の置き場が出る`・`インストーラで送り先を変えても、元の保管庫が出る` は、サーバが起動のときに設定の値が `controls.json` の控えと違えば一覧に足す形で観る）
   検証: `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server ch45_place_ && test "$(cargo test -p ashiato-server ch45_place_ -- --list 2>/dev/null | grep -c ": test$")" -ge 13'` rc=0（`-- --list` で 13 本以上） / `cargo clippy -p ashiato-server --all-targets --target x86_64-pc-windows-gnu -- -D warnings` rc=0
 
