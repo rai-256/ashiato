@@ -40,6 +40,7 @@
   - 継承の無い ACE で作ると、中に作る組のフォルダは本人の読み（`0x1200a9`）を受け継がない（SDDL の意味から言える。実物では確かめていない）
 - kind: technical
 - 提案: `place.rs:348` を `(A;OICI;…)` にする。サーバの `same_acl` は、インストーラと同じく「選んだ側が保護されていること」だけを見る（既定の置き場の `AI`・`ID` は許す）。上の 2 組（P1 の値・インストーラの試験の値）を `place.rs` の単体試験に入れ、merge の前に `install-windows` を緑にする
+- 判定: ADDRESSED（re-review 1 @2a422cba62857f0c988660a010f139af3f482681）
 
 ## R2. 画面の e2e が、印を置いた Scenario の主張の一部しか観ていない（3 か所を消しても、その 3 か所を観る試験は落ちない）
 - 処置: fixed 11.2
@@ -52,6 +53,7 @@
   - 「携帯の幅でも…横にスクロールせず、押せる所は 24 px 以上」（`:87`）: spec は「2 つのタブを順に開く」と言うが、試験は拠点外のタブを開かない
 - kind: technical
 - 提案: 4 本の試験を Scenario の WHEN / THEN のとおりに書き直す（保存した後の「保存済み」、取っている間の 1 行目の「取っています」と両方のボタンの `disabled`、PUT の数、前の置き場の行、拠点外のタブの 360 px）
+- 判定: NOT ADDRESSED（re-review 1 @2a422cba62857f0c988660a010f139af3f482681）: 状態 1 行目の「・取っています」(BackupPanel.tsx:50, messages.ts:151)を観る試験が web/e2e にも web/src/__tests__ にも無い（grep が空）。3 か所のうち 1 か所は消しても落ちない。
 
 ## R3. `controls.json` が壊れると、画面から直す道が無く、バックアップは止まったままになる（D18 の「画面で保存し直せば読める形に書き直す」が無い）
 - 処置: fixed 5.1
@@ -66,6 +68,7 @@
   どの PUT も、書く前に `response_settings` が `controls::read_or_default` の誤りで 500 を返す。画面は節を読めず（`loadFailed`）、帯は `backup_unreadable` を出し続ける。予定の回は取らない（D18）。`controls.json` を書けるのはサーバのサービスだけなので（distribution の Requirement）、本人が直すには管理者で消すしかない。消すと、入切・切った時刻・残っている写しの一覧（前の置き場・元の保管庫の URL）を失う
 - kind: technical
 - 提案: PUT は `controls.json` が読めないとき、既定に倒さず、本文で全部の値（予定と入切）を送らせて書き直す（D18 のとおり）。残っている写しの一覧は戻せないので、壊れたファイルは消さずに `controls.json.broken-<時刻>` へ退避する。この経路を観る試験を 1 本足す
+- 判定: ADDRESSED（re-review 1 @2a422cba62857f0c988660a010f139af3f482681）
 
 ## R4. 拠点外の保持の試験が、何も壊さなくても 4 回に 1 回落ちた（3.1 の検証の一部）
 - 処置: fixed 3.1
@@ -73,6 +76,7 @@
 - 根拠: 作業ツリーを変えずに `cargo test -p ashiato-server ch45_` を 3 回続けて流した（rest-server つき）。1 回目は **rc=101、155 passed・1 failed**（`finished in 158.59s`）、2・3 回目は rc=0（17〜19s）。この席の最初の 1 回も rc=0 だったので、合わせて 4 回中 1 回落ちた。落ちた所: `st31_offsite_tests.rs:235` `次日の保持 が来ない: OffsiteStatusRecord { … last_failure: Some(OffsiteFailure { at: 2026-12-20T17:00:00Z, kind: Unreachable }), … last_retention_only: Some(2026-12-20T17:00:00Z) … }`。12/22 の `tick` の後、120 秒待っても 12/22 の保持だけの回が来ていない。ほかに、関係の無い壊し方（`alert.rs` の 7 日を 8 日に、`Every6h` を 8 時間に）の回でも、同じ試験と `ch45_offsite_disabled_full_is_not_sent`（`:495` `拠点外を切っても拠点内の完全は取る` left 0 right 1）が落ちた。仕組みが試験の待ち方なのか、送る仕事の「1 日 1 回」の扱いなのかは確かめていない
 - kind: technical
 - 提案: 落ちた回の状態から原因を切り分ける。試験の待ち方なら、`tick` が前の失敗の処理を終えてから進むよう直す。送る仕事の側なら、前の日の失敗の後に次の日の保持だけの回を落とさないよう直す。直したら `ch45_offsite_` を 10 回続けて流して緑を見る
+- 判定: ADDRESSED（re-review 1 @2a422cba62857f0c988660a010f139af3f482681）
 
 ## R5. ST33 の e2e「書き終えた後の操作できる要素」の守りから、バックアップの節がまるごと外れた
 - 処置: fixed 12.2
@@ -80,6 +84,7 @@
 - 根拠: 実行で確かめた。バックアップの節の「保存」ボタンに `download: "x.zip"` を付け（R2 の対照の実験と同じ回。戻した）、`npx playwright test e2e/settings-export.spec.ts -g "書き終えた後の操作できる要素"` を流すと **`1 passed`・rc=0**。`download` 属性の付いた要素があっても、ST33 の守りは落ちない。差分は `git diff fa0529f8..HEAD -- web/e2e/settings-export.spec.ts` で見た。`els.filter((el) => el.closest('[data-testid="backup-section"]') === null)` が足されていて、節の中の要素は `download` 属性・`file:` のリンク・`.zip` のリンクの検査からも外れる（外す理由として書かれているのは「保存」の文字だけ）。st30・st31・ch39 の既存の試験の行は消えていない（`git diff … | grep '^-'` は空。`collector_scope_tests.rs` は path の引数の値を 1 行足しただけ）
 - kind: technical
 - 提案: 外すのは文字の検査（`/保存/`）だけにして、`download`・`file:`・`.zip` の検査は節の中にも掛ける
+- 判定: ADDRESSED（re-review 1 @2a422cba62857f0c988660a010f139af3f482681）
 
 ## 手 1: 固定値の再計算
 - 再計算した値: `place.rs` の `same_acl` を P1 の実測の値とインストーラの試験の値で計算した（R1）
@@ -141,6 +146,7 @@ R3（壊れた `controls.json` から戻る道が無い。退避しないと残�
 - 根拠: `delete_leftover_repo`（`settings.rs:650-674`）は、番号が範囲の中かだけを見て `controls.retained.remove(index)` する。spec は、この口で外すのを「元の保管庫の行」（`specs/data-durability/spec.md:478`）に限っている。前の置き場の行は「目録のある組が無くなったら一覧から外す」（同 :475）で、サーバが数えて外すものとしている。使い捨ての試験で確かめた: 前の置き場 `E:\…\sets` に組 `set-1` を置き、一覧が `retained:[{place:"…/E/ashiato-backups/sets",repository:""}]` の状態で、cookie だけを付けて `DELETE /backup/leftovers/repos/0` を送った。結果は 200 で、次の `GET /backup/settings` は `retained:[]`。置き場には `place.json`・`set-1` が残ったまま。置き場を変えた後は、前の置き場の組は保持で外れない（D11）。この案内は、後で消した記録を含む写しがそこに残っていることを本人が知る、ただ 1 つの道になる（確かさ 4）
 - kind: technical
 - 提案: `delete_leftover_repo` で `controls.retained[index].place` が空でない（前の置き場の）行は 404 か 400 で断り、試験を 1 本足す。画面の番号と、サーバが読み直した一覧の番号がずれる場合にも備えて、番号でなく保管庫の URL を照らして外す形も検討する
+- 判定: ADDRESSED（re-review 1 @2a422cba62857f0c988660a010f139af3f482681）
 
 ## /code-review（fa0529f..9f29199）
 
@@ -152,6 +158,7 @@ R3（壊れた `controls.json` から戻る道が無い。退避しないと残�
 - 根拠: A logged-in user presses 今すぐ取る. fetch('/api/backup/take-now', {method:'POST'}) goes out without Content-Type, the server returns 415 unsupported_media_type, no backup is taken, and the UI says 保存できません.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 判定: ADDRESSED（re-review 1 @2a422cba62857f0c988660a010f139af3f482681）
 
 ## R8. After the user changes the backup place in the UI, take-now and send-now still write to the old place. `begin` clones `app.backup`, the config fixed at startup. The scheduler reloads its config from server.json (`reload_settings`), but `run_now`, `planned_kind` and the send-now `set_dir` keep the stale `chosen` sets_dir. Fix: rebuild the config with `reload_config_from_settings` (or `refreshed_config`) before calling `run_now`, as the scheduler does.
 - 処置: fixed D13
@@ -159,6 +166,7 @@ R3（壊れた `controls.json` から戻る道が無い。退避しないと残�
 - 根拠: The user moves the place from default to E: through PUT /backup/settings/local, which updates server.json without a restart. Pressing 今すぐ取る then writes the set to the old place, which is now listed as a leftover copy. Send-now looks for the set under the stale path.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 判定: ADDRESSED（re-review 1 @2a422cba62857f0c988660a010f139af3f482681）
 
 ## R9. `retry_offsite` now starts a blocking task on every review, and each task waits on the sender lock with `lock_sender`. The old code used `try_lock` and spawned nothing while the sender was busy. During a long offsite send, one blocked thread piles up per POLL. They can fill tokio's blocking pool, which stalls every other `spawn_blocking` (status reads, set scans, alert reads). Fix: keep the `try_lock` guard and skip the review while the sender is held.
 - 処置: fixed D4
@@ -166,6 +174,7 @@ R3（壊れた `controls.json` から戻る道が無い。退避しないと残�
 - 根拠: A first full upload to a slow REST repository takes several hours. Each POLL adds a thread blocked on the Mutex. Hundreds accumulate, and `/backup-status` and the backup runs, which use `spawn_blocking`, hang or slow down badly.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 判定: ADDRESSED（re-review 1 @2a422cba62857f0c988660a010f139af3f482681）
 
 ## R10. When local is on and offsite is off, `retention_only_due` decides from the offsite `last_retention_only`. Only `sender.retain_only` writes that value. If no sender exists (`self.sender` is None because `Sender::new` failed), the value never updates and `review` returns early on every pass after the daily start time. Scheduled local backups then never run while offsite is off. Fix: in that branch, skip the retention-only path (or record the timestamp) when there is no sender, and keep it from blocking the scheduled backup decision.
 - 処置: fixed D5
@@ -173,6 +182,7 @@ R3（壊れた `controls.json` から戻る道が無い。退避しないと残�
 - 根拠: Sender creation fails at boot (for example the staging cleanup errors) and the user turns offsite off. From the start hour onward, every review runs retention only and returns, so no local set is taken all day, every day.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 判定: NOT ADDRESSED（re-review 1 @2a422cba62857f0c988660a010f139af3f482681）: mod.rs:730-765 retention_only_due は offsite.repository.is_none() だけを見て self.sender の有無を見ない。sender が None だと :574 の更新が走らず last_retention_only が進まず、review が :563 の枝で毎回戻る。拠点外を切り sender が無いと拠点内の予定の取得が止まる。
 
 ## R11. controls.json is written read-modify-write from several places with no lock between them: GET /backup/settings (`response_settings`, which prunes and appends retained entries), put_local, put_offsite and delete_leftover_repo. Every writer also uses the same temp file `controls.json.tmp`. Two concurrent requests can lose an update, such as an off switch being reverted, or leave a corrupted file. A corrupted file makes the scheduler stop with `Wait::Unreadable` and raises an Unreadable alert. Fix: serialize controls.json updates behind one mutex in App (re-read inside the lock) and use a unique temp name per write.
 - 処置: fixed 5.1
@@ -180,6 +190,7 @@ R3（壊れた `controls.json` から戻る道が無い。退避しないと残�
 - 根拠: The panel reloads (GET, which drops an empty retained entry and writes controls) while a PUT that turns local off is in flight. The GET read controls before the PUT and writes after it, so local.enabled is back to true and backups resume against the user's choice.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 判定: ADDRESSED（re-review 1 @2a422cba62857f0c988660a010f139af3f482681）
 
 ## R12. `delete_leftover_repo` removes `controls.retained[index]` by position and does not check that the entry is a repository entry (place empty). Each GET can reorder or shrink the list (it drops empty places and appends snapshots), so an index the UI took from an earlier GET can point at a different entry, including a local place. It also asks for no password, unlike other destructive changes. Fix: identify the entry by its content (place and repository), reject entries whose place is not empty, and reconsider the password gate.
 - 処置: fixed D11
@@ -187,6 +198,7 @@ R3（壊れた `controls.json` から戻る道が無い。退避しないと残�
 - 根拠: The UI lists [repoA, placeB]. Another GET drops an empty place in front of them, which shifts the indexes. Clicking 片付ける on repoA sends DELETE /leftovers/repos/1 and removes placeB's record instead.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 判定: ADDRESSED（re-review 1 @2a422cba62857f0c988660a010f139af3f482681）
 
 ## R13. Once a drive has been chosen, no place radio button is checked. The server reports `local.place` as a full path (`<root>\ashiato-backups\<name>`, from `place_from_values`), while the radio values are drive names such as `E:`. `checked={local.place === drive.name}` is never true, so the UI looks as if neither default nor the chosen drive is selected. Fix: mark the drive checked using `drive.place` or a match on the drive root, or have the API return the drive name.
 - 処置: fixed D13
@@ -194,6 +206,7 @@ R3（壊れた `controls.json` から戻る道が無い。退避しないと残�
 - 根拠: The user picks E: and saves. After the reload, settings.local.place is 'E:\\ashiato-backups\\ashiato', so no radio is checked and the user cannot see where backups go.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 判定: ADDRESSED（re-review 1 @2a422cba62857f0c988660a010f139af3f482681）
 
 ## R14. On Windows, the place the user just chose is listed as a leftover copy on every page load. `SETS = "ashiato-backups/sets"` is joined in one piece, so `selection.sets.display()` is `E:\ashiato-backups/sets` with a forward slash. `put_local` stores that string in `chosen_place_snapshot` and compares it in `retain(copy.place != now_place)`. `response_settings` compares it as a string against `config.chosen.sets_dir`, which is `E:\ashiato-backups\sets`. The strings never match, so each GET pushes the current place into `retained`, and because it holds sets it is never pruned. Fix: build the path with `.join("ashiato-backups").join(sets_name)`, or compare `Path`s instead of display strings.
 - 処置: fixed D13
@@ -201,6 +214,7 @@ R3（壊れた `controls.json` から戻る道が無い。退避しないと残�
 - 根拠: On a Windows server the user selects E: and saves. The next GET /backup/settings sees snapshot 'E:\\ashiato-backups/sets' != current 'E:\\ashiato-backups\\sets', appends it to retained, and the panel shows the active backup place as 残っている写し.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 判定: ADDRESSED（re-review 1 @2a422cba62857f0c988660a010f139af3f482681）
 
 ## R15. Dev-channel builds write the place mark into the wrong folder. `selected_sets` always returns `<drive>\ashiato-backups\sets`, but `BackupConfig::from_values` uses `sets-dev` for Channel::Dev (`root/ashiato-backups/sets-dev`). The dev server therefore writes `place.json` and the ID into `sets` while it probes `sets-dev` for the mark. The chosen place is treated as unavailable or mismatched, and the snapshot comparison also flags the current place as a leftover. Fix: pass the channel's sets name into `selected_sets`/`select_place` (and into `drives()`'s place match).
 - 処置: fixed D13
@@ -208,6 +222,7 @@ R3（壊れた `controls.json` から戻る道が無い。退避しないと残�
 - 根拠: A dev build user picks E:. The mark lands in E:\\ashiato-backups\\sets, server.json gets CHOSEN_DIR=E:\\ with the new ID, and the scheduler probes E:\\ashiato-backups\\sets-dev, finds no matching mark, and reports chosen_unavailable instead of backing up to E:.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 判定: ADDRESSED（re-review 1 @2a422cba62857f0c988660a010f139af3f482681）
 
 ## R16. `get_drives`, `put_local` (through `select_place` → `selected_sets` → `drives(None)`) and `response_settings` (through `count_retained` on every retained place) make blocking filesystem and Win32 calls directly on the async runtime. `GetVolumeInformationW` on a disconnected network or removable drive, or `read_dir` on an unplugged USB place, can stall for seconds or longer and block a tokio worker. Elsewhere the codebase moves such calls off the runtime on purpose (code.md R47). Fix: wrap the drive enumeration, place selection and retained counting in `spawn_blocking`.
 - 処置: fixed 5.1
@@ -215,6 +230,7 @@ R3（壊れた `controls.json` から戻る道が無い。退避しないと残�
 - 根拠: A mapped network drive N: is offline. Opening the settings page calls /backup/drives, and GetVolumeInformationW on N:\\ blocks the worker thread for the SMB timeout. Other requests on that worker (alerts, ingest) stall meanwhile.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 判定: ADDRESSED（re-review 1 @2a422cba62857f0c988660a010f139af3f482681）
 
 ## R17. The CH45 Windows release check asserts values the server never produces, so the real run always fails. `assert_ch45_drive_view` expects an exFAT drive to have reason `no_permissions`, but `place::drives` reports `filesystem`. The PUT check reads `json["reason"] == "permissions"`, but the handler returns `{"error": ...}`, and the reason for an exFAT drive is `filesystem` (from `selected_sets`). The Linux self-test only feeds fabricated `no_permissions` data, so it passes. Fix: assert `reason == "filesystem"` in the drive view and read `["error"] == "filesystem"` from the PUT response.
 - 処置: fixed 10.1
@@ -222,6 +238,7 @@ R3（壊れた `controls.json` から戻る道が無い。退避しないと残�
 - 根拠: Running the backup-install scenario on Windows with an exFAT VHD as DRIVE_X: the /backup/drives entry has reason 'filesystem', assert_drive_view fails with an AssertionError, and the scenario dies before any CH45 web checks run.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 判定: ADDRESSED（re-review 1 @2a422cba62857f0c988660a010f139af3f482681）
 
 ## R18. `put_offsite` drops the login-check permit as soon as `password_gate` returns (`if let Err(r) = ...`), while `put_local` keeps it as `_permit` until the write is done. web_session says the permit must be held until the replacement finishes, so a concurrent secret or password change can now interleave with the offsite settings write after the check. Fix: bind the permit (`let _permit = ...`) and hold it through `write_controls_and_settings`, as put_local does.
 - 処置: fixed D9
@@ -229,3 +246,11 @@ R3（壊れた `controls.json` から戻る道が無い。退避しないと残�
 - 根拠: The login password is changed concurrently while a PUT /backup/settings/offsite checked against the old password. The offsite URL or password change commits after the secret swap, under a check that is no longer valid.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 判定: ADDRESSED（re-review 1 @2a422cba62857f0c988660a010f139af3f482681）
+
+## settle_review（re-review 1 @2a422cb）: 処置の直しが新しく壊したもの
+
+## R19. 片付けは今も位置（index）で行を決める。GET が一覧を並べ替えたときに、別の repository 行を外す余地が残る。パスワードの要否も見直されていない。
+- 成果物: crates/server/src/backup/settings.rs
+- 根拠: crates/server/src/backup/settings.rs:763（re-review 1 の New Breakage。Minor）
+- kind: technical
