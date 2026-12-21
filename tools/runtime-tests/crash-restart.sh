@@ -166,13 +166,15 @@ db_query() {
 db_ids() {
   local device=${ASHIATO_CRASH_RESTART_DEVICE_ID:-}
   [[ -n "$device" ]] || return 2
-  db_query "SELECT id::text FROM core.event WHERE logical_source = 'c02-window' AND device_id = '$device' ORDER BY event_time, id"
+  # 置き場には前景の窓のほかの源（ブラウザの訪問など）の記録も積まれるので、源で絞らず端末で絞る
+  # （2026-12-22 run 50898550060: kind=visit・profiles の 2 件を欠けに数えていた）
+  db_query "SELECT id::text FROM core.event WHERE device_id = '$device' ORDER BY event_time, id"
 }
 
 db_duplicates() {
   local device=${ASHIATO_CRASH_RESTART_DEVICE_ID:-}
   [[ -n "$device" ]] || return 2
-  db_query "SELECT count(*) - count(DISTINCT content_hash) FROM core.event WHERE logical_source = 'c02-window' AND device_id = '$device'"
+  db_query "SELECT count(*) - count(DISTINCT (logical_source, content_hash)) FROM core.event WHERE device_id = '$device'"
 }
 
 # 止まっていた期間は、起こした収集アプリが前の印（last-seen）から今までを powered-off の記録で送る
@@ -289,7 +291,7 @@ unmatched_ids() {
     [[ -n "$id" ]] || continue
     IFS=$'\t' read -r t m < <(content_key "$id") || { echo "$id"; continue; }
     [[ -n "$t" && -n "$m" ]] || { echo "$id"; continue; }
-    n=$(db_query "SELECT count(*) FROM core.event WHERE logical_source = 'c02-window' AND event_time = '$t'::timestamptz AND md5(raw) = '$m'") || { echo "$id"; continue; }
+    n=$(db_query "SELECT count(*) FROM core.event WHERE event_time = '$t'::timestamptz AND md5(raw) = '$m'") || { echo "$id"; continue; }
     [[ "$n" =~ ^[0-9]+$ && "$n" -ge 1 ]] || echo "$id"
   done
 }
