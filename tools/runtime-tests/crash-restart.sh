@@ -14,7 +14,7 @@ work=
 other_pid=
 cleanup() {
   # 途中で返ったときも、試験が起こした別プロセスを残さない（残ると置き場を消せない）
-  [[ -z "$other_pid" ]] || taskkill.exe /F /PID "$other_pid" >/dev/null 2>&1 || true
+  [[ -z "$other_pid" ]] || MSYS_NO_PATHCONV=1 taskkill.exe /F /PID "$other_pid" >/dev/null 2>&1 || true
   [[ -z "$work" ]] || rm -rf "$work"
 }
 trap cleanup EXIT
@@ -25,10 +25,11 @@ usage() {
 }
 
 # taskkill の対象は必ず PID にする。プロセス名での終了は、試験外の収集アプリを巻き込む。
+# Git Bash は /F・/PID をパスに書き換えるので、書き換えを止めて渡す（MSYS_NO_PATHCONV）。
 kill_owned_pid() {
   local pid=$1
   [[ "$pid" =~ ^[0-9]+$ && "$pid" != 0 ]] || return 1
-  taskkill.exe /F /PID "$pid" >/dev/null 2>&1
+  MSYS_NO_PATHCONV=1 taskkill.exe /F /PID "$pid" >/dev/null 2>&1
 }
 
 # 観測は、DB の行そのものではなく控えた識別子の集合で判定する。
@@ -257,8 +258,11 @@ with open(template, encoding="utf-8") as src:
         at = now - timedelta(seconds=60 - i)
         row["id"] = str(uuid.uuid4())
         row["event_time"] = at.strftime("%Y-%m-%dT%H:%M:%S.") + "%03dZ" % (at.microsecond // 1000)
-        row["raw"] = json.dumps({"runtime": True, "nonce": nonce, "n": i}, separators=(",", ":"))
-        row["payload"] = {"runtime": True, "nonce": nonce, "n": i}
+        # 本文は収集アプリが組む前景の窓の記録と同じ形（kind・at）。題に回ごとの印を入れて重ならないようにする
+        payload = {"kind": "foreground", "at": row["event_time"], "app_name": "crash-restart",
+                   "title": "crash-restart %s %d" % (nonce, i)}
+        row["raw"] = json.dumps(payload, separators=(",", ":"), ensure_ascii=False)
+        row["payload"] = payload
         rows.append(row)
 if not rows or len(rows) > int(limit):
     sys.exit(1)
@@ -418,7 +422,7 @@ run_windows() {
   other_state=alive
   process_alive "$other_pid" || other_state=gone
   other_process_ok stopped "$other_state" || fail_scenario "$scenario_pid"
-  if ! taskkill.exe /F /PID "$other_pid" >/dev/null 2>&1; then :; fi
+  if ! MSYS_NO_PATHCONV=1 taskkill.exe /F /PID "$other_pid" >/dev/null 2>&1; then :; fi
   # 落ちたときに原因を追えるよう、収集アプリのログの末尾を残す（件数と種別だけの行。D10）
   [[ "$rc" == 0 ]] || tail -n 40 "$state_dir/collector.log" 2>/dev/null >&2 || true
   return "$rc"

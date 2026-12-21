@@ -140,7 +140,7 @@ jobs:
           backlog_template="$RUNNER_TEMP/runtime-backlog/template.jsonl"
           mkdir -p "$state_dir" "$RUNNER_TEMP/runtime-backlog"
           py=python3; command -v python3 >/dev/null 2>&1 || py=python
-          "$py" - "$RUNNER_TEMP/runtime-backlog/template.jsonl" <<'PY'
+          "$py" - >"$backlog_template" <<'PY'
           import json, sys
           for i in range(12):
               print(json.dumps({

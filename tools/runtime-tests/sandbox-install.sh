@@ -124,11 +124,16 @@ print("S-1-5-80-" + "-".join(str(x) for x in struct.unpack("<5I", d)))
 }
 # 状態の置き場の ACL に更新係が載っていれば落とす（CH44 の型）。icacls の答えが空なら読めなかったので落とす
 # （2026-12-21: `exec … || true` が空で返り、黙って通っていた）。段の名前を出して 1 を返す
+# `pc.sh exec` は利用者のセッション（昇格なし）で走り、管理者・SYSTEM・サービスだけに絞った更新の置き場（update）の
+# ACL を読めない（2026-12-22 の実測: 戻した版の更新でも通った）。DB の識別子と同じく System で走らせる台本を置く
 updater_acl_stage() {
-  local state=$1 out
-  out=$(TSUKAU_STATE=$state "$pc" exec 'icacls C:\ProgramData\ashiato /T' 2>/dev/null) || out=
+  local state=$1 out share
+  share=$(cat "$state/share-dir")
+  { printf '\xEF\xBB\xBF'; printf '%s\r\n' 'icacls C:\ProgramData\ashiato /T /C'; } >"$share/pc/ch46-acl.ps1"
+  out=$(TSUKAU_STATE=$state "$pc" run System ch46-acl.ps1 2>/dev/null | tr -d '\r') || out=
   printf '%s\n' "$out" >"$state/icacls.out"
-  if ! grep -q '[^[:space:]]' <<<"$out"; then echo '状態の置き場の ACL を読めない'; return 1; fi
+  # 更新の置き場（update）の行が無ければ、そこを読めていない（空の答え・断られた答え）
+  if ! grep -Fq 'ashiato\update' <<<"$out" || grep -Eq 'Access is denied|アクセスが拒否' <<<"$out"; then echo '状態の置き場の ACL を読めない'; return 1; fi
   if grep -Fq 'NT SERVICE\ashiato-updater' <<<"$out" || grep -Fq "$(updater_sid)" <<<"$out"; then
     echo '更新係のアカウントが状態の置き場を読めない'; return 1
   fi
@@ -335,6 +340,7 @@ EOF
 set -Eeuo pipefail
 if [ "$1" = run ] && [ "$3" = ch46-db-ids.ps1 ]; then echo 00000000-0000-4000-8000-000000000001
 elif [ "$1" = run ] && [ "$3" = ch46-original.ps1 ]; then : >"${ORIGINAL_MARKER:?}"; echo 201
+elif [ "$1" = run ] && [ "$3" = ch46-acl.ps1 ]; then echo 'C:\ProgramData\ashiato\update BUILTIN\Administrators:(F)'
 elif [ "$1" = exec ]; then echo 'BUILTIN\Administrators:(F)'
 fi
 EOF
@@ -386,14 +392,14 @@ EOF
 #!/usr/bin/env bash
 if [ "$1" = run ] && [ "$3" = ch46-db-ids.ps1 ]; then echo 00000000-0000-4000-8000-000000000001
 elif [ "$1" = run ] && [ "$3" = ch46-original.ps1 ]; then : >"${ORIGINAL_MARKER:?}"; echo 201
-elif [ "$1" = exec ]; then printf '%s' "${FAKE_ACL-}"
+elif [ "$1" = run ] && [ "$3" = ch46-acl.ps1 ]; then printf '%s' "${FAKE_ACL-}"
 fi
 EOF2
   chmod +x "$t/acl-pc"
-  for acl in 'NT SERVICE\ashiato-updater:(OI)(CI)(RX)' "*$(updater_sid):(OI)(CI)(RX)" ''; do
+  for acl in 'C:\ProgramData\ashiato\update NT SERVICE\ashiato-updater:(OI)(CI)(RX)' "C:\ProgramData\ashiato\update *$(updater_sid):(OI)(CI)(RX)" '' 'C:\ProgramData\ashiato\update: Access is denied.'; do
     output=; rc=0; FAKE_ACL="$acl" ORIGINAL_MARKER="$original_marker" RUNTIME_TESTS_HOOK="$fake_hook" RUNTIME_TESTS_PC="$t/acl-pc" "$0" --no-report --path fresh --zips "$t/zips" >"$t/acl.out" 2>&1 || rc=$?
     [ "$rc" = 1 ] || { echo "NG: ACL '$acl' で fresh が落ちない（rc=$rc）" >&2; cat "$t/acl.out" >&2; exit 1; }
-    if [ -n "$acl" ]; then grep -Fxq 'fresh: 落ちた（更新係のアカウントが状態の置き場を読めない）' "$t/acl.out"
+    if [[ "$acl" == *updater* || "$acl" == *S-1-5-80-* ]]; then grep -Fxq 'fresh: 落ちた（更新係のアカウントが状態の置き場を読めない）' "$t/acl.out"
     else grep -Fxq 'fresh: 落ちた（状態の置き場の ACL を読めない）' "$t/acl.out"; fi
   done
   echo '== Scenario: 前の版を入れてから今の版に更新しても、更新する前の記録が残り、更新の後の記録も届く'; upgrade_observation_ok $'a\nb' $'a\nb\nc'
