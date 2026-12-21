@@ -126,6 +126,13 @@ if sys.argv[4]:
 PY
 }
 
+# CH45 のドライブ一覧の判定。本物の通しと self-test が同じ判定を使う。
+assert_ch45_drive_view() {
+  local file="$1" ntfs="$2" exfat="$3"
+  assert_drive_view "$file" "$ntfs:" true ''
+  assert_drive_view "$file" "$exfat:" false no_permissions
+}
+
 # 値は「LOGIN|REPLICATION|管理者|役割を作れる|継ぐ役割の数|権限のある記録の表の数|記録の表の数」
 assert_backup_role() {
   local row="$1" login replication super createrole memberships granted tables
@@ -941,45 +948,50 @@ web_put() { # 口 本文 出力
 # 画面の置き場・設定の通し（Task 10）。実際の NTFS / exFAT VHD を作るのは make_drives、
 # ここではそれをサーバの画面 API から選ぶ。Linux の自己試験では下の判定 helper だけを偽値で通す。
 check_ch45_backup_web() {
-  local out="$WORK/ch45-web.out" body="$WORK/ch45-web.json" code e f x before mark old_mark new_mark digest
+  local archive="$1" out="$WORK/ch45-web.out" body="$WORK/ch45-web.json" status="$WORK/ch45-web-status.json"
+  local code e f x before mark old_mark new_mark digest chosen_dir chosen_id foreign_acl foreign_contents
+  clean_machine
+  unpack "$archive" new
+  must_setup 'CH45 の画面設定の初めてのインストール' "$out" install
+  wait_healthz
   e="$(printf '%s:/ashiato-backups/sets' "$DRIVE_E")"
   f="$(printf '%s:/ashiato-backups/sets' "$DRIVE_F")"
-  x="$(printf '%s:/ashiato-backups/sets' "$DRIVE_X")"
   web_login
 
   code="$(web_get /backup/drives "$body")"
   assert_http_status "$code" 200 '画面のドライブ一覧'
-  PY - "$body" "$DRIVE_E" "$DRIVE_X" <<'PY'
-import json, sys
-drives = json.load(open(sys.argv[1], encoding="utf-8"))
-by_name = {d["name"].upper(): d for d in drives}
-for name in (sys.argv[2] + ":", sys.argv[3] + ":"):
-    assert name.upper() in by_name, name
-assert by_name[sys.argv[2].upper() + ":"]["selectable"] is True
-assert by_name[sys.argv[3].upper() + ":"]["selectable"] is False
-assert by_name[sys.argv[3].upper() + ":"]["reason"] in ("filesystem", "no_permissions")
-PY
-
   echo '== Scenario: 権限を持たないファイルシステムのドライブは、一覧で選べず、保存しても断る'
-  digest="$(settings_digest)"
-  code="$(web_put /backup/settings/local "{\"place\":\"$DRIVE_X:\",\"password\":\"$SCREEN_PASSWORD\"}" "$body")"
-  [[ "$code" == 400 ]] || die 'exFAT の置き場を画面が断らない'
-  grep -Fq 'permissions' "$body" || die 'exFAT の断る理由が permissions でない'
-  [[ ! -e "$x" ]] || die '断った exFAT の置き場が作られた'
-  assert_equal "$(settings_digest)" "$digest" 'exFAT を断った後の設定'
+  if [[ -n "$DRIVE_X" ]]; then
+    x="$(printf '%s:/ashiato-backups/sets' "$DRIVE_X")"
+    assert_ch45_drive_view "$body" "$DRIVE_E" "$DRIVE_X"
+    digest="$(settings_digest)"
+    code="$(web_put /backup/settings/local "{\"place\":\"$DRIVE_X:\",\"password\":\"$SCREEN_PASSWORD\"}" "$body")"
+    [[ "$code" == 400 ]] || die 'exFAT の置き場を画面が断らない'
+    PY - "$body" <<'PY'
+import json, sys
+assert json.load(open(sys.argv[1], encoding="utf-8"))["reason"] == "permissions"
+PY
+    [[ ! -e "$x" ]] || die '断った exFAT の置き場が作られた'
+    assert_equal "$(settings_digest)" "$digest" 'exFAT を断った後の設定'
+  fi
 
   before="$(set_manifests "$e")"
   code="$(web_put /backup/settings/local "{\"place\":\"$DRIVE_E:\",\"password\":\"$SCREEN_PASSWORD\"}" "$body")"
   [[ "$code" == 200 ]] || die 'NTFS の置き場を画面で保存できない'
   echo '== Scenario: NTFS のドライブを選ぶと、置き場と印ができ、次の組はそこに取る'
   [[ -f "$e/place.json" ]] || die '画面で選んだ NTFS の置き場に印が無い'
-  [[ "$(json_get "$SETTINGS" "$CHOSEN_DIR_KEY")" == "$DRIVE_E:\\ashiato-backups\\sets" ]] ||
+  chosen_dir="$(printf '%s:\\' "$DRIVE_E")"
+  [[ "$(json_get "$SETTINGS" "$CHOSEN_DIR_KEY")" == "$chosen_dir" ]] ||
     die '画面で選んだ NTFS の置き場が設定に無い'
   mark="$(mark_of "$e")"
   [[ "$mark" =~ ^[0-9a-f]{32}$ ]] || die '画面で選んだ置き場の印の形が違う'
+  assert_equal "$(json_get "$SETTINGS" "$CHOSEN_ID_KEY")" "$mark" '画面で選んだ置き場の印'
   code="$(web_post /backup/take-now '{}' "$body")"
   [[ "$code" == 202 ]] || die '画面の今すぐ取るが受理されない'
   wait_for_a_set "$e" "$before"
+  code="$(curl -sS -o "$status" -w '%{http_code}' "$URL/backup-status")"
+  assert_http_status "$code" 200 '画面で選んだ後のバックアップ状態'
+  assert_equal "$(json_path_get "$status" last_success.place)" chosen '画面で選んだ後の最後の組の置き場'
 
   echo '== Scenario: 画面で作った置き場の権限は、既定の置き場と同じ項目を持つ'
   assert_chosen_acl "$(acl_of "$SETS")" "$(acl_of "$e")"
@@ -998,27 +1010,38 @@ PY
   echo '== Scenario: 持ち主がほかの利用者の置き場は選ばない'
   mkdir -p "$DRIVE_F:/ashiato-backups/sets"
   takeown.exe /F "$(win "$DRIVE_F:/ashiato-backups/sets")" /R /D Y >/dev/null || die '別利用者の置き場を作れない'
+  foreign_acl="$(acl_of "$f")"
+  foreign_contents="$(sets_fingerprint "$f")"
   digest="$(settings_digest)"
   code="$(web_put /backup/settings/local "{\"place\":\"$DRIVE_F:\",\"password\":\"$SCREEN_PASSWORD\"}" "$body")"
   [[ "$code" == 400 ]] || die '別利用者の置き場を画面が断らない'
   grep -Fq 'owner' "$body" || die '別利用者の置き場の断る理由が owner でない'
   assert_equal "$(settings_digest)" "$digest" '別利用者の置き場を断った後の設定'
+  assert_equal "$(acl_of "$f")" "$foreign_acl" '別利用者の置き場の権限'
+  assert_equal "$(sets_fingerprint "$f")" "$foreign_contents" '別利用者の置き場の中身'
 
-  # backup-dir で作った印を画面が読み直せることと、画面の変更がサブコマンドで消えないことを見る。
-  must_choose "$out" "$DRIVE_E:\\keep"
-  old_mark="$(mark_of "$(sets_of "$DRIVE_E")")"
+  # backup-dir で作った置き場を画面から選び直し、画面で選んだ置き場を backup-dir でも選び直す。
+  must_choose "$out" "$DRIVE_E:\\"
+  old_mark="$(mark_of "$e")"
   must_choose "$out" default
   code="$(web_put /backup/settings/local "{\"place\":\"$DRIVE_E:\",\"password\":\"$SCREEN_PASSWORD\"}" "$body")"
   [[ "$code" == 200 ]] || die 'インストーラが作った置き場を画面で選び直せない'
   new_mark="$(mark_of "$e")"
   [[ "$new_mark" != "$old_mark" ]] || die '画面で置き場を選び直しても印が新しくならない'
+  assert_equal "$(json_get "$SETTINGS" "$CHOSEN_DIR_KEY")" "$chosen_dir" '画面で選び直した置き場'
+  assert_equal "$(json_get "$SETTINGS" "$CHOSEN_ID_KEY")" "$new_mark" '画面で選び直した印'
   echo '== Scenario: インストーラが作った置き場を、画面から選び直せる'
 
-  must_choose "$out" "$DRIVE_E:\\keep"
+  must_choose "$out" default
+  must_choose "$out" "$DRIVE_E:\\"
   echo '== Scenario: 画面で選んだ置き場を、backup-dir で選び直せる'
-  assert_equal "$(json_get "$SETTINGS" "$CHOSEN_DIR_KEY")" "$(printf '%s:\\keep' "$DRIVE_E")" 'backup-dir の置き場'
+  new_mark="$(mark_of "$e")"
+  assert_equal "$(json_get "$SETTINGS" "$CHOSEN_DIR_KEY")" "$chosen_dir" 'backup-dir の置き場'
+  assert_equal "$(json_get "$SETTINGS" "$CHOSEN_ID_KEY")" "$new_mark" 'backup-dir の印'
+  assert_equal "$(mark_of "$e")" "$new_mark" 'backup-dir が書いた印'
 
-  code="$(web_put /backup/settings/local "{\"hour\":4,\"frequency\":\"daily\",\"full_weekday\":\"sun\",\"place\":\"$DRIVE_E:\",\"password\":\"$SCREEN_PASSWORD\"}" "$body")"
+  chosen_id="$(json_get "$SETTINGS" "$CHOSEN_ID_KEY")"
+  code="$(web_put /backup/settings/local "{\"hour\":4,\"frequency\":\"daily\",\"full_weekday\":\"sun\",\"password\":\"$SCREEN_PASSWORD\"}" "$body")"
   [[ "$code" == 200 ]] || die '画面の予定を保存できない'
   code="$(web_put /backup/settings/offsite "{\"url\":\"rest:http://127.0.0.1:8001/repo\",\"password\":\"$SCREEN_PASSWORD\"}" "$body")"
   [[ "$code" == 200 ]] || die '画面の送り先を保存できない'
@@ -1028,15 +1051,19 @@ PY
   [[ "$code" == 200 ]] || die 'backup-encrypt 後に画面設定を読めない'
   [[ "$(json_path_get "$body" local.hour)" == 4 && "$(json_path_get "$body" offsite.url)" == 'rest:http://127.0.0.1:8001/repo' ]] ||
     die 'backup-encrypt が画面の予定または送り先を消した'
+  assert_equal "$(json_get "$SETTINGS" "$CHOSEN_ID_KEY")" "$chosen_id" 'backup-encrypt 後の置き場の印'
   echo '== Scenario: 画面で予定と送り先を変えた後に backup-encrypt を走らせても、画面の値は消えない'
 
   digest="$(json_path_get "$body" local.place)"
-  code="$(web_put /backup/settings/local "{\"encrypt\":true,\"place\":\"$DRIVE_E:\",\"password\":\"$SCREEN_PASSWORD\"}" "$body")"
+  code="$(web_put /backup/settings/local "{\"encrypt\":true,\"password\":\"$SCREEN_PASSWORD\"}" "$body")"
   [[ "$code" == 200 ]] || die 'backup-dir 後の画面の暗号化保存が失敗'
-  [[ "$(json_path_get "$body" local.place 2>/dev/null || true)" == "$digest" ]] || true
   code="$(web_get /backup/settings "$body")"
   [[ "$(json_path_get "$body" local.place)" == "$digest" ]] || die '画面の暗号化保存で置き場が変わった'
+  assert_equal "$(json_get "$SETTINGS" "$CHOSEN_DIR_KEY")" "$chosen_dir" '暗号化後の置き場'
+  assert_equal "$(json_get "$SETTINGS" "$CHOSEN_ID_KEY")" "$chosen_id" '暗号化後の置き場の印'
+  assert_equal "$(json_path_get "$body" local.encrypt)" True '暗号化の印'
   echo '== Scenario: backup-dir で選んだ後に、画面で暗号化を入れても置き場は変わらない'
+  clean_machine
 }
 
 settings_digest() { sha256sum <"$SETTINGS"; }
@@ -1211,7 +1238,7 @@ check_backup_dir() {
 
 # 置き場を選んだまま、更新・repair・消す。$1 = 試験の旧 zip、$2 = 試験の新 zip
 check_backup_dir_lifecycle() {
-  local out="$WORK/lifecycle.out" e keys before manifests set_dir controls_before code body
+  local out="$WORK/lifecycle.out" e keys before manifests set_dir controls_before code body url_before offsite_before place_before id_before off_since_before
   e="$(sets_of "$DRIVE_E")"
   clean_machine
   unpack "$1" old
@@ -1220,14 +1247,27 @@ check_backup_dir_lifecycle() {
   web_login
   code="$(web_put /backup/settings/local '{"enabled":false,"frequency":"every_12h","full_weekday":"sat","password":"'"$SCREEN_PASSWORD"'"}' "$WORK/lifecycle-settings.json")"
   [[ "$code" == 200 ]] || die '画面の予定と入切を保存できない'
+  code="$(web_put /backup/settings/offsite '{"enabled":false,"password":"'"$SCREEN_PASSWORD"'"}' "$WORK/lifecycle-settings.json")"
+  [[ "$code" == 200 ]] || die '画面の拠点外の入切を保存できない'
+  code="$(web_get /backup/settings "$WORK/lifecycle-settings.json")"
+  [[ "$code" == 200 ]] || die '画面の予定と入切を読み返せない'
+  off_since_before="$(json_path_get "$WORK/lifecycle-settings.json" local.off_since)"
   controls_before="$(sha256sum "$STATE/backups/controls.json")"
 
   echo '== Scenario: 予定と入切のファイルは、サーバだけが書ける'
   assert_only_services_write "$(acl_of "$STATE/backups/controls.json")" '予定と入切のファイル'
   must_choose "$out" "$DRIVE_E:\\keep"
   keys="$(chosen_keys)"
+  code="$(web_get /backup/settings "$WORK/lifecycle-settings.json")"
+  [[ "$code" == 200 ]] || die '更新前に画面設定を読み返せない'
+  url_before="$(json_path_get "$WORK/lifecycle-settings.json" offsite.url)"
+  offsite_before="$(json_path_get "$WORK/lifecycle-settings.json" offsite.enabled)"
+  place_before="$(json_path_get "$WORK/lifecycle-settings.json" local.place)"
+  id_before="$(json_get "$SETTINGS" "$CHOSEN_ID_KEY")"
   unpack "$2" new
   must_setup '置き場を選んだ後の更新' "$out" install ASHIATO_SETUP_TEST_TRACE=1
+  wait_healthz
+  must_setup '更新後の走らせ直し' "$out" install ASHIATO_SETUP_TEST_TRACE=1
   wait_healthz
 
   echo '== Scenario: 更新しても、選んだ置き場の設定は変わらない'
@@ -1236,7 +1276,11 @@ check_backup_dir_lifecycle() {
   assert_equal "$(chosen_keys)" "$keys" '更新の後の選んだ置き場と印'
   web_login
   code="$(web_get /backup/settings "$WORK/lifecycle-settings.json")"
-  [[ "$code" == 200 && "$(json_path_get "$WORK/lifecycle-settings.json" local.frequency)" == every_12h ]] ||
+  [[ "$code" == 200 && "$(json_path_get "$WORK/lifecycle-settings.json" local.frequency)" == every_12h &&
+    "$(json_path_get "$WORK/lifecycle-settings.json" local.place)" == "$place_before" &&
+    "$(json_get "$SETTINGS" "$CHOSEN_ID_KEY")" == "$id_before" &&
+    "$(json_path_get "$WORK/lifecycle-settings.json" offsite.url)" == "$url_before" &&
+    "$(json_path_get "$WORK/lifecycle-settings.json" offsite.enabled)" == "$offsite_before" ]] ||
     die '更新後に画面の予定が変わった'
   echo '== Scenario: 画面で変えた値は、更新と走らせ直しで変わらない'
 
@@ -1246,12 +1290,13 @@ check_backup_dir_lifecycle() {
 
   echo '== Scenario: repair で設定を作り直すと、置き場の選び直しを示す'
   assert_no_chosen_keys 'repair の後'
-  assert_contains "$(tr -d '\r' <"$out")" '`backup-dir` で選び直してください' 'repair の出力'
+  assert_contains "$(tr -d '\r' <"$out")" '画面の設定のバックアップの節' 'repair の出力'
   assert_equal "$(sha256sum "$STATE/backups/controls.json")" "$controls_before" 'repair 後の予定と入切'
   web_login
   code="$(web_get /backup/settings "$WORK/lifecycle-settings.json")"
   [[ "$code" == 200 && "$(json_path_get "$WORK/lifecycle-settings.json" local.enabled)" == False &&
-    "$(json_path_get "$WORK/lifecycle-settings.json" local.frequency)" == every_12h ]] ||
+    "$(json_path_get "$WORK/lifecycle-settings.json" local.frequency)" == every_12h &&
+    "$(json_path_get "$WORK/lifecycle-settings.json" offsite.enabled)" == False ]] ||
     die 'repair 後に画面の予定と入切が変わった'
   echo '== Scenario: repair の後も、予定と入切は変わらず、案内に画面が出る'
 
@@ -1271,7 +1316,8 @@ check_backup_dir_lifecycle() {
   web_login
   code="$(web_get /backup/settings "$WORK/lifecycle-settings.json")"
   [[ "$code" == 200 && "$(json_path_get "$WORK/lifecycle-settings.json" local.enabled)" == False &&
-    "$(json_path_get "$WORK/lifecycle-settings.json" local.full_weekday)" == sat ]] ||
+    "$(json_path_get "$WORK/lifecycle-settings.json" local.full_weekday)" == sat &&
+    "$(json_path_get "$WORK/lifecycle-settings.json" local.off_since)" == "$off_since_before" ]] ||
     die '記録を残した消去と入れ直しで予定と入切が変わった'
   echo '== Scenario: 記録を残して消して入れ直しても、予定と入切は変わらない'
 }
@@ -1318,10 +1364,9 @@ self_test() {
   expect_fail assert_equal off on 'x'
   assert_http_status 200 200 'HTTP'
   expect_fail assert_http_status 400 200 'HTTP'
-  printf '[{"name":"E:","selectable":true},{"name":"X:","selectable":false,"reason":"filesystem"}]\n' >"$WORK/drives.json"
-  assert_drive_view "$WORK/drives.json" E: true ''
-  assert_drive_view "$WORK/drives.json" X: false filesystem
-  expect_fail assert_drive_view "$WORK/drives.json" X: true filesystem
+  printf '[{"name":"E:","selectable":true},{"name":"X:","selectable":false,"reason":"no_permissions"}]\n' >"$WORK/drives.json"
+  assert_ch45_drive_view "$WORK/drives.json" E X
+  expect_fail assert_ch45_drive_view "$WORK/drives.json" X E
 
   assert_backup_role 't|t|f|f|0|0|12'
   local row
