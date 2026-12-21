@@ -3760,10 +3760,6 @@ mod status {
             .collect()
     }
 
-    // Scenario: 状態の口に、次の予定の時刻が出る
-    // Scenario: 切っている間は、次の予定の時刻が空で、切った時刻が出る
-    // Scenario: 保持だけの回の結果が状態に出る
-    // Scenario: 今すぐの求めを待っている間は、状態にそう出る
     // Scenario: 取れた後に状態を読むと最後の時刻と種類が出る
     #[tokio::test]
     async fn st30_status_after_a_set_shows_its_time_and_kind() {
@@ -3788,6 +3784,66 @@ mod status {
         assert_eq!(status["last_failure"], Value::Null);
         assert_eq!(status["retention_skipped"], Value::Null);
         assert_eq!(status["chosen_unavailable"], Value::Null);
+    }
+
+    // Scenario: 状態の口に、次の予定の時刻が出る
+    #[tokio::test]
+    async fn ch45_status_endpoint_reports_next_due() {
+        let site = Site::new().await;
+        let status = read(&app_of(&site, site.pool.clone())).await;
+        assert_eq!(status["local"]["enabled"], true);
+        assert!(status["local"]["next_due"].is_string());
+    }
+
+    // Scenario: 切っている間は、次の予定の時刻が空で、切った時刻が出る
+    #[tokio::test]
+    async fn ch45_status_endpoint_reports_disabled_times() {
+        let site = Site::new().await;
+        let mut controls = crate::backup::controls::Controls::default();
+        controls.local.enabled = false;
+        controls.local.off_since = Some("2026-11-30T00:00:00Z".parse().unwrap());
+        controls.offsite.enabled = false;
+        controls.offsite.off_since = controls.local.off_since;
+        crate::backup::controls::write(&site.config().controls_file(), &controls).unwrap();
+        let status = read(&app_of(&site, site.pool.clone())).await;
+        assert_eq!(status["local"]["enabled"], false);
+        assert_eq!(status["local"]["next_due"], Value::Null);
+        assert_eq!(status["local"]["off_since"], "2026-11-30T00:00:00Z");
+        assert_eq!(status["offsite"]["enabled"], false);
+        assert_eq!(status["offsite"]["off_since"], "2026-11-30T00:00:00Z");
+    }
+
+    // Scenario: 保持だけの回の結果が状態に出る
+    #[tokio::test]
+    async fn ch45_status_endpoint_reports_retention_only_result() {
+        let site = Site::new().await;
+        fs::create_dir_all(site.config().status_file().parent().unwrap()).unwrap();
+        fs::write(
+            site.config().status_file(),
+            json!({
+                "last_retention_only": {
+                    "at": "2026-11-30T02:00:00Z",
+                    "deleted": 3,
+                    "reason": null
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let status = read(&app_of(&site, site.pool.clone())).await;
+        assert_eq!(status["local"]["last_retention_only"]["deleted"], 3);
+        assert_eq!(status["local"]["last_retention_only"]["reason"], Value::Null);
+    }
+
+    // Scenario: 今すぐの求めを待っている間は、状態にそう出る
+    #[tokio::test]
+    async fn ch45_status_endpoint_reports_now_pending() {
+        let site = Site::new().await;
+        let app = app_of(&site, site.pool.clone());
+        let _guard = app.backup_now.try_start().unwrap();
+        let status = read(&app).await;
+        assert_eq!(status["local"]["taking"], Value::Null);
+        assert_eq!(status["local"]["now_pending"], true);
     }
 
     /// 組のフォルダの中の全部のファイルの大きさの和。
