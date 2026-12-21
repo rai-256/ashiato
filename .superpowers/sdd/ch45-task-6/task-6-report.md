@@ -101,3 +101,19 @@ Windows 実機の D7 は Task 10 の範囲で未実行であり、`place.rs` の
 
 - `acl_values` の release / 通常 Windows 経路が `#[cfg(ashiato_test_build)]` の内側へ戻らない構造になっている。
 - F4/F16 以外の指摘はこの fix round では変更していない。
+
+## Fix round 5 report
+
+- F4/F16 の現行コードを再確認した。Windows の置き場作成は `ashiato-winsvc` の
+  `CreateDirectoryW` に明示 DACL（サービスの `0x1301bf`、本人の `0x1200a9`）を渡し、
+  作成後の ACL 絞り込みや PowerShell 経路を使わない。ACL と所有者は
+  `GetNamedSecurityInfoW` で読み返し、所有者を管理者・SYSTEM・既定 ACL から得たサービス SID
+  に照合する。通常 Windows ビルドの `real_acl_values` は test cfg の外にあり、実機 ACL 読み返しを行う。
+- 現行木への追加変更はなく、未コミットだった `crates/server/src/offsite/sender.rs` と
+  `crates/server/src/st31_offsite_tests.rs` は今回の指摘外の既存変更として保持した。
+
+### 検証
+
+- `scripts/quiet-run task6-fix5-test -- cargo test -p ashiato-server ch45_place_` — rc=0、14 passed、0 failed。
+- `scripts/quiet-run task6-fix5-clippy -- cargo clippy -p ashiato-server --all-targets --target x86_64-pc-windows-gnu -- -D warnings` — rc=0。
+- `scripts/verify-run 6.1` — test/clippy とも PASS、現行木の証跡を `evidence.jsonl` に追記した。

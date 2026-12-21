@@ -1248,9 +1248,9 @@ mod tests {
         sender
             .receive_at(
                 BackupNotice {
-                kind: SetKind::Full,
-                origin: SetOrigin::Scheduled,
-                set_dir: None,
+                    kind: SetKind::Full,
+                    origin: SetOrigin::Scheduled,
+                    set_dir: None,
                     verified: true,
                     clock: ClockDecision::Normal,
                     started_at: Utc::now(),
@@ -1270,9 +1270,9 @@ mod tests {
         sender
             .receive_now_at(
                 BackupNotice {
-                kind: SetKind::Full,
-                origin: SetOrigin::Scheduled,
-                set_dir: None,
+                    kind: SetKind::Full,
+                    origin: SetOrigin::Scheduled,
+                    set_dir: None,
                     verified: true,
                     clock: ClockDecision::Normal,
                     started_at: Utc::now(),
@@ -1551,7 +1551,7 @@ mod tests {
         assert_eq!(upload_limit(before_day, 1024), None);
     }
     #[test] // Scenario: 8:00 をまたぐと、次の区切りから絞る
-    // Scenario: 昼に今すぐ送ると、速さを絞って送る
+            // Scenario: 昼に今すぐ送ると、速さを絞って送る
     fn st31_send_limit_is_decided_per_part() {
         let before = "2026-12-11T22:59:00Z".parse::<DateTime<Utc>>().unwrap();
         let after = "2026-12-11T23:00:00Z".parse::<DateTime<Utc>>().unwrap();
@@ -2567,9 +2567,9 @@ mod tests {
         sender.config.executable = unreadable_restic(root.path());
 
         let result = sender.receive(BackupNotice {
-                kind: SetKind::Full,
-                origin: SetOrigin::Scheduled,
-                set_dir: None,
+            kind: SetKind::Full,
+            origin: SetOrigin::Scheduled,
+            set_dir: None,
             verified: true,
             clock: ClockDecision::Normal,
             started_at: Utc::now(),
@@ -2670,9 +2670,9 @@ mod tests {
         sender.config.executable = vanishing_restic(root.path(), old, new, "full", false);
 
         let result = sender.receive(BackupNotice {
-                kind: SetKind::Full,
-                origin: SetOrigin::Scheduled,
-                set_dir: None,
+            kind: SetKind::Full,
+            origin: SetOrigin::Scheduled,
+            set_dir: None,
             verified: true,
             clock: ClockDecision::Normal,
             started_at: Utc::now(),
@@ -2697,9 +2697,9 @@ mod tests {
         sender.config.executable = vanishing_restic(root.path(), old, new, "kind=media-1", true);
 
         let result = sender.receive(BackupNotice {
-                kind: SetKind::Full,
-                origin: SetOrigin::Scheduled,
-                set_dir: None,
+            kind: SetKind::Full,
+            origin: SetOrigin::Scheduled,
+            set_dir: None,
             verified: true,
             clock: ClockDecision::Normal,
             started_at: Utc::now(),

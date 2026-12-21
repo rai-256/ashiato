@@ -527,8 +527,10 @@ async fn ch45_offsite_reenabled_sends_the_latest_unsent_full() {
     controls.offsite.enabled = true;
     crate::backup::controls::write(&w.config().controls_file(), &controls).unwrap();
     server.tick(jst("2026-12-06T03:01:00")).await;
-    w.until("入れ直した後の最新の完全の送り", |w| w.sent_on("2026-12-06"))
-        .await;
+    w.until("入れ直した後の最新の完全の送り", |w| {
+        w.sent_on("2026-12-06")
+    })
+    .await;
     assert_eq!(w.dates().len(), 1);
 }
 
@@ -594,8 +596,10 @@ async fn ch45_offsite_disabled_retention_prunes_interrupted_parts() {
     crate::backup::controls::write(&w.config().controls_file(), &controls).unwrap();
     let _hold = freeze();
     let _server = w.boot("2026-12-21T02:05:00").await;
-    w.until("送りかけの区切りの保持", |w| w.snapshot_count() == 1)
-        .await;
+    w.until("送りかけの区切りの保持", |w| {
+        w.snapshot_count() == 1
+    })
+    .await;
     assert!(!w.has_part_snapshot());
 }
 
@@ -626,8 +630,9 @@ async fn ch45_offsite_disabled_retention_retries_after_unreachable() {
     let mut server = w.boot("2026-12-21T01:58:00").await;
     server.run_until("2026-12-21T02:05:00").await;
     w.until("保持の接続失敗", |w| {
-        w.last_failure()
-            .is_some_and(|failure| failure.kind == crate::offsite::status::OffsiteFailureKind::Unreachable)
+        w.last_failure().is_some_and(|failure| {
+            failure.kind == crate::offsite::status::OffsiteFailureKind::Unreachable
+        })
     })
     .await;
     let first_calls = fs::read_to_string(&calls).unwrap().lines().count();
@@ -642,7 +647,10 @@ async fn ch45_offsite_disabled_retention_retries_after_unreachable() {
     })
     .await;
     let second_calls = fs::read_to_string(&calls).unwrap().lines().count();
-    assert!(second_calls > first_calls, "次日にもう一度送り先を確かめていない");
+    assert!(
+        second_calls > first_calls,
+        "次日にもう一度送り先を確かめていない"
+    );
 }
 
 // Scenario: 送っている途中に拠点外を切っても、今の区切りは止めず、次の区切りを送らない
