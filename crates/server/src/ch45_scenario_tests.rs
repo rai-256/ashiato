@@ -772,9 +772,16 @@ async fn ch45_scenario_clearing_repository_requires_web_login() {
             "/backup/leftovers/repos/0?repository=rest%3Ahttps%3A%2F%2Fold.example%3A443%2Frepo",
             StatusCode::FORBIDDEN,
         ),
+        // R20: 表示していない番号は、URL が合っていても外さない（404）。
         (
             Auth::Cookie(&cookie),
             "/backup/leftovers/repos/5?repository=rest%3Ahttps%3A%2F%2Fold.example%3A443%2Frepo",
+            StatusCode::NOT_FOUND,
+        ),
+        // R20: 番号が範囲内でも、表示した保管庫と URL が違えば外さない（404）。
+        (
+            Auth::Cookie(&cookie),
+            "/backup/leftovers/repos/0?repository=rest%3Ahttps%3A%2F%2Fother.example%3A443%2Frepo",
             StatusCode::NOT_FOUND,
         ),
     ] {
