@@ -43,7 +43,8 @@ run_evidence() {
   done
   [[ -n "$run_id" ]] || { echo 'runtime-nightly.yml の run が現れない' >&2; return 2; }
   set +e
-  "$gh_command" run watch "$run_id" --exit-status
+  # 既定の 3 秒ごとでは、証跡の run を並べて見張ると API の上限に当たる（2026-12-22 実測）
+  "$gh_command" run watch "$run_id" --exit-status --interval 30
   status=$?
   set -e
   read -r url conclusion failed_stage < <(
