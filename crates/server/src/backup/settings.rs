@@ -30,6 +30,8 @@ pub struct RetainedCopyView {
     pub repository: String,
 }
 
+pub type BackupDrives = Vec<super::place::DriveView>;
+
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct LocalSettings {
     pub enabled: bool,
@@ -159,11 +161,37 @@ fn response_settings(app: &crate::App) -> Result<BackupSettings, StatusCode> {
     let values = load_server(settings_path().as_deref())?;
     let config = refreshed_config(app, &values);
     let config_ref = config.as_deref();
-    let controls = match config_ref {
+    let mut controls = match config_ref {
         Some(c) => controls::read_or_default(&c.controls_file())
             .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
         None => Controls::default(),
     };
+    if let Some(config) = config_ref {
+        let retained = controls
+            .retained
+            .iter()
+            .map(|copy| {
+                let path = PathBuf::from(&copy.place);
+                (copy.place.clone(), super::place::count_sets(&path).map_err(|_| ()))
+            })
+            .collect();
+        let next = super::place::retained_after_prune(retained)
+            .into_iter()
+            .map(|(place, _)| controls::RetainedCopy {
+                place: place.clone(),
+                repository: controls
+                    .retained
+                    .iter()
+                    .find(|copy| copy.place == place)
+                    .map(|copy| copy.repository.clone())
+                    .unwrap_or_default(),
+            })
+            .collect::<Vec<_>>();
+        if next != controls.retained {
+            controls.retained = next;
+            let _ = controls::write(&config.controls_file(), &controls);
+        }
+    }
     let key_fingerprint = config_ref
         .and_then(|c| crate::offsite::key::read_stored(&c.state_dir).ok().flatten())
         .map(|key| key.fingerprint());
@@ -202,6 +230,15 @@ fn response_settings(app: &crate::App) -> Result<BackupSettings, StatusCode> {
             .collect(),
         settings_changeable: settings_path().is_some(),
     })
+}
+
+#[utoipa::path(get, path = "/backup/drives", operation_id = "getBackupDrives", responses((status = 200, body = [super::place::DriveView])))]
+pub async fn get_drives(State(app): State<crate::App>, headers: HeaderMap) -> Response {
+    if let Err(response) = authorize_web(&app, &headers).await {
+        return response;
+    }
+    let current = app.backup.as_ref().and_then(|config| config.chosen.as_ref()).map(|place| place.sets_dir.as_path());
+    Json(super::place::drives(current)).into_response()
 }
 
 /// `server.json` は設定口が書き換えるため、表示のたびに起動時の値を再利用しない。
@@ -401,11 +438,14 @@ pub async fn put_local(State(app): State<crate::App>, headers: HeaderMap, body: 
     } else {
         None
     };
-    if (!replacements_for_local(&request).is_empty()) && settings_path().is_none() {
+    if (request.place.is_some() || !replacements_for_local(&request).is_empty()) && settings_path().is_none() {
         return error(StatusCode::CONFLICT, "not_changeable");
     }
     if request.place.as_deref().is_some_and(|p| p != "default") {
-        return error(StatusCode::BAD_REQUEST, "place_unusable");
+        let place = request.place.as_deref().unwrap_or_default();
+        if !super::place::is_drive_value(place) {
+            return error(StatusCode::BAD_REQUEST, "invalid");
+        }
     }
     if request.encrypt == Some(true)
         && app
@@ -424,10 +464,33 @@ pub async fn put_local(State(app): State<crate::App>, headers: HeaderMap, body: 
         Ok(value) => value,
         Err(_) => return error(StatusCode::INTERNAL_SERVER_ERROR, "not_saved"),
     };
+    let chosen_place = request.place.as_deref().filter(|place| *place != "default");
+    let chosen = if let Some(place) = chosen_place {
+        match super::place::select_place(place) {
+            Ok((sets, id)) => Some((sets, id)),
+            Err(reason) => return error(StatusCode::BAD_REQUEST, reason),
+        }
+    } else {
+        None
+    };
+    if request.place.is_some() {
+        if let Some(old) = config.chosen.as_ref() {
+            if !next.retained.iter().any(|copy| copy.place == old.sets_dir.display().to_string()) {
+                next.retained.push(controls::RetainedCopy { place: old.sets_dir.display().to_string(), repository: String::new() });
+            }
+        }
+    }
     if apply_local(&mut next, &request).is_err() {
         return error(StatusCode::BAD_REQUEST, "invalid_schedule");
     }
     let replacements = replacements_for_local(&request);
+    let mut replacements = replacements;
+    if let Some((sets, id)) = chosen {
+        let root = sets.parent().and_then(Path::parent).map(Path::to_path_buf).ok_or(());
+        let Some(root) = root.ok() else { return error(StatusCode::BAD_REQUEST, "place_unusable") };
+        replacements.insert("ASHIATO_BACKUP_CHOSEN_DIR".into(), root.display().to_string());
+        replacements.insert("ASHIATO_BACKUP_CHOSEN_ID".into(), id);
+    }
     if write_controls_and_settings(Some(config), old_server.as_deref(), &next, &replacements).is_err() {
         return error(StatusCode::INTERNAL_SERVER_ERROR, "not_saved");
     }
@@ -445,6 +508,17 @@ pub async fn put_local(State(app): State<crate::App>, headers: HeaderMap, body: 
         changed.push("place");
     }
     log_settings_changed(&changed);
+    Json(json!({"ok": true})).into_response()
+}
+
+#[utoipa::path(delete, path = "/backup/leftovers/repos/{index}", operation_id = "deleteBackupLeftoverRepository", params(("index" = usize, Path, description = "残存コピーの番号")), responses((status = 200), (status = 400), (status = 404)))]
+pub async fn delete_leftover_repo(State(app): State<crate::App>, headers: HeaderMap, axum::extract::Path(index): axum::extract::Path<usize>) -> Response {
+    if let Err(response) = authorize_web(&app, &headers).await { return response; }
+    let Some(config) = app.backup.as_ref() else { return error(StatusCode::CONFLICT, "not_configured") };
+    let mut controls = match controls::read_or_default(&config.controls_file()) { Ok(value) => value, Err(_) => return error(StatusCode::INTERNAL_SERVER_ERROR, "not_saved") };
+    if index >= controls.retained.len() { return error(StatusCode::NOT_FOUND, "not_found"); }
+    controls.retained.remove(index);
+    if controls::write(&config.controls_file(), &controls).is_err() { return error(StatusCode::INTERNAL_SERVER_ERROR, "not_saved"); }
     Json(json!({"ok": true})).into_response()
 }
 
@@ -492,6 +566,9 @@ pub async fn put_offsite(
     apply_offsite(&mut controls, &request);
     let mut replacements = BTreeMap::new();
     if let Some(url) = request.url.clone() {
+        if let Some(previous) = current.offsite.url.clone().filter(|old| old != &url) {
+            controls.retained.push(controls::RetainedCopy { place: String::new(), repository: previous });
+        }
         replacements.insert("ASHIATO_OFFSITE_URL".into(), url);
     }
     if let Some(password) = request.password.clone().filter(|p| !p.is_empty()) {

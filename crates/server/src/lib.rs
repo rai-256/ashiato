@@ -56,6 +56,8 @@ mod authored_rule_tests;
 /// 拠点内の毎日と毎週のバックアップ（ST30）。
 pub mod backup;
 #[cfg(test)]
+mod ch45_place_tests;
+#[cfg(test)]
 mod ch30_tests;
 #[cfg(test)]
 mod ch34_tests;
@@ -5408,8 +5410,10 @@ fn api_router(app: App) -> Router {
         .route("/update-status", get(update_status::get))
         .route("/backup-status", get(backup::status::get))
         .route("/backup/settings", get(backup::settings::get))
+        .route("/backup/drives", get(backup::settings::get_drives))
         .route("/backup/settings/local", put(backup::settings::put_local))
         .route("/backup/settings/offsite", put(backup::settings::put_offsite))
+        .route("/backup/leftovers/repos/{index}", delete(backup::settings::delete_leftover_repo))
         .route("/backup/take-now", post(backup::now::take_now))
         .route("/backup/offsite/send-now", post(backup::now::send_now))
         // 衛星向けの口（ST42）。契約は `satellite_api::SatelliteApiDoc` が持ち、内部の口の契約に載せない
@@ -5893,8 +5897,10 @@ pub(crate) async fn run_inner() -> anyhow::Result<()> {
         update_status::get,
         backup::status::get,
         backup::settings::get,
+        backup::settings::get_drives,
         backup::settings::put_local,
         backup::settings::put_offsite,
+        backup::settings::delete_leftover_repo,
         backup::now::take_now,
         backup::now::send_now
     ),

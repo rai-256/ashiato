@@ -12,6 +12,7 @@ pub mod encryption;
 pub mod files;
 pub mod now;
 pub mod plan;
+pub mod place;
 pub mod run;
 pub mod status;
 pub mod settings;
