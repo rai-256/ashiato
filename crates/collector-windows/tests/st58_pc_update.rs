@@ -11,6 +11,55 @@ use std::sync::Mutex;
 
 static UPDATE_ENV: Mutex<()> = Mutex::new(());
 
+#[test]
+fn st64_update_signature_name_is_version_scoped() {
+    let release = ashiato_update_check::Release {
+        tag_name: "v0.5.0".into(),
+        draft: false,
+        assets: vec![ashiato_update_check::Asset {
+            name: "ashiato-label-0.5.0-build.sig".into(),
+            browser_download_url: Some(
+                "https://github.com/rai-256/ashiato/releases/download/v0.5.0/label.sig".into(),
+            ),
+            digest: None,
+        }],
+    };
+    assert!(ashiato_update_check::select_label_signature_asset(&release, "0.5.0").is_some());
+    assert!(ashiato_update_check::select_label_signature_asset(&release, "0.5.1").is_none());
+}
+
+#[test]
+fn st64_update_signature_is_not_a_component_asset() {
+    // 署名ファイルが配布物の一覧で先に並んでいても、PC の収集アプリの更新に選ぶのは zip で、署名ファイルではない
+    // （署名ファイルは select_label_signature_asset で別に取る。review/code.md R29）
+    let asset = |name: &str, path: &str| ashiato_update_check::Asset {
+        name: name.into(),
+        browser_download_url: Some(format!(
+            "https://github.com/rai-256/ashiato/releases/download/v0.5.0/{path}"
+        )),
+        digest: Some(
+            "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".into(),
+        ),
+    };
+    let release = ashiato_update_check::Release {
+        tag_name: "v0.5.0".into(),
+        draft: false,
+        assets: vec![
+            asset("ashiato-label-0.5.0-build.sig", "label.sig"),
+            asset("ashiato-collector-windows-0.5.0-x86_64.zip", "asset.zip"),
+        ],
+    };
+    let selected = ashiato_update_check::select_asset(
+        ashiato_update_check::Component::CollectorWindows,
+        &release,
+    )
+    .expect("PC の収集アプリの zip を選ぶ");
+    assert_eq!(selected.name, "ashiato-collector-windows-0.5.0-x86_64.zip");
+    let signature = ashiato_update_check::select_label_signature_asset(&release, "0.5.0")
+        .expect("署名ファイルは別に選ぶ");
+    assert_eq!(signature.name, "ashiato-label-0.5.0-build.sig");
+}
+
 fn config(dir: &std::path::Path) -> ashiato_collector_windows::config::Config {
     ashiato_collector_windows::config::Config {
         base_url: String::new(),
@@ -234,6 +283,152 @@ fn st58_pc_update_rejects_wrong_digest() {
     assert!(!dir.path().join("versions/0.5.0").exists());
 }
 
+// Scenario: 署名ファイルの無い公開リリースでは入れ替えない
+#[test]
+fn st64_update_missing_signature_does_not_replace() {
+    let _guard = UPDATE_ENV.lock().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let archive = {
+        let mut bytes = Vec::new();
+        let cursor = std::io::Cursor::new(&mut bytes);
+        let mut zip = zip::ZipWriter::new(cursor);
+        zip.start_file(
+            "ashiato-collector-windows.exe",
+            zip::write::SimpleFileOptions::default(),
+        )
+        .unwrap();
+        zip.write_all(b"not started").unwrap();
+        zip.finish().unwrap();
+        bytes
+    };
+    let digest = format!("sha256:{:x}", sha2::Sha256::digest(&archive));
+    let releases = format!(
+        r#"[{{"tag_name":"v0.5.0","draft":false,"assets":[{{"name":"ashiato-collector-windows-0.5.0-x86_64.zip","browser_download_url":"https://github.com/rai-256/ashiato/releases/download/v0.5.0/asset.zip","digest":"{digest}"}}]}}]"#
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        for body in [releases.into_bytes(), archive.clone()] {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0_u8; 4096];
+            let _ = stream.read(&mut request);
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            )
+            .unwrap();
+            stream.write_all(&body).unwrap();
+        }
+    });
+    std::env::set_var("ASHIATO_COLLECTOR_TEST_UPDATE_URL", &base);
+    std::fs::write(
+        dir.path().join("settings.json"),
+        format!(r#"{{"base_url":"{base}"}}"#),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("update-check.json"),
+        r#"{"latest":"0.5.0"}"#,
+    )
+    .unwrap();
+    let mut input = &b"y\n\n"[..];
+    let mut output = Vec::new();
+    ashiato_collector_windows::update_apply::run_update(
+        &config(dir.path()),
+        ashiato_build_stamp::Channel::Official,
+        &mut input,
+        &mut output,
+    )
+    .unwrap();
+    std::env::remove_var("ASHIATO_COLLECTOR_TEST_UPDATE_URL");
+    server.join().unwrap();
+    let output = String::from_utf8(output).unwrap();
+    assert!(
+        output.contains("署名ファイル 0.5.0 が公開リリースに無いため"),
+        "{output}"
+    );
+    assert!(!dir.path().join("versions/0.5.0").exists());
+}
+
+// 開発版の入れ替えは署名ファイルを求めない（夜ごとの開発版の公開リリースには署名ファイルが無く、
+// 開発版は起動の守りで確かめない。review/code.md R14）
+#[cfg(unix)]
+#[test]
+fn st64_update_dev_channel_replaces_without_signature() {
+    // Scenario: 開発版の入れ替えは、署名ファイルの無い公開リリースでも入れ替える
+    let _guard = UPDATE_ENV.lock().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let version = "0.5.0-dev.20261216";
+    let archive = {
+        let mut bytes = Vec::new();
+        let cursor = std::io::Cursor::new(&mut bytes);
+        let mut zip = zip::ZipWriter::new(cursor);
+        let options = zip::write::SimpleFileOptions::default().unix_permissions(0o755);
+        zip.start_file("ashiato-collector-dev.exe", options)
+            .unwrap();
+        write!(
+            zip,
+            "#!/bin/sh\nprintf '{{\"version\":\"{version}\",\"at\":\"%s\"}}' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" > \"$ASHIATO_STATE_DIR/update-alive.json\"\n"
+        )
+        .unwrap();
+        zip.finish().unwrap();
+        bytes
+    };
+    let digest = format!("sha256:{:x}", sha2::Sha256::digest(&archive));
+    let releases = format!(
+        r#"[{{"tag_name":"v{version}","draft":false,"prerelease":true,"assets":[{{"name":"ashiato-collector-windows-{version}-x86_64.zip","browser_download_url":"https://github.com/rai-256/ashiato/releases/download/v{version}/asset.zip","digest":"{digest}"}}]}}]"#
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        for body in [releases.into_bytes(), archive] {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0_u8; 4096];
+            let _ = stream.read(&mut request);
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            )
+            .unwrap();
+            stream.write_all(&body).unwrap();
+        }
+    });
+    std::env::set_var("ASHIATO_COLLECTOR_TEST_UPDATE_URL", &base);
+    std::fs::write(
+        dir.path().join("settings.json"),
+        format!(r#"{{"base_url":"{base}"}}"#),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("update-check.json"),
+        format!(r#"{{"latest":"{version}"}}"#),
+    )
+    .unwrap();
+    let mut input = &b"y\n\n"[..];
+    let mut output = Vec::new();
+    let result = ashiato_collector_windows::update_apply::run_update(
+        &config(dir.path()),
+        ashiato_build_stamp::Channel::Dev,
+        &mut input,
+        &mut output,
+    );
+    std::env::remove_var("ASHIATO_COLLECTOR_TEST_UPDATE_URL");
+    server.join().unwrap();
+    let output = String::from_utf8(output).unwrap();
+    result.unwrap();
+    assert!(!output.contains("が公開リリースに無いため"), "{output}");
+    assert!(
+        output.contains(&format!("{version} に入れ替えました")),
+        "{output}"
+    );
+    assert!(dir
+        .path()
+        .join(format!("versions/{version}/ashiato-collector-dev.exe"))
+        .is_file());
+}
+
 #[test]
 fn st58_pc_update_alive_is_written_for_the_started_version() {
     let dir = tempfile::tempdir().unwrap();
@@ -255,6 +450,7 @@ fn st58_pc_update_handoff_is_consumed_once() {
 
 #[test]
 fn st58_pc_update_runs_against_loopback_with_a_real_staged_program() {
+    // Scenario: 入れ替えは、署名ファイルを新しい版の置き場に置いてから起こす
     // Scenario: PC は y で新しい版に入れ替え、前の版の実行ファイルを残す
     // Scenario: 押したときの取り直しは、確かめの数えを動かさない
     // Scenario: PC は入れ替えの前に積んだ未送信を、入れ替えた後に送る
@@ -268,7 +464,7 @@ fn st58_pc_update_runs_against_loopback_with_a_real_staged_program() {
         zip.start_file("ashiato-collector-windows.exe", options)
             .unwrap();
         zip.write_all(
-            b"#!/bin/sh\nprintf '{\"version\":\"0.5.0\",\"at\":\"%s\"}' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" > \"$ASHIATO_STATE_DIR/update-alive.json\"\n",
+            b"#!/bin/sh\ntest -f \"$ASHIATO_STATE_DIR/versions/0.5.0/ashiato-label-0.5.0-build.sig\" || exit 1\nprintf '{\"version\":\"0.5.0\",\"at\":\"%s\"}' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" > \"$ASHIATO_STATE_DIR/update-alive.json\"\n",
         )
         .unwrap();
         zip.finish().unwrap();
@@ -276,12 +472,12 @@ fn st58_pc_update_runs_against_loopback_with_a_real_staged_program() {
     };
     let digest = format!("sha256:{:x}", sha2::Sha256::digest(&archive));
     let releases = format!(
-        r#"[{{"tag_name":"v0.5.0","draft":false,"assets":[{{"name":"ashiato-collector-windows-0.5.0-x86_64.zip","browser_download_url":"https://github.com/rai-256/ashiato/releases/download/v0.5.0/asset.zip","digest":"{digest}"}}]}}]"#
+        r#"[{{"tag_name":"v0.5.0","draft":false,"assets":[{{"name":"ashiato-collector-windows-0.5.0-x86_64.zip","browser_download_url":"https://github.com/rai-256/ashiato/releases/download/v0.5.0/asset.zip","digest":"{digest}"}},{{"name":"ashiato-label-0.5.0-build.sig","browser_download_url":"https://github.com/rai-256/ashiato/releases/download/v0.5.0/label.sig"}}]}}]"#
     );
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let server = std::thread::spawn(move || {
-        for body in [releases.into_bytes(), archive] {
+        for body in [releases.into_bytes(), archive, b"signature".to_vec()] {
             let (mut stream, _) = listener.accept().unwrap();
             let mut request = [0_u8; 4096];
             let _ = stream.read(&mut request);
@@ -343,6 +539,14 @@ fn st58_pc_update_runs_against_loopback_with_a_real_staged_program() {
         .join("versions/0.5.0/ashiato-collector-windows.exe")
         .is_file());
     assert_eq!(
+        std::fs::read(
+            dir.path()
+                .join("versions/0.5.0/ashiato-label-0.5.0-build.sig")
+        )
+        .unwrap(),
+        b"signature"
+    );
+    assert_eq!(
         std::fs::read_to_string(dir.path().join("update-checks.jsonl")).unwrap(),
         "before\n"
     );
@@ -377,7 +581,7 @@ fn st58_pc_update_replaces_twice_and_keeps_only_the_two_latest_versions() {
     let digest_06 = format!("sha256:{:x}", sha2::Sha256::digest(&archive_06));
     let releases = |version: &str, digest: &str| {
         format!(
-            r#"[{{"tag_name":"v{version}","draft":false,"assets":[{{"name":"ashiato-collector-windows-{version}-x86_64.zip","browser_download_url":"https://github.com/rai-256/ashiato/releases/download/v{version}/asset.zip","digest":"{digest}"}}]}}]"#
+            r#"[{{"tag_name":"v{version}","draft":false,"assets":[{{"name":"ashiato-collector-windows-{version}-x86_64.zip","browser_download_url":"https://github.com/rai-256/ashiato/releases/download/v{version}/asset.zip","digest":"{digest}"}},{{"name":"ashiato-label-{version}-build.sig","browser_download_url":"https://github.com/rai-256/ashiato/releases/download/v{version}/label.sig"}}]}}]"#
         )
         .into_bytes()
     };
@@ -387,8 +591,10 @@ fn st58_pc_update_replaces_twice_and_keeps_only_the_two_latest_versions() {
         for body in [
             releases("0.5.0", &digest_05),
             archive_05,
+            b"signature-05".to_vec(),
             releases("0.6.0", &digest_06),
             archive_06,
+            b"signature-06".to_vec(),
         ] {
             let (mut stream, _) = listener.accept().unwrap();
             let mut request = [0_u8; 4096];
@@ -464,6 +670,14 @@ fn st58_pc_update_replaces_twice_and_keeps_only_the_two_latest_versions() {
         .path()
         .join("versions/0.6.0/ashiato-collector-windows.exe")
         .is_file());
+    assert!(dir
+        .path()
+        .join("versions/0.5.0/ashiato-label-0.5.0-build.sig")
+        .is_file());
+    assert!(dir
+        .path()
+        .join("versions/0.6.0/ashiato-label-0.6.0-build.sig")
+        .is_file());
 }
 
 // 新しい版が生存信号を書かずに未送信を 1 件積んで止まると、前の版へ戻す。戻しは未送信を消さない（R60）
@@ -472,6 +686,7 @@ fn st58_pc_update_replaces_twice_and_keeps_only_the_two_latest_versions() {
 fn st58_pc_update_rollback_keeps_outbox_rows_of_both_versions() {
     // Scenario: PC は前の版に戻しても、新しい版が積んだ未送信を消さない
     // Scenario: PC は新しい版が 1 分以内に動き出さなければ、前の版に戻して起こし直す
+    // Scenario: 署名ファイルの合わない新しい版は起きず、前の版の署名ファイルで前の版が起き直す
     let _guard = UPDATE_ENV.lock().unwrap();
     let dir = tempfile::tempdir().unwrap();
     let future_row = r#"{"contract_version":2,"id":"from-new-version"}"#;
@@ -493,12 +708,12 @@ fn st58_pc_update_rollback_keeps_outbox_rows_of_both_versions() {
     };
     let digest = format!("sha256:{:x}", sha2::Sha256::digest(&archive));
     let releases = format!(
-        r#"[{{"tag_name":"v0.5.0","draft":false,"assets":[{{"name":"ashiato-collector-windows-0.5.0-x86_64.zip","browser_download_url":"https://github.com/rai-256/ashiato/releases/download/v0.5.0/asset.zip","digest":"{digest}"}}]}}]"#
+        r#"[{{"tag_name":"v0.5.0","draft":false,"assets":[{{"name":"ashiato-collector-windows-0.5.0-x86_64.zip","browser_download_url":"https://github.com/rai-256/ashiato/releases/download/v0.5.0/asset.zip","digest":"{digest}"}},{{"name":"ashiato-label-0.5.0-build.sig","browser_download_url":"https://github.com/rai-256/ashiato/releases/download/v0.5.0/label.sig"}}]}}]"#
     );
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let server = std::thread::spawn(move || {
-        for body in [releases.into_bytes(), archive] {
+        for body in [releases.into_bytes(), archive, b"signature".to_vec()] {
             let (mut stream, _) = listener.accept().unwrap();
             let mut request = [0_u8; 4096];
             let _ = stream.read(&mut request);
@@ -538,6 +753,13 @@ fn st58_pc_update_rollback_keeps_outbox_rows_of_both_versions() {
     let old_rows =
         "{\"contract_version\":1,\"id\":\"old-1\"}\n{\"contract_version\":1,\"id\":\"old-2\"}\n";
     std::fs::write(dir.path().join("outbox.jsonl"), old_rows).unwrap();
+    let previous_version_dir = dir.path().join("versions/0.4.0");
+    std::fs::create_dir_all(&previous_version_dir).unwrap();
+    std::fs::write(
+        previous_version_dir.join("ashiato-label-0.4.0-build.sig"),
+        b"previous-version-signature",
+    )
+    .unwrap();
 
     let mut input = &b"y\n\n"[..];
     let mut output = Vec::new();
@@ -566,6 +788,34 @@ fn st58_pc_update_rollback_keeps_outbox_rows_of_both_versions() {
     assert!(
         dir.path().join("previous-started").exists(),
         "前の版を起こし直していない"
+    );
+    assert_eq!(
+        std::fs::read(
+            dir.path()
+                .join("versions/0.5.0/ashiato-label-0.5.0-build.sig")
+        )
+        .unwrap(),
+        b"signature"
+    );
+    assert_eq!(
+        std::fs::read(
+            dir.path()
+                .join("versions/0.4.0/ashiato-label-0.4.0-build.sig")
+        )
+        .unwrap(),
+        b"previous-version-signature"
+    );
+    assert_ne!(
+        std::fs::read(
+            dir.path()
+                .join("versions/0.5.0/ashiato-label-0.5.0-build.sig")
+        )
+        .unwrap(),
+        std::fs::read(
+            dir.path()
+                .join("versions/0.4.0/ashiato-label-0.4.0-build.sig")
+        )
+        .unwrap()
     );
     // 前の版が積んだ 2 件も、新しい版が積んだ 1 件も残る
     let outbox = std::fs::read_to_string(dir.path().join("outbox.jsonl")).unwrap();

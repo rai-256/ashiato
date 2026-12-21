@@ -1,0 +1,15 @@
+# restic release assets; update the version, URLs, and SHA-256 values together.
+version=0.18.1
+url_windows=https://github.com/restic/restic/releases/download/v0.18.1/restic_0.18.1_windows_amd64.zip
+sha256_windows=0c1a713440578cb400d2e76208feb24f1b339426b075a21f73b6b2132692515d
+url_linux=https://github.com/restic/restic/releases/download/v0.18.1/restic_0.18.1_linux_amd64.bz2
+sha256_linux=680838f19d67151adba227e1570cdd8af12c19cf1735783ed1ba928bc41f363d
+
+# Used only by the Windows CI rest-server test; never included in a release.
+url_rest_server_windows=https://github.com/restic/rest-server/releases/download/v0.14.0/rest-server_0.14.0_windows_amd64.zip
+sha256_rest_server_windows=98e31e33816861722e0f04c7f56811a3ff2f37e006def217ad6eda8e438c9d82
+
+# The restic project is distributed under the BSD 2-Clause License.  The full
+# text is kept in tools/licenses/texts/BSD-2-Clause.txt.
+license=BSD-2-Clause
+license_text=tools/licenses/texts/BSD-2-Clause.txt

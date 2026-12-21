@@ -14,6 +14,8 @@ set -Eeuo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # 観測を出す部品（die・die_seen・ng_report と、命令の記録の包み）。NG の行は部品の口だけが出す（CH16）
 . "$root/tools/release/check-ng-observations.sh"
+# 試験の zip の公開鍵と署名ファイル（ST64 D8。正式版の系統の入った PC へ入れ直す回はラベルの守りを通る）
+. "$root/tools/release/test-label-env.sh"
 trap 'rc_err=$?; [[ $- != *e* ]] || ng_report "予期しない失敗（行 $LINENO・rc=$rc_err）: $BASH_COMMAND"' ERR
 usage() { echo "使い方: $0 <配る zip> <試験の旧 zip> <試験の新 zip> | --self-test | --list" >&2; exit 2; }
 
@@ -320,7 +322,7 @@ assert_passwords_not_logged() {
   assert_no_password "$text" "$what" "${SEEN_PASSWORDS[@]}"
 }
 
-service_state_code() { sc.exe query "$1" 2>/dev/null | tr -d '\r' | awk -F ':' 'toupper($1) ~ /STATE/ { split($2,a," "); print a[1]; exit }'; }
+service_state_code() { sc.exe query "$1" 2>/dev/null | tr -d '\r' | awk -F ':' '_done { next } toupper($1) ~ /STATE/ { split($2,a," "); print a[1]; _done = 1; next }'; }
 wait_state() {
   local service="$1" code="$2" limit="$3"
   local deadline=$((SECONDS + limit))
@@ -406,6 +408,9 @@ unpack() { # zip 名前。展開先のインストーラを SETUP に置く
   [[ -d "$destination" ]] || extract_zip "$1" "$destination"
   SETUP="$destination/ashiato-setup.exe"
   [[ -f "$SETUP" ]] || die "zip にインストーラが無い: $1"
+  # 試験の zip は、その zip の公開鍵を渡し、署名ファイルをインストーラの横に置く（review/code.md R19・D8）
+  use_test_label_key_for "$1" || die '試験の公開鍵を試験の zip に渡せない'
+  place_test_label_signature "$1" "$destination" || die '試験の署名ファイルをインストーラの横に置けない'
 }
 
 server_version() { "$1" --version 2>/dev/null | tr -d '\r' || true; } # サーバの実行ファイル。読めなければ空
@@ -439,7 +444,7 @@ windows_whoami() {
 }
 with_settings_write() {
   local me rc=0
-  me="$(windows_whoami /user /fo csv /nh | tr -d '\r' | grep -Eo 'S-1-[0-9-]+' | head -n 1)"
+  me="$(windows_whoami /user /fo csv /nh | tr -d '\r' | grep -Eo 'S-1-[0-9-]+' | awk -v n=1 'NR<=n')"
   icacls.exe "$(win "$STATE/settings")" /grant "*$me:(OI)(CI)M" /L >/dev/null
   "$@" || rc=$?
   icacls.exe "$(win "$STATE/settings")" /reset /L >/dev/null
@@ -464,7 +469,7 @@ json.dump(settings, open(path, "w", encoding="utf-8"), indent=2)' "$SETTINGS" "$
 # 配る zip: 初めてのインストール・走らせ直し・repair
 # ---------------------------------------------------------------------------
 check_release_zip() {
-  local install_out="$WORK/release-install.out" rerun_out="$WORK/release-rerun.out" repair_out="$WORK/release-repair.out"
+  local install_out="$WORK/release-install.out" rerun_out="$WORK/release-rerun.out"
   unpack "$1" release
   clean_machine
   must_setup '配る zip の初めてのインストール' "$install_out" install
@@ -483,9 +488,31 @@ check_release_zip() {
   echo '== Scenario: 実行時の役割は複製の権限を持たない'
   assert_equal "$(app_sql 'SELECT rolreplication FROM pg_roles WHERE rolname = current_user')" f 'ashiato_app の REPLICATION'
 
+  # 配る形の zip は何も入っていない段でだけ入れる。入っている PC へ入れ直すと、試験の鍵を読まない配る形は
+  # ラベルの守りで止まる（ST64 D8）。走らせ直し・repair の Scenario は試験の zip で見る（check_rerun_and_repair）
+  local settings_before rc=0
+  settings_before="$(sha256sum <"$SETTINGS")"
+  run_setup "$rerun_out" install || rc=$?
+  (( rc != 0 )) || die '入っている PC で配る形の zip の走らせ直しが進んだ（ラベルの守りを通った）'
+  grep -Fq 'は入りませんでした' "$rerun_out" ||
+    { ng_report '配る形の走らせ直しがラベルの守りでない理由で止まった' '' 2 "$rerun_out"; exit 1; } # ng-observations: 直前の ng_report が理由と出力を出す
+  [[ "$(sha256sum <"$SETTINGS")" == "$settings_before" ]] || die '守りで止まった走らせ直しが設定を書き換えた'
+}
+
+# ---------------------------------------------------------------------------
+# 試験の zip: 走らせ直しと repair（入っている PC へ入れ直すので、試験の鍵の署名ファイルで守りを通す。ST64 D8）
+# ---------------------------------------------------------------------------
+check_rerun_and_repair() {
+  local install_out="$WORK/rerun-install.out" rerun_out="$WORK/rerun-rerun.out" repair_out="$WORK/rerun-repair.out"
+  unpack "$1" new
+  clean_machine
+  must_setup '試験の zip の初めてのインストール' "$install_out" install
+  wait_healthz
+  assert_replication_works
+
   echo '== Scenario: 走らせ直しても、写しの役割の合言葉と設定の塊は増えも変わりもしない'
   local before="$BACKUP_PASSWORD"
-  must_setup '配る zip の走らせ直し' "$rerun_out" install
+  must_setup '試験の zip の走らせ直し' "$rerun_out" install
   wait_healthz
   [[ "$(json_get "$SETTINGS" "$BACKUP_KEY")" == "$before" ]] || die '走らせ直しで写しを取る役割の合言葉が変わった'
   assert_equal "$(marker_count "$(db_conf)")" 1 '走らせ直しの後の postgresql.conf の印の数'
@@ -703,7 +730,7 @@ check_update() {
 # ---------------------------------------------------------------------------
 # 書いている途中の組が消えても止まらない
 set_manifests() { { find "$1" -mindepth 2 -maxdepth 2 -name manifest.json ! -path '*.part/*' 2>/dev/null || true; } | LC_ALL=C sort; }
-taken_set() { set_manifests "$SETS" | head -n 1; }
+taken_set() { set_manifests "$SETS" | awk -v n=1 'NR<=n'; }
 
 # 差し込みで、サービスのサーバに予定を待たずに組を取らせる（今の置き場に今の印の組が無いときだけ取る）。
 # $1 = 組の置き場。増える前にあった目録は $2（改行区切り）。取れた目録を TAKEN に置く
@@ -711,7 +738,7 @@ TAKEN=''
 wait_for_a_set() {
   local sets="$1" before="$2" deadline
   deadline=$((SECONDS + 600))
-  until TAKEN="$(LC_ALL=C comm -13 <(printf '%s\n' "$before") <(set_manifests "$sets") | head -n 1)" && [[ -n "$TAKEN" ]]; do
+  until TAKEN="$(LC_ALL=C comm -13 <(printf '%s\n' "$before") <(set_manifests "$sets") | awk -v n=1 'NR<=n')" && [[ -n "$TAKEN" ]]; do
     [[ "$SECONDS" -lt "$deadline" ]] ||
       die_seen 'サービスのサーバが 10 分で組を取らない' \
         "$(cat "$STATE/backups/status.json" 2>/dev/null || true; echo; df -B1 "$sets" 2>&1 || true)"
@@ -863,7 +890,7 @@ sets_fingerprint() {
   (cd "$1" && find . -mindepth 1 ! -path ./place.json | LC_ALL=C sort &&
     find . -type f ! -path ./place.json -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum) | sha256sum
 }
-server_pid() { sc.exe queryex ashiato-server | tr -d '\r' | awk -F ':' 'toupper($1) ~ /PID/ { gsub(/ /, "", $2); print $2; exit }'; }
+server_pid() { sc.exe queryex ashiato-server | tr -d '\r' | awk -F ':' '_done { next } toupper($1) ~ /PID/ { gsub(/ /, "", $2); print $2; _done = 1; next }'; }
 
 # 既定の置き場の組を 2 つにする（2 つ目は取れた組の写し。権限は継いだ形に戻す）
 duplicate_default_set() {
@@ -1001,7 +1028,7 @@ check_backup_dir() {
     x="$DRIVE_X:/keep"
     refuse_choose 'この置き場には権限を付けられない' "$DRIVE_X:\\keep"
     [[ ! -e "$x/ashiato-backups" ]] || die '断った exFAT の置き場に ashiato-backups が残った'
-    echo "記録: exFAT の VHD の置き場は断られた: $(grep -F 'この置き場には権限を付けられない' "$WORK/refused.out" | tr -d '\r' | head -n 1)"
+    echo "記録: exFAT の VHD の置き場は断られた: $(grep -F 'この置き場には権限を付けられない' "$WORK/refused.out" | tr -d '\r' | awk -v n=1 'NR<=n')"
   else
     echo '記録: exFAT の VHD を作れず、確かめていない'
   fi
@@ -1079,6 +1106,7 @@ run_windows_check() {
   powershell.exe -NoProfile -NonInteractive -Command 'Set-Culture ja-JP' || die '地域の設定を ja-JP にできない'
 
   check_release_zip "$1"
+  check_rerun_and_repair "$3"
   check_stop_after_role "$3"
   check_update_unrepresentable "$2" "$3"
   check_update "$2" "$3"

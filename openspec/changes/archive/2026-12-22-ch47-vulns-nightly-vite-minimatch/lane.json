@@ -1,0 +1,3 @@
+{"reason": "same",
+ "paths": ["web/package.json", "web/package-lock.json", "osv-scanner.toml", "docs/changes/CH47.md", "openspec/changes/ch47-vulns-nightly-vite-minimatch/**"],
+ "why": "web の開発・組み立て用の依存（vite・@typescript-eslint の下の minimatch）を勧告の直った版へ互換の範囲で上げ、上げられない勧告は例外の表に理由と期限を書くだけで、利用者から見た振る舞いも API・送信・移行の契約も変えない。vite 7.3.8 は 7 系のパッチで既に npm にあり、作り方の不確実性は無い。依存に触れるのでセキュリティの席は残る"}

@@ -121,7 +121,7 @@ dbq="COMPOSE_PROJECT_NAME=$project docker compose exec -T db psql -U ashiato -d 
 clock_sql="select coalesce(sum((payload->>'trigger'='retry')::int),0) as retry, coalesce(sum((payload->>'trigger'='hourly')::int),0) as hourly from core.event where logical_source='c01-clock' and payload->>'kind'='clock-skew' and event_time > now() - interval '7 days'"
 clock_note="数えていない（docker が無い、または数えられる DB が 1 つも無い）。run.sh の後に、この回の DB で数える: \`$dbq \"$clock_sql\"\`"
 if command -v docker >/dev/null; then
-  default_project="$(docker compose config 2>/dev/null | sed -n 's/^name: //p' | head -n1)"
+  default_project="$(docker compose config 2>/dev/null | sed -n 's/^name: //p' | awk -v n=1 'NR<=n')"
   n_retry=0 n_hourly=0 counted=()
   for p in $( { docker ps -a --filter label=com.docker.compose.service=db \
                   --format '{{.Label "com.docker.compose.project"}}' 2>/dev/null || true; } \

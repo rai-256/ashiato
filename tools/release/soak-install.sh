@@ -5,6 +5,7 @@ set -u
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 # shellcheck source=check-ng-observations.sh
 source "$root/tools/release/check-ng-observations.sh"
+source "$root/tools/release/test-label-env.sh"
 source "$root/tools/runtime-tests/guard.sh"
 
 # Git Bash が Windows のスイッチを POSIX の場所へ書き換えないようにする。
@@ -324,7 +325,7 @@ soak_evaluate() {
   soak_collector_pid "$dir/collector.pid"
   [[ "$(<"$dir/health")" == 200 ]] || die "置き終わりの healthz が 200 ではない"
   for svc in ashiato-db ashiato-server ashiato-updater; do
-    tail -n 1 "$dir/services/$svc" | grep -q '|RUNNING|' || die "$svc が置き終わりに実行中でない"
+    tail -n 1 "$dir/services/$svc" | grep '|RUNNING|' >/dev/null || die "$svc が置き終わりに実行中でない"
   done
   [[ -f "$dir/collector.pid" ]] || die 'PC の収集アプリの PID の読みが無い'
   soak_out "collector outage_notice_unavailable=$(grep -c 'outage_notice_unavailable' "$dir/logs/collector.log" 2>/dev/null || true)"
@@ -409,6 +410,7 @@ soak_remove_outbound_rule() {
 soak_install_server() {
   local archive="$1" work="$2" setup setup_native profile_args=()
   soak_extract_zip "$archive" "$work/server" || die '配るサーバの zip を開けない'
+  place_test_label_signature "$archive" "$work/server" || die '試験の署名ファイルをインストーラの横に置けない'
   setup="$work/server/ashiato-setup.exe"
   [[ -f "$setup" ]] || die '配るサーバの zip にインストーラが無い'
   setup_native="$(soak_native_path "$setup")"
@@ -531,6 +533,10 @@ soak_launch_collector() {
 
 soak_run() {
   local server_zip="$1" collector_zip="$2" work="$3" start soak_start stop='' restart='' end collector collector_native
+  # サーバは配る形の zip を何も入っていない機械に入れる（守りは掛からない）。試験の組み立てに替えるのは
+  # PC の収集アプリだけ（tasks 5.1・design D8）。試験の組み立ての更新係は送り先を試験の口からしか取らず、
+  # 配布元に問い合わせないので、サーバを試験の zip にすると更新係の確かめが no_destination で必ず落ちる（review/code.md R26）
+  use_test_label_key_for "$collector_zip" || die '試験の公開鍵を試験の zip に渡せない'
   mkdir -p "$work/services" "$work/observed"
   # 失敗が評価より前でも、秘密を含む観測は実地の作業場所だけに置き、cleanup で消す。
   NG_OBSERVED_DIR="$work/observed"
@@ -546,7 +552,7 @@ soak_run() {
   fi
   if [[ -n "$SOAK_PROFILE" && -z "$SOAK_DOWNLOADS" ]]; then
     local downloads
-    downloads="$(reg.exe query 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders' /v '{374DE290-123F-4565-9164-39C4925E467B}' 2>/dev/null | tr -d '\r' | sed -n 's/.*REG_[A-Z_]*[[:space:]]\{1,\}//p' | head -n 1)"
+    downloads="$(reg.exe query 'HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders' /v '{374DE290-123F-4565-9164-39C4925E467B}' 2>/dev/null | tr -d '\r' | sed -n 's/.*REG_[A-Z_]*[[:space:]]\{1,\}//p' | awk -v n=1 'NR<=n')"
     downloads="${downloads//%USERPROFILE%/$USERPROFILE}"
     [[ -n "$downloads" ]] || downloads="$USERPROFILE\\Downloads"
     SOAK_DOWNLOADS="$(soak_native_path "$downloads")"
@@ -564,6 +570,9 @@ $SOAK_STATE_DIR/settings/owner.json"
   soak_start="$(date -u +%Y-%m-%dT%H:%M:%S.%3NZ)"
   soak_record_log_baselines "$work"
   soak_extract_zip "$collector_zip" "$work/collector" || die '配る PC の収集アプリの zip を開けない'
+  # PC の収集アプリは正式版の置き場で起きると、何も入っていない PC でも自分の横の署名ファイルを確かめる（D6（仮））。
+  # 試験の zip の署名ファイルを実行ファイルの横に置く（review/code.md R19・D8）
+  place_test_label_signature "$collector_zip" "$work/collector" || die '試験の署名ファイルを PC の収集アプリの横に置けない'
   collector="$work/collector/ashiato-collector-windows.exe"
   [[ -f "$collector" ]] || die '配る PC の収集アプリの zip に実行ファイルが無い'
   collector_native="$(soak_native_path "$collector")"
@@ -713,9 +722,9 @@ EOF
   for name in soak_service_failures soak_log_errors soak_check_records soak_collector_no_queries soak_collector_restart_gap soak_collector_pid; do
     [[ "$wiring" == *"$name"* ]] || die "self-test: 実地の判定関数を呼んでいない: $name"
   done
-  reset_line="$(grep -n '^sc\|^taskkill\|^reg\|^icacls' "$calls" | head -n 1 | cut -d: -f1)"
-  rule_line="$(grep -n '^netsh .*delete rule' "$calls" | head -n 1 | cut -d: -f1)"
-  setup_line="$(grep -n '^setup install' "$calls" | head -n 1 | cut -d: -f1)"
+  reset_line="$(grep -n '^sc\|^taskkill\|^reg\|^icacls' "$calls" | awk -v n=1 'NR<=n' | cut -d: -f1)"
+  rule_line="$(grep -n '^netsh .*delete rule' "$calls" | awk -v n=1 'NR<=n' | cut -d: -f1)"
+  setup_line="$(grep -n '^setup install' "$calls" | awk -v n=1 'NR<=n' | cut -d: -f1)"
   (( reset_line < rule_line && rule_line < setup_line )) || die 'self-test: 掃除・塞ぎ・インストールの順序が違う'
   [[ ! -e "$work/C:/ProgramData/ashiato-updater/status.json" ]] || die 'self-test: status.json が残っている'
   # GitHub Actions の Windows runner には unzip が無い。置く段も PowerShell の Expand-Archive で配る zip を開けること
@@ -826,11 +835,14 @@ def check(value):
     assert 'update-check-install.sh --block-outbound' in commands
     assert 'install-check.sh --list' in commands
     assert 'soak-install.sh package/' in commands
+    # サーバは配る形・PC の収集アプリは試験の組み立て（review/code.md R26・tasks 5.1）
+    assert 'soak-install.sh package/package-windows-release/ashiato-server-' in commands
+    assert re.search(r'soak-install\.sh package/package-windows-release/ashiato-server-\S+ package/package-windows-test-new/ashiato-collector-windows-', commands)
     assert 'update-apply-install.sh \\' in commands
     assert commands.index('update-check-install.sh --block-outbound') < commands.index('install-check.sh --list')
     assert commands.index('soak-install.sh package/') > commands.index('update-apply-install.sh \\')
-    assert '- name: 配る形を外につながる状態で置く' in value
-    soak_step_start = value.index('- name: 配る形を外につながる状態で置く')
+    assert '- name: 配るサーバと試験の PC の収集アプリを外につながる状態で置く' in value
+    soak_step_start = value.index('- name: 配るサーバと試験の PC の収集アプリを外につながる状態で置く')
     assert '\n      # spec の Scenario' in value[soak_step_start:]
     soak_step_end = value.index('\n      # spec の Scenario', soak_step_start)
     assert 'timeout-minutes: 15' in value[soak_step_start:soak_step_end]
@@ -857,6 +869,8 @@ def must_fail(old, new):
         return
     raise AssertionError('壊した CI の写しを自己試験が通した')
 must_fail('soak-install.sh package/', 'soak-install.sh broken/')
+must_fail('soak-install.sh package/package-windows-release/ashiato-server-', 'soak-install.sh package/package-windows-test-new/ashiato-server-')
+must_fail('ashiato-server-*.zip package/package-windows-test-new/ashiato-collector-windows-', 'ashiato-server-*.zip package/package-windows-release/ashiato-collector-windows-')
 must_fail('update-check-install.sh --block-outbound', 'update-check-install.sh --no-block-outbound')
 must_fail('timeout-minutes: 15', 'timeout-minutes: 14')
 must_fail('soak-install.sh --list', 'soak-install.sh --scenarios')
@@ -929,6 +943,8 @@ soak_self_test() {
   cp -R "$base" "$work/no-check"; : >"$work/no-check/checks.jsonl"; expect_fail "$work/no-check"
   # Scenario: 届かない・読めない答えの行だけなら落ちる
   cp -R "$base" "$work/unreadable"; printf '{"at":"2026-11-20T00:01:00.000Z","ok":false,"reason":"unreadable","latest":null}\n' >"$work/unreadable/checks.jsonl"; expect_fail "$work/unreadable" "問い合わせの上限以外"
+  # 更新係が送り先を持たず問い合わせなかった行（試験の組み立てのサーバを入れたとき）は落ちる（review/code.md R26）
+  cp -R "$base" "$work/no-destination"; printf '{"at":"2026-11-20T00:01:00.000Z","ok":false,"reason":"no_destination","latest":null}\n' >"$work/no-destination/checks.jsonl"; expect_fail "$work/no-destination" "問い合わせの上限以外"
   # Scenario: 問い合わせの上限の行だけなら、警告を出して通る
   cp -R "$base" "$work/rate"; printf '{"at":"2026-11-20T00:01:00.000Z","ok":false,"reason":"rate_limited","latest":null}\n' >"$work/rate/checks.jsonl"; expect_pass "$work/rate" "::warning::updater は問い合わせの上限だけでした"
   # Scenario: 問い合わせの上限と届かないの行が混ざれば落ちる
@@ -1010,7 +1026,7 @@ soak_self_test() {
   grep -q '\*\*\*' "$work/secrets/out" "$work/secrets/err" || die "self-test: redaction marker missing"
   # Scenario: 置く段の台本は観測を出さずに落ちる道を持たない
   "$root/tools/release/check-ng-observations.sh" "$0" >/dev/null || die "self-test: observation checker failed"
-  ! find "$TMPDIR" -mindepth 1 \( -name 'ch22-soak-eval.*' -o -name 'ch22-soak-observed.*' \) | grep -q . || die 'self-test: 判定の一時置き場が残った'
+  ! find "$TMPDIR" -mindepth 1 \( -name 'ch22-soak-eval.*' -o -name 'ch22-soak-observed.*' \) | grep . >/dev/null || die 'self-test: 判定の一時置き場が残った'
 }
 
 # 判定の時刻: 置く段の始まり・置く間の始まり・収集アプリを止めた・起こし直した・置き終わり。

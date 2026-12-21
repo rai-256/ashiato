@@ -212,14 +212,11 @@ gh api --method DELETE repos/rai-256/ashiato/actions/artifacts/<artifact-id>
 
 ## 7. 本人の環境を移す
 
-★ 2026-11-03 訂正（`docs/requirements.md` FR-108 の ★ 2026-11-03 補足・整合の確認 `docs/audit/2026-11-03-native-postgres-consistency.md` の C3）。
-**本人の環境を切り替えるのは ST55（同梱の PostgreSQL のインストーラ）が済んでから、そのインストーラで入れて行う。** ST53 の後に Docker の DB のまま切り替えない —— Docker の DB の記録を配る形へ移す口はない。
+本人の環境の切り替えは、[本人の環境を新しい形へ移す手順](owner-migration.md) に従う（ST64）。ST55 の同梱 PostgreSQL のインストーラが済む前に Docker の DB から切り替えない。
 
-1. 新しい配布 zip を展開し、`ashiato-setup.exe` を実行してインストールします。
-2. 画面の合言葉を決め、画面にログインできることを確認します。
-3. 収集アプリを配った版のサーバへ接続する手順は ST56 から行います。いまの開発版の `API_TOKEN` と繋ぎ先は引き継ぎません。
+### PC の署名鍵を最初の本物のラベルより前に作る
 
-サーバを移した後、収集アプリの送り先や資格情報を設定し直すときは [収集アプリの設定手順](collector-setup.md) に従う。携帯と PC の両方に新しい設定の文字列を貼り、未送信の記録がある場合は送り先を変えた後に内容を確認してから送信する。
+最初の本物のラベルを付ける前に、本人が `tools/release/label-key.sh new` で PC 用の新しい Ed25519 鍵を作り、公開鍵を `tools/release/label-keys/<作った日>.pub` として先に main へ入れます。秘密鍵は `ASHIATO_LABEL_KEY` にだけ置き、配布物やログへ書きません。鍵を替えるときは新しい公開鍵を足してから古い公開鍵を外し、漏れたときは漏れた鍵を外す PR を入れます。前の鍵でラベルを付けた版はその鍵のまま確かめます。
 
 ## 7.5 本人の PC に入れる前と後（AI が行う。2026-12-06）
 

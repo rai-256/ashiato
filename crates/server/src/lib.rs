@@ -16,6 +16,7 @@ use axum::{
 use serde::{Deserialize, Serialize};
 use sqlx::postgres::PgPoolOptions;
 use sqlx::Connection as _;
+use std::io::Write as _;
 use tower_http::set_header::SetResponseHeaderLayer;
 
 /// この S-01 の組み立ての印 `<版番号>+<commit>[.dirty][.debug]`（ST49 / design D5）。
@@ -89,6 +90,8 @@ mod ch39_api_tests;
 mod ch39_backup_tests;
 #[cfg(test)]
 mod ch39_ledger_tests;
+#[cfg(test)]
+mod ch48_ai_satellite_tests;
 #[cfg(test)]
 mod clock_tests;
 pub mod collector_scope;
@@ -208,6 +211,7 @@ pub mod migration_ledger;
 #[cfg(test)]
 mod migration_ledger_tests;
 pub mod net_guard;
+pub mod offsite;
 /// 収集の途切れの判定（ST14 / design D1）。DB に触らない。
 pub mod outage;
 /// `GET /outages` と台帳を本物の DB で見る（ST14 Task 7）。
@@ -261,6 +265,7 @@ mod purge_visible_tests;
 /// 登録簿の本物の行を、全移行を当てた後の状態で見る（ST07 / design D2）。
 #[cfg(test)]
 mod registry_tests;
+pub mod rejected_item;
 /// 衛星の識別子と名前の形（ST29 / design D2 / D5 / D15）。DB に触らない。
 pub mod satellite;
 /// 衛星の求めの読み出しの記録（ST29 / design D4 / D8 / D9）。
@@ -302,8 +307,13 @@ mod source_acquisition_tests;
 pub mod sources;
 #[cfg(test)]
 mod sources_tests;
+pub mod spawn;
 #[cfg(test)]
 pub(crate) mod st30_tests;
+#[cfg(test)]
+mod st31_offsite_tests;
+#[cfg(test)]
+mod st31_tests;
 /// 承認・取り消し・見送るの口と、衛星の一覧の状態（ST38 / design D4・D5・D8・D13・D14・D18）。
 #[cfg(test)]
 mod st38_approve_tests;
@@ -369,6 +379,10 @@ mod st57_tests;
 mod st58_tests;
 #[cfg(test)]
 mod st59_tests;
+#[cfg(test)]
+mod st64_rejected_tests;
+#[cfg(test)]
+mod st64_tests;
 /// 位置から滞在を切り出す判定（ST16 / FR-76）。DB に触らない。
 pub mod stay;
 /// 滞在の作り直しと 1 日の並び（ST16 / FR-31 / FR-50）。
@@ -645,6 +659,236 @@ pub async fn run_update_history(mut args: impl Iterator<Item = String>) -> anyho
             Ok(())
         }
         _ => anyhow::bail!("知らない update-history の操作"),
+    }
+}
+
+/// `ashiato-server last-received`。所有者の loopback 接続で読むだけの診断口（ST64 / D10）。
+pub async fn run_last_received(mut args: impl Iterator<Item = String>) -> anyhow::Result<()> {
+    let mut now = chrono::Utc::now();
+    while let Some(arg) = args.next() {
+        anyhow::ensure!(
+            arg == "--now",
+            "last-received は --now <RFC3339> が必要です"
+        );
+        now = args.next().context("--now の値が必要です")?.parse()?;
+    }
+    let url = std::env::var("DATABASE_OWNER_URL").context("DATABASE_OWNER_URL が未設定")?;
+    anyhow::ensure!(net_guard::db_host_is_local(&url), "DB は loopback に限る");
+    let mut conn = sqlx::PgConnection::connect(&url).await?;
+    for value in last_received_report_conn(&mut conn, now).await? {
+        let mut stdout = std::io::stdout().lock();
+        writeln!(stdout, "{value}")?;
+    }
+    Ok(())
+}
+
+pub async fn last_received_report(
+    pool: &sqlx::PgPool,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Result<Vec<serde_json::Value>, sqlx::Error> {
+    let mut conn = pool.acquire().await?;
+    last_received_report_conn(&mut conn, now).await
+}
+
+/// `last_received_report_conn` が読む行の型（利用者・端末・出どころ・届いた時刻・作られた時刻）。
+type LastReceivedRow = (
+    uuid::Uuid,
+    Option<String>,
+    String,
+    chrono::DateTime<chrono::Utc>,
+    chrono::DateTime<chrono::Utc>,
+);
+/// 拒否の控えの端末・エンドポイント・理由ごとの行（件数と最も古い作成時刻つき）。
+type RejectedGroupRow = (
+    uuid::Uuid,
+    String,
+    String,
+    String,
+    i64,
+    Option<chrono::DateTime<chrono::Utc>>,
+);
+/// 端末ごとの拒否の控えの件数と最も古い作成時刻。
+type RejectedTotals =
+    std::collections::HashMap<(uuid::Uuid, String), (i64, Option<chrono::DateTime<chrono::Utc>>)>;
+
+/// 作られた時刻が今よりこれを越えて先の記録は、端末の時計が進んでいた間のもの。
+/// 判定の 1 件から除き、表の今からの分は `先` と出す（D25。判定と表で同じ値）。
+const CLOCK_AHEAD_ALLOWANCE: chrono::Duration = chrono::Duration::minutes(1);
+
+async fn last_received_report_conn(
+    conn: &mut sqlx::PgConnection,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Result<Vec<serde_json::Value>, sqlx::Error> {
+    let mut report = Vec::new();
+    let events: Vec<LastReceivedRow> = sqlx::query_as(
+        "SELECT user_id, device_id, logical_source, max(ingest_time), max(event_time)
+           FROM core.event
+          GROUP BY user_id, device_id, logical_source
+          ORDER BY user_id, device_id, logical_source",
+    )
+    .fetch_all(&mut *conn)
+    .await?;
+    for (user, device, source, received, created) in events {
+        // 1 分を越えて先に作られた記録は、0 に丸めずに `先` と出す（D25。判定から除く記録と同じ線）。
+        let minutes = if created - now > CLOCK_AHEAD_ALLOWANCE {
+            serde_json::json!("先")
+        } else {
+            serde_json::json!((now - created).num_minutes().max(0))
+        };
+        report.push(serde_json::json!({
+            "kind":"record", "user_id":user, "device_id":device,
+            "logical_source":source, "last_received_at":received,
+            "last_created_at":created, "minutes_ago":minutes
+        }));
+    }
+    let heartbeats: Vec<LastReceivedRow> = sqlx::query_as(
+        "SELECT user_id, device_id, logical_source, max(received_at), max(emitted_at)
+           FROM core.heartbeat GROUP BY user_id, device_id, logical_source
+           ORDER BY user_id, device_id NULLS FIRST, logical_source",
+    )
+    .fetch_all(&mut *conn)
+    .await?;
+    for (user, device, source, received, created) in heartbeats {
+        report.push(serde_json::json!({
+            "kind":"heartbeat", "user_id":user, "device_id":device,
+            "logical_source":source, "last_received_at":received,
+            "last_created_at":created
+        }));
+    }
+    // 端末の読めない控えと `id` の読めない控えは、どの端末の件数と判定にも入れない（D21（仮））。
+    // 端末ごとの件数・内訳に入れるのは、端末と `id` の両方が読める控えだけ（判定と同じ条件）。
+    let pending: Vec<RejectedGroupRow> = sqlx::query_as(
+        "SELECT user_id, device_id, endpoint, reason, count(*), min(device_created_at)
+           FROM core.rejected_item
+          WHERE device_id IS NOT NULL AND sent_id IS NOT NULL
+          GROUP BY user_id, device_id, endpoint, reason
+          ORDER BY user_id, device_id, endpoint, reason",
+    )
+    .fetch_all(&mut *conn)
+    .await?;
+    for (user, device, endpoint, reason, count, oldest) in pending {
+        report.push(serde_json::json!({
+            "kind":"rejected", "user_id":user, "device_id":device, "endpoint":endpoint,
+            "reason":reason, "count":count, "oldest_created_at":oldest
+        }));
+    }
+    let totals: RejectedTotals = sqlx::query_as::<
+        _,
+        (
+            uuid::Uuid,
+            String,
+            i64,
+            Option<chrono::DateTime<chrono::Utc>>,
+        ),
+    >(
+        "SELECT user_id, device_id, count(*), min(device_created_at)
+           FROM core.rejected_item
+          WHERE device_id IS NOT NULL AND sent_id IS NOT NULL
+          GROUP BY user_id, device_id",
+    )
+    .fetch_all(&mut *conn)
+    .await?
+    .into_iter()
+    .map(|(user, device, count, oldest)| ((user, device), (count, oldest)))
+    .collect();
+    let excluded: Vec<(uuid::Uuid, i64)> = sqlx::query_as(
+        "SELECT user_id, count(*) FROM core.rejected_item
+          WHERE device_id IS NULL OR sent_id IS NULL
+          GROUP BY user_id ORDER BY user_id",
+    )
+    .fetch_all(&mut *conn)
+    .await?;
+    for (user, count) in excluded {
+        report.push(serde_json::json!({
+            "kind":"判定に入れない控え", "user_id":user, "count":count
+        }));
+    }
+    for (user, device, status) in query_last_received_statuses(&mut *conn, now).await? {
+        let (count, oldest) = totals
+            .get(&(user, device.clone()))
+            .copied()
+            .unwrap_or((0, None));
+        report.push(serde_json::json!({
+            "kind":"rejected_total", "user_id":user, "device_id":device,
+            "count":count, "oldest_created_at":oldest
+        }));
+        report.push(serde_json::json!({
+            "kind":"status", "user_id":user, "device_id":device, "status":status
+        }));
+    }
+    Ok(report)
+}
+
+async fn query_last_received_statuses(
+    conn: &mut sqlx::PgConnection,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Result<Vec<(uuid::Uuid, String, &'static str)>, sqlx::Error> {
+    let blocked: std::collections::HashSet<(uuid::Uuid, String)> =
+        sqlx::query_as::<_, (uuid::Uuid, Option<String>)>(
+            "SELECT DISTINCT user_id, device_id FROM core.rejected_item
+              WHERE device_id IS NOT NULL AND sent_id IS NOT NULL",
+        )
+        .fetch_all(&mut *conn)
+        .await?
+        .into_iter()
+        .filter_map(|(user, device)| device.map(|device| (user, device)))
+        .collect();
+    let devices: Vec<(uuid::Uuid, String)> = sqlx::query_as(
+        "SELECT DISTINCT user_id, device_id FROM core.event
+          WHERE device_id IS NOT NULL
+         UNION
+         SELECT DISTINCT user_id, device_id FROM core.rejected_item
+          WHERE device_id IS NOT NULL AND sent_id IS NOT NULL
+         UNION
+         SELECT DISTINCT user_id, device_id FROM core.heartbeat
+          WHERE device_id IS NOT NULL
+         ORDER BY user_id, device_id",
+    )
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut statuses = Vec::with_capacity(devices.len());
+    for (user, device) in devices {
+        let position: Option<(chrono::DateTime<chrono::Utc>, chrono::DateTime<chrono::Utc>)> =
+            sqlx::query_as(
+                "SELECT event_time, ingest_time FROM core.event
+              WHERE user_id=$1 AND device_id=$2
+                AND logical_source IN ('c01-location','c01-location-fix')
+                AND event_time <= $3
+              ORDER BY event_time DESC, ingest_time DESC LIMIT 1",
+            )
+            .bind(user)
+            .bind(&device)
+            .bind(now + CLOCK_AHEAD_ALLOWANCE)
+            .fetch_optional(&mut *conn)
+            .await?;
+        let status = if blocked.contains(&(user, device.clone())) {
+            "まだ（断った記録が残っている）"
+        } else if let Some((created, received)) = position {
+            last_received_position_status(now, created, received)
+        } else {
+            "判定できない"
+        };
+        statuses.push((user, device, status));
+    }
+    Ok(statuses)
+}
+
+/// 位置の最も新しい記録から判定する（D10 の 3・4 と D25）。
+///
+/// 秒まで比べる（分の切り捨てで 10 分 59 秒前まで `追いついた` にしない。review/code.md R1）。
+/// 作られた時刻が今より 1 分を越えて先の記録は、呼ぶ前に除いてある（`query_last_received_statuses`）。
+/// その記録が届いた時刻も今から 10 分以内であることを求める（時計の進んだ端末が
+/// 送るのをやめた後に `追いついた` を出し続けない。review/code.md R2）。
+pub(crate) fn last_received_position_status(
+    now: chrono::DateTime<chrono::Utc>,
+    created: chrono::DateTime<chrono::Utc>,
+    received: chrono::DateTime<chrono::Utc>,
+) -> &'static str {
+    let window = chrono::Duration::minutes(10);
+    if now - created <= window && now - received <= window {
+        "追いついた"
+    } else {
+        "まだ"
     }
 }
 
@@ -1499,7 +1743,7 @@ pub async fn store_one(
 
 async fn store_with(app: &App, request: IngestRequest) -> anyhow::Result<StoreOutcome> {
     let pool = &app.pool;
-    let result = ingest_request(app, request, Writer::Internal, Settle::Later)
+    let result = ingest_request(app, request, Writer::Internal, Settle::Later, None)
         .await
         .map_err(|(_, message)| anyhow::anyhow!(message))?;
     match (result.id, result.duplicate, result.error) {
@@ -1690,10 +1934,27 @@ async fn ingest_one(
         Err(_) => {
             // **元のエラーを載せない。** serde の文言は受け取った値を含むことがある（design D5）
             tracing::warn!(kind = "malformed", "解釈できない項目を断った");
-            return Ok(IngestResult::rejected(sent_id, IngestError::Malformed));
+            let result = IngestResult::rejected(sent_id, IngestError::Malformed);
+            // 控えるのは収集アプリの API キーで届いた拒否だけ（画面のログインは控えない。spec record-envelope）
+            if writer == Writer::Collector {
+                rejected_item::track(&app.pool, "ingest", item, false, Some("malformed"))
+                    .await
+                    .map_err(|e| internal_at("rejected_item.ingest", e))?;
+            }
+            return Ok(result);
         }
     };
-    ingest_request(app, req, writer, Settle::InTx).await
+    let result = ingest_request(app, req, writer, Settle::InTx, Some(item)).await?;
+    if !result.accepted && writer == Writer::Collector {
+        let reason = result
+            .error
+            .and_then(|e| serde_json::to_value(e).ok())
+            .and_then(|v| v.as_str().map(str::to_owned));
+        rejected_item::track(&app.pool, "ingest", item, false, reason.as_deref())
+            .await
+            .map_err(|e| internal_at("rejected_item.ingest", e))?;
+    }
+    Ok(result)
 }
 
 /// 記録を書く側の種類（ST49 / D9）。部品の版を、どの列に入れるかを決める。
@@ -1756,6 +2017,7 @@ async fn ingest_request(
     mut req: IngestRequest,
     writer: Writer,
     settle: Settle,
+    rejected_item_value: Option<&serde_json::Value>,
 ) -> Result<IngestResult, (StatusCode, String)> {
     // 終わりの時刻はマイクロ秒に切り捨てた値を、比べる値にも格納する値にもする（ST41 / D7）
     req.truncate_end_to_micros();
@@ -1875,6 +2137,14 @@ async fn ingest_request(
     // 登録簿に無いソースは受け付けない。API を変えずにソースを増やすので（FR-61）、
     // 増やす操作は「登録簿へ 1 行 INSERT」だけになる。
     // **併せて外部識別子の粒度を読む**（深掘り Q13 / Q18）。
+    // NUL を持つ名前は PostgreSQL の text に渡せず問い合わせが落ちる（500 で束の全体が止まる）。登録簿の名前は
+    // NUL を持たないので、問い合わせずに登録簿に無いソースとして断る（review/code.md R37）
+    if req.logical_source.contains('\0') {
+        return Ok(IngestResult::rejected(
+            Some(req.id),
+            IngestError::UnknownSource,
+        ));
+    }
     let known: Option<(String, String)> = sqlx::query_as(
         "SELECT logical_source, external_id_kind FROM core.source WHERE logical_source = $1",
     )
@@ -2326,6 +2596,16 @@ async fn ingest_request(
             .map_err(|e| internal_at("ingest.feeling_withhold", e))?;
     }
 
+    if let Some(item) = rejected_item_value {
+        // Accepted ingest and its rejected-item cleanup share the same transaction.
+        // A cleanup failure therefore rolls the event back instead of returning 500
+        // after the event has already been committed.
+        let accepted = row.is_some() || folded.is_some() || blocked_by_deleted.is_some();
+        rejected_item::track_in_tx(&mut tx, "ingest", item, accepted, None)
+            .await
+            .map_err(|e| internal_at("rejected_item.ingest", e))?;
+    }
+
     // **門はここで落ちる**（design D4）。制約トリガは `DEFERRABLE INITIALLY DEFERRED` で、
     // 履歴を書かない書き換えは COMMIT の瞬間に拒まれる。
     tx.commit()
@@ -2644,16 +2924,46 @@ pub(crate) async fn ingest_route(
     let gate = contract_version::ItemGate::new(&app, &caller, &INGEST_FIELDS);
     let mut results = Vec::with_capacity(items.len());
     for item in &items {
-        results.push(match gate.check(item) {
-            Some(refusal) => IngestResult::rejected(
-                contract_version::sent_id(item),
-                match refusal {
-                    contract_version::ItemRefusal::UnknownField => IngestError::UnknownField,
-                    contract_version::ItemRefusal::ContractUnsupported => {
-                        IngestError::ContractUnsupported
-                    }
-                },
-            ),
+        let gate_refusal = gate.check(item);
+        results.push(match gate_refusal {
+            Some(refusal) => {
+                let result = IngestResult::rejected(
+                    contract_version::sent_id(item),
+                    match refusal {
+                        contract_version::ItemRefusal::UnknownField => IngestError::UnknownField,
+                        contract_version::ItemRefusal::ContractUnsupported => {
+                            IngestError::ContractUnsupported
+                        }
+                    },
+                );
+                if writer == Writer::Collector {
+                    let mut tx = app
+                        .pool
+                        .begin()
+                        .await
+                        .map_err(|e| internal_at("rejected_item.ingest.begin", e))?;
+                    rejected_item::track_in_tx(
+                        &mut tx,
+                        "ingest",
+                        item,
+                        result.accepted,
+                        result
+                            .error
+                            .and_then(|e| {
+                                serde_json::to_value(e)
+                                    .ok()
+                                    .and_then(|v| v.as_str().map(str::to_owned))
+                            })
+                            .as_deref(),
+                    )
+                    .await
+                    .map_err(|e| internal_at("rejected_item.ingest", e))?;
+                    tx.commit()
+                        .await
+                        .map_err(|e| internal_at("rejected_item.ingest.commit", e))?;
+                }
+                result
+            }
             None => ingest_one(&app, item, writer).await?,
         });
     }
@@ -3897,6 +4207,10 @@ async fn heartbeat_one(
     .await
     .map_err(|e| internal_at("heartbeat.started_on", e))?;
 
+    crate::rejected_item::track_in_tx(&mut tx, "heartbeat", item, true, None)
+        .await
+        .map_err(|e| internal_at("rejected_item.heartbeat", e))?;
+
     tx.commit()
         .await
         .map_err(|e| internal_at("heartbeat.commit", e))?;
@@ -3976,6 +4290,7 @@ pub(crate) async fn heartbeat_post_route(
     if items.is_empty() {
         return Ok((StatusCode::BAD_REQUEST, Json(Vec::new())));
     }
+    let writer = Writer::of(caller);
     let gate = contract_version::ItemGate::new(&app, &caller, &HEARTBEAT_FIELDS);
     let mut results = Vec::with_capacity(items.len());
     for item in &items {
@@ -3993,6 +4308,17 @@ pub(crate) async fn heartbeat_post_route(
             },
             None => heartbeat_one(&app, item).await?,
         });
+        let result = results.last().expect("直前に結果を追加");
+        let reason = result.error.and_then(|e| {
+            serde_json::to_value(e)
+                .ok()
+                .and_then(|v| v.as_str().map(str::to_owned))
+        });
+        if !result.accepted && writer == Writer::Collector {
+            crate::rejected_item::track(&app.pool, "heartbeat", item, false, reason.as_deref())
+                .await
+                .map_err(|e| crate::internal_at("rejected_item.heartbeat", e))?;
+        }
     }
     let code = if results.iter().any(|r| r.accepted) {
         StatusCode::OK
@@ -5707,6 +6033,12 @@ pub(crate) async fn run_inner() -> anyhow::Result<()> {
         backup::status::BackupPlace,
         backup::status::BackupSets,
         backup::status::BackupChosenUnavailable,
+        backup::status::OffsiteStatus,
+        offsite::status::OffsiteFailureKind,
+        offsite::status::OffsiteFailure,
+        offsite::status::OffsiteSent,
+        offsite::status::OffsiteSending,
+        offsite::status::OffsitePruneSkipped,
         backup::plan::SetKind,
         backup::plan::RetentionSkip,
         backup::run::FailureReason,

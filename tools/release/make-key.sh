@@ -14,8 +14,8 @@ verify_key() {
   local details
   details="$(keytool_en -list -v -keystore "$keystore" -storepass "$password" 2>/dev/null)" || die "鍵を読めない"
   grep -Eq 'Subject Public Key Algorithm: 4096-bit RSA key' <<<"$details" || die "鍵は RSA 4096 bit ではない"
-  start="$(sed -n 's/^Valid from: \(.*\) until: .*/\1/p' <<<"$details" | head -n1)"
-  end="$(sed -n 's/^Valid from: .* until: //p' <<<"$details" | head -n1)"
+  start="$(sed -n 's/^Valid from: \(.*\) until: .*/\1/p' <<<"$details" | awk -v n=1 'NR<=n')"
+  end="$(sed -n 's/^Valid from: .* until: //p' <<<"$details" | awk -v n=1 'NR<=n')"
   [[ -n "$start" && -n "$end" ]] || die "鍵の有効期限を読めない"
   start_epoch="$(date -d "$start" +%s 2>/dev/null)" || die "鍵の有効期限を読めない"
   end_epoch="$(date -d "$end" +%s 2>/dev/null)" || die "鍵の有効期限を読めない"
