@@ -4,8 +4,6 @@
 //! **どれも壁時計も置き場も読まない。** 時刻・組の一覧・空きは呼ぶ側が渡す。
 //! 日付と時刻は日本時間（夏時間が無いので +09:00 の固定）で数える。
 
-#![allow(clippy::derivable_impls, clippy::flat_map_option, clippy::needless_update, clippy::unwrap_used)]
-
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use ashiato_build_stamp::Channel;
@@ -275,6 +273,7 @@ pub enum SetOrigin {
     SendNow,
 }
 
+#[allow(clippy::derivable_impls)]
 impl Default for SetOrigin {
     fn default() -> Self {
         Self::Scheduled
@@ -362,6 +361,7 @@ pub fn due_at(date: NaiveDate, channel: Channel) -> DateTime<Utc> {
 }
 
 /// 最後に過ぎた予定の時刻。始まりの時刻から間隔を足して日付をまたぐ。
+#[allow(clippy::flat_map_option)]
 pub fn last_due(now: DateTime<Utc>, schedule: Schedule, channel: Channel) -> Option<DateTime<Utc>> {
     let today = japan_date(now);
     let interval = schedule.frequency.hours();
@@ -841,6 +841,7 @@ pub fn has_room(free_bytes: u64, estimate: u64) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::needless_update)]
     #![allow(clippy::unwrap_used)]
     use super::*;
     use chrono::{Datelike, Days, TimeDelta, Weekday};

@@ -124,12 +124,24 @@ pub fn drives(current: Option<&Path>) -> Vec<DriveView> {
                 .filter(|sets| path == sets)
                 .map(|p| p.display().to_string())
         });
+        if let (Some(path), Some(root)) = (current, drive_root(&drive.name)) {
+            if path.starts_with(root) {
+                drive.reason = Some("same_drive".to_owned());
+            }
+        }
     }
-    result.sort_by(|left, right| left.name.cmp(&right.name));
+    result.sort_by(|left, right| {
+        (left.place.is_none(), left.name.to_ascii_uppercase())
+            .cmp(&(right.place.is_none(), right.name.to_ascii_uppercase()))
+    });
     result
 }
 
 fn test_drives() -> Option<Vec<DriveView>> {
+    #[cfg(not(ashiato_test_build))]
+    return None;
+    #[cfg(ashiato_test_build)]
+    {
     let raw = std::env::var("ASHIATO_BACKUP_TEST_DRIVES").ok()?;
     let values: Vec<TestDrive> = serde_json::from_str(&raw).ok()?;
     Some(
@@ -140,6 +152,8 @@ fn test_drives() -> Option<Vec<DriveView>> {
                     matches!(d.filesystem.as_str(), "NTFS" | "ReFS") && d.kind != "network";
                 let reason = if d.kind == "network" {
                     Some("network".to_owned())
+                } else if d.filesystem.is_empty() {
+                    Some("not_ready".to_owned())
                 } else if !matches!(d.filesystem.as_str(), "NTFS" | "ReFS") {
                     Some("filesystem".to_owned())
                 } else {
@@ -158,6 +172,7 @@ fn test_drives() -> Option<Vec<DriveView>> {
             })
             .collect(),
     )
+    }
 }
 
 fn real_drives() -> Vec<DriveView> {
@@ -218,12 +233,20 @@ fn powershell_drives() -> Vec<DriveView> {
             let selectable = matches!(filesystem.as_str(), "NTFS" | "ReFS") && kind != "network";
             Some(DriveView {
                 name,
-                filesystem,
+                filesystem: filesystem.clone(),
                 total_bytes: d.size.unwrap_or(0),
                 free_bytes: d.free_space.unwrap_or(0),
                 kind: kind.to_owned(),
                 selectable,
-                reason: (!selectable).then(|| "filesystem".to_owned()),
+                reason: if kind == "network" {
+                    Some("network".to_owned())
+                } else if filesystem.is_empty() {
+                    Some("not_ready".to_owned())
+                } else if !selectable {
+                    Some("filesystem".to_owned())
+                } else {
+                    None
+                },
                 place: None,
             })
         })
@@ -231,6 +254,8 @@ fn powershell_drives() -> Vec<DriveView> {
 }
 
 fn drive_root(name: &str) -> Option<PathBuf> {
+    #[cfg(ashiato_test_build)]
+    {
     if let Ok(raw) = std::env::var("ASHIATO_BACKUP_TEST_DRIVES") {
         if let Ok(values) = serde_json::from_str::<Vec<TestDrive>>(&raw) {
             return values
@@ -238,6 +263,7 @@ fn drive_root(name: &str) -> Option<PathBuf> {
                 .find(|d| d.name.eq_ignore_ascii_case(name))
                 .and_then(|d| d.root);
         }
+    }
     }
     #[cfg(windows)]
     {
@@ -254,10 +280,43 @@ pub fn selected_sets(value: &str) -> Result<PathBuf, &'static str> {
         return Err("invalid");
     }
     let root = drive_root(value).ok_or("not_ready")?;
+    if let Some(drive) = drives(None)
+        .into_iter()
+        .find(|drive| drive.name.eq_ignore_ascii_case(value))
+    {
+        if !drive.selectable {
+            return Err(match drive.reason.as_deref() {
+                Some("network") => "network",
+                Some("filesystem") => "filesystem",
+                Some("not_empty") => "not_empty",
+                Some("permissions") => "permissions",
+                Some("same_drive") => "same_drive",
+                _ => "not_ready",
+            });
+        }
+    }
     Ok(root.join(SETS))
 }
 
-pub fn select_place(value: &str) -> Result<(PathBuf, String), &'static str> {
+#[derive(Debug)]
+pub struct PlaceSelection {
+    pub sets: PathBuf,
+    pub id: String,
+    pub created: bool,
+    old_mark: Option<Vec<u8>>,
+}
+
+impl PlaceSelection {
+    pub fn rollback(self) {
+        if self.created {
+            let _ = fs::remove_dir_all(&self.sets);
+        } else if let Some(mark) = self.old_mark {
+            let _ = fs::write(self.sets.join(MARK), mark);
+        }
+    }
+}
+
+pub fn select_place(value: &str) -> Result<PlaceSelection, &'static str> {
     let sets = selected_sets(value)?;
     let existed = sets.exists();
     if !existed {
@@ -273,7 +332,7 @@ pub fn select_place(value: &str) -> Result<(PathBuf, String), &'static str> {
             let _ = fs::remove_dir_all(&sets);
         }
     })?;
-    let (default_acl, chosen_acl) = acl_values(&sets);
+    let (default_acl, chosen_acl) = acl_values(&sets)?;
     if !same_acl(&default_acl, &chosen_acl) {
         if !existed {
             let _ = fs::remove_dir_all(&sets);
@@ -281,9 +340,10 @@ pub fn select_place(value: &str) -> Result<(PathBuf, String), &'static str> {
         return Err("permissions");
     }
     let id = uuid::Uuid::new_v4().simple().to_string();
+    let old_mark = fs::read(sets.join(MARK)).ok();
     fs::write(sets.join(MARK), serde_json::json!({"id": id}).to_string())
         .map_err(|_| "permissions")?;
-    Ok((sets, id))
+    Ok(PlaceSelection { sets, id, created: !existed, old_mark })
 }
 
 fn create_place_dir(path: &Path) -> io::Result<()> {
@@ -313,10 +373,14 @@ fn powershell_quote(path: &Path) -> String {
         .replace('\'', "''")
 }
 
-fn acl_values(chosen: &Path) -> (String, String) {
+fn acl_values(chosen: &Path) -> Result<(String, String), &'static str> {
+    #[cfg(not(ashiato_test_build))]
+    let _ = chosen;
+    #[cfg(ashiato_test_build)]
+    {
     if let Ok(value) = std::env::var("ASHIATO_BACKUP_TEST_ACL") {
         if let Ok(value) = serde_json::from_str::<serde_json::Value>(&value) {
-            return (
+            return Ok((
                 value["default"]
                     .as_str()
                     .unwrap_or("D:P(A;;0x1;;;S-1-1)")
@@ -325,10 +389,10 @@ fn acl_values(chosen: &Path) -> (String, String) {
                     .as_str()
                     .unwrap_or("D:P(A;;0x1;;;S-1-1)")
                     .to_owned(),
-            );
+            ));
         }
         if value == "mismatch" {
-            return ("D:P(A;;0x1;;;S-1-1)".into(), "D:P(A;;0x2;;;S-1-1)".into());
+            return Ok(("D:P(A;;0x1;;;S-1-1)".into(), "D:P(A;;0x2;;;S-1-1)".into()));
         }
     }
     #[cfg(windows)]
@@ -344,12 +408,13 @@ fn acl_values(chosen: &Path) -> (String, String) {
         {
             if let Ok(values) = serde_json::from_slice::<Vec<String>>(&output.stdout) {
                 if values.len() == 2 {
-                    return (values[0].clone(), values[1].clone());
+                    return Ok((values[0].clone(), values[1].clone()));
                 }
             }
         }
     }
-    ("D:P(A;;0x1;;;S-1-1)".into(), "D:P(A;;0x1;;;S-1-1)".into())
+    }
+    Err("permissions")
 }
 
 pub fn retained_after_prune(

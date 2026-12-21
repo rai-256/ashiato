@@ -1,7 +1,5 @@
 //! バックアップ設定の読み書き口（CH45）。
 
-#![allow(clippy::field_reassign_with_default, clippy::question_mark, clippy::redundant_pattern_matching, clippy::result_large_err, clippy::unwrap_used)]
-
 use axum::{
     body::Bytes,
     extract::State,
@@ -159,6 +157,7 @@ fn place_from_values(
         .to_string()
 }
 
+#[allow(clippy::unwrap_used)]
 fn response_settings(app: &crate::App) -> Result<BackupSettings, StatusCode> {
     let values = load_server(settings_path().as_deref())?;
     let config = refreshed_config(app, &values);
@@ -169,29 +168,29 @@ fn response_settings(app: &crate::App) -> Result<BackupSettings, StatusCode> {
         None => Controls::default(),
     };
     if let Some(config) = config_ref {
-        let retained = controls
-            .retained
-            .iter()
-            .map(|copy| {
+        let retained = controls.retained.iter().enumerate().filter(|(_, copy)| !copy.place.is_empty()).map(|(index, copy)| {
                 let path = PathBuf::from(&copy.place);
-                (copy.place.clone(), super::place::count_sets(&path).map_err(|_| ()))
-            })
-            .collect();
-        let next = super::place::retained_after_prune(retained)
-            .into_iter()
-            .map(|(place, _)| controls::RetainedCopy {
-                place: place.clone(),
-                repository: controls
-                    .retained
-                    .iter()
-                    .find(|copy| copy.place == place)
-                    .map(|copy| copy.repository.clone())
-                    .unwrap_or_default(),
-            })
-            .collect::<Vec<_>>();
+                (index, super::place::count_sets(&path).map_err(|_| ()))
+            }).collect::<Vec<_>>();
+        let removable = retained.into_iter().filter_map(|(index, count)| (count == Ok(0)).then_some(index)).collect::<std::collections::BTreeSet<_>>();
+        let next = controls.retained.iter().enumerate().filter(|(index, _)| !removable.contains(index)).map(|(_, copy)| copy.clone()).collect::<Vec<_>>();
         if next != controls.retained {
             controls.retained = next;
             let _ = controls::write(&config.controls_file(), &controls);
+        }
+        let current_place = config.chosen.as_ref().map(|p| p.sets_dir.display().to_string());
+        if let Some(old) = controls.chosen_place_snapshot.clone().filter(|old| Some(old) != current_place.as_ref()) {
+            if !controls.retained.iter().any(|copy| copy.place == old) {
+                controls.retained.push(controls::RetainedCopy { place: old, repository: String::new() });
+                let _ = controls::write(&config.controls_file(), &controls);
+            }
+        }
+        let current_url = values.get("ASHIATO_OFFSITE_URL").cloned();
+        if let Some(old) = controls.offsite_url_snapshot.clone().filter(|old| Some(old) != current_url.as_ref()) {
+            if !controls.retained.iter().any(|copy| copy.place.is_empty() && copy.repository == *old) {
+                controls.retained.push(controls::RetainedCopy { place: String::new(), repository: old });
+                let _ = controls::write(&config.controls_file(), &controls);
+            }
         }
     }
     let key_fingerprint = config_ref
@@ -239,12 +238,13 @@ pub async fn get_drives(State(app): State<crate::App>, headers: HeaderMap) -> Re
     if let Err(response) = authorize_web(&app, &headers).await {
         return response;
     }
-    let current = app.backup.as_ref().and_then(|config| config.chosen.as_ref()).map(|place| place.sets_dir.as_path());
+    let current = app.backup.as_ref().map(|config| config.sets_dir.as_path());
     Json(super::place::drives(current)).into_response()
 }
 
 /// `server.json` は設定口が書き換えるため、表示のたびに起動時の値を再利用しない。
 /// 破損した途中の設定は表示を 500 にせず、従来の起動時設定で既存の状態を読めるようにする。
+#[allow(clippy::question_mark)]
 fn refreshed_config<'a>(
     app: &'a crate::App,
     server_values: &BTreeMap<String, String>,
@@ -263,6 +263,7 @@ fn refreshed_config<'a>(
     }
 }
 
+#[allow(clippy::result_large_err)]
 async fn authorize_web(app: &crate::App, headers: &HeaderMap) -> Result<(), Response> {
     match crate::authorize(app, headers).await {
         Ok(web_session::Caller::WebSession) => Ok(()),
@@ -278,6 +279,7 @@ async fn authorize_web(app: &crate::App, headers: &HeaderMap) -> Result<(), Resp
     }
 }
 
+#[allow(clippy::result_large_err)]
 async fn password_gate(
     app: &crate::App,
     body: Bytes,
@@ -351,6 +353,7 @@ fn apply_offsite(current: &mut Controls, request: &OffsiteSettingsRequest) {
     }
 }
 
+#[allow(clippy::redundant_pattern_matching)]
 fn write_controls_and_settings(
     config: Option<&super::run::BackupConfig>,
     old_server: Option<&[u8]>,
@@ -412,6 +415,7 @@ pub async fn get(State(app): State<crate::App>, headers: HeaderMap) -> Response 
 }
 
 #[utoipa::path(put, path = "/backup/settings/local", operation_id = "putBackupLocalSettings", request_body = LocalSettingsRequest, responses((status = 200), (status = 400), (status = 403), (status = 409), (status = 415), (status = 500)))]
+#[allow(clippy::collapsible_if)]
 pub async fn put_local(State(app): State<crate::App>, headers: HeaderMap, body: Bytes) -> Response {
     if let Err(response) = authorize_web(&app, &headers).await {
         return response;
@@ -466,34 +470,45 @@ pub async fn put_local(State(app): State<crate::App>, headers: HeaderMap, body: 
         Ok(value) => value,
         Err(_) => return error(StatusCode::INTERNAL_SERVER_ERROR, "not_saved"),
     };
+    next.chosen_place_snapshot = (current.local.place != "default").then_some(current.local.place.clone());
     let chosen_place = request.place.as_deref().filter(|place| *place != "default");
+    if apply_local(&mut next, &request).is_err() {
+        return error(StatusCode::BAD_REQUEST, "invalid_schedule");
+    }
     let chosen = if let Some(place) = chosen_place {
         match super::place::select_place(place) {
-            Ok((sets, id)) => Some((sets, id)),
+            Ok(selection) => Some(selection),
             Err(reason) => return error(StatusCode::BAD_REQUEST, reason),
         }
     } else {
         None
     };
-    if request.place.is_some() {
-        if let Some(old) = config.chosen.as_ref() {
-            if !next.retained.iter().any(|copy| copy.place == old.sets_dir.display().to_string()) {
-                next.retained.push(controls::RetainedCopy { place: old.sets_dir.display().to_string(), repository: String::new() });
-            }
+    if request.place.is_some() && request.place.as_deref() != Some(current.local.place.as_str()) {
+        if current.local.place != "default"
+            && !next.retained.iter().any(|copy| copy.place == current.local.place)
+        {
+            next.retained.push(controls::RetainedCopy {
+                place: current.local.place.clone(),
+                repository: String::new(),
+            });
         }
-    }
-    if apply_local(&mut next, &request).is_err() {
-        return error(StatusCode::BAD_REQUEST, "invalid_schedule");
     }
     let replacements = replacements_for_local(&request);
     let mut replacements = replacements;
-    if let Some((sets, id)) = chosen {
-        let root = sets.parent().and_then(Path::parent).map(Path::to_path_buf).ok_or(());
-        let Some(root) = root.ok() else { return error(StatusCode::BAD_REQUEST, "place_unusable") };
+    if let Some(selection) = chosen.as_ref() {
+        let root = selection.sets.parent().and_then(Path::parent).map(Path::to_path_buf).ok_or(());
+        let Some(root) = root.ok() else {
+            if let Some(selection) = chosen { selection.rollback(); }
+            return error(StatusCode::BAD_REQUEST, "place_unusable");
+        };
         replacements.insert("ASHIATO_BACKUP_CHOSEN_DIR".into(), root.display().to_string());
-        replacements.insert("ASHIATO_BACKUP_CHOSEN_ID".into(), id);
+        replacements.insert("ASHIATO_BACKUP_CHOSEN_ID".into(), selection.id.clone());
+        next.chosen_place_snapshot = Some(selection.sets.display().to_string());
+    } else if request.place.as_deref() == Some("default") {
+        next.chosen_place_snapshot = None;
     }
     if write_controls_and_settings(Some(config), old_server.as_deref(), &next, &replacements).is_err() {
+        if let Some(selection) = chosen { selection.rollback(); }
         return error(StatusCode::INTERNAL_SERVER_ERROR, "not_saved");
     }
     let mut changed = Vec::new();
@@ -565,13 +580,15 @@ pub async fn put_offsite(
         Ok(value) => value,
         Err(_) => return error(StatusCode::INTERNAL_SERVER_ERROR, "not_saved"),
     };
+    controls.offsite_url_snapshot = current.offsite.url.clone();
     apply_offsite(&mut controls, &request);
     let mut replacements = BTreeMap::new();
     if let Some(url) = request.url.clone() {
         if let Some(previous) = current.offsite.url.clone().filter(|old| old != &url) {
             controls.retained.push(controls::RetainedCopy { place: String::new(), repository: previous });
         }
-        replacements.insert("ASHIATO_OFFSITE_URL".into(), url);
+        replacements.insert("ASHIATO_OFFSITE_URL".into(), url.clone());
+        controls.offsite_url_snapshot = Some(url.clone());
     }
     if let Some(password) = request.password.clone().filter(|p| !p.is_empty()) {
         replacements.insert("ASHIATO_OFFSITE_PASSWORD".into(), password);
@@ -617,6 +634,7 @@ fn log_settings_changed(fields: &[&str]) {
 }
 
 #[cfg(test)]
+#[allow(clippy::field_reassign_with_default, clippy::unwrap_used)]
 mod tests {
     use super::*;
     use crate::backup::plan::Frequency;

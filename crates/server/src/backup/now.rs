@@ -1,7 +1,5 @@
 //! 画面から受けた「今すぐ」の要求を 1 つだけ通すゲート。
 
-#![allow(clippy::result_large_err, clippy::unwrap_used)]
-
 use std::sync::Arc;
 
 use axum::{
@@ -59,6 +57,7 @@ fn switch_error(
     None
 }
 
+#[allow(clippy::result_large_err)]
 async fn begin(
     app: &crate::App,
     headers: &HeaderMap,
@@ -151,6 +150,7 @@ pub async fn send_now(
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
     use axum::body::Body;

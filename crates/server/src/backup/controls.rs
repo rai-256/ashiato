@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-ashiato-play-services
 //! バックアップの予定と入切を保存する `controls.json`。
 
-#![allow(clippy::field_reassign_with_default, clippy::unwrap_used)]
-
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -51,6 +49,10 @@ pub struct Controls {
     pub offsite: SwitchState,
     #[serde(default)]
     pub retained: Vec<RetainedCopy>,
+    #[serde(default)]
+    pub chosen_place_snapshot: Option<String>,
+    #[serde(default)]
+    pub offsite_url_snapshot: Option<String>,
 }
 
 impl Default for Controls {
@@ -64,6 +66,8 @@ impl Default for Controls {
             local: SwitchState::default(),
             offsite: SwitchState::default(),
             retained: Vec::new(),
+            chosen_place_snapshot: None,
+            offsite_url_snapshot: None,
         }
     }
 }
@@ -136,6 +140,7 @@ pub fn write(file: &Path, controls: &Controls) -> io::Result<()> {
 }
 
 #[cfg(test)]
+#[allow(clippy::field_reassign_with_default, clippy::unwrap_used)]
 mod tests {
     use super::*;
     use tempfile::TempDir;
