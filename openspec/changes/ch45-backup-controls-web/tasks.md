@@ -112,9 +112,9 @@
 
 ## Task 12: 文書と全体の確かめ
 
-- [ ] 12.1 文書: `docs/install.md` のバックアップの節に、画面のバックアップの節（予定・入切・今すぐ・置き場・暗号化・送り先）と、フォルダまで選ぶときは `backup-dir`、鍵は `offsite-key new`、`repair` の後に画面で選び直せることを書く。
+- [x] 12.1 文書: `docs/install.md` のバックアップの節に、画面のバックアップの節（予定・入切・今すぐ・置き場・暗号化・送り先）と、フォルダまで選ぶときは `backup-dir`、鍵は `offsite-key new`、`repair` の後に画面で選び直せることを書く。
   検証: `bash -c 'grep -q "バックアップの節" docs/install.md && grep -q "backup-dir" docs/install.md && grep -q "今すぐ" docs/install.md'` rc=0 / `python3 scripts/check_chain.py .` rc=0
-- [ ] 12.2 Scenario の印が全部あり、全体の試験が通る
+- [x] 12.2 Scenario の印が全部あり、全体の試験が通る
   検証: `python3 scripts/check_scenarios.py . ch45-backup-controls-web` rc=0 / `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; tools/st31-offsite-env.sh up && set -a && . "$TMPDIR/st31-offsite.env" && set +a && scripts/quiet-run ct -- cargo test --workspace ; rc=$?; tools/st31-offsite-env.sh down; exit $rc'` rc=0 / `cargo clippy --workspace --all-targets --target x86_64-pc-windows-gnu -- -D warnings` rc=0 / `scripts/quiet-run e2e -- bash -c 'cd web && npm run test:e2e'` rc=0
 
 ## 人間の確認待ち
