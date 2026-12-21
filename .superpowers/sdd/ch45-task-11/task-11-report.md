@@ -130,3 +130,24 @@
 
 - `scripts/verify-run 11.2` — PASS、18 passed。
 - `scripts/verify-run 11.3` — PASS、8 passed。
+
+## Fix round 5 report
+
+### 修正内容
+
+- `tools/stack.sh` の `ASHIATO_BACKUP=on` を、確認バッチがバックアップ実行を起こさない既定の `off` に戻した。テスト用ドライブ一覧の差し込みは維持した。
+- `web/e2e/ch45-backup-controls.spec.ts` の Scenario 試験を、節の順序、保存要求の本文、暗号化解除、キーボードによる保存要求、帯の本文・行数・見出しとの上下関係まで観測するよう補強した。
+- 残っている写しの試験に `DELETE /backup/leftovers/repos/0` の要求を1回送ることと、再読み込み後に表示が消えることを復元した。
+
+### 検証
+
+- RED: 修正後の対象 e2e 初回実行は 17 passed / 1 failed。追加した順序アサートが Node.js 側の `Node` 未定義で失敗し、実装上の期待と無関係なテスト記述エラーを確認した。
+- GREEN: `scripts/quiet-run task11-e2e -- ...playwright test e2e/ch45-backup-controls.spec.ts` — 18 passed、rc=0。
+- GREEN: `scripts/verify-run 11.2 --focused` — 18 passed。
+- GREEN: `scripts/verify-run 11.2` — 18 passed、rc=0、`evidence.jsonl` に記録。
+- GREEN: `scripts/verify-run 11.3` — 8 passed、rc=0、`evidence.jsonl` に記録。
+
+### 自己レビュー
+
+- 指定された F2・F15・F16 のみを修正した。
+- 変更後の `git diff --check` は成功し、既存の Scenario の印・期待文言は変更していない。
