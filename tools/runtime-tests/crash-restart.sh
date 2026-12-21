@@ -283,10 +283,23 @@ missing_summary() {
   missing=$(comm -23 <(grep -v '^$' <<<"$before" | sort -u) <(sort -u <<<"$after") | grep -c . || true)
   left=$(outbox_ids "$state_dir" 2>/dev/null | grep -c . || true)
   printf '控え=%s DB に無い=%s 重複=%s 置き場に残る=%s' "$n" "$missing" "$duplicate" "$left"
+  # DB に無い識別子の記録の種別と時刻（題は 60 字まで）を標準エラーに出す
+  if [[ -n "${work:-}" && -f "$work/outbox-seen.jsonl" ]]; then
+    comm -23 <(grep -v '^$' <<<"$before" | sort -u) <(sort -u <<<"$after") | head -n 5 | while IFS= read -r id; do
+      grep -F "\"id\":\"$id\"" "$work/outbox-seen.jsonl" | head -n 1 | python3 -c '
+import json, sys
+for line in sys.stdin:
+    r = json.loads(line); p = r.get("payload") or {}
+    print("DB に無い: id=%s source=%s event_time=%s kind=%s title=%s" % (r.get("id"), r.get("logical_source"), r.get("event_time"), p.get("kind"), str(p.get("title", ""))[:60]))
+' >&2 2>/dev/null || echo "DB に無い: id=$id（控えに行が無い）" >&2
+    done
+  fi
 }
 
 outbox_ids() {
   local state_dir=$1
+  # 控えた時点の置き場の行を残す（落ちたときに、DB に無い識別子が何の記録かを出すため）
+  [[ -z "${work:-}" || ! -f "$state_dir/outbox.jsonl" ]] || cat "$state_dir/outbox.jsonl" >>"$work/outbox-seen.jsonl" 2>/dev/null || true
   (python3 - "$state_dir/outbox.jsonl" <<'PY'
 import json, sys
 with open(sys.argv[1], encoding='utf-8') as src:
@@ -426,7 +439,8 @@ run_windows() {
   notice_pid=$(start_collector "$collector" "$work/collector-notice.out") || fail_scenario "$scenario_notice（起こせない）"
   wait_for_notice "$state_dir/unsent-notice.json" || {
     fail_scenario "$scenario_notice（通知を出した覚えが無い）"
-    grep -h 'unsent_notice' "$state_dir/collector.log" 2>/dev/null | tail -n 5 >&2 || true
+    if process_alive "$notice_pid"; then echo '収集アプリ: 動いている' >&2; else echo '収集アプリ: 止まっている' >&2; fi
+    grep -hE 'unsent_notice|send|refused|already' "$state_dir/collector.log" 2>/dev/null | tail -n 10 >&2 || true
   }
   kill_owned_pid "$notice_pid" || true
   service_running_after_start || true
@@ -437,7 +451,8 @@ run_windows() {
   other_process_ok stopped "$other_state" || fail_scenario "$scenario_pid"
   if ! MSYS_NO_PATHCONV=1 taskkill.exe /F /PID "$other_pid" >/dev/null 2>&1; then :; fi
   # 落ちたときに原因を追えるよう、収集アプリのログの末尾を残す（件数と種別だけの行。D10）
-  [[ "$rc" == 0 ]] || tail -n 40 "$state_dir/collector.log" 2>/dev/null >&2 || true
+  # （>&2 を先に書く。2>/dev/null を先に書くと、標準出力も捨てた先へ向く）
+  [[ "$rc" == 0 ]] || tail -n 40 "$state_dir/collector.log" >&2 2>/dev/null || true
   return "$rc"
 }
 
