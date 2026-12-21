@@ -109,3 +109,24 @@
 
 - F2、F3、F11 の未解決指摘だけを修正した。
 - 帯のサーバ実装・応答形の最終確認は、レビュー記録が指定したとおり final review の対象として変更していない。
+
+## Fix round 4 report
+
+### 修正内容
+
+- `web/e2e/ch45-backup-controls.spec.ts` の鍵、暗号化、ドライブ一覧、拠点外タブ、保存失敗の試験に固定した GIVEN を置き、条件付き・OR の期待値を廃止した。
+- 残っている写しの試験は `page.route` の差し替えをやめ、`tools/seed.d/ch45.sh` が作る実サーバの残存写しを本文どおり確認するようにした。
+- `tools/seed.d/ch45.sh` に拠点内を 12/10 09:00 から切った状態、拠点外を入れた状態、残存する rest-server の写し、テスト用の鍵を追加した。`tools/stack.sh` は設定 API とテスト用ドライブ一覧を実サーバで有効にした。
+- SPDX ヘッダを e2e ファイルへ戻した。
+
+### 検証
+
+- RED: `scripts/verify-run 11.2 --focused` — seed の controls が `controls-dev.json` では公式ビルドの設定口に読まれず、残存写しの期待が 0 件で失敗した。その後 `controls.json` に修正した。
+- GREEN: `scripts/verify-run 11.2 --focused` — 18 passed (1.1m)。
+- GREEN: `scripts/verify-run 11.1` — Vitest 13 passed、TypeScript PASS。
+- focused 実行の一時キャッシュ（node/Playwright/updater）がハーネスの一時領域に記録された。アプリが手作業で作った放置ファイルではない。
+
+### commit 後の最終検証
+
+- `scripts/verify-run 11.2` — PASS、18 passed。
+- `scripts/verify-run 11.3` — PASS、8 passed。

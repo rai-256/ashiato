@@ -104,8 +104,10 @@ echo "== DB"; docker compose up -d --wait db >/dev/null
 # server version mismatch で落ちる（CI の ubuntu-24.04 は 16、db は postgres:17。退避が rc=1 で落ちて移行が当たらない）。PG_DUMP で指せば従う
 if [ "${STACK_RESET:-}" = "1" ]; then export MIGRATE_BACKUP=off
 else export PG_DUMP="${PG_DUMP:-$PWD/tools/pg_dump-docker.sh}"; fi
-# 毎日と毎週のバックアップ（ST30）は、開発と確認バッチの DB では取らない（手元に写しの道具と役割が無い）
-export ASHIATO_BACKUP=off
+# CH45 の画面 e2e はバックアップ設定・偽の controls・ドライブ一覧を実サーバ経由で見る。
+# 予定の仕事は起こさず、設定の読み書きだけを使う（確認バッチの DB では写しを取らない）。
+export ASHIATO_BACKUP=on
+export ASHIATO_BACKUP_TEST_DRIVES='[{"name":"C:","filesystem":"NTFS","total_bytes":100000000000,"free_bytes":50000000000,"kind":"fixed"},{"name":"E:","filesystem":"FAT32","total_bytes":64000000000,"free_bytes":12000000000,"kind":"external"},{"name":"N:","filesystem":"NTFS","total_bytes":80000000000,"free_bytes":10000000000,"kind":"network"}]'
 echo "== 移行（所有者の接続。サーバは移行を当てない）"
 # 終了コード 3 = DB の版がこの木と合わない。作り直さずに手順を示して止まる（design D14）
 migrate_rc=0; "$server" migrate || migrate_rc=$?
