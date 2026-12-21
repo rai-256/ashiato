@@ -49,6 +49,10 @@ export function BackupPanel(): React.ReactElement {
   const noKey = offsite.key_fingerprint === null;
   const localLabel = status.last_success === null ? m.localNever : `${m.localLast(dateTime(status.last_success.at), status.last_success.kind === "full" ? m.full : m.incremental)}${status.local.next_due === null ? "" : m.next(dateTime(status.local.next_due))}${status.local.taking !== null ? m.taking : ""}`;
   const offsiteLabel = noKey || offsite.url === null ? m.offsiteUnconfigured : status.offsite.last_sent === null ? m.offsiteNever : m.offsiteLast(dateOnly(status.offsite.last_sent.at), status.offsite.last_sent.kind === "full" ? m.full : m.incremental);
+  // 状態の 2 行は保存した値から組む（保存していない入切の変更では変えない。spec: パスワードが違えば状態の 1 行目は入れているときの形のまま）
+  const offSince = (value: string | null): string => value ? m.disabledSince(dateTime(value)) : m.disabled;
+  const localLine = settings.local.enabled ? localLabel : offSince(settings.local.off_since);
+  const offsiteLine = settings.offsite.key_fingerprint === null || settings.offsite.url === null ? m.offsiteUnconfigured : !settings.offsite.enabled ? offSince(settings.offsite.off_since) : !settings.local.enabled ? m.noSource : offsiteLabel;
   const updateLocal = (part: Partial<typeof local>): void => setDraft((old) => old === null ? old : { ...old, local: { ...old.local, ...part } });
   const updateOffsite = (part: Partial<typeof offsite>): void => setDraft((old) => old === null ? old : { ...old, offsite: { ...old.offsite, ...part } });
   const doSave = async (): Promise<void> => {
@@ -63,7 +67,8 @@ export function BackupPanel(): React.ReactElement {
       if (!response.ok) {
         const result = await response.json().catch(() => ({})) as { error?: string };
         setNotice(result.error === "wrong_password" ? m.wrongPassword : result.error === "invalid_url" ? m.invalidUrl : result.error === "no_key" ? m.noKey : m.notSaved);
-        setPassword(""); setAskingPassword(false); setBusy(false); return;
+        // パスワードが違うときは入力を空にして聞いたままにする（spec: パスワードの入力は空になり）
+        setPassword(""); setAskingPassword(result.error === "wrong_password"); setBusy(false); return;
       }
       setPassword(""); setOffsitePassword(""); setAskingPassword(false); setNotice(m.saved); setBusy(false); await reload();
     } catch { setNotice(m.notSaved); setPassword(""); setAskingPassword(false); setBusy(false); }
@@ -93,8 +98,8 @@ export function BackupPanel(): React.ReactElement {
 
   return <section data-testid="backup-section" aria-labelledby="backup-title" style={sectionStyle(c, c.surface1)}>
     <h2 id="backup-title" style={{ font: font(TYPE.body, 600), margin: "0 0 6px" }}>{m.title}</h2>
-    <p data-testid="backup-status-local" style={{ margin: "0 0 4px" }}>{m.local}: {localLabel}</p>
-    <p data-testid="backup-status-offsite" style={{ margin: "0 0 8px" }}>{m.offsite}: {localOff && offsite.enabled ? m.noSource : offsiteLabel}</p>
+    <p data-testid="backup-status-local" style={{ margin: "0 0 4px" }}>{m.local}: {localLine}</p>
+    <p data-testid="backup-status-offsite" style={{ margin: "0 0 8px" }}>{m.offsite}: {offsiteLine}</p>
     <div role="tablist" aria-label={m.tabs} style={{ display: "flex", gap: SPACE.targetGap, marginBottom: 8 }}>
       <button role="tab" aria-selected={tab === "local"} onClick={() => setTab("local")} {...{ [FOCUS_ATTR]: "" }} style={tab === "local" ? primaryStyle(c) : controlStyle(c)}>{m.local}</button>
       <button role="tab" aria-selected={tab === "offsite"} onClick={() => setTab("offsite")} {...{ [FOCUS_ATTR]: "" }} style={tab === "offsite" ? primaryStyle(c) : controlStyle(c)}>{m.offsite}</button>

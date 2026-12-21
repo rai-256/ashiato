@@ -103,6 +103,31 @@ describe("設定のバックアップの節", () => {
     expect(button.hasAttribute("disabled")).toBe(false);
   });
 
+  it("切っている側の状態の行は、保存した値から「切っています（<日時> から）」と出す", async () => {
+    const off: BackupSettings = { ...settings, local: { ...settings.local, enabled: false, off_since: "2026-12-10T00:00:00Z" }, offsite: { ...settings.offsite, enabled: false, off_since: "2026-12-11T00:00:00Z" } };
+    vi.stubGlobal("fetch", vi.fn((path: string) => {
+      if (path === "/api/backup/settings") return Promise.resolve(response(off));
+      if (path === "/api/backup-status") return Promise.resolve(response(status));
+      return Promise.resolve(response([]));
+    }));
+    render(<BackupPanel />);
+    await screen.findByRole("heading", { name: "バックアップ" });
+    expect(screen.getByTestId("backup-status-local").textContent).toBe("拠点内: 切っています（12/10 09:00 から）");
+    expect(screen.getByTestId("backup-status-offsite").textContent).toBe("拠点外: 切っています（12/11 09:00 から）");
+  });
+
+  it("拠点外は、鍵か保管先が無ければ切っていても「設定されていません」と出す", async () => {
+    const noKey: BackupSettings = { ...settings, offsite: { ...settings.offsite, enabled: false, off_since: "2026-12-11T00:00:00Z", key_fingerprint: null } };
+    vi.stubGlobal("fetch", vi.fn((path: string) => {
+      if (path === "/api/backup/settings") return Promise.resolve(response(noKey));
+      if (path === "/api/backup-status") return Promise.resolve(response(status));
+      return Promise.resolve(response([]));
+    }));
+    render(<BackupPanel />);
+    await screen.findByRole("heading", { name: "バックアップ" });
+    expect(screen.getByTestId("backup-status-offsite").textContent).toBe("拠点外: 設定されていません");
+  });
+
   it("初回の読み込みに失敗したら読み込み中のままにせず理由を表示する", async () => {
     vi.stubGlobal("fetch", vi.fn(() => Promise.resolve({ ok: false, status: 503, json: () => Promise.resolve({}) } as Response)));
     render(<BackupPanel />);
