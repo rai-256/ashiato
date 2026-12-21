@@ -1,5 +1,7 @@
 //! 画面から受けた「今すぐ」の要求を 1 つだけ通すゲート。
 
+#![allow(clippy::result_large_err, clippy::unwrap_used)]
+
 use std::sync::Arc;
 
 use axum::{

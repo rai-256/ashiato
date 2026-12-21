@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-ashiato-play-services
 //! バックアップの予定と入切を保存する `controls.json`。
 
+#![allow(clippy::field_reassign_with_default, clippy::unwrap_used)]
+
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};

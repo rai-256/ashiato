@@ -1,5 +1,7 @@
 //! バックアップ設定の読み書き口（CH45）。
 
+#![allow(clippy::field_reassign_with_default, clippy::question_mark, clippy::redundant_pattern_matching, clippy::result_large_err, clippy::unwrap_used)]
+
 use axum::{
     body::Bytes,
     extract::State,

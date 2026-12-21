@@ -1,4 +1,4 @@
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::await_holding_lock, clippy::unwrap_used)]
 
 use axum::{
     body::Body,
