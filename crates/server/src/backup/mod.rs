@@ -11,11 +11,11 @@ pub mod controls;
 pub mod encryption;
 pub mod files;
 pub mod now;
-pub mod plan;
 pub mod place;
+pub mod plan;
 pub mod run;
-pub mod status;
 pub mod settings;
+pub mod status;
 
 #[cfg(test)]
 mod encryption_tests;
@@ -29,8 +29,8 @@ use sqlx::PgPool;
 
 use crate::purge_compaction::{Clock, MaintenanceLock, POLL};
 use plan::{
-    clock_skip, japan_date, taken_elsewhere, Decision, Destination, Place, ScheduleInput,
-    SetInfo, SetOrigin, Wait, DEFAULT_MARK,
+    clock_skip, japan_date, taken_elsewhere, Decision, Destination, Place, ScheduleInput, SetInfo,
+    SetOrigin, Wait, DEFAULT_MARK,
 };
 use run::{read_status, run_to, sets_in, BackupConfig, CompletedSet};
 
@@ -109,28 +109,21 @@ pub(crate) async fn run_now(
     }
     let destination = config.destination(true);
     let _held = lock.lock().await;
-    let result = run::run_to_with_origin(
-        &pool,
-        &config,
-        destination,
-        requested,
-        origin,
-        &clock,
-    )
-    .await;
+    let result =
+        run::run_to_with_origin(&pool, &config, destination, requested, origin, &clock).await;
     if origin != SetOrigin::SendNow {
         return;
     }
     let Ok(set) = result else { return };
     let sender = sender_slot.lock().ok().and_then(|slot| slot.clone());
     let Some(sender) = sender else {
-        tracing::error!(kind = "offsite", reason = "send_failed", "今すぐの送り手が無い");
-        let error = anyhow::anyhow!("sender_unavailable");
-        crate::offsite::status::record_send_failure(
-            &config.offsite.state_dir,
-            clock(),
-            &error,
+        tracing::error!(
+            kind = "offsite",
+            reason = "send_failed",
+            "今すぐの送り手が無い"
         );
+        let error = anyhow::anyhow!("sender_unavailable");
+        crate::offsite::status::record_send_failure(&config.offsite.state_dir, clock(), &error);
         return;
     };
     let sets_dir = if set.manifest.place == DEFAULT_MARK {
@@ -158,14 +151,23 @@ pub(crate) async fn run_now(
         let mut sender = lock_sender(&sender);
         sender.receive_now_at(notice, now)
     })
-    .await {
+    .await
+    {
         Ok(Ok(())) => {}
         Ok(Err(error)) => {
-            tracing::error!(kind = "offsite", reason = "send_failed", "今すぐの送りに失敗した");
+            tracing::error!(
+                kind = "offsite",
+                reason = "send_failed",
+                "今すぐの送りに失敗した"
+            );
             crate::offsite::status::record_send_failure(&state_dir, clock(), &error);
         }
         Err(error) => {
-            tracing::error!(kind = "offsite", reason = "send_failed", "今すぐの送りが落ちた");
+            tracing::error!(
+                kind = "offsite",
+                reason = "send_failed",
+                "今すぐの送りが落ちた"
+            );
             let error = anyhow::anyhow!("sender_join_failed: {error}");
             crate::offsite::status::record_send_failure(&state_dir, clock(), &error);
         }
@@ -294,13 +296,14 @@ fn spawn_with_progress(
 }
 
 fn settings_file_bytes() -> Option<Vec<u8>> {
-    std::env::var_os("ASHIATO_SETTINGS_PATH")
-        .and_then(|path| std::fs::read(path).ok())
+    std::env::var_os("ASHIATO_SETTINGS_PATH").and_then(|path| std::fs::read(path).ok())
 }
 
 pub(crate) fn reload_config_from_settings(config: &BackupConfig) -> Option<BackupConfig> {
     let path = std::env::var_os("ASHIATO_SETTINGS_PATH")?;
-    let settings = crate::service::load_settings(std::path::Path::new(&path)).ok()?.0;
+    let settings = crate::service::load_settings(std::path::Path::new(&path))
+        .ok()?
+        .0;
     let mut values: BTreeMap<String, String> = std::env::vars().collect();
     values.extend(settings);
     BackupConfig::from_values(config.channel, &values).ok()
@@ -572,7 +575,9 @@ impl Schedule {
                     let mut sender = lock_sender(&sender);
                     if let Err(error) = sender.retain_only(started) {
                         crate::offsite::status::record_retention_failure(
-                            &offsite_state_dir, started, &error,
+                            &offsite_state_dir,
+                            started,
+                            &error,
                         );
                     }
                 })

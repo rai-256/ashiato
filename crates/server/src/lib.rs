@@ -56,8 +56,6 @@ mod authored_rule_tests;
 /// 拠点内の毎日と毎週のバックアップ（ST30）。
 pub mod backup;
 #[cfg(test)]
-mod ch45_place_tests;
-#[cfg(test)]
 mod ch30_tests;
 #[cfg(test)]
 mod ch34_tests;
@@ -92,6 +90,10 @@ mod ch39_api_tests;
 mod ch39_backup_tests;
 #[cfg(test)]
 mod ch39_ledger_tests;
+#[cfg(test)]
+mod ch45_place_tests;
+#[cfg(test)]
+mod ch45_settings_tests;
 #[cfg(test)]
 mod clock_tests;
 pub mod collector_scope;
@@ -379,8 +381,6 @@ mod st57_tests;
 mod st58_tests;
 #[cfg(test)]
 mod st59_tests;
-#[cfg(test)]
-mod ch45_settings_tests;
 #[cfg(test)]
 mod st64_rejected_tests;
 #[cfg(test)]
@@ -5412,8 +5412,14 @@ fn api_router(app: App) -> Router {
         .route("/backup/settings", get(backup::settings::get))
         .route("/backup/drives", get(backup::settings::get_drives))
         .route("/backup/settings/local", put(backup::settings::put_local))
-        .route("/backup/settings/offsite", put(backup::settings::put_offsite))
-        .route("/backup/leftovers/repos/{index}", delete(backup::settings::delete_leftover_repo))
+        .route(
+            "/backup/settings/offsite",
+            put(backup::settings::put_offsite),
+        )
+        .route(
+            "/backup/leftovers/repos/{index}",
+            delete(backup::settings::delete_leftover_repo),
+        )
         .route("/backup/take-now", post(backup::now::take_now))
         .route("/backup/offsite/send-now", post(backup::now::send_now))
         // 衛星向けの口（ST42）。契約は `satellite_api::SatelliteApiDoc` が持ち、内部の口の契約に載せない

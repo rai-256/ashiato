@@ -18,44 +18,73 @@ async fn ch45_place_http_scenarios_use_drive_and_acl_hooks() {
     // Scenario: インストーラで送り先を変えても、元の保管庫が出る
     let _env_lock = super::st55_tests::env_lock();
     let _env = super::st55_tests::EnvRestore::save(&[
-        "ASHIATO_SERVICE_MODE", "ASHIATO_SETTINGS_PATH", "DATABASE_URL",
-        "ASHIATO_BACKUP_DIR", "ASHIATO_BACKUP_TEST_DRIVES", "ASHIATO_BACKUP_TEST_ACL",
+        "ASHIATO_SERVICE_MODE",
+        "ASHIATO_SETTINGS_PATH",
+        "DATABASE_URL",
+        "ASHIATO_BACKUP_DIR",
+        "ASHIATO_BACKUP_TEST_DRIVES",
+        "ASHIATO_BACKUP_TEST_ACL",
     ]);
     let directory = tempfile::tempdir().unwrap();
     let settings = directory.path().join("profile/config/server.json");
     let root = directory.path().join("E");
     std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
-    std::fs::write(&settings, serde_json::json!({
-        "ASHIATO_BACKUP_ENCRYPT":"false",
-        "ASHIATO_BACKUP_CHOSEN_DIR": root
-    }).to_string()).unwrap();
+    std::fs::write(
+        &settings,
+        serde_json::json!({
+            "ASHIATO_BACKUP_ENCRYPT":"false",
+            "ASHIATO_BACKUP_CHOSEN_DIR": root
+        })
+        .to_string(),
+    )
+    .unwrap();
     let default_sets = directory.path().join("default/sets");
     std::fs::create_dir_all(&default_sets).unwrap();
     std::env::set_var("ASHIATO_SERVICE_MODE", "1");
     std::env::set_var("ASHIATO_SETTINGS_PATH", &settings);
     std::env::set_var("ASHIATO_BACKUP_DIR", &default_sets);
-    std::env::set_var("ASHIATO_BACKUP_TEST_DRIVES", serde_json::json!([
-        {"name":"E:","filesystem":"NTFS","total_bytes":100,"free_bytes":80,"root":root}
-    ]).to_string());
+    std::env::set_var(
+        "ASHIATO_BACKUP_TEST_DRIVES",
+        serde_json::json!([
+            {"name":"E:","filesystem":"NTFS","total_bytes":100,"free_bytes":80,"root":root}
+        ])
+        .to_string(),
+    );
     std::env::set_var("ASHIATO_BACKUP_TEST_ACL", "mismatch");
     let pool = super::testdb::pool().await;
     std::env::set_var("DATABASE_URL", super::testdb::url());
     let values: std::collections::BTreeMap<_, _> = std::env::vars().collect();
-    let config = super::backup::run::BackupConfig::from_values(super::build_channel(), &values).unwrap();
-    let app = super::App::for_test(pool, "test-token-0123456789abcdef")
-        .with_backup(Some(config));
+    let config =
+        super::backup::run::BackupConfig::from_values(super::build_channel(), &values).unwrap();
+    let app = super::App::for_test(pool, "test-token-0123456789abcdef").with_backup(Some(config));
     let cookie = super::testdb::web_cookie(&app, app.web_password_for_test()).await;
 
-    let response = super::router(app.clone()).oneshot(axum::http::Request::builder()
-        .uri("/backup/settings").header(axum::http::header::COOKIE, &cookie)
-        .body(axum::body::Body::empty()).unwrap()).await.unwrap();
-    let body = http_body_util::BodyExt::collect(response.into_body()).await.unwrap().to_bytes();
+    let response = super::router(app.clone())
+        .oneshot(
+            axum::http::Request::builder()
+                .uri("/backup/settings")
+                .header(axum::http::header::COOKIE, &cookie)
+                .body(axum::body::Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = http_body_util::BodyExt::collect(response.into_body())
+        .await
+        .unwrap()
+        .to_bytes();
     assert!(String::from_utf8_lossy(&body).contains("ashiato-backups/sets"));
 
-    let response = super::router(app.clone()).oneshot(
-        axum::http::Request::builder().uri("/backup/drives")
-            .header(axum::http::header::COOKIE, &cookie).body(axum::body::Body::empty()).unwrap()
-    ).await.unwrap();
+    let response = super::router(app.clone())
+        .oneshot(
+            axum::http::Request::builder()
+                .uri("/backup/drives")
+                .header(axum::http::header::COOKIE, &cookie)
+                .body(axum::body::Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
     assert_eq!(response.status(), axum::http::StatusCode::OK);
 
     let put = |place: &str| {
@@ -63,20 +92,31 @@ async fn ch45_place_http_scenarios_use_drive_and_acl_hooks() {
         let app = app.clone();
         let cookie = cookie.clone();
         async move {
-        let password = app.web_password_for_test();
-        super::router(app.clone()).oneshot(axum::http::Request::builder()
-            .method(axum::http::Method::PUT).uri("/backup/settings/local")
-            .header(axum::http::header::COOKIE, &cookie)
-            .header(axum::http::header::CONTENT_TYPE, "application/json")
-            .body(axum::body::Body::from(serde_json::json!({"place": place, "password": password}).to_string())).unwrap()
-        ).await.unwrap()
+            let password = app.web_password_for_test();
+            super::router(app.clone())
+                .oneshot(
+                    axum::http::Request::builder()
+                        .method(axum::http::Method::PUT)
+                        .uri("/backup/settings/local")
+                        .header(axum::http::header::COOKIE, &cookie)
+                        .header(axum::http::header::CONTENT_TYPE, "application/json")
+                        .body(axum::body::Body::from(
+                            serde_json::json!({"place": place, "password": password}).to_string(),
+                        ))
+                        .unwrap(),
+                )
+                .await
+                .unwrap()
         }
     };
     let response = put("E:").await;
     assert_eq!(response.status(), axum::http::StatusCode::BAD_REQUEST);
     assert!(!root.join("ashiato-backups/sets").exists());
 
-    std::env::set_var("ASHIATO_BACKUP_TEST_ACL", r#"{"default":"D:P(A;;0x1;;;S-1-1)","chosen":"D:P(A;;0x1;;;S-1-1)"}"#);
+    std::env::set_var(
+        "ASHIATO_BACKUP_TEST_ACL",
+        r#"{"default":"D:P(A;;0x1;;;S-1-1)","chosen":"D:P(A;;0x1;;;S-1-1)"}"#,
+    );
     let response = put("E:").await;
     assert_eq!(response.status(), axum::http::StatusCode::OK);
     let chosen_sets = root.join("ashiato-backups/sets");
@@ -84,39 +124,94 @@ async fn ch45_place_http_scenarios_use_drive_and_acl_hooks() {
     std::fs::write(chosen_sets.join("set-1/manifest.json"), b"{}").unwrap();
     let first_mark = std::fs::read(chosen_sets.join("place.json")).unwrap();
     assert_eq!(put("default").await.status(), axum::http::StatusCode::OK);
-    let response = super::router(app.clone()).oneshot(axum::http::Request::builder()
-        .uri("/backup/settings").header(axum::http::header::COOKIE, &cookie)
-        .body(axum::body::Body::empty()).unwrap()).await.unwrap();
-    let body = http_body_util::BodyExt::collect(response.into_body()).await.unwrap().to_bytes();
-    assert!(serde_json::from_slice::<serde_json::Value>(&body).unwrap()["retained"].to_string().contains("ashiato-backups/sets"));
-    let response = super::router(app.clone()).oneshot(axum::http::Request::builder()
-        .method(axum::http::Method::DELETE).uri("/backup/leftovers/repos/0")
-        .header(axum::http::header::COOKIE, &cookie).body(axum::body::Body::empty()).unwrap()).await.unwrap();
+    let response = super::router(app.clone())
+        .oneshot(
+            axum::http::Request::builder()
+                .uri("/backup/settings")
+                .header(axum::http::header::COOKIE, &cookie)
+                .body(axum::body::Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = http_body_util::BodyExt::collect(response.into_body())
+        .await
+        .unwrap()
+        .to_bytes();
+    assert!(
+        serde_json::from_slice::<serde_json::Value>(&body).unwrap()["retained"]
+            .to_string()
+            .contains("ashiato-backups/sets")
+    );
+    let response = super::router(app.clone())
+        .oneshot(
+            axum::http::Request::builder()
+                .method(axum::http::Method::DELETE)
+                .uri("/backup/leftovers/repos/0")
+                .header(axum::http::header::COOKIE, &cookie)
+                .body(axum::body::Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
     assert_eq!(response.status(), axum::http::StatusCode::OK);
 
     assert_eq!(put("E:").await.status(), axum::http::StatusCode::OK);
-    assert_ne!(first_mark, std::fs::read(chosen_sets.join("place.json")).unwrap());
+    assert_ne!(
+        first_mark,
+        std::fs::read(chosen_sets.join("place.json")).unwrap()
+    );
     std::fs::remove_file(chosen_sets.join("place.json")).unwrap();
     std::fs::write(chosen_sets.join("unmarked"), b"x").unwrap();
-    assert_eq!(put("E:").await.status(), axum::http::StatusCode::BAD_REQUEST);
+    assert_eq!(
+        put("E:").await.status(),
+        axum::http::StatusCode::BAD_REQUEST
+    );
 
-    let mut controls = super::backup::controls::read_or_default(
-        &app.backup.as_ref().unwrap().controls_file()).unwrap();
+    let mut controls =
+        super::backup::controls::read_or_default(&app.backup.as_ref().unwrap().controls_file())
+            .unwrap();
     controls.chosen_place_snapshot = Some(chosen_sets.display().to_string());
     controls.offsite_url_snapshot = Some("rest:http://old:8000/repo".to_owned());
-    super::backup::controls::write(&app.backup.as_ref().unwrap().controls_file(), &controls).unwrap();
+    super::backup::controls::write(&app.backup.as_ref().unwrap().controls_file(), &controls)
+        .unwrap();
     let f_root = directory.path().join("F");
-    super::service::replace_setting_at(&settings, "ASHIATO_BACKUP_CHOSEN_DIR", &f_root.display().to_string()).unwrap();
-    super::service::replace_setting_at(&settings, "ASHIATO_OFFSITE_URL", "rest:http://new:8000/repo").unwrap();
-    let response = super::router(app.clone()).oneshot(axum::http::Request::builder()
-        .uri("/backup/settings").header(axum::http::header::COOKIE, &cookie)
-        .body(axum::body::Body::empty()).unwrap()).await.unwrap();
-    let body = http_body_util::BodyExt::collect(response.into_body()).await.unwrap().to_bytes();
+    super::service::replace_setting_at(
+        &settings,
+        "ASHIATO_BACKUP_CHOSEN_DIR",
+        &f_root.display().to_string(),
+    )
+    .unwrap();
+    super::service::replace_setting_at(
+        &settings,
+        "ASHIATO_OFFSITE_URL",
+        "rest:http://new:8000/repo",
+    )
+    .unwrap();
+    let response = super::router(app.clone())
+        .oneshot(
+            axum::http::Request::builder()
+                .uri("/backup/settings")
+                .header(axum::http::header::COOKIE, &cookie)
+                .body(axum::body::Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = http_body_util::BodyExt::collect(response.into_body())
+        .await
+        .unwrap()
+        .to_bytes();
     let settings_json: serde_json::Value = serde_json::from_slice(&body).unwrap();
     assert!(settings_json["retained"].to_string().contains("old:8000"));
-    assert!(settings_json["retained"].to_string().contains("ashiato-backups/sets"));
+    assert!(settings_json["retained"]
+        .to_string()
+        .contains("ashiato-backups/sets"));
     for value in [r#"E:\keep"#, r#"\\nas\keep"#, "EF:"] {
-        assert_eq!(put(value).await.status(), axum::http::StatusCode::BAD_REQUEST);
+        assert_eq!(
+            put(value).await.status(),
+            axum::http::StatusCode::BAD_REQUEST
+        );
     }
 }
 

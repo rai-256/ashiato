@@ -355,9 +355,6 @@ fn create_place_dir(path: &Path) -> io::Result<()> {
 }
 
 fn acl_values(chosen: &Path) -> Result<(String, String), &'static str> {
-    #[cfg(not(windows))]
-    let _ = chosen;
-
     #[cfg(ashiato_test_build)]
     {
         if let Some(value) = test_acl_values() {
@@ -366,22 +363,28 @@ fn acl_values(chosen: &Path) -> Result<(String, String), &'static str> {
     }
 
     #[cfg(windows)]
-    {
-        let default = std::env::var_os("ASHIATO_BACKUP_DIR").ok_or("permissions")?;
-        let default = Path::new(&default);
-        let (default_sddl, _) =
-            ashiato_winsvc::read_directory_security(default).map_err(|_| "permissions")?;
-        let (chosen_sddl, owner) =
-            ashiato_winsvc::read_directory_security(chosen).map_err(|_| "permissions")?;
-        if allowed_owner(&default_sddl, &owner) {
-            Ok((default_sddl, chosen_sddl))
-        } else {
-            Err("owner")
-        }
-    }
+    return real_acl_values(chosen);
 
     #[cfg(not(windows))]
-    Err("permissions")
+    {
+        let _ = chosen;
+        Err("permissions")
+    }
+}
+
+#[cfg(windows)]
+fn real_acl_values(chosen: &Path) -> Result<(String, String), &'static str> {
+    let default = std::env::var_os("ASHIATO_BACKUP_DIR").ok_or("permissions")?;
+    let default = Path::new(&default);
+    let (default_sddl, _) =
+        ashiato_winsvc::read_directory_security(default).map_err(|_| "permissions")?;
+    let (chosen_sddl, owner) =
+        ashiato_winsvc::read_directory_security(chosen).map_err(|_| "permissions")?;
+    if allowed_owner(&default_sddl, &owner) {
+        Ok((default_sddl, chosen_sddl))
+    } else {
+        Err("owner")
+    }
 }
 
 #[cfg(ashiato_test_build)]

@@ -338,10 +338,7 @@ mod tests {
     // Scenario: 余白が残らなければ、今すぐ取るも取らずに失敗を残す
     async fn ch45_now_no_space_does_not_change_the_gate_contract() {
         let free = 20 * super::super::plan::GIB - 1;
-        assert!(!super::super::plan::has_room(
-            free,
-            1
-        ));
+        assert!(!super::super::plan::has_room(free, 1));
         assert!(super::super::plan::has_room(free + 2, 1));
         let (app, _root) = configured_app(true).await;
         let cookie = crate::testdb::web_cookie(&app, app.web_password_for_test()).await;
@@ -370,7 +367,10 @@ mod tests {
         let (status, body) = post_with_headers(
             &app,
             "/backup/take-now",
-            &[(&header::COOKIE, &cookie), (&header::CONTENT_TYPE, "text/plain")],
+            &[
+                (&header::COOKIE, &cookie),
+                (&header::CONTENT_TYPE, "text/plain"),
+            ],
         )
         .await;
         assert_eq!(status, StatusCode::UNSUPPORTED_MEDIA_TYPE);
@@ -378,7 +378,10 @@ mod tests {
         let (status, _) = post_with_headers(
             &app,
             "/backup/take-now",
-            &[(&header::AUTHORIZATION, "Bearer test-token-0123456789abcdef"), (&header::CONTENT_TYPE, "application/json")],
+            &[
+                (&header::AUTHORIZATION, "Bearer test-token-0123456789abcdef"),
+                (&header::CONTENT_TYPE, "application/json"),
+            ],
         )
         .await;
         assert_eq!(status, StatusCode::FORBIDDEN);
@@ -404,7 +407,10 @@ mod tests {
             previous_started_at: None,
         };
         assert!(!notice.verified);
-        assert!(!crate::offsite::sender::should_send(notice.kind, notice.verified));
+        assert!(!crate::offsite::sender::should_send(
+            notice.kind,
+            notice.verified
+        ));
     }
 
     #[test]
@@ -471,7 +477,10 @@ mod tests {
         let (status, body) = post_with_headers(
             &app,
             "/backup/offsite/send-now",
-            &[(&header::COOKIE, &cookie), (&header::CONTENT_TYPE, "text/plain")],
+            &[
+                (&header::COOKIE, &cookie),
+                (&header::CONTENT_TYPE, "text/plain"),
+            ],
         )
         .await;
         assert_eq!(status, StatusCode::UNSUPPORTED_MEDIA_TYPE);
@@ -479,7 +488,10 @@ mod tests {
         let (status, _) = post_with_headers(
             &app,
             "/backup/offsite/send-now",
-            &[(&header::AUTHORIZATION, "Bearer test-token-0123456789abcdef"), (&header::CONTENT_TYPE, "application/json")],
+            &[
+                (&header::AUTHORIZATION, "Bearer test-token-0123456789abcdef"),
+                (&header::CONTENT_TYPE, "application/json"),
+            ],
         )
         .await;
         assert_eq!(status, StatusCode::FORBIDDEN);

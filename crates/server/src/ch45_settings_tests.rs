@@ -45,13 +45,18 @@ fn ch45_settings_replaces_a_set_of_allowed_keys_atomically() {
 async fn ch45_settings_http_endpoints_require_a_web_session() {
     for (method, path, body) in [
         (Method::GET, "/backup/settings", Body::empty()),
-        (Method::PUT, "/backup/settings/local", Body::from(br#"{}"#.to_vec())),
-        (Method::PUT, "/backup/settings/offsite", Body::from(br#"{}"#.to_vec())),
+        (
+            Method::PUT,
+            "/backup/settings/local",
+            Body::from(br#"{}"#.to_vec()),
+        ),
+        (
+            Method::PUT,
+            "/backup/settings/offsite",
+            Body::from(br#"{}"#.to_vec()),
+        ),
     ] {
-        let app = super::App::for_test(
-            super::testdb::pool().await,
-            "test-token-0123456789abcdef",
-        );
+        let app = super::App::for_test(super::testdb::pool().await, "test-token-0123456789abcdef");
         let response = super::router(app)
             .oneshot(
                 Request::builder()
@@ -100,13 +105,9 @@ async fn ch45_settings_http_round_trip_reads_and_writes_all_setting_ends() {
     std::env::set_var("ASHIATO_BACKUP_DIR", directory.path().join("sets"));
 
     let values: BTreeMap<_, _> = std::env::vars().collect();
-    let config = super::backup::run::BackupConfig::from_values(super::build_channel(), &values)
-        .unwrap();
-    let app = super::App::for_test(
-        pool,
-        "test-token-0123456789abcdef",
-    )
-    .with_backup(Some(config));
+    let config =
+        super::backup::run::BackupConfig::from_values(super::build_channel(), &values).unwrap();
+    let app = super::App::for_test(pool, "test-token-0123456789abcdef").with_backup(Some(config));
     let cookie = super::testdb::web_cookie(&app, app.web_password_for_test()).await;
 
     let response = super::router(app.clone())
@@ -157,10 +158,8 @@ async fn ch45_settings_http_round_trip_reads_and_writes_all_setting_ends() {
     let settings_json: serde_json::Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(settings_json["local"]["encrypt"], true);
 
-    let reloaded = super::backup::reload_config_from_settings(
-        app.backup.as_ref().unwrap(),
-    )
-    .unwrap();
+    let reloaded =
+        super::backup::reload_config_from_settings(app.backup.as_ref().unwrap()).unwrap();
     assert!(reloaded.local_encryption_requested);
 
     let response = super::router(app.clone())
@@ -198,7 +197,9 @@ async fn ch45_settings_http_round_trip_reads_and_writes_all_setting_ends() {
                 .uri("/backup/settings/local")
                 .header(header::COOKIE, &cookie)
                 .header(header::CONTENT_TYPE, "application/json")
-                .body(Body::from(r#"{"enabled":false,"password":"wrong-password"}"#))
+                .body(Body::from(
+                    r#"{"enabled":false,"password":"wrong-password"}"#,
+                ))
                 .unwrap(),
         )
         .await
@@ -213,7 +214,9 @@ async fn ch45_settings_http_round_trip_reads_and_writes_all_setting_ends() {
                 .uri("/backup/settings/local")
                 .header(header::COOKIE, &cookie)
                 .header(header::CONTENT_TYPE, "application/json")
-                .body(Body::from(format!(r#"{{"enabled":false,"password":"{password}"}}"#)))
+                .body(Body::from(format!(
+                    r#"{{"enabled":false,"password":"{password}"}}"#
+                )))
                 .unwrap(),
         )
         .await
@@ -256,7 +259,9 @@ async fn ch45_settings_http_round_trip_reads_and_writes_all_setting_ends() {
                 .uri("/backup/settings/local")
                 .header(header::COOKIE, &cookie)
                 .header(header::CONTENT_TYPE, "application/json")
-                .body(Body::from(r#"{"enabled":false,"hour":5,"password":"wrong-password"}"#))
+                .body(Body::from(
+                    r#"{"enabled":false,"hour":5,"password":"wrong-password"}"#,
+                ))
                 .unwrap(),
         )
         .await
@@ -264,10 +269,7 @@ async fn ch45_settings_http_round_trip_reads_and_writes_all_setting_ends() {
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
 
     super::service::replace_setting_at(&settings, "ASHIATO_BACKUP_ENCRYPT", "true").unwrap();
-    for body in [
-        r#"{"encrypt":false}"#,
-        r#"{"place":"other-place"}"#,
-    ] {
+    for body in [r#"{"encrypt":false}"#, r#"{"place":"other-place"}"#] {
         let response = super::router(app.clone())
             .oneshot(
                 Request::builder()
@@ -298,10 +300,22 @@ async fn ch45_settings_http_round_trip_reads_and_writes_all_setting_ends() {
     assert_eq!(response.status(), StatusCode::CONFLICT);
 
     for (body, status) in [
-        (r#"{"url":"rest:https://new-host:443/r"}"#.to_owned(), StatusCode::FORBIDDEN),
-        (r#"{"password":"new-rest-password"}"#.to_owned(), StatusCode::FORBIDDEN),
-        (format!(r#"{{"url":"http://backup.example/","password":"{password}"}}"#), StatusCode::BAD_REQUEST),
-        (format!(r#"{{"url":"rest:ftp://x/","password":"{password}"}}"#), StatusCode::BAD_REQUEST),
+        (
+            r#"{"url":"rest:https://new-host:443/r"}"#.to_owned(),
+            StatusCode::FORBIDDEN,
+        ),
+        (
+            r#"{"password":"new-rest-password"}"#.to_owned(),
+            StatusCode::FORBIDDEN,
+        ),
+        (
+            format!(r#"{{"url":"http://backup.example/","password":"{password}"}}"#),
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            format!(r#"{{"url":"rest:ftp://x/","password":"{password}"}}"#),
+            StatusCode::BAD_REQUEST,
+        ),
     ] {
         let response = super::router(app.clone())
             .oneshot(
@@ -356,9 +370,9 @@ async fn ch45_settings_http_round_trip_reads_and_writes_all_setting_ends() {
                 .uri("/backup/settings/offsite")
                 .header(header::COOKIE, &cookie)
                 .header(header::CONTENT_TYPE, "application/json")
-                    .body(Body::from(format!(
-                        r#"{{"url":"rest:https://host:443/r","password":"{password}"}}"#
-                    )))
+                .body(Body::from(format!(
+                    r#"{{"url":"rest:https://host:443/r","password":"{password}"}}"#
+                )))
                 .unwrap(),
         )
         .await
@@ -378,10 +392,7 @@ async fn ch45_settings_http_round_trip_reads_and_writes_all_setting_ends() {
         .unwrap();
     let body = response.into_body().collect().await.unwrap().to_bytes();
     let settings_json: serde_json::Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(
-        settings_json["offsite"]["url"],
-        "rest:https://host:443/r"
-    );
+    assert_eq!(settings_json["offsite"]["url"], "rest:https://host:443/r");
     assert!(!String::from_utf8_lossy(&body).contains("test-web-password-0123456789"));
     let after_offsite = super::service::load_settings(&settings).unwrap().0;
     for (key, value) in &before_offsite {

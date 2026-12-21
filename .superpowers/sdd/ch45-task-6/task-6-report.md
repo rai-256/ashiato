@@ -82,3 +82,22 @@ Windows 実機の D7 は Task 10 の範囲で未実行であり、`place.rs` の
 
 - Windows のドライブ一覧と ACL 操作から PowerShell 経路を除き、通常ビルドでも ACL の実機読み返しを行うことを確認した。
 - Task 6 の範囲外の機能変更・テスト期待値変更は行っていない。
+
+## Fix round 4 report
+
+- F16 の再発防止として `acl_values` から通常 Windows ビルドの処理を `real_acl_values` へ分離し、試験差し込みは `ashiato_test_build` のブロックだけに残した。release / 通常ビルドは常に `ashiato-winsvc` の実機 ACL・owner 読み返しを通る。
+- F4 の現行実装を再確認した。置き場作成は PowerShell や `create_dir_all` の後付け制限ではなく、`CreateDirectoryW` の `SECURITY_ATTRIBUTES` に明示 DACL（`0x1301bf` / `0x1200a9`）を渡す `ashiato-winsvc` ラッパーを使い、`GetNamedSecurityInfoW` で owner を admin / SYSTEM / service SID と照合する。
+
+### 検証
+
+- RED: なし（この fix round の未解決 F16 は、現行コードの cfg 構造を確認した時点で既に修正済みだったため、回帰防止の構造整理のみ行った）。
+- GREEN: `scripts/quiet-run task6-focused -- cargo test -p ashiato-server ch45_place_` — 14 passed、0 failed。
+- GREEN: `scripts/quiet-run task6-clippy -- cargo clippy -p ashiato-server --all-targets --target x86_64-pc-windows-gnu -- -D warnings` — rc=0。
+- `scripts/verify-run 6.1` — test / clippy とも PASS、現行木の証跡を `openspec/changes/ch45-backup-controls-web/evidence.jsonl` に記録。
+- `scripts/quiet-run task6-full -- cargo test -p ashiato-server` — 3099 passed、82 failed、4 ignored。失敗は collector_scope と ST31 offsite 系に集中し、Task 6 の対象テストは成功した。
+- `cargo fmt --all -- --check` — rc=0。
+
+### Self-review
+
+- `acl_values` の release / 通常 Windows 経路が `#[cfg(ashiato_test_build)]` の内側へ戻らない構造になっている。
+- F4/F16 以外の指摘はこの fix round では変更していない。
