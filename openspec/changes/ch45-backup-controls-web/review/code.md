@@ -532,6 +532,7 @@ reviewer の判定: Ready to merge = No（直してから）。R22 と R23 は�
 ## settle_review（re-review 6 @9202e34）: 処置の直しが新しく壊したもの
 
 ## R42. 一番上に出す行を保存前の下書き local.place から決めるため、ドライブを選んだ瞬間に並びが変わる。矢印キーでは届かないドライブが出うる（コードから読んだもので未実行）。保存済みがインストーラで選んだフォルダのときは、別の行を選ぶとその行が消え、読み直すまで戻せない
+- 処置: fixed D13
 - 成果物: web/src/BackupPanel.tsx
 - 根拠: web/src/BackupPanel.tsx:140（re-review 6 の New Breakage。Minor）
 - kind: technical

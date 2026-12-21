@@ -65,3 +65,18 @@
 - `cd web && npx playwright test e2e/ch45-backup-controls.spec.ts` — 18 passed / 1 failed。新しい「選んだフォルダの置き場を一番上に選んだ形で出す」は通った。落ちたのは「今すぐ取るのボタン」（:90）で、拠点内のタブには描かない「今すぐ送る」のボタンを待って落ちる。この行は a5addade1 で入ったもので、今回の R の外なので直していない（ログ: `.superpowers/sdd/logs/20261222-055056-e2e45.log`）。
 - `npm run lint` は、今回触っていない行（BackupPanel.tsx:107・108・113、backup.ts:70・71、e2e の :55・:64）の既存の 11 件で落ちる。今回足した行には出ていない。
 - `python3 scripts/review_triage.py . ch45-backup-controls-web --no-verdict` — `triage: OK`。
+
+## R2・R42（re-review 6 の再処置）
+
+- R2: 「今すぐ取るのボタン」（web/e2e/ch45-backup-controls.spec.ts:95）は、拠点内のタブに描かない「今すぐ送る」を待って毎回落ちていた。押す前に拠点外のタブで「今すぐ送る」が押せることを確かめ、拠点内で「今すぐ取る」を押した後、求めを止めている間に拠点外のタブへ移って「今すぐ送る」が押せないことを見て、拠点内へ戻って「今すぐ取る」も押せないままであることを見る。止めている間に押せないボタンを `force` でもう一度押し、求めが 1 回だけ（`calls === 1`）であることも見る。後ろの「押せるように戻る」「いまは別のバックアップを取っています」も実行されるようになった。
+- R42: 置き場の並びを保存した値（`settings.local.place`）から決め、選んでいる印だけを下書き（`draft.local.place`）から付けるようにした（BackupPanel.tsx の `savedDrive` / `savedFolder`）。別のドライブを選んでも行は動かない。保存した場所の行（インストーラで選んだフォルダ、ドライブが一覧に無いときの場所だけの行）は、別の行を選んでも残り、押せば選び直せる（前は `readOnly` で選び直せず、別の行を選ぶと消えた）。保存した場所のドライブの行を選び直したときは、ドライブの名前ではなく保存した場所を下書きに戻す。そのため、選び直してから保存しても置き場は変わらない。
+  - 試験 `置き場を選んでも並びが変わらない`（e2e。D13 の注記。Scenario の印は付けない）: 並びが `E:`・既定・`C:`・`F:` のまま、F: を選び、矢印キーで C: へ移り、E: へ戻す。保存の PUT の `place` がフォルダのままであることも見る。ドライブを外した後も、既定を選んでから場所だけの行で選び直せることを見る。
+
+## 実行した検証（re-review 6 の再処置）
+
+- `cd web && npx playwright test e2e/ch45-backup-controls.spec.ts` — rc=0、20 passed（ログ: `.superpowers/sdd/logs/20261222-060052-e2e45.log`）。
+- 壊すと落ちるかの確かめ（どちらも確かめた後に `cmp` で戻ったことを確かめた）:
+  - BackupPanel.tsx を HEAD に戻す → `置き場を選んでも並びが変わらない` が FAILED（F: を選ぶと並びが `F:, default, C:, E:` になる）。`選んだフォルダの置き場を一番上に選んだ形で出す` は ok。ログ: `.superpowers/sdd/logs/*e2e45-break42.log`。
+  - 「今すぐ送る」の `disabled` から `busy` を外す → `今すぐ取るのボタン` が FAILED（拠点外のタブで「今すぐ送る」が enabled）。ログ: `.superpowers/sdd/logs/*e2e45-break2.log`。
+- `npx tsc --noEmit -p .` — rc=0。`npx vitest run src/__tests__` — 616 passed。
+- `npx eslint src/BackupPanel.tsx e2e/ch45-backup-controls.spec.ts` — 前からある 6 件（BackupPanel.tsx の直書きの文言 4 件は 4 行ずれて 111・112・117、e2e の :55・:64）。今回足した行には出ていない。

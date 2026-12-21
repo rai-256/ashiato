@@ -94,11 +94,15 @@ export function BackupPanel(): React.ReactElement {
       await reload();
     } catch { setNotice(m.notSaved); } finally { setBusy(false); }
   };
-  // 選んでいる置き場は一番上に、選んだ形で、その場所ごと出す（D13）。インストーラでフォルダまで選んだ場所
+  // 保存した置き場は一番上に、選んだ形で、その場所ごと出す（D13）。インストーラでフォルダまで選んだ場所
   // （E:\keep\ashiato-backups\sets）はドライブの行の place と合う。ドライブが一覧に無ければ場所だけの行を出す。
-  const chosenDrive = local.place === "default" ? undefined : drives.find((drive) => local.place === drive.name || local.place === drive.place);
-  const chosenFolder = local.place !== "default" && chosenDrive === undefined ? local.place : null;
-  const driveRow = (drive: BackupDrive) => <label key={drive.name} style={{ display: "block" }}><input type="radio" name="backup-place" value={drive.name} disabled={!drive.selectable} checked={drive === chosenDrive} onChange={() => updateLocal({ place: drive.name })} />{driveLabel(drive)}{drive === chosenDrive && local.place !== drive.name ? ` ${local.place}` : ""} {!drive.selectable && reason(drive)}</label>;
+  // 並びは保存した値から決め、選んでいる印だけを下書きから付ける。下書きから並べると、選んだ瞬間に行が動いて矢印キーで
+  // 届かない行が出て、保存した場所の行は別の行を選ぶと消えて戻せない（review/code.md R42）
+  const savedPlace = settings.local.place;
+  const placeOf = (drive: BackupDrive, place: string): boolean => place === drive.name || place === drive.place;
+  const savedDrive = savedPlace === "default" ? undefined : drives.find((drive) => placeOf(drive, savedPlace));
+  const savedFolder = savedPlace !== "default" && savedDrive === undefined ? savedPlace : null;
+  const driveRow = (drive: BackupDrive) => <label key={drive.name} style={{ display: "block" }}><input type="radio" name="backup-place" value={drive.name} disabled={!drive.selectable} checked={placeOf(drive, local.place)} onChange={() => updateLocal({ place: drive === savedDrive ? savedPlace : drive.name })} />{driveLabel(drive)}{drive === savedDrive && savedPlace !== drive.name ? ` ${savedPlace}` : ""} {!drive.selectable && reason(drive)}</label>;
   const reason = (drive: BackupDrive): string => drive.reason === "filesystem" ? m.driveFilesystem : drive.reason === "network" ? m.driveNetwork : drive.reason === "not_ready" ? m.driveUnreadable : drive.reason === "same_drive" ? m.sameDrive : "";
 
   return <section data-testid="backup-section" aria-labelledby="backup-title" style={sectionStyle(c, c.surface1)}>
@@ -118,7 +122,7 @@ export function BackupPanel(): React.ReactElement {
       <label style={{ display: "block", marginBottom: 6 }}>{m.weekday}<select aria-label={m.weekday} value={local.full_weekday} onChange={(e) => updateLocal({ full_weekday: e.target.value as typeof local.full_weekday })} style={inputStyle(c)}>{(["sun", "mon", "tue", "wed", "thu", "fri", "sat"] as const).map((day) => <option key={day} value={day}>{m.days[day]}</option>)}</select></label>
       <label style={{ display: "block", marginBottom: 6 }}>{m.encrypt}<input aria-label={m.encrypt} type="checkbox" checked={local.encrypt} disabled={noKey && !local.encrypt} onChange={(e) => updateLocal({ encrypt: e.target.checked })} /></label>
       {noKey && <p>{m.keyCommand}</p>}
-      <fieldset style={{ border: 0, padding: 0, margin: "0 0 8px" }}><legend>{m.place}</legend>{chosenDrive ? driveRow(chosenDrive) : chosenFolder !== null && <label style={{ display: "block" }}><input type="radio" name="backup-place" value={chosenFolder} checked readOnly />{chosenFolder}</label>}<label style={{ display: "block" }}><input type="radio" name="backup-place" value="default" checked={local.place === "default"} onChange={() => updateLocal({ place: "default" })} />{m.defaultPlace}</label>{drives.filter((drive) => drive !== chosenDrive).map(driveRow)}</fieldset>
+      <fieldset style={{ border: 0, padding: 0, margin: "0 0 8px" }}><legend>{m.place}</legend>{savedDrive ? driveRow(savedDrive) : savedFolder !== null && <label style={{ display: "block" }}><input type="radio" name="backup-place" value={savedFolder} checked={local.place === savedFolder} onChange={() => updateLocal({ place: savedFolder })} />{savedFolder}</label>}<label style={{ display: "block" }}><input type="radio" name="backup-place" value="default" checked={local.place === "default"} onChange={() => updateLocal({ place: "default" })} />{m.defaultPlace}</label>{drives.filter((drive) => drive !== savedDrive).map(driveRow)}</fieldset>
       <button type="button" disabled={localOff || busy || status.local.now_pending} onClick={() => void takeNow()} {...{ [FOCUS_ATTR]: "" }} style={controlStyle(c)}>{m.takeNow}</button>
     </div> : <div data-testid="backup-offsite-controls">
       {noKey && <p>{m.keyCommand}</p>}
