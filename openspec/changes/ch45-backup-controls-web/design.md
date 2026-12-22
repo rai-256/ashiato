@@ -169,3 +169,9 @@ P1 で確かめたとおり、サービスのアカウント（管理者でな�
 ## Open Questions
 
 （無し）
+
+### D19. CH45 の確認バッチでは Web のバックアップ節と Android の切断通知を録画し、Windows の通知は今回は録画しない
+
+- Web は既存の `web/e2e/ch45-backup-controls.spec.ts` を録画し、設定節・タブ・保存・今すぐ・帯・360 px 幅を見せる。Android は `ServerAlertNotifier` を通して、7 日を超えた拠点内・拠点外の切断通知と回復を撮る。
+- Windows の通知は `server_alert_notice.rs` の純粋な判定を単体試験で担保する。Sandbox の収集アプリへ異常を注入してネイティブ通知を録画する入口はこの change に無いため、この gate の処置では作らない。
+- 出所: `docs/briefs/CH45-gate.md` の録画指摘、`tools/recording/scenarios.d/README.md`。
