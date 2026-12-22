@@ -187,10 +187,16 @@ fn tool_error(id: Value, message: &str) -> Value {
 }
 
 fn returned_count(name: &str, body: &Value) -> usize {
+    if name == "day" {
+        return ["places", "phone_apps", "pc_apps", "sites"]
+            .into_iter()
+            .map(|field| body[field].as_array().map_or(0, Vec::len))
+            .sum();
+    }
     let field = match name {
         "read_records" => "records",
         "stay_places" => "stays",
-        "place_periods" => "periods",
+        "place_periods" => "places",
         "place_time" => "places",
         "phone_app_time" | "pc_app_time" => "apps",
         "site_visits" => "sites",
@@ -202,27 +208,40 @@ fn returned_count(name: &str, body: &Value) -> usize {
     body[field].as_array().map_or(0, Vec::len)
 }
 
-fn request_log(name: &str, args: &Value) -> Value {
-    let (endpoint, kind) = match name {
-        "read_records" => ("/satellite/v1/records", args.get("kind").cloned()),
-        "stay_places" => ("/satellite/v1/stay-places", Some(json!("place"))),
-        "place_periods" => ("/satellite/v1/place-periods", None),
-        "place_time" | "day" => ("/satellite/v1/records", Some(json!("stay"))),
-        "phone_app_time" => ("/satellite/v1/records", Some(json!("app-usage"))),
-        "pc_app_time" => ("/satellite/v1/records", Some(json!("window"))),
-        "site_visits" => ("/satellite/v1/records", Some(json!("browser-history"))),
-        _ => return json!([]),
-    };
-    let mut entry = json!({"endpoint":endpoint});
-    if let Some(kind) = kind {
-        entry["kind"] = kind;
-    }
-    for field in ["from", "to"] {
-        if let Some(value) = args.get(field) {
-            entry[field] = value.clone();
+fn request_log_entry(endpoint: &str, params: &[(&str, String)]) -> Value {
+    let mut entry = json!({"endpoint": endpoint});
+    for (name, value) in params {
+        match *name {
+            "kind" | "from" | "to" => entry[name] = json!(value),
+            _ => {}
         }
     }
-    json!([entry])
+    entry
+}
+
+fn error_result_name(error: &anyhow::Error) -> &'static str {
+    if not_approved_kind(error).is_some() {
+        return "not_approved";
+    }
+    let text = error.to_string();
+    if text.contains("資格情報が認められない") {
+        "unauthorized"
+    } else if text.contains("本体に届かない") {
+        "unreachable"
+    } else if text.contains("期間が上限") {
+        "period_limit"
+    } else if text.contains("続きのトークンが古い") {
+        "stale_page"
+    } else if text.contains("引数")
+        || text.contains("ありません")
+        || text.contains("不正")
+        || text.contains("範囲")
+        || text.contains("知らない問い")
+    {
+        "invalid_arguments"
+    } else {
+        "error"
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -250,6 +269,7 @@ pub struct SatelliteSession {
     revoked: bool,
     page_tokens: VecDeque<String>,
     state_dir: Option<PathBuf>,
+    last_requests: Vec<Value>,
 }
 
 fn http_agent() -> ureq::Agent {
@@ -336,6 +356,7 @@ fn connect_inner(
         revoked: false,
         page_tokens: VecDeque::new(),
         state_dir,
+        last_requests: Vec::new(),
     })
 }
 
@@ -395,6 +416,9 @@ fn query_escape(value: &str) -> String {
 }
 
 fn endpoint_url(server: &str, endpoint: &str, params: &[(&str, String)]) -> String {
+    if params.is_empty() {
+        return format!("{server}{endpoint}");
+    }
     let query = params
         .iter()
         .map(|(name, value)| format!("{name}={}", query_escape(value)))
@@ -454,7 +478,14 @@ struct NotApproved {
 
 impl fmt::Display for NotApproved {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{} は、この AI に承認されていない", self.kind)
+        if self.kind == "stay・place" {
+            write!(
+                f,
+                "材料の種類（stay・place）のどれかが、この AI に承認されていない"
+            )
+        } else {
+            write!(f, "{} は、この AI に承認されていない", self.kind)
+        }
     }
 }
 
@@ -483,43 +514,23 @@ impl SatelliteSession {
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_owned();
-        if method == "tools/call" && request["params"]["name"] == "whoami" {
-            if self.revoked {
-                return self.tool_error(id, "資格情報が認められない");
-            }
-            match get_json(
-                &http_agent(),
-                &format!("{}/satellite/v1/me", self.server),
-                &self.credential,
-            ) {
-                Ok((401, _)) => {
-                    self.revoked = true;
-                    return self.tool_error(id, "資格情報が認められない");
-                }
-                Err(_) => return self.tool_error(id, "本体に届かない"),
-                Ok((status, _)) if !(200..300).contains(&status) => {
-                    return self.tool_error(id, "本体に届かない");
-                }
-                Ok(_) => {}
-            }
-            return json!({"jsonrpc":"2.0", "id":id, "result": {
-                "isError": false,
-                "as": self.role.as_str(),
-                "content": [{"type":"text","text":format!("{} として動作中", self.satellite_name)}],
-                "structuredContent": {"as":self.role.as_str(), "satellite":{"name":self.satellite_name}, "api_versions":self.api_versions}
-            }});
-        }
         if method == "tools/call" {
             let name = request["params"]["name"].as_str().unwrap_or("");
             let arguments = request["params"]
                 .get("arguments")
                 .cloned()
                 .unwrap_or_else(|| json!({}));
+            self.last_requests.clear();
             let call_result = self.call_tool(name, &arguments);
             if self.state_dir.is_some() && self.log_call(name, &arguments, &call_result).is_err() {
                 return self.tool_error(id, "手元のログに書けないため、記録を返せない");
             }
             return match call_result {
+                Ok(body) if name == "whoami" => json!({"jsonrpc":"2.0", "id":id, "result": {
+                    "isError": false, "as": self.role.as_str(),
+                    "content": [{"type":"text", "text":format!("{} として動作中", self.satellite_name)}],
+                    "structuredContent": {"as":self.role.as_str(), "satellite":body["satellite"], "api_versions":body["api_versions"]}
+                }}),
                 Ok(body) => json!({"jsonrpc":"2.0", "id":id, "result": {
                     "isError": false, "as": self.role.as_str(),
                     "content": [{"type":"text", "text": serde_json::to_string(&body).unwrap_or_default()}],
@@ -536,6 +547,7 @@ impl SatelliteSession {
             bail!("資格情報が認められない");
         }
         match name {
+            "whoami" => self.get_endpoint("/satellite/v1/me", &[], None),
             "read_records" => self.read_records(args),
             "stay_places" => self.stay_places(args),
             "place_periods" => self.place_periods(),
@@ -583,9 +595,10 @@ impl SatelliteSession {
             .append(true)
             .open(&path)
             .with_context(|| format!("手元のファイルを書けない: {}", path.display()))?;
-        serde_json::to_writer(&mut file, value).context("手元のファイルへ JSON を書けない")?;
-        file.write_all(b"\n")
-            .context("手元のファイルへ改行を書けない")?;
+        let mut line = serde_json::to_vec(value).context("手元のファイルへ JSON を書けない")?;
+        line.push(b'\n');
+        file.write_all(&line)
+            .context("手元のファイルへ JSON を書けない")?;
         file.flush().context("手元のファイルを flush できない")?;
         Ok(())
     }
@@ -608,22 +621,14 @@ impl SatelliteSession {
         }
         let (returned, result_name) = match result {
             Ok(body) => (returned_count(name, body), "ok"),
-            Err(error) => (
-                0,
-                if not_approved_kind(error).is_some() {
-                    "not_approved"
-                } else {
-                    "error"
-                },
-            ),
+            Err(error) => (0, error_result_name(error)),
         };
-        let request = request_log(name, &safe_args);
         let entry = json!({
             "at": Utc::now().to_rfc3339(),
             "as": self.role.as_str(),
             "tool": name,
             "args": safe_args,
-            "requests": request,
+            "requests": self.last_requests.clone(),
             "returned": returned,
             "result": result_name,
         });
@@ -636,6 +641,7 @@ impl SatelliteSession {
         params: &[(&str, String)],
         kind: Option<&str>,
     ) -> anyhow::Result<Value> {
+        self.last_requests.push(request_log_entry(endpoint, params));
         let (status, body) = get_json(
             &http_agent(),
             &endpoint_url(&self.server, endpoint, params),
@@ -755,8 +761,9 @@ impl SatelliteSession {
                 if has_more_in_page {
                     token.last_time = last["event_time"].as_str().map(str::to_owned);
                     token.last_id = last["id"].as_str().map(str::to_owned);
-                    token.offset = records.len();
+                    token.offset += records.len();
                 } else if let Some(cursor) = body["next_cursor"].as_str() {
+                    token.offset += records.len();
                     token.cursor = Some(cursor.to_owned());
                     token.last_time = None;
                     token.last_id = None;
@@ -810,17 +817,24 @@ impl SatelliteSession {
             if let Some(cursor) = &token.cursor {
                 params.push(("cursor", cursor.clone()));
             }
-            let body = self.get_endpoint("/satellite/v1/stay-places", &params, None)?;
+            let body =
+                self.get_endpoint("/satellite/v1/stay-places", &params, Some("stay・place"))?;
             let page = body["stays"].as_array().context("本体の stays が不正")?;
-            let start_index = token
-                .last_id
+            let last_id = token.last_id.clone();
+            let start_index = last_id
                 .as_deref()
                 .and_then(|last_id| {
                     page.iter()
                         .position(|stay| stay["stay_id"].as_str() == Some(last_id))
                         .map(|index| index + 1)
                 })
-                .unwrap_or_else(|| token.offset.saturating_sub(1).min(page.len()));
+                .unwrap_or_else(|| {
+                    if last_id.is_some() {
+                        token.offset.saturating_sub(1).min(page.len())
+                    } else {
+                        0
+                    }
+                });
             for (index, stay) in page.iter().enumerate().skip(start_index) {
                 stays.push(stay.clone());
                 if stays.len() == PAGE_SIZE {
@@ -828,11 +842,11 @@ impl SatelliteSession {
                     let next_cursor = body["next_cursor"].as_str();
                     if has_more_in_page {
                         token.last_id = stay["stay_id"].as_str().map(str::to_owned);
-                        token.offset = index + 1;
+                        token.offset += stays.len();
                     } else if let Some(cursor) = next_cursor {
                         token.cursor = Some(cursor.to_owned());
                         token.last_id = None;
-                        token.offset = 0;
+                        token.offset += stays.len();
                     } else {
                         return Ok(json!({"stays": stays}));
                     }
@@ -850,7 +864,6 @@ impl SatelliteSession {
                 Some(cursor) => {
                     token.cursor = Some(cursor.to_owned());
                     token.last_id = None;
-                    token.offset = 0;
                 }
                 None => return Ok(json!({"stays": stays})),
             }
@@ -858,7 +871,7 @@ impl SatelliteSession {
     }
 
     fn place_periods(&mut self) -> anyhow::Result<Value> {
-        self.get_endpoint("/satellite/v1/place-periods", &[], None)
+        self.get_endpoint("/satellite/v1/place-periods", &[], Some("place"))
     }
 
     fn period_with_limit(&self, args: &Value, limit: i64) -> anyhow::Result<(String, String)> {
@@ -1208,9 +1221,8 @@ pub fn serve_with_state_dir(
 ) -> anyhow::Result<()> {
     let mut session = connect_with_state_dir(server, credential, state_dir)?;
     use std::io::{BufRead as _, Write as _};
-    let absolute_state_dir = state_dir
-        .canonicalize()
-        .unwrap_or_else(|_| state_dir.to_owned());
+    let absolute_state_dir =
+        std::path::absolute(state_dir).context("手元のフォルダの絶対パスを作れない")?;
     writeln!(
         std::io::stderr().lock(),
         "手元のフォルダ: {}",

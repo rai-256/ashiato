@@ -921,6 +921,14 @@ fn st27_local_tool_call_is_logged_without_record_contents() {
     let log: serde_json::Value = serde_json::from_str(line.trim()).unwrap();
     assert_eq!(log["as"], "external");
     assert_eq!(log["tool"], "read_records");
+    assert_eq!(
+        log["args"],
+        serde_json::json!({"kind":"location","from":"2026-11-10"})
+    );
+    assert_eq!(log["requests"][0]["endpoint"], "/satellite/v1/records");
+    assert_eq!(log["requests"][0]["kind"], "location");
+    assert_eq!(log["requests"][0]["from"], "2026-11-10T00:00:00+09:00");
+    assert_eq!(log["requests"][0]["to"], "2026-11-11T00:00:00+09:00");
     assert_eq!(log["returned"], 3);
     assert_eq!(log["result"], "ok");
     assert!(line.contains("/satellite/v1/records"));
@@ -950,6 +958,10 @@ fn st27_local_tool_call_returns_no_records_when_log_fails() {
     }));
     assert_eq!(response["result"]["isError"], true);
     assert!(response["result"].get("data").is_none());
+    assert!(response["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("手元のログに書けない"));
 }
 
 #[test]
@@ -981,6 +993,18 @@ fn st27_local_prompts_are_the_fixed_question_set() {
         serde_json::json!({"jsonrpc":"2.0","id":1,"method":"prompts/list"}),
     );
     assert_eq!(list["result"]["prompts"].as_array().unwrap().len(), 10);
+    let requirements = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/requirements.md"),
+    )
+    .unwrap();
+    let expected: std::collections::BTreeMap<_, _> = requirements
+        .lines()
+        .filter_map(|line| {
+            let columns: Vec<_> = line.split('|').map(str::trim).collect();
+            (columns.len() >= 4 && columns[1].starts_with("QS-"))
+                .then(|| (columns[1].to_owned(), columns[2].to_owned()))
+        })
+        .collect();
     for number in 1..=10 {
         let id = format!("QS-{number}");
         let get = ashiato_ai_satellite::mcp_dispatch(serde_json::json!({
@@ -990,7 +1014,7 @@ fn st27_local_prompts_are_the_fixed_question_set() {
             get["result"]["messages"][0]["content"]["text"]
                 .as_str()
                 .unwrap(),
-            ashiato_ai_satellite::question_text(&id).unwrap()
+            expected[&id]
         );
     }
 }
@@ -1108,6 +1132,13 @@ fn st27_local_all_tools_use_only_authenticated_satellite_requests() {
         assert_eq!(response["result"]["as"], "local");
         assert_eq!(response["result"]["isError"], false, "{name}");
     }
+    assert_eq!(
+        std::fs::read_to_string(state.path().join("calls.jsonl"))
+            .unwrap()
+            .lines()
+            .count(),
+        10
+    );
     for request in server.requests.join().unwrap() {
         assert!(matches!(
             request.path.split('?').next().unwrap(),
@@ -1140,6 +1171,56 @@ fn st27_local_calls_log_is_append_only() {
     assert_eq!(lines.len(), 2);
     assert!(lines[0].contains("QS-1"));
     assert!(lines[1].contains("QS-2"));
+}
+
+#[test]
+fn st27_local_continuation_log_offsets_are_cumulative() {
+    let me = serde_json::json!({
+        "satellite":{"id":"ashiato.ai-local","name":"ローカル AI"},
+        "api_versions":[]
+    });
+    let record = |n: usize| {
+        serde_json::json!({
+            "id":format!("00000000-0000-0000-0000-{n:012}"),
+            "event_time":format!("2026-11-10T00:{:02}:{:02}.000000Z", n / 60, n % 60),
+            "payload":{}
+        })
+    };
+    let page = serde_json::json!({
+        "records":(0..450).map(record).collect::<Vec<_>>(),
+        "next_cursor":null
+    });
+    let server = server_responses(vec![
+        (me, 200),
+        (page.clone(), 200),
+        (page.clone(), 200),
+        (page, 200),
+    ]);
+    let state = tempfile::tempdir().unwrap();
+    let mut session = session_with_state(&server, state.path());
+    let mut next_page = None;
+    for id in 1..=3 {
+        let mut arguments = serde_json::json!({"kind":"location","from":"2026-11-10"});
+        if let Some(token) = next_page.take() {
+            arguments["next_page"] = token;
+        }
+        let response = session.dispatch(serde_json::json!({
+            "jsonrpc":"2.0","id":id,"method":"tools/call",
+            "params":{"name":"read_records","arguments":arguments}
+        }));
+        next_page = response["result"]["structuredContent"]["data"]
+            .get("next_page")
+            .cloned();
+    }
+    let logs: Vec<_> = std::fs::read_to_string(state.path().join("calls.jsonl"))
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .collect();
+    assert_eq!(logs.len(), 3);
+    assert!(logs[0]["args"].get("offset").is_none());
+    assert_eq!(logs[1]["args"]["offset"], 200);
+    assert_eq!(logs[2]["args"]["offset"], 400);
 }
 
 #[test]
