@@ -226,7 +226,7 @@
 
 ## Task 13: 本番の写しで統計を取り直し、量を置き換える（design D7・D8。【Q5】【Q15】。Task 1 と Task 12 のレビューが通った後）
 
-- [ ] 13.1 D: にある本番の手動の写し（`/mnt/d/ashiato-backup/db/ashiato-db-20261212-1431.dump`。2026-12-20 に戻しの段が `XX000` で落ちたものと**同じ写し**。design D7）の形・権限・戻すのに要るものを、読み取りだけ（`ls`・`icacls`）で確かめ、`premises.md` の「本番の DB の手動の写し」の行を確かさ 4 に更新する。
+- [x] 13.1 D: にある本番の手動の写し（`/mnt/d/ashiato-backup/db/ashiato-db-20261212-1431.dump`。2026-12-20 に戻しの段が `XX000` で落ちたものと**同じ写し**。design D7）の形・権限・戻すのに要るものを、読み取りだけ（`ls`・`icacls`）で確かめ、`premises.md` の「本番の DB の手動の写し」の行を確かさ 4 に更新する。
   戻すのに鍵・パスワード・本人の操作が要ると分かったら、ここで止めて A として返す（design D7。Q5 の C に倒す）。`tools/runtime-tests/stats.sh` に Task 12 のレビューの後の差分があれば、走らせずに止める。
   別の写しに替えない。`tools/runtime-tests/stats.sh <その写し>` を 1 回走らせる。落ちたら直さずに止め、落ちた段と SQLSTATE だけを添えて A として返す（`--no-acl` でも落ちたときも同じ。別の直しを試さない）。
   通ったら JSON から design D8 の式で量を決め、`tools/runtime-tests/volumes.env` の値と `STATS_DATE` を置き換える。統計の JSON の中身は ledger にも PR 本文にも写さない（量の名前と丸めた値だけ）。
