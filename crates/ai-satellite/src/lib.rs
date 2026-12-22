@@ -1256,35 +1256,43 @@ impl SatelliteSession {
         let mut not_approved = Vec::new();
         let places = match self.place_time(&json!({"from":from,"to":to})) {
             Ok(value) => value,
-            Err(error) if not_approved_kind(&error).is_some() => {
-                not_approved.push(not_approved_kind(&error).unwrap().to_owned());
+            Err(error) => {
+                let Some(kind) = not_approved_kind(&error) else {
+                    return Err(error);
+                };
+                not_approved.push(kind.to_owned());
                 json!({"places":[],"note":"期間の始まりより 7 日以上前から続く滞在は数えていない"})
             }
-            Err(error) => return Err(error),
         };
         let phone = match self.phone_app_time(&json!({"from":from,"to":to})) {
             Ok(value) => value,
-            Err(error) if not_approved_kind(&error).is_some() => {
-                not_approved.push(not_approved_kind(&error).unwrap().to_owned());
+            Err(error) => {
+                let Some(kind) = not_approved_kind(&error) else {
+                    return Err(error);
+                };
+                not_approved.push(kind.to_owned());
                 json!({"apps":[]})
             }
-            Err(error) => return Err(error),
         };
         let pc = match self.pc_app_time(&json!({"from":from,"to":to})) {
             Ok(value) => value,
-            Err(error) if not_approved_kind(&error).is_some() => {
-                not_approved.push(not_approved_kind(&error).unwrap().to_owned());
+            Err(error) => {
+                let Some(kind) = not_approved_kind(&error) else {
+                    return Err(error);
+                };
+                not_approved.push(kind.to_owned());
                 json!({"apps":[]})
             }
-            Err(error) => return Err(error),
         };
         let sites = match self.site_visits(&json!({"from":from,"to":to})) {
             Ok(value) => value,
-            Err(error) if not_approved_kind(&error).is_some() => {
-                not_approved.push(not_approved_kind(&error).unwrap().to_owned());
+            Err(error) => {
+                let Some(kind) = not_approved_kind(&error) else {
+                    return Err(error);
+                };
+                not_approved.push(kind.to_owned());
                 json!({"sites":[]})
             }
-            Err(error) => return Err(error),
         };
         let subjective = match self.records("subjective", &from, &to) {
             Ok(records) => json!({"records":records}),
