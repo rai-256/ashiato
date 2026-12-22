@@ -60,13 +60,13 @@
   Scenario `AI の衛星はネットワークで待ち受けない`（Linux で `/proc/<pid>/net/tcp`・`tcp6` の待ち受け（state `0A`）のうち、そのプロセスの fd が指す socket の inode を数える）・`動いている途中で資格情報が取り消されると、以後のツールはエラーになる`（この時点ではツールは `whoami` だけなので、`me` に 2 回目から 401 を返すサーバで確かめ、Task 4 で `read_records` と `place_periods` に広げる）
   検証: `bash -c 'scripts/quiet-run ct -- cargo test -p ashiato-ai-satellite st27_mcp_ && test "$(cargo test -p ashiato-ai-satellite st27_mcp_ -- --list 2>/dev/null | grep -c ": test$")" -ge 9'` rc=0
 
-## Task 4: 衛星向けの API を写すツールと、期間・応答の上限（D6（仮）・D7（仮））
+## Task 4: 衛星向けの API を写すツールと、期間・応答の上限（D6（仮）・D7）
 
 - [ ] 4.1 ツール `whoami`・`read_records`（`kind`・`from`・`to`・`next_page`）・`stay_places`（`from`・`to`・`next_page`）・`place_periods` を `tools/list` に出し、`tools/call` で動かす。期間はオフセットつきの RFC 3339 か日本時間の `YYYY-MM-DD`（その日の 0 時から次の日の 0 時）。
-  上限（D6（仮））を本体へリクエストを出す前に当て、越えたら上限の日数を書いたエラー。本体の 1,000 件のページを読み、AI へは 200 件ずつ返し、残りをプロセスの中に持つ（D7（仮）。続きのトークンは 16 個まで、古いものから捨てる）。同じ引数の `stay-places`・`place-periods` の結果はプロセスの中で 10 分だけ使い回す（D7（仮））。
+  上限（D6（仮））を本体へリクエストを出す前に当て、越えたら上限の日数を書いたエラー。本体の 1,000 件のページから AI へ 200 件ずつ返す。続きのトークンは引数・本体のページの `cursor`・最後に返した記録の位置（出来事の時刻と識別子）・何件目からだけを持ち、記録を呼び出しをまたいで持たない。続きを渡されたら本体へそのページを出し直し、最後に返した記録より後から返す（D7。続きのトークンは 16 個まで、古いものから捨てる）。導いた結果も使い回さない（D7）。
   本体の 403 `not_approved` は「<種類> は、この AI に承認されていない」（導いた結果は「材料の種類（stay・place）のどれかが、この AI に承認されていない」）にし、件数を返さない。応答の全部に `as` を入れる。
   テスト（`st27_tools_` で始める。試験用のサーバの上で）: Scenario `記録を読むツールは、承認された種類の記録を返す`・`承認されていない種類は、件数なしで断られる`・`量の多い種類で 7 日を越える期間は、本体にリクエストを出さずに断る`・`量の少ない種類は 366 日まで読める`・`古い続きのトークンはエラーになる`・`日本時間の日で渡した期間は、その日の 0 時から次の日の 0 時になる`・`導いた結果のツールは、本体の結果をそのまま返す`・`whoami は動いている役と衛星の名前を返す` /
-  1,450 件を 2 ページで返すサーバで、200 件ずつ 8 回で全部が重ならずに返る / 同じ引数の `place_periods` を 2 回呼ぶとリクエストは 1 回 / 途中の 401 の試験（Task 3）を `read_records` → `place_periods` に広げる
+  1,450 件を 2 ページで返すサーバで、200 件ずつ 8 回で全部が重ならずに返り、続きのたびにサーバがリクエストを受ける / Scenario `承認を取り消した後の続きは、記録を返さない` / 続きの間にサーバが記録を 1 件減らしても、残りが重ならず抜けずに返る / 途中の 401 の試験（Task 3）を `read_records` → `place_periods` に広げる
   検証: `bash -c 'scripts/quiet-run ct -- cargo test -p ashiato-ai-satellite st27_tools_ && test "$(cargo test -p ashiato-ai-satellite st27_tools_ -- --list 2>/dev/null | grep -c ": test$")" -ge 11'` rc=0
 
 ## Task 5: まとめて渡すツール（D6（仮）・D8（仮））
@@ -78,9 +78,9 @@
   `place_time` の `stay` と `stay-places` のリクエストの `from` が 7 日前になる
   検証: `bash -c 'scripts/quiet-run ct -- cargo test -p ashiato-ai-satellite st27_sum_ && test "$(cargo test -p ashiato-ai-satellite st27_sum_ -- --list 2>/dev/null | grep -c ": test$")" -ge 15'` rc=0
 
-## Task 6: 手元のログ・10 問のプロンプト・採点と、全ツールを通す試験（D9（仮）・D10（仮））
+## Task 6: 手元のログ・10 問のプロンプト・採点と、全ツールを通す試験（D9・D10）
 
-- [ ] 6.1 手元のログ `calls.jsonl`（D9（仮）の置き場と欄）を、ツールの結果を AI に返す前に追記で 1 行書いて flush する。書けなければツールのエラーで記録を返さない。`record_rating` の行は `question` と `score` だけ。
+- [ ] 6.1 手元のログ `calls.jsonl`（D9の置き場と欄）を、ツールの結果を AI に返す前に追記で 1 行書いて flush する。書けなければツールのエラーで記録を返さない。`record_rating` の行は `question` と `score` だけ。続きの呼び出しの行は、元の呼び出しの引数と何件目から（`offset`）も持つ（D9）。手元のフォルダは D10 の置き場（Windows は `%USERPROFILE%\ashiato-ai\`）で、`serve` は起動時にその絶対パスを標準エラーに 1 行出す。
   プロンプト `QS-1`〜`QS-10` を `prompts/list`・`prompts/get` で出す（文は要件の表を定数で持つ）。ツール `record_rating`（`question`・`answer`・`score`）は `ratings.jsonl` に `at`・`as`・`satellite`・`question`・`answer`・`score` を 1 行足す。説明に「本人が点を言ったときだけ呼ぶ。点を AI が付けない」。範囲外は書かずにエラー。
   テスト（`st27_local_` で始める）: Scenario `ツールを呼ぶと、中身なしの 1 行がログに足される`・`ログに書けないときは、記録を返さない`・`採点のツールの答えの文はログに残らない`・`10 問がプロンプトとして一字一句そのまま出る`（`docs/requirements.md` の「成功条件 2 の質問セット」の表を読んで比べる）・`採点を手元のファイルに 1 行残す`・`採点のツールの説明は、本人が点を言ったときだけ呼ぶと書く`・`範囲の外の点と知らない問いは断る`・`読んだ記録の中身を手元のファイルに書かない` /
   全 10 個のツールを 1 回ずつ呼ぶ試験: Scenario `ツールを呼んでも、衛星向けの API のほかへリクエストを出さない`・`どのリクエストにも設定した資格情報を付ける`・`どのツールの応答も、動いている役を持つ` /
@@ -104,12 +104,12 @@
   検証: `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server st27_ai_reads_ && test "$(cargo test -p ashiato-server st27_ai_reads_ -- --list 2>/dev/null | grep -c ": test$")" -ge 4'` rc=0 /
   `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server ch48_ && test "$(cargo test -p ashiato-server ch48_ -- --list 2>/dev/null | grep -c ": test$")" -ge 5'` rc=0
 
-## Task 9: 縦串 —— 本物の本体と `ashiato-ai` と `tools/question-set.sh`（D5・D6（仮）・D7（仮）・D11（仮））
+## Task 9: 縦串 —— 本物の本体と `ashiato-ai` と `tools/question-set.sh`（D5・D6（仮）・D7・D11（仮））
 
 - [ ] 9.1 `tools/question-set.sh` を置く（ログインして `GET /question-set` を読み、表にする。パスワードは端末なら入力を出さずに、パイプなら標準入力の 1 行を読み、引数と環境変数からは読まない。ログインの本文は `jq -Rnc '{password: input}'` に標準入力で渡し、パスワードを子プロセスの引数にも環境変数にも載せない（`tools/web-login.sh` の `login` は `WEB_PASSWORD` と `jq --arg` を使うので呼ばない）。接続先は `--server`（無ければ `.env` のサーバの接続先））。要る道具は bash・curl・jq。
   `tools/smoke.d/<作成時刻>_st27-ai-satellite.sh` を新しく置く（`tools/smoke.sh` の本体に書き足さない）。`cargo build -p ashiato-ai-satellite` の `ashiato-ai` を使い、資格情報は `--config-dir`、手元のログは `--state-dir` の一時フォルダ。
   画面のログインで「外部 AI」「ローカル AI」と衛星「読書ログ」の資格情報を発行し、`ashiato-ai serve` に JSON-RPC の行を標準入力で渡して、出力と終了コードと本体の台帳を見る。
-  Scenario（`#` の印）: `ローカル AI の資格情報を設定すると、ローカル AI として読む`・`外部 AI の資格情報を設定すると、外部 AI として読む`・`名前を指定すると、その名前の資格情報で読む`・`AI でない衛星の資格情報では動かない`・`取り消した資格情報では動かない`・`200 件を越える分は続きのトークンで返し、本体から読み直さない`・`揃っているかを表にして出す` /
+  Scenario（`#` の印）: `ローカル AI の資格情報を設定すると、ローカル AI として読む`・`外部 AI の資格情報を設定すると、外部 AI として読む`・`名前を指定すると、その名前の資格情報で読む`・`AI でない衛星の資格情報では動かない`・`取り消した資格情報では動かない`・`200 件を越える分は続きのトークンで返し、続きのたびに本体へ聞き直す`・`揃っているかを表にして出す` /
   本物の記録の形での確かめ（印なし）: 取り込みの API に収集アプリと同じ形（`c02-window` の前景と離席・`c02-browser-history`・`c01-app-usage-rollup`・主観）で記録を入れ、登録した場所と滞在を作ってから、10 個のツールを 1 回ずつ「ローカル AI」として呼び、`pc_app_time` のアプリの名前と分・`site_visits` のホスト名・`phone_app_time` のアプリの名前・`place_time` の場所の名前・`day` の主観の本文が、入れた値どおりに返ることを見る
   検証: `scripts/quiet-run smoke -- tools/smoke.sh` rc=0 /
   `tools/check-shared-appends.sh` rc=0
@@ -131,9 +131,9 @@
 
 ## 人間の確認待ち（確認バッチ）
 
-- [ ] 12.1 本人の Windows の PC（Q2 の答えの PC）で、確認バッチの準備で組んだ `ashiato-ai.exe` を置き、`ashiato-ai credential set` で「外部 AI」の資格情報を入れ、Claude Desktop の設定ファイルに `serve --server <本体の接続先>` を書いて起動し直す。Claude Desktop のツールの一覧に AI の衛星のツールが出て、`whoami` が外部 AI を返すこと（資格情報マネージャを、Claude Desktop が起動した AI の衛星から読めること。premises P8・design D3（仮））と、プロンプト `QS-1`〜`QS-10` を Claude Desktop から選べること（premises P9・design D10（仮））を確かめる。どちらかが成り立たなければ、その D の反転条件に進む
+- [ ] 12.1 本人の Windows の PC（Q2 の答えの PC）で、確認バッチの準備で組んだ `ashiato-ai.exe` を置き、`ashiato-ai credential set` で「外部 AI」の資格情報を入れ、Claude Desktop の設定ファイルに `serve --server <本体の接続先>` を書いて起動し直す。Claude Desktop のツールの一覧に AI の衛星のツールが出て、`whoami` が外部 AI を返すこと（資格情報マネージャを、Claude Desktop が起動した AI の衛星から読めること。premises P8・design D3（仮））と、プロンプト `QS-1`〜`QS-10` を Claude Desktop から選べること（premises P9・design D10）と、ツールを 1 回呼んだ後に `calls.jsonl` が `serve` の出した手元のフォルダ（`%USERPROFILE%\ashiato-ai\`）に実際にあること（design D10。Claude Desktop がパッケージの形でも AppData の下へ移されていない）を確かめる。あわせて、Claude Desktop の設定ファイルが実際にどこにあったか（`%APPDATA%\Claude\` か、パッケージの `LocalCache\Roaming\Claude\` か。premises P1）を書き留める。どちらかが成り立たなければ、その D の反転条件に進む
   > 物理: device（本人の PC の Claude Desktop と Windows の利用者の資格情報マネージャは、CI と試験の機械では再現できない）
-- [ ] 12.2 本人が Claude Desktop から QS-1〜QS-10 を 1 問ずつ投げ、答えを読んで 1〜5 で採点し、`record_rating` で `ratings.jsonl` に残す。あわせて、repo のある開発の PC（WSL。bash・curl・jq がある）から `tools/question-set.sh --server <本番の本体の接続先（私設網の https）>` を走らせて表を見て、点の低い問いの原因を「収集の不足」「承認していない」「渡し方」に分ける（NFR-14 の (a) と (b)。完了の判定「固定した 10 問を投げて、必要なデータ種が揃っているかが機械的に判定できる」）。採点の前後で、本番の衛星の読み出しの台帳の行の増え方（リクエストの行と記録の行）を数えて design の Risks に「10 問の量:」で始まる行として書く。まとめ方や上限のせいで答えられなかった問いがあれば、D6（仮）・D7（仮）の反転条件に進む
+- [ ] 12.2 本人が Claude Desktop から QS-1〜QS-10 を 1 問ずつ投げ、答えを読んで 1〜5 で採点し、`record_rating` で `ratings.jsonl` に残す。あわせて、repo のある開発の PC（WSL。bash・curl・jq がある）から `tools/question-set.sh --server <本番の本体の接続先（私設網の https）>` を走らせて表を見て、点の低い問いの原因を「収集の不足」「承認していない」「渡し方」に分ける（NFR-14 の (a) と (b)。完了の判定「固定した 10 問を投げて、必要なデータ種が揃っているかが機械的に判定できる」）。採点の前後で、本番の衛星の読み出しの台帳の行の増え方（リクエストの行と記録の行）を数えて design の Risks に「10 問の量:」で始まる行として書く。まとめ方や上限のせいで答えられなかった問いがあれば、D6（仮）・D7の反転条件に進む
   > 物理: realdata（10 問の答えの良し悪しと台帳の量は本人の 1 年分の記録と本人の判断にだけあり、試験の材料で再現できない）
 - [ ] 12.3 本番の DB で、本体が位置から作った滞在（`s01-stay`・消していないもの）の最長の長さを数え、premises P10 の結果に書く。7 日を越える滞在があれば、design D8（仮）の反転条件に進む
   > 物理: realdata（本番の滞在の長さは本人の DB にだけある）
