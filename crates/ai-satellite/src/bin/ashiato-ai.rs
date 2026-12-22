@@ -1,0 +1,78 @@
+// SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-ashiato-play-services
+
+use anyhow::{bail, Context as _};
+use std::io::BufRead as _;
+use std::path::PathBuf;
+
+fn main() {
+    if let Err(error) = run(std::env::args().skip(1).collect()) {
+        eprintln!("{error:#}");
+        std::process::exit(1);
+    }
+}
+
+fn run(args: Vec<String>) -> anyhow::Result<()> {
+    let (command, options) = parse_args(&args)?;
+    let name = options.name.as_deref().unwrap_or("default");
+    let config_dir = options.config_dir.as_deref();
+    match command.as_str() {
+        "credential set" => {
+            let mut line = String::new();
+            std::io::stdin().lock().read_line(&mut line)?;
+            ashiato_ai_satellite::credential_set(config_dir, name, line.trim())?;
+        }
+        "credential clear" => ashiato_ai_satellite::credential_clear(config_dir, name)?,
+        "serve" => {
+            let server = options.server.context("--server が必要")?;
+            ashiato_ai_satellite::validate_server_url(&server)?;
+            ashiato_ai_satellite::credential_read(config_dir, name)?.context("資格情報が無い")?;
+            let _ = options.state_dir;
+        }
+        _ => bail!("未知のコマンド"),
+    }
+    Ok(())
+}
+
+#[derive(Default)]
+struct Options {
+    name: Option<String>,
+    config_dir: Option<PathBuf>,
+    state_dir: Option<PathBuf>,
+    server: Option<String>,
+}
+
+fn parse_args(args: &[String]) -> anyhow::Result<(String, Options)> {
+    let (command, mut index) = match args.first().map(String::as_str) {
+        Some("credential") => {
+            let subcommand = args.get(1).context("credential のサブコマンドが必要")?;
+            if subcommand != "set" && subcommand != "clear" {
+                bail!("未知の credential サブコマンド");
+            }
+            (format!("credential {subcommand}"), 2)
+        }
+        Some("serve") => ("serve".to_owned(), 1),
+        _ => bail!("未知のコマンド"),
+    };
+    let mut options = Options::default();
+    while index < args.len() {
+        let flag = &args[index];
+        let value = |index: &mut usize| -> anyhow::Result<String> {
+            *index += 1;
+            args.get(*index).cloned().context("引数の値が必要")
+        };
+        match flag.as_str() {
+            "--credential-name" => options.name = Some(value(&mut index)?),
+            "--config-dir" => options.config_dir = Some(PathBuf::from(value(&mut index)?)),
+            "--state-dir" if command == "serve" => {
+                options.state_dir = Some(PathBuf::from(value(&mut index)?))
+            }
+            "--server" if command == "serve" => options.server = Some(value(&mut index)?),
+            _ => bail!("未知の引数: {flag}"),
+        }
+        index += 1;
+    }
+    if command != "serve" && options.state_dir.is_some() {
+        bail!("--state-dir は serve だけで使えます");
+    }
+    Ok((command, options))
+}

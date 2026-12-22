@@ -160,6 +160,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "ashiato-ai-satellite"
+version = "0.0.1"
+dependencies = [
+ "anyhow",
+ "ashiato-winsvc",
+ "chrono",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "ureq",
+]
+
+[[package]]
 name = "ashiato-build-stamp"
 version = "0.0.1"
 dependencies = [
