@@ -927,9 +927,17 @@ must_choose() { # 出力のファイル 引数
   wait_healthz
 }
 # 拠点内の暗号化の鍵を試験の差し込みで作る（打ち直しも差し込みの鍵。値は試験だけの字）
+offsite_key_exists() { tr -d '\r' <"$1" | grep -q '鍵は既にあります。'; } # 出力のファイル
 make_offsite_key() { # 出力のファイル
-  timeout -k 10 600 env "ASHIATO_SETUP_TEST_KEY=$TEST_OFFSITE_KEY" "$SETUP" offsite-key new >"$1" 2>&1 </dev/null ||
-    { ng_report 'offsite-key new が失敗' '' 2 "$1"; exit 1; } # ng-observations: 直前の ng_report が理由と出力を出す
+  local rc=0
+  timeout -k 10 600 env "ASHIATO_SETUP_TEST_KEY=$TEST_OFFSITE_KEY" "$SETUP" offsite-key new >"$1" 2>&1 </dev/null || rc=$?
+  # CI の install-windows は同じ機械で先に install-check.sh の拠点外の段を走らせ、鍵が資格情報ストアに残る。
+  # ここで要るのは暗号化を入れられる鍵があることだけで、値は問わない（run 50995491110）
+  if (( rc != 0 )) && offsite_key_exists "$1"; then
+    echo '記録: 前の段の鍵が残っているので、それを使う'
+    rc=0
+  fi
+  (( rc == 0 )) || { ng_report "offsite-key new が失敗（rc=$rc）" '' 2 "$1"; exit 1; } # ng-observations: 直前の ng_report が理由と出力を出す
   wait_healthz
 }
 backup_encrypt() { # 出力のファイル on|off
@@ -1423,6 +1431,11 @@ self_test() {
   assert_http_status 200 200 'HTTP'
   expect_fail assert_http_status 400 200 'HTTP'
   printf '[{"name":"E:","selectable":true},{"name":"X:","selectable":false,"reason":"no_permissions"}]\n' >"$WORK/drives.json"
+  # 前の段が残した鍵だけを「ある」とみなし、ほかの失敗は通さない
+  printf '鍵は既にあります。替えるときは offsite-key new --replace <場所> を使ってください\r\n' >"$WORK/key.out"
+  offsite_key_exists "$WORK/key.out" || die 'self-test: 残っている鍵を見分けられない'
+  printf '鍵を保存できません\r\n' >"$WORK/key.out"
+  if offsite_key_exists "$WORK/key.out"; then die 'self-test: 別の失敗を、鍵が残っていると読んだ'; fi
   assert_ch45_drive_view "$WORK/drives.json" E X
   expect_fail assert_ch45_drive_view "$WORK/drives.json" X E
 
