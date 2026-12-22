@@ -1,0 +1,38 @@
+{
+  "tag": "20261223-0115",
+  "run_id": "20261223-020230-2c2b470",
+  "commit": "2c2b4709468dbe18a5f4ddb02f652813e18ce119",
+  "overall": "ok",
+  "cleanup": "ok",
+  "failed_step": "",
+  "folder": "/mnt/c/dev/ashiato2-recordings/20261223-020230-2c2b470",
+  "folder_windows": "C:\\dev\\ashiato2-recordings\\20261223-020230-2c2b470",
+  "note": "AI の実行結果（テストの合否・録画・再生できるか）。見やすさと人間の承認は含まない",
+  "scenarios": [
+    {
+      "id": "CH45-web-backup-controls",
+      "story": "CH45",
+      "overall": "ok",
+      "test": "passed",
+      "test_note": "passed 20 / failed 0 / skipped 0 / interrupted 0 / Playwright rc=0",
+      "recording": "recorded",
+      "playable": "playable",
+      "video": "scenarios/CH45-web-backup-controls/video.webm",
+      "trace": "scenarios/CH45-web-backup-controls/trace.zip"
+    },
+    {
+      "id": "CH45-android-backup-off-notice",
+      "story": "CH45",
+      "overall": "ok",
+      "test": "passed",
+      "test_note": "passed 1 / 全 1",
+      "recording": "recorded",
+      "playable": "playable",
+      "video": "scenarios/CH45-android-backup-off-notice/video.mp4",
+      "trace": ""
+    }
+  ],
+  "uncovered_stories": [
+    "CH46"
+  ]
+}
