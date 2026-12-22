@@ -60,3 +60,24 @@ Task 4 の範囲内で実装し、後続 Task のまとめツールやログ機�
 - lint: `scripts/quiet-run clippy-lib -- cargo clippy -p ashiato-ai-satellite --lib --offline -- -D warnings` — rc=0。なお全ターゲットでは既存テスト群の `unwrap_used` が別途大量に検出されるため、ライブラリ対象で今回の本番コードを確認した。
 
 変更ファイルは `crates/ai-satellite/src/lib.rs`、`crates/ai-satellite/tests/st27_mcp.rs`、`openspec/changes/st27-ai-satellite/evidence.jsonl`。
+
+## Fix round 2 report
+
+- F1/F8/F9: `stay_places` の token に本体ページ内の位置を保存し、同一ページの続きでは `last_id` の直後から返すようにした。`last_id` が続きの間に消えた場合は、保存した位置から 1 件戻して残りを重複・欠落なく返す。`next_cursor` へ移るときは `last_id` と `offset` をリセットする。
+- F2: 試験用 TCP サーバを通るテストを強化し、366 日の実記録 2 件、導出結果の `stay_places` と `place_periods`、read_records の途中 401 後に place_periods を呼ばないこと、1 件削除後の滞在継続、次ページ遷移を確認する。
+
+### Fix round 2 TDD Evidence
+
+- RED: `scripts/quiet-run red -- cargo test -p ashiato-ai-satellite st27_tools_stay_places_` — rc=101。削除後の続きで `stay_id` 200 を飛ばす失敗を確認した（2/3 passed, 1 failed）。
+- GREEN: `scripts/quiet-run green -- cargo test -p ashiato-ai-satellite st27_tools_stay_places_` — rc=0、3/3 passing。
+
+### Fix round 2 verification
+
+- `scripts/quiet-run ct -- cargo test -p ashiato-ai-satellite st27_tools_ && test "$(cargo test -p ashiato-ai-satellite st27_tools_ -- --list 2>/dev/null | grep -c ': test$')" -ge 11` — rc=0、20/20 passing。
+- `scripts/verify-run 4.1` — PASS、20 tests、rc=0。証跡は `openspec/changes/st27-ai-satellite/evidence.jsonl` に追加された。
+- `scripts/quiet-run full -- cargo test -p ashiato-ai-satellite` — rc=0、10 + 38 tests passing。
+- `cargo fmt --all -- --check` — rc=0。
+
+### Fix round 2 self-review
+
+指摘された F1/F2/F8/F9 の範囲だけを変更し、後続 Task の実装は追加していない。`git diff --check` も通過している。追加の懸念はない。

@@ -553,7 +553,7 @@ impl SatelliteSession {
                         .position(|stay| stay["stay_id"].as_str() == Some(last_id))
                         .map(|index| index + 1)
                 })
-                .unwrap_or_else(|| token.offset.min(page.len()));
+                .unwrap_or_else(|| token.offset.saturating_sub(1).min(page.len()));
             for (index, stay) in page.iter().enumerate().skip(start_index) {
                 stays.push(stay.clone());
                 if stays.len() == PAGE_SIZE {
@@ -561,7 +561,7 @@ impl SatelliteSession {
                     let next_cursor = body["next_cursor"].as_str();
                     if has_more_in_page {
                         token.last_id = stay["stay_id"].as_str().map(str::to_owned);
-                        token.offset = stays.len();
+                        token.offset = index + 1;
                     } else if let Some(cursor) = next_cursor {
                         token.cursor = Some(cursor.to_owned());
                         token.last_id = None;

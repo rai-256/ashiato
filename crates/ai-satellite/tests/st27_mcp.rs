@@ -223,12 +223,23 @@ fn st27_tools_period_limit_is_checked_before_request() {
 #[test]
 // Scenario: 量の少ない種類は 366 日まで読める
 fn st27_tools_small_kind_has_the_longer_limit() {
+    let record = |id: usize, date: &str| {
+        serde_json::json!({
+            "id": format!("00000000-0000-0000-0000-{id:012}"),
+            "logical_source":"test", "kind":"subjective", "event_time":format!("{date}T00:00:00.000000Z"),
+            "end_time":null, "tz_offset_min":540, "tz_id":"Asia/Tokyo", "origin":"collected",
+            "schema_version":1, "payload":{"v":"sat_TESTVALUE_subjective"}
+        })
+    };
     let test_server = server_responses(vec![
         (
-            serde_json::json!({"satellite":{"id":"ashiato.ai-external","name":"外部 AI"},"api_versions":[]}),
+            serde_json::json!({"satellite":{"id":"ashiato.ai-local","name":"ローカル AI"},"api_versions":[]}),
             200,
         ),
-        (serde_json::json!({"records":[],"next_cursor":null}), 200),
+        (
+            serde_json::json!({"records":[record(1, "2025-12-01"), record(2, "2026-11-30")],"next_cursor":null}),
+            200,
+        ),
     ]);
     let mut session =
         ashiato_ai_satellite::connect(&test_server.url, "sat_TESTVALUE_0026").unwrap();
@@ -237,6 +248,14 @@ fn st27_tools_small_kind_has_the_longer_limit() {
         "params":{"name":"read_records","arguments":{"kind":"subjective","from":"2025-11-10","to":"2026-11-10"}}
     }));
     assert_eq!(response["result"]["isError"], false);
+    assert_eq!(response["result"]["as"], "local");
+    assert_eq!(
+        response["result"]["structuredContent"]["data"]["records"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
     assert_eq!(test_server.requests.join().unwrap().len(), 2);
 }
 
@@ -317,24 +336,40 @@ fn st27_tools_date_argument_uses_japan_midnight() {
 #[test]
 // Scenario: 導いた結果のツールは、本体の結果をそのまま返す
 fn st27_tools_derived_tools_are_listed() {
+    let stay = serde_json::json!({
+        "stay_id":"00000000-0000-0000-0000-000000000001",
+        "place_kind":"registered", "place_id":"00000000-0000-0000-0000-000000000002", "place_name":"カフェ"
+    });
     let test_server = server_responses(vec![
         (
             serde_json::json!({"satellite":{"id":"ashiato.ai-external","name":"外部 AI"},"api_versions":[]}),
             200,
         ),
-        (serde_json::json!({"periods":[]}), 200),
+        (serde_json::json!({"stays":[stay]}), 200),
+        (
+            serde_json::json!({"periods":[{"place_name":"カフェ","first_date":"2026-11-05","last_date":"2026-11-05","minutes":30}]}),
+            200,
+        ),
     ]);
     let mut session =
         ashiato_ai_satellite::connect(&test_server.url, "sat_TESTVALUE_0029").unwrap();
     let response = session.dispatch(serde_json::json!({
         "jsonrpc":"2.0", "id":1, "method":"tools/call",
+        "params":{"name":"stay_places","arguments":{"from":"2026-11-05"}}
+    }));
+    assert_eq!(
+        response["result"]["structuredContent"]["data"]["stays"][0]["place_name"],
+        "カフェ"
+    );
+    let response = session.dispatch(serde_json::json!({
+        "jsonrpc":"2.0", "id":2, "method":"tools/call",
         "params":{"name":"place_periods","arguments":{}}
     }));
     assert_eq!(
         response["result"]["structuredContent"]["data"],
-        serde_json::json!({"periods":[]})
+        serde_json::json!({"periods":[{"place_name":"カフェ","first_date":"2026-11-05","last_date":"2026-11-05","minutes":30}]})
     );
-    assert_eq!(test_server.requests.join().unwrap().len(), 2);
+    assert_eq!(test_server.requests.join().unwrap().len(), 3);
 }
 
 #[test]
@@ -356,6 +391,35 @@ fn st27_tools_place_periods_propagates_mid_session_unauthorized() {
         .as_str()
         .unwrap()
         .contains("資格情報が認められない"));
+    assert_eq!(test_server.requests.join().unwrap().len(), 2);
+}
+
+#[test]
+fn st27_tools_read_records_unauthorized_blocks_place_periods() {
+    let test_server = server_responses(vec![
+        (
+            serde_json::json!({"satellite":{"id":"ashiato.ai-external","name":"外部 AI"},"api_versions":[]}),
+            200,
+        ),
+        (serde_json::json!({"error":"unauthorized"}), 401),
+    ]);
+    let mut session =
+        ashiato_ai_satellite::connect(&test_server.url, "sat_TESTVALUE_0036").unwrap();
+    let first = session.dispatch(serde_json::json!({
+        "jsonrpc":"2.0", "id":1, "method":"tools/call",
+        "params":{"name":"read_records","arguments":{"kind":"location","from":"2026-11-10"}}
+    }));
+    let second = session.dispatch(serde_json::json!({
+        "jsonrpc":"2.0", "id":2, "method":"tools/call",
+        "params":{"name":"place_periods","arguments":{}}
+    }));
+    for response in [first, second] {
+        assert_eq!(response["result"]["isError"], true);
+        assert!(response["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("資格情報が認められない"));
+    }
     assert_eq!(test_server.requests.join().unwrap().len(), 2);
 }
 
@@ -515,6 +579,124 @@ fn st27_tools_stay_places_returns_large_results_in_distinct_pages() {
         0
     );
     assert!(next_page.is_none());
+}
+
+#[test]
+fn st27_tools_stay_places_continues_after_a_stay_is_removed() {
+    let me = serde_json::json!({
+        "satellite":{"id":"ashiato.ai-external","name":"外部 AI"}, "api_versions":[]
+    });
+    let stay = |n: usize| {
+        serde_json::json!({
+            "stay_id": format!("00000000-0000-0000-0000-{n:012}"),
+            "place_kind":"unnamed", "place_id":null, "place_name":null
+        })
+    };
+    let first: Vec<_> = (0..450).map(stay).collect();
+    let mut after_removal = first.clone();
+    after_removal.remove(199);
+    let test_server = server_responses(vec![
+        (me, 200),
+        (serde_json::json!({"stays":first,"next_cursor":null}), 200),
+        (
+            serde_json::json!({"stays":after_removal,"next_cursor":null}),
+            200,
+        ),
+        (
+            serde_json::json!({"stays":after_removal,"next_cursor":null}),
+            200,
+        ),
+    ]);
+    let mut session =
+        ashiato_ai_satellite::connect(&test_server.url, "sat_TESTVALUE_0034").unwrap();
+    let mut next_page = None;
+    let mut all_ids = Vec::new();
+    for id in 1..=3 {
+        let mut arguments = serde_json::json!({"from":"2026-11-10"});
+        if let Some(token) = next_page.take() {
+            arguments["next_page"] = token;
+        }
+        let response = session.dispatch(serde_json::json!({
+            "jsonrpc":"2.0", "id":id, "method":"tools/call",
+            "params":{"name":"stay_places","arguments":arguments}
+        }));
+        let data = &response["result"]["structuredContent"]["data"];
+        all_ids.extend(
+            data["stays"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|stay| stay["stay_id"].as_str().unwrap().to_owned()),
+        );
+        next_page = data.get("next_page").cloned();
+    }
+    assert_eq!(all_ids.len(), 450);
+    assert_eq!(
+        all_ids.windows(2).filter(|pair| pair[0] == pair[1]).count(),
+        0
+    );
+    assert_eq!(
+        all_ids
+            .iter()
+            .filter(|id| *id == "00000000-0000-0000-0000-000000000199")
+            .count(),
+        1
+    );
+    assert!(all_ids.contains(&"00000000-0000-0000-0000-000000000200".to_owned()));
+    assert_eq!(test_server.requests.join().unwrap().len(), 4);
+}
+
+#[test]
+fn st27_tools_stay_places_resets_position_when_following_next_cursor() {
+    let me = serde_json::json!({
+        "satellite":{"id":"ashiato.ai-external","name":"外部 AI"}, "api_versions":[]
+    });
+    let stay = |n: usize| {
+        serde_json::json!({
+            "stay_id": format!("00000000-0000-0000-0000-{n:012}"),
+            "place_kind":"unnamed", "place_id":null, "place_name":null
+        })
+    };
+    let first: Vec<_> = (0..1000).map(stay).collect();
+    let second: Vec<_> = (1000..1201).map(stay).collect();
+    let mut responses = vec![(me, 200)];
+    responses.extend((0..5).map(|_| {
+        (
+            serde_json::json!({"stays":first,"next_cursor":"page-2"}),
+            200,
+        )
+    }));
+    responses.extend((0..2).map(|_| (serde_json::json!({"stays":second,"next_cursor":null}), 200)));
+    let test_server = server_responses(responses);
+    let mut session =
+        ashiato_ai_satellite::connect(&test_server.url, "sat_TESTVALUE_0035").unwrap();
+    let mut next_page = None;
+    let mut all_ids = Vec::new();
+    for id in 1..=7 {
+        let mut arguments = serde_json::json!({"from":"2026-11-10"});
+        if let Some(token) = next_page.take() {
+            arguments["next_page"] = token;
+        }
+        let response = session.dispatch(serde_json::json!({
+            "jsonrpc":"2.0", "id":id, "method":"tools/call",
+            "params":{"name":"stay_places","arguments":arguments}
+        }));
+        let data = &response["result"]["structuredContent"]["data"];
+        all_ids.extend(
+            data["stays"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|stay| stay["stay_id"].as_str().unwrap().to_owned()),
+        );
+        next_page = data.get("next_page").cloned();
+    }
+    assert_eq!(all_ids.len(), 1201);
+    assert_eq!(
+        all_ids.windows(2).filter(|pair| pair[0] == pair[1]).count(),
+        0
+    );
+    assert_eq!(test_server.requests.join().unwrap().len(), 8);
 }
 
 #[test]
