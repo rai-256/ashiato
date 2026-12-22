@@ -1,0 +1,2546 @@
+{
+ "format": 2,
+ "purpose": "本人の PC の Claude Desktop などの AI のアプリから、自分の記録を AI に読ませて問いに答えさせられるようになる。固定した 10 問を毎回同じ文で投げ、要るデータが揃っているかをスクリプト 1 本で確かめ、答えの採点を手元に残せる。",
+ "model": {
+  "kind": "diagram",
+  "caption": "AI が記録を読む流れ",
+  "text": "本人 → AI のアプリ（Claude Desktop など）\n            ↓ MCP（標準入力・標準出力）\n        AI の衛星 ashiato-ai（本人の PC）\n            ↓ HTTPS か loopback ／ Bearer（資格情報マネージャから）\n        本体の衛星向けの API（承認・「出さない」の印・台帳）\n\n本人 → tools/question-set.sh → 本体の内部の API GET /question-set（10 問の (a)）"
+ },
+ "before_after": [
+  {
+   "area": "AI に記録を読ませる",
+   "before": "AI のアプリから本体を呼ぶものが無く、成功条件 2 を 1 度も試せない",
+   "after": "AI のアプリに AI の衛星を設定すると、AI がツールを呼んで記録を読む"
+  },
+  {
+   "area": "成功条件 2 の判定の (a)",
+   "before": "10 問ごとに要るデータ種が揃っているかを見る手段が無い",
+   "after": "tools/question-set.sh が 10 問ごとに「揃っている／不足」と承認の無い種類を表で出す"
+  }
+ ],
+ "highlights": [
+  "approvals.2",
+  "approvals.5",
+  "approvals.3",
+  "role.3",
+  "tools.8",
+  "qs.4"
+ ],
+ "features": [
+  {
+   "id": "connect",
+   "title": "AI の衛星を AI のアプリにつなぐ",
+   "summary": "本人の PC で動く MCP のプログラムを、AI のアプリが起動する",
+   "tldr": "AI のアプリが起動する別のプログラムで、衛星向けの API だけを読む。",
+   "gist": [
+    "本体には AI のための API を足さない。承認・印・台帳は本体の側でそのまま効く。",
+    "ネットワークで待ち受けず、AI のアプリと標準入力・標準出力でやり取りする。"
+   ],
+   "words": [
+    {
+     "term": "AI の衛星",
+     "def": "AI のアプリが起動し、AI の代わりに本体から記録を読む別のプログラム ashiato-ai"
+    },
+    {
+     "term": "衛星向けの API",
+     "def": "本体の外のプログラムが記録を読む /satellite/v1/… のエンドポイント（契約 v1）"
+    }
+   ],
+   "no_picture": "上の作るものの図と同じになる",
+   "points": [
+    {
+     "id": "connect.1",
+     "kind": "normal",
+     "text": "AI のアプリの設定に起動のしかた（serve --server <本体の接続先>）を書くと、AI の衛星 ashiato-ai は AI のアプリが起動する MCP のプログラムになる。最初に確かめる相手は Claude Desktop（本体と同じ自宅の PC）。",
+     "refs": {
+      "requirements": [
+       "AI の衛星は本体と別のプログラムで、衛星向けの API だけを読む"
+      ],
+      "scenarios": [
+       "AI の衛星はネットワークで待ち受けない"
+      ],
+      "decisions": [
+       "Q1",
+       "Q2",
+       "D1"
+      ]
+     }
+    },
+    {
+     "id": "connect.2",
+     "kind": "normal",
+     "text": "本体へのリクエストは衛星向けの API の 4 つ（me・records・stay-places・place-periods）だけ。承認・「出さない」の印・欄の抜き取り・読み出しの台帳は本体の側で通り、AI の衛星は当て直さない。",
+     "refs": {
+      "requirements": [
+       "AI の衛星は本体と別のプログラムで、衛星向けの API だけを読む",
+       "外部 AI とローカル AI は、ほかの衛星と同じ衛星向けの API・承認・台帳で記録を読む"
+      ],
+      "scenarios": [
+       "ツールを呼んでも、衛星向けの API のほかへリクエストを出さない",
+       "AI の資格情報で、自分が誰かを確かめるエンドポイントを読める",
+       "AI の衛星が読んだ記録は、ほかの衛星と同じ台帳に残る"
+      ],
+      "decisions": [
+       "D1",
+       "D14",
+       "D12"
+      ]
+     }
+    },
+    {
+     "id": "connect.3",
+     "kind": "normal",
+     "text": "本体に足すのは内部の API GET /question-set だけ。衛星向けの契約 v1（版 1.3）と最初から登録された 2 つの AI の衛星は変えず、本体に MCP がある前提の正典の注記だけを直す。",
+     "refs": {
+      "requirements": [
+       "衛星の登録簿を持ち、「外部 AI」と「ローカル AI」が最初から登録されている"
+      ],
+      "scenarios": [
+       "最初から外部 AI とローカル AI が登録されている"
+      ],
+      "decisions": [
+       "D14"
+      ]
+     }
+    },
+    {
+     "id": "connect.4",
+     "kind": "exception",
+     "text": "接続先が loopback 以外で http: なら起動しない（PC の収集アプリと同じ決まり）。別の PC から使うときは私設網の https の接続先を書く。",
+     "refs": {
+      "requirements": [
+       "AI の衛星は、接続先が loopback 以外で暗号化されていない形のとき起動しない"
+      ],
+      "scenarios": [
+       "平文の接続先では AI の衛星が起動しない",
+       "loopback への平文と https の接続先は受け付ける"
+      ],
+      "decisions": [
+       "D15"
+      ]
+     }
+    },
+    {
+     "id": "connect.5",
+     "kind": "caution",
+     "tags": [
+      "直感注意"
+     ],
+     "text": "携帯の AI のアプリからは使えない。携帯やクラウドのコネクタは提供元のクラウドから接続するので、本体を公開されたインターネットに出さない制約と合わない。",
+     "refs": {
+      "requirements": [
+       "AI の衛星は本体と別のプログラムで、衛星向けの API だけを読む"
+      ],
+      "decisions": [
+       "Q1"
+      ]
+     }
+    },
+    {
+     "id": "connect.6",
+     "kind": "caution",
+     "text": "AI の衛星は公開の配布物にもインストーラにも入れない。本人の PC には確認バッチ（作ったものを本人がまとめて確かめる回）の準備で組んだ実行ファイルを手で置く。",
+     "refs": {
+      "requirements": [
+       "AI の衛星は本体と別のプログラムで、衛星向けの API だけを読む"
+      ],
+      "scenarios": [
+       "AI の衛星のプログラムは本体のサーバのコードに依存しない"
+      ],
+      "decisions": [
+       "D2"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "cred",
+   "title": "資格情報の置き場",
+   "summary": "資格情報は Windows の資格情報マネージャに置き、設定ファイルに書かない",
+   "tldr": "資格情報はコマンドで資格情報マネージャに入れ、AI のアプリの設定には書かない。",
+   "gist": [
+    "外部 AI 用とローカル AI 用で別の名前に入る。入れるときも値を画面に出さない。",
+    "引数や環境変数で渡した資格情報は使わない。"
+   ],
+   "no_picture": "置き場とコマンドの対応だけで、図にすると文の繰り返しになる",
+   "points": [
+    {
+     "id": "cred.1",
+     "kind": "normal",
+     "text": "ashiato-ai credential set（ローカル AI 用は --as local）が標準入力から値を受け、資格情報マネージャの ashiato-ai/external か ashiato-ai/local に入れる。credential clear で消せる。",
+     "refs": {
+      "requirements": [
+       "資格情報は AI のアプリの設定に書かず、利用者だけが読める保管場所から読む"
+      ],
+      "scenarios": [
+       "資格情報を入れるコマンドは値を出さない",
+       "ローカル AI 用の資格情報は別の名前に入る",
+       "入れた資格情報を消せる"
+      ],
+      "decisions": [
+       "D3"
+      ]
+     }
+    },
+    {
+     "id": "cred.2",
+     "kind": "exception",
+     "text": "serve は引数・環境変数の資格情報を受け取らない。Windows でない機械（開発と試験）では 0600 のファイルに置き、それより広く読めるファイルなら止まる。",
+     "refs": {
+      "requirements": [
+       "資格情報は AI のアプリの設定に書かず、利用者だけが読める保管場所から読む"
+      ],
+      "scenarios": [
+       "引数や環境変数で渡した資格情報は使わない",
+       "持ち主のほかも読めるファイルの資格情報は読まない"
+      ],
+      "decisions": [
+       "D3"
+      ]
+     }
+    },
+    {
+     "id": "cred.3",
+     "kind": "caution",
+     "tags": [
+      "Security",
+      "Windows"
+     ],
+     "text": "防ぐのは、設定ファイルに平文の写しが残ることまで。同じ Windows の利用者で動くプログラムは資格情報マネージャを読める。Claude Desktop が起動した AI の衛星から読めるかは確かめておらず、確認バッチで確かめる。",
+     "refs": {
+      "requirements": [
+       "資格情報は AI のアプリの設定に書かず、利用者だけが読める保管場所から読む"
+      ],
+      "decisions": [
+       "D3"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "role",
+   "title": "外部 AI として動くか、ローカル AI として動くか",
+   "summary": "既定は外部 AI。ローカル AI は --as local を書いたときだけ",
+   "tldr": "既定は外部 AI として動き、資格情報が役と合わなければ記録を読まずに止まる。",
+   "gist": [
+    "起動のたびに GET /satellite/v1/me で、資格情報がどの衛星のものかを確かめる。",
+    "ローカル AI の資格情報を外部の AI のアプリに貼っても、--as local が無ければ読まない。"
+   ],
+   "words": [
+    {
+     "term": "外部 AI",
+     "def": "提供元のクラウドで動く AI（Claude など）に使う衛星。主観や写真は最初から承認されていない"
+    },
+    {
+     "term": "ローカル AI",
+     "def": "本人の PC で動くモデルに使う衛星。主観や写真も最初から承認されている"
+    }
+   ],
+   "picture": {
+    "svg": "<svg viewBox=\"0 0 560 150\" role=\"img\" aria-label=\"起動の指定と資格情報の衛星が一致したときだけ記録を読み、合わなければ止まる\"><g font-size=\"12\" fill=\"var(--ink)\"><rect x=\"0\" y=\"10\" width=\"170\" height=\"40\" rx=\"8\" fill=\"var(--surface)\" stroke=\"var(--line)\"/><text x=\"85\" y=\"35\" text-anchor=\"middle\">指定なし ＋ 外部 AI の資格情報</text><rect x=\"0\" y=\"100\" width=\"170\" height=\"40\" rx=\"8\" fill=\"var(--surface)\" stroke=\"var(--line)\"/><text x=\"85\" y=\"125\" text-anchor=\"middle\">指定なし ＋ ローカル AI の資格情報</text><rect x=\"250\" y=\"55\" width=\"110\" height=\"40\" rx=\"8\" fill=\"var(--pick-soft)\" stroke=\"var(--pick)\"/><text x=\"305\" y=\"80\" text-anchor=\"middle\">me で確かめる</text><rect x=\"430\" y=\"10\" width=\"130\" height=\"40\" rx=\"8\" fill=\"var(--surface)\" stroke=\"var(--line)\"/><text x=\"495\" y=\"35\" text-anchor=\"middle\">記録を読む</text><rect x=\"430\" y=\"100\" width=\"130\" height=\"40\" rx=\"8\" fill=\"var(--warn-bg)\" stroke=\"var(--warn)\"/><text x=\"495\" y=\"125\" text-anchor=\"middle\" fill=\"var(--warn)\">読まずに止まる</text></g><g stroke=\"var(--ink-3)\" stroke-width=\"2\" fill=\"none\" marker-end=\"url(#as)\"><path d=\"M172 30 L246 70\"/><path d=\"M172 120 L246 82\"/></g><g stroke=\"var(--pick)\" stroke-width=\"2\" fill=\"none\" marker-end=\"url(#aa)\"><path d=\"M362 70 L426 32\"/></g><g stroke=\"var(--warn)\" stroke-width=\"2\" fill=\"none\" marker-end=\"url(#aw)\"><path d=\"M362 82 L426 118\"/></g></svg>",
+    "caption": "起動の指定と資格情報が合うときだけ読む"
+   },
+   "points": [
+    {
+     "id": "role.1",
+     "kind": "normal",
+     "text": "指定が無ければ外部 AI として動き、外部 AI 用の資格情報を読む。--as local を書いたときだけローカル AI として動き、ローカル AI 用の資格情報を読む。",
+     "refs": {
+      "requirements": [
+       "外部 AI として動くのが既定で、ローカル AI として動くには明示の指定が要る"
+      ],
+      "scenarios": [
+       "ローカル AI として動くと明示すれば、ローカル AI の資格情報で読める"
+      ],
+      "decisions": [
+       "Q4",
+       "D5"
+      ]
+     }
+    },
+    {
+     "id": "role.2",
+     "kind": "exception",
+     "text": "起動時に me が返す衛星が役と合わない（ローカル AI・ほかの衛星・取り消した資格情報）なら、記録を 1 件も読まずに止まり、どの衛星の資格情報だったかを理由に出す。途中で取り消されたら、以後のツールはエラーになる。",
+     "refs": {
+      "requirements": [
+       "外部 AI として動くのが既定で、ローカル AI として動くには明示の指定が要る"
+      ],
+      "scenarios": [
+       "指定なしでローカル AI の資格情報を読むと、記録を読まずに止まる",
+       "AI でない衛星の資格情報では動かない",
+       "動いている途中で資格情報が取り消されると、以後のツールはエラーになる",
+       "取り消した資格情報では動かない"
+      ],
+      "decisions": [
+       "Q4",
+       "D5"
+      ]
+     }
+    },
+    {
+     "id": "role.3",
+     "kind": "caution",
+     "tags": [
+      "直感注意",
+      "変更困難"
+     ],
+     "text": "本人が外部の AI のアプリに --as local とローカル AI の資格情報の両方を書くと止められない。AI の衛星からは、AI のアプリのモデルがどこで動くかを確かめられない。",
+     "refs": {
+      "requirements": [
+       "外部 AI として動くのが既定で、ローカル AI として動くには明示の指定が要る"
+      ],
+      "decisions": [
+       "Q4"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "approvals",
+   "title": "外部 AI とローカル AI に渡る記録",
+   "summary": "最初の承認のまま。外部 AI は 8 種類、ローカル AI は 15 種類",
+   "tldr": "最初の承認は変えない。外部 AI には位置・滞在・アプリ・閲覧・稼働状況などの 8 種類が渡る。",
+   "gist": [
+    "外部 AI は主観（気持ち）・写真・検索と視聴の履歴・人物を読めない。",
+    "承認は設定画面で種類ごとに取り消せるが、それまでに渡った記録は戻らない。"
+   ],
+   "words": [
+    {
+     "term": "承認",
+     "def": "衛星ごと・種類ごとに、その衛星が読んでよいと本人が許したこと"
+    },
+    {
+     "term": "「出さない」の印",
+     "def": "記録 1 件ごとに付け、どの衛星にも渡さない印"
+    }
+   ],
+   "no_picture": "種類の一覧で、表のほうが速く読める（Full Spec の最初の承認の表）",
+   "points": [
+    {
+     "id": "approvals.1",
+     "kind": "normal",
+     "text": "外部 AI は 位置・滞在・場所・アプリの利用・ウィンドウ・閲覧履歴・健康・稼働状況 の 8 種類、ローカル AI はそれに主観・写真などを足した 15 種類を、最初から読める。人物はどちらも読めない。",
+     "refs": {
+      "requirements": [
+       "外部 AI とローカル AI は、最初の承認を 1 回だけ持つ"
+      ],
+      "scenarios": [
+       "移行の後、2 つの AI の承認は最初の表のとおり",
+       "外部 AI は最初の承認に無い種類を読めない"
+      ],
+      "decisions": [
+       "Q3"
+      ]
+     }
+    },
+    {
+     "id": "approvals.2",
+     "kind": "caution",
+     "tags": [
+      "Privacy",
+      "変更困難"
+     ],
+     "text": "外部 AI のツールが読んだ記録は、AI の会話として提供元（例: Anthropic）に送られ、承認を取り消しても戻らない。送られるのは、本人が問いを投げて AI がツールを呼んだ期間の分。",
+     "refs": {
+      "requirements": [
+       "衛星には、読む承認のある種類の記録だけを返す"
+      ],
+      "scenarios": [
+       "承認した種類の記録だけが返り、承認していない種類は返らない",
+       "承認を取り消すと、次のリクエストから返らない"
+      ],
+      "decisions": [
+       "Q3"
+      ]
+     }
+    },
+    {
+     "id": "approvals.3",
+     "kind": "caution",
+     "tags": [
+      "Privacy",
+      "直感注意"
+     ],
+     "text": "稼働状況には、携帯で健康データのどの項目（睡眠・心拍など）をいつ許したかの記録が入り、外部 AI に渡る。種類「健康」は今は記録が無いが、睡眠などの取り込みが入ると改めて問われずに渡る。",
+     "refs": {
+      "requirements": [
+       "外部 AI とローカル AI は、最初の承認を 1 回だけ持つ"
+      ],
+      "decisions": [
+       "Q3"
+      ]
+     }
+    },
+    {
+     "id": "approvals.4",
+     "kind": "exception",
+     "text": "「出さない」の印を付けた記録と、本人が消した滞在は、外部 AI にもローカル AI にも渡らない。導いた結果も材料の種類の片方だけの承認では返らない。",
+     "refs": {
+      "requirements": [
+       "衛星には、読む承認のある種類の記録だけを返す",
+       "外部 AI とローカル AI は、ほかの衛星と同じ衛星向けの API・承認・台帳で記録を読む"
+      ],
+      "scenarios": [
+       "「出さない」の印を付けた記録は、外部 AI にも返らない",
+       "導いた結果は、材料の種類の片方だけの承認では返らない",
+       "本人が消した滞在は、導いた結果の計算に入らない"
+      ],
+      "decisions": [
+       "D1",
+       "D14"
+      ]
+     }
+    },
+    {
+     "id": "approvals.5",
+     "kind": "caution",
+     "tags": [
+      "Privacy",
+      "直感注意"
+     ],
+     "text": "place_periods は期間を指定せず、記録を始めてからの場所ごとの最初と最後の日と合計の時間を 1 回で返す。外部 AI には全期間の場所の要約が渡る。",
+     "refs": {
+      "requirements": [
+       "衛星向けの API を写すツールで、記録と導いた結果を読める"
+      ],
+      "decisions": [
+       "Q3"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "tools",
+   "title": "AI が呼ぶツール",
+   "summary": "API を写すツールと、まとめてから渡すツールの 2 層",
+   "tldr": "記録をそのまま読むツールと、場所・アプリ・サイト・1 日をまとめて渡すツールを出す。",
+   "gist": [
+    "量の多い種類の生の記録は 7 日、アプリとサイトのまとめは 31 日、ほかは 366 日まで。",
+    "1 回の応答は 200 件まで。残りは続きのトークンで返す。"
+   ],
+   "words": [
+    {
+     "term": "読み出しの台帳",
+     "def": "衛星が読んだ記録を 1 件ごとに残す、本体の消せない記録"
+    }
+   ],
+   "no_picture": "上限の表が Full Spec にあり、図にすると同じ表になる",
+   "points": [
+    {
+     "id": "tools.1",
+     "kind": "normal",
+     "text": "写すツールは whoami・read_records・stay_places・place_periods。まとめるツールは place_time（場所ごとの時間）・phone_app_time・pc_app_time・site_visits・day（1 日の様子）。どの応答も外部 AI とローカル AI のどちらとして読んだかを持つ。",
+     "refs": {
+      "requirements": [
+       "衛星向けの API を写すツールで、記録と導いた結果を読める",
+       "まとめて渡すツールで、長い期間を小さく渡す"
+      ],
+      "scenarios": [
+       "どのツールの応答も、動いている役を持つ",
+       "導いた結果のツールは、本体の結果をそのまま返す"
+      ],
+      "decisions": [
+       "D6",
+       "D7"
+      ]
+     }
+    },
+    {
+     "id": "tools.2",
+     "kind": "exception",
+     "text": "承認されていない種類は件数なしで「この AI に承認されていない」と返す。まとめるツールは承認されていない材料を除いてまとめ、そう書く。",
+     "refs": {
+      "requirements": [
+       "衛星向けの API を写すツールで、記録と導いた結果を読める",
+       "まとめて渡すツールで、長い期間を小さく渡す"
+      ],
+      "scenarios": [
+       "承認されていない種類は、件数なしで断られる",
+       "1 日の様子は、承認されていない種類を承認されていないと書く"
+      ],
+      "decisions": [
+       "D6",
+       "D7"
+      ]
+     }
+    },
+    {
+     "id": "tools.3",
+     "kind": "caution",
+     "tags": [
+      "直感注意"
+     ],
+     "text": "上限を越える期間は本体に聞かずに断る。位置・ウィンドウ・閲覧履歴・アプリの利用・検索と視聴は 7 日、アプリとサイトのまとめは 31 日まで。「この 1 年でいちばん使ったアプリ」は 1 回では読めない。",
+     "examples": [
+      {
+       "wrong": "pc_app_time を 2026-01-01〜2026-12-31 で 1 回呼べば 1 年分が返る",
+       "right": "31 日を越えるので断られ、エラーに上限の日数が出る。AI が期間を分けて呼べば読める"
+      }
+     ],
+     "refs": {
+      "requirements": [
+       "衛星向けの API を写すツールで、記録と導いた結果を読める",
+       "まとめて渡すツールで、長い期間を小さく渡す"
+      ],
+      "scenarios": [
+       "量の多い種類で 7 日を越える期間は、本体にリクエストを出さずに断る",
+       "量の少ない種類は 366 日まで読める",
+       "PC と携帯のアプリの時間とサイトは 31 日を越える期間を断る"
+      ],
+      "decisions": [
+       "D6"
+      ]
+     }
+    },
+    {
+     "id": "tools.4",
+     "kind": "caution",
+     "tags": [
+      "直感注意"
+     ],
+     "text": "滞在は期間の始まりの 7 日前から読み、期間に重なる部分を数える。7 日以上前から続く滞在は数えず、応答にそう書く。場所ごとの時間は本体が位置から作った滞在だけを数え、書庫から取り込んだタイムラインの訪問は数えない。",
+     "refs": {
+      "requirements": [
+       "まとめて渡すツールで、長い期間を小さく渡す"
+      ],
+      "scenarios": [
+       "24 時間を越えて前から続く滞在も、期間に重なる部分を数える",
+       "1 日の様子は、前の日から続く滞在も持つ",
+       "場所ごとの時間は、タイムラインの訪問を数えない"
+      ],
+      "decisions": [
+       "D8"
+      ]
+     }
+    },
+    {
+     "id": "tools.5",
+     "kind": "caution",
+     "text": "PC のアプリの時間は前景の記録から次の前景・離席などの記録までで、1 区間は 60 分で切る。記録は PC を見分けないので、2 台の PC の記録も 1 本の並びとして数え、応答にそう書く。",
+     "refs": {
+      "requirements": [
+       "まとめて渡すツールで、長い期間を小さく渡す"
+      ],
+      "scenarios": [
+       "PC のアプリの時間は、次の前景か離席の記録までを数える",
+       "時計のずれの記録は、前景の区間を切らない",
+       "前景の 1 区間は 60 分で切る",
+       "携帯のアプリの時間は 1 日ごとのまとめから数え、1 回ごとの利用の記録を二重に数えない",
+       "同じ訪問の重複の行は 1 回に数え、前置きの違うホスト名は分ける"
+      ],
+      "decisions": [
+       "D6"
+      ]
+     }
+    },
+    {
+     "id": "tools.6",
+     "kind": "normal",
+     "text": "1 回の応答は 200 件まで。残りはプロセスの中に持ち、続きのトークンで返す（本体から読み直さない）。同じ引数の滞在と場所の結果は 10 分だけ使い回す。",
+     "refs": {
+      "requirements": [
+       "衛星向けの API を写すツールで、記録と導いた結果を読める",
+       "まとめて渡すツールで、長い期間を小さく渡す"
+      ],
+      "scenarios": [
+       "200 件を越える分は続きのトークンで返し、本体から読み直さない",
+       "古い続きのトークンはエラーになる",
+       "まとめた行が 200 を越えると、上位 200 行と残りがあることを返す"
+      ],
+      "decisions": [
+       "D7"
+      ]
+     }
+    },
+    {
+     "id": "tools.7",
+     "kind": "normal",
+     "text": "期間は日本時間の日（YYYY-MM-DD）か、オフセット付きの時刻で渡す。まとめるツールは位置の記録を読まない。",
+     "refs": {
+      "requirements": [
+       "衛星向けの API を写すツールで、記録と導いた結果を読める",
+       "まとめて渡すツールで、長い期間を小さく渡す"
+      ],
+      "scenarios": [
+       "日本時間の日で渡した期間は、その日の 0 時から次の日の 0 時になる",
+       "まとめるツールは位置の記録を読まない",
+       "whoami は動いている役と衛星の名前を返す"
+      ],
+      "decisions": [
+       "D6",
+       "D7"
+      ]
+     }
+    },
+    {
+     "id": "tools.8",
+     "kind": "caution",
+     "tags": [
+      "未解決"
+     ],
+     "text": "携帯のアプリの時間の材料は、実物では年・月・週・日の 4 粒度と育ち途中の箱を積んでいて、仕様はどれを数えるかを決めていない。このままでは時間が何倍にもなる。",
+     "refs": {
+      "requirements": [
+       "まとめて渡すツールで、長い期間を小さく渡す"
+      ],
+      "decisions": [
+       "D6"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "log",
+   "title": "AI に渡したものを手元に残す",
+   "summary": "ツールの呼び出しを、中身なしで PC の追記のみのログに残す",
+   "tldr": "ツールを呼ぶたびに、何を読んで何件返したかを PC のログに 1 行残す。記録の中身は残さない。",
+   "gist": [
+    "ログに書けないときは、記録を AI に返さない。",
+    "外部 AI に何が渡ったかを、後から本体の台帳と突き合わせて確かめられる。"
+   ],
+   "no_picture": "1 行の欄の一覧で、図にならない",
+   "points": [
+    {
+     "id": "log.1",
+     "kind": "normal",
+     "text": "calls.jsonl（Windows は %LOCALAPPDATA%\\ashiato-ai）に、時刻・役・ツール・引数・本体へのリクエスト・返した件数・結果を 1 行足してから AI に返す。記録の中身・場所の名前・まとめた値は書かない。",
+     "refs": {
+      "requirements": [
+       "ツールの呼び出しを、本人の PC の手元の追記のみのログに残す"
+      ],
+      "scenarios": [
+       "ツールを呼ぶと、中身なしの 1 行がログに足される",
+       "読んだ記録の中身を手元のファイルに書かない"
+      ],
+      "decisions": [
+       "D9"
+      ]
+     }
+    },
+    {
+     "id": "log.2",
+     "kind": "exception",
+     "text": "ログに書けない（ディスクが一杯・書き込めない）ときは、ツールのエラーにして記録を返さない。採点のツールの答えの文はログに書かない。",
+     "refs": {
+      "requirements": [
+       "ツールの呼び出しを、本人の PC の手元の追記のみのログに残す"
+      ],
+      "scenarios": [
+       "ログに書けないときは、記録を返さない",
+       "採点のツールの答えの文はログに残らない"
+      ],
+      "decisions": [
+       "D9"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "qs",
+   "title": "固定した 10 問と、その判定",
+   "summary": "10 問をプロンプトで出し、(a) は本体が判定し、(b) の採点は手元に残す",
+   "tldr": "10 問は AI のアプリから選んで投げ、揃っているかはスクリプトで見て、採点は PC のファイルに残す。",
+   "gist": [
+    "10 問の文は要件の表と一字一句同じ。毎回同じ文で投げられる。",
+    "点が低いとき、収集の不足・承認していない・渡し方のどれかに分けて見られる。"
+   ],
+   "words": [
+    {
+     "term": "(a) と (b)",
+     "def": "成功条件 2 の判定。(a) 要るデータ種が揃っているか、(b) AI の答えへの本人の 5 段階の採点"
+    }
+   ],
+   "no_picture": "スクリプトの出力の 1 行の例で足りる",
+   "points": [
+    {
+     "id": "qs.1",
+     "kind": "normal",
+     "text": "AI の衛星は QS-1〜QS-10 を MCP のプロンプトとして出す。本人は AI のアプリで選ぶだけ。採点は record_rating で ratings.jsonl に 1 行残し、AI が自分で点を付けないと説明に書く。",
+     "refs": {
+      "requirements": [
+       "固定した 10 問をプロンプトとして持ち、本人の採点を手元に残す"
+      ],
+      "scenarios": [
+       "10 問がプロンプトとして一字一句そのまま出る",
+       "採点を手元のファイルに 1 行残す",
+       "採点のツールの説明は、本人が点を言ったときだけ呼ぶと書く",
+       "範囲の外の点と知らない問いは断る"
+      ],
+      "decisions": [
+       "D10"
+      ]
+     }
+    },
+    {
+     "id": "qs.2",
+     "kind": "normal",
+     "text": "tools/question-set.sh を開発の PC で走らせ、画面のパスワードでログインすると、問いごとに「揃っている」か「不足: <種類>」と、外部 AI・ローカル AI の承認の無い種類が並ぶ。",
+     "examples": [
+      {
+       "wrong": "QS-1 揃っている（外部 AI でも気持ちまで答えられる）",
+       "right": "QS-1  揃っている  承認なし: 外部 AI=subjective"
+      }
+     ],
+     "refs": {
+      "requirements": [
+       "成功条件 2 の 10 問ごとに、要る種類が揃っているかを本体が返す"
+      ],
+      "scenarios": [
+       "揃っているかを表にして出す",
+       "記録のある種類と無い種類で、問いごとに揃っているかが返る",
+       "AI ごとの承認が種類ごとに返る"
+      ],
+      "decisions": [
+       "D11"
+      ]
+     }
+    },
+    {
+     "id": "qs.3",
+     "kind": "exception",
+     "text": "GET /question-set は画面のログインだけで通り、衛星の資格情報と API キーは断る。本文は種類ごとの真偽だけで、件数と時刻を持たない。読むと読み出しの記録に残る。",
+     "refs": {
+      "requirements": [
+       "成功条件 2 の 10 問ごとに、要る種類が揃っているかを本体が返す"
+      ],
+      "scenarios": [
+       "衛星の資格情報では、揃っているかのエンドポイントは通らない",
+       "ログインの印の無いリクエストと API キーでは、揃っているかのエンドポイントは通らない",
+       "本文に件数と時刻を持たない",
+       "揃っているかのエンドポイントを読むと、読み出しの記録に残る"
+      ],
+      "decisions": [
+       "D11"
+      ]
+     }
+    },
+    {
+     "id": "qs.4",
+     "kind": "caution",
+     "tags": [
+      "直感注意"
+     ],
+     "text": "「揃っている」は、その種類の記録が直近 365 日に 1 件でもあること。365 日より前の記録と消した記録は数えない。量が薄くても揃っているとみなす。",
+     "refs": {
+      "requirements": [
+       "成功条件 2 の 10 問ごとに、要る種類が揃っているかを本体が返す"
+      ],
+      "scenarios": [
+       "365 日より前の記録と消した記録は、揃っているに数えない"
+      ],
+      "decisions": [
+       "D11"
+      ]
+     }
+    },
+    {
+     "id": "qs.5",
+     "kind": "caution",
+     "text": "採点と AI の答えは本人の PC のファイルにだけ残り、repo・GitHub・本体には置かない。6 か月ごとに採点を促す仕組みは作らない。",
+     "refs": {
+      "requirements": [
+       "固定した 10 問をプロンプトとして持ち、本人の採点を手元に残す"
+      ],
+      "decisions": [
+       "D10"
+      ]
+     }
+    }
+   ]
+  }
+ ],
+ "out_of_scope": [
+  {
+   "text": "携帯の AI のアプリやクラウドのコネクタから使う（本体を公開されたインターネットに出さない）",
+   "refs": {
+    "decisions": [
+     "Q1"
+    ]
+   }
+  },
+  {
+   "text": "本体に AI の問い合わせの API・語で探すエンドポイントを足す",
+   "refs": {
+    "requirements": [
+     "AI の衛星は本体と別のプログラムで、衛星向けの API だけを読む"
+    ]
+   }
+  },
+  {
+   "text": "衛星向けの API と契約の版を変える・最初の承認を変える",
+   "refs": {
+    "decisions": [
+     "D1",
+     "D14",
+     "Q3"
+    ]
+   }
+  },
+  {
+   "text": "AI の衛星を公開の配布物・インストーラに入れる",
+   "refs": {
+    "decisions": [
+     "D2"
+    ]
+   }
+  },
+  {
+   "text": "6 か月ごとに採点を促す仕組み・(a) の結果を画面に出す",
+   "refs": {
+    "decisions": [
+     "D10",
+     "D11"
+    ]
+   }
+  }
+ ],
+ "open": [
+  {
+   "text": "phone_app_time と day が数える c01-app-usage-rollup は、仕様が「1 日ごとのまとめ」と書くが、実物は年・月・週・日の 4 粒度と育ち途中の版を同じ論理ソースに積む。仕様はどれを数えるかを定めていない（IMP-05）",
+   "refs": {
+    "requirements": [
+     "まとめて渡すツールで、長い期間を小さく渡す"
+    ],
+    "decisions": [
+     "D6"
+    ]
+   }
+  }
+ ],
+ "since_last": [],
+ "delegated": [
+  {
+   "text": "MCP の部品（SDK）を依存に足さず、AI の衛星が使う範囲の JSON-RPC を自前で書く",
+   "refs": {
+    "decisions": [
+     "D4"
+    ]
+   }
+  },
+  {
+   "text": "ツールの名前・引数・返す形に版の約束をしない（使うのは本人の AI だけ）",
+   "refs": {
+    "decisions": [
+     "D13"
+    ]
+   }
+  },
+  {
+   "text": "1 回の応答の 200 件と、続きのトークン 16 個、結果の使い回しの 10 分",
+   "refs": {
+    "decisions": [
+     "D7"
+    ]
+   }
+  }
+ ],
+ "terms": [
+  {
+   "term": "本体",
+   "def": "記録を受け取って保存し、画面と衛星向けの API を出すサーバ"
+  },
+  {
+   "term": "確認バッチ",
+   "def": "作ったものを本人がまとめて実物で確かめる回"
+  },
+  {
+   "term": "MCP",
+   "def": "AI のアプリが手元のプログラムをツールとして呼ぶ取り決め"
+  }
+ ],
+ "uses": [
+  {
+   "id": "U1",
+   "title": "この 1 年でいちばん長く居た場所を AI に聞く",
+   "trigger": "年末に、この 1 年どこで時間を過ごしていたのかを、記録を自分で集計せずに知りたい。",
+   "steps": [
+    {
+     "do": "Claude Desktop の入力欄でプロンプト QS-1 を選んで送る",
+     "see": "AI が place_time を 2026-01-01〜2026-12-31 で呼び、場所ごとの合計の時間を受け取る"
+    },
+    {
+     "do": "AI の答えを読む",
+     "see": "「自宅 4,800 時間、会社 1,900 時間…」と、気持ちの記録は外部 AI には承認されていないので読めなかったという一言"
+    },
+    {
+     "do": "「3 点」と言う",
+     "see": "AI が record_rating を呼び、ratings.jsonl に QS-1・3 点が 1 行残る"
+    },
+    {
+     "do": "開発の PC で tools/question-set.sh を走らせる",
+     "see": "QS-1  揃っている  承認なし: 外部 AI=subjective"
+    }
+   ],
+   "outcome": "場所は答えられたが、気持ちが抜けたのは承認していないから（収集の不足ではない）と分かり、主観を外部 AI に承認するか、ローカル AI で聞くかを決められる",
+   "without": "AI から記録を読む手段が無く、成功条件 2 を試せない。点が低くても原因を分けられない",
+   "refs": {
+    "requirements": [
+     "まとめて渡すツールで、長い期間を小さく渡す",
+     "固定した 10 問をプロンプトとして持ち、本人の採点を手元に残す",
+     "成功条件 2 の 10 問ごとに、要る種類が揃っているかを本体が返す"
+    ],
+    "decisions": [
+     "Q2",
+     "Q3"
+    ]
+   }
+  }
+ ],
+ "walkthroughs": [
+  {
+   "id": "W1",
+   "title": "ローカル AI の資格情報を、外部の AI のアプリに設定し間違える",
+   "feature": "role",
+   "scene": "本人が Claude Desktop（外部 AI）の設定で AI の衛星を起動するつもりで、手元にあったローカル AI の資格情報を credential set に入れてしまう。",
+   "values": "illustrative",
+   "figure": {
+    "kind": "table",
+    "form": "decision",
+    "caption": "起動の指定と入れた資格情報の組み合わせ",
+    "head": [
+     "起動の指定",
+     "入れた資格情報",
+     "結果"
+    ],
+    "rows": [
+     [
+      "指定なし",
+      "外部 AI",
+      "動く。外部 AI の 8 種類を読む"
+     ],
+     [
+      "指定なし",
+      "ローカル AI",
+      "止まる。「ローカル AI のもので、外部 AI として動く設定と合わない」"
+     ],
+     [
+      "--as local",
+      "ローカル AI",
+      "動く。ローカル AI の 15 種類を読む"
+     ],
+     [
+      "--as local",
+      "外部 AI",
+      "止まる"
+     ],
+     [
+      "指定なし",
+      "読書ログ（ほかの衛星）",
+      "止まる。me のほかは呼ばない"
+     ]
+    ]
+   },
+   "cases": [
+    {
+     "label": "指定なしでローカル AI の資格情報を入れた",
+     "outcome": "ok",
+     "result": "記録を 1 件も読まずに止まり、理由が出る。主観や写真は外へ出ない"
+    },
+    {
+     "label": "外部の AI のアプリの設定に --as local まで書いた",
+     "outcome": "problem",
+     "result": "ローカル AI として動き、主観・写真を含む 15 種類が提供元に送られうる"
+    }
+   ],
+   "why": "AI の衛星は起動のたびに本体の me で資格情報の衛星を確かめ、起動の指定と比べる。ただし AI のアプリのモデルがどこで動くかは見えないので、指定そのものが誤っていれば止められない。",
+   "conditions": {
+    "occurs_when": [
+     "外部の AI のアプリの設定に --as local とローカル AI の資格情報の両方がある"
+    ],
+    "not_when": [
+     "--as local を書いていない（指定なしは外部 AI として動く）",
+     "ローカル AI の資格情報をローカル AI のアプリにだけ設定している"
+    ]
+   },
+   "exceptions": [
+    {
+     "text": "説明用の組み合わせ。本人が実際に使うアプリは Q2 の答えで決まる",
+     "refs": {
+      "decisions": [
+       "Q2"
+      ]
+     }
+    }
+   ],
+   "decisions": [],
+   "refs": {
+    "requirements": [
+     "外部 AI として動くのが既定で、ローカル AI として動くには明示の指定が要る"
+    ],
+    "scenarios": [
+     "指定なしでローカル AI の資格情報を読むと、記録を読まずに止まる",
+     "ローカル AI と明示しても、外部 AI の資格情報なら止まる",
+     "AI でない衛星の資格情報では動かない"
+    ]
+   }
+  },
+  {
+   "id": "W2",
+   "title": "1 年分のアプリの利用を聞く",
+   "feature": "tools",
+   "scene": "本人が QS-7（いちばん時間を使ったアプリ・サイトは何か）を投げ、AI が 1 年分の PC のアプリの時間を集めようとする。",
+   "values": "illustrative",
+   "figure": {
+    "kind": "table",
+    "form": "sequence",
+    "caption": "AI の呼び方と、本体の台帳に残る行（件数は説明用）",
+    "head": [
+     "AI の呼び方",
+     "結果",
+     "台帳に残る記録の行"
+    ],
+    "rows": [
+     [
+      "pc_app_time を 1 年で 1 回",
+      "上限 31 日を越えるので断る。本体に聞かない",
+      "0"
+     ],
+     [
+      "pc_app_time を 31 日ずつ 12 回",
+      "12 回とも返る。AI が足し合わせる",
+      "1 年分のウィンドウの記録の件数"
+     ],
+     [
+      "pc_app_time を直近 31 日で 1 回",
+      "返る",
+      "31 日分の件数"
+     ]
+    ]
+   },
+   "cases": [
+    {
+     "label": "AI が 1 年を 1 回で求めた",
+     "outcome": "neutral",
+     "result": "エラーに上限の日数が出て、AI が期間を分けるか、短い期間で答える"
+    },
+    {
+     "label": "AI が 31 日ずつ 12 回呼んだ",
+     "outcome": "problem",
+     "result": "上限は 1 回ごとなので 1 年分が読め、そのぶんの行が消せない台帳に残る（IMP-01）"
+    },
+    {
+     "label": "AI が直近 1 か月で答えた",
+     "outcome": "ok",
+     "result": "台帳の行は 31 日分で済む"
+    }
+   ],
+   "why": "期間の上限は 1 回の呼び出しごとに当たり、呼び出しの回数は数えない。衛星向けの API は論理ソースで絞れず、読んだ記録は 1 件ごとに台帳に残る。",
+   "conditions": {
+    "occurs_when": [
+     "AI が長い期間を短く分けて何度も呼ぶ"
+    ],
+    "not_when": [
+     "AI が 1 回で答える・直近の期間で答える"
+    ]
+   },
+   "exceptions": [
+    {
+     "text": "説明用の値。実際の 1 年分のウィンドウの記録の件数は数えていない",
+     "refs": {}
+    }
+   ],
+   "decisions": [
+    "IMP-01"
+   ],
+   "refs": {
+    "requirements": [
+     "まとめて渡すツールで、長い期間を小さく渡す"
+    ],
+    "scenarios": [
+     "PC と携帯のアプリの時間とサイトは 31 日を越える期間を断る"
+    ],
+    "decisions": [
+     "D6"
+    ]
+   }
+  }
+ ],
+ "impact": {
+  "overview": "本人の PC の AI のアプリが AI の衛星を通して承認された種類の記録を読めるようになる（Claude Desktop で資格情報を読め、プロンプトを出せることは確認バッチで確かめる）。外部 AI に渡った記録は戻らない。携帯の AI のアプリからは使えず、place_periods を除いて 1 回のツールで読める期間には上限がある。既存の操作でできなくなるものは、この分析では見つけていない。",
+  "problem": "成功条件 2（AI に記録を読ませて問いに答えさせる）は、本体が衛星向けの API を AI の資格情報に開いた後も、AI のアプリから呼ぶものが無いので 1 度も試せていない。",
+  "depth": "full",
+  "depth_why": "止める規則（起動しない・断る・返さない）と、MODIFIED の Requirement を持つ",
+  "memory": [
+   {
+    "kind": "data_flow",
+    "text": "記録は 本体 → AI の衛星（本人の PC）→ AI のアプリ と流れ、外部 AI ならさらに提供元のクラウドへ送られる。AI の衛星は、採点の答えの文を除いて記録をファイルに書かない。",
+    "why": "外部 AI に渡るのは承認された種類だけ。多くのツールは呼んだ期間の分だけだが、place_periods は全期間の場所の要約を返す",
+    "refs": {
+     "requirements": [
+      "AI の衛星は本体と別のプログラムで、衛星向けの API だけを読む",
+      "衛星には、読む承認のある種類の記録だけを返す"
+     ],
+     "decisions": [
+      "Q3"
+     ]
+    }
+   },
+   {
+    "kind": "data_flow",
+    "text": "本人の PC に、呼び出しのログ calls.jsonl（中身なし）と採点 ratings.jsonl（AI の答えの文を含む）が残る。",
+    "why": "採点の答えの文は記録の中身を含みうるので、PC の外へ出さない",
+    "refs": {
+     "requirements": [
+      "ツールの呼び出しを、本人の PC の手元の追記のみのログに残す",
+      "固定した 10 問をプロンプトとして持ち、本人の採点を手元に残す"
+     ],
+     "decisions": [
+      "D9",
+      "D10"
+     ]
+    }
+   },
+   {
+    "kind": "one_way_door",
+    "text": "外部 AI に渡った記録は、承認を取り消しても提供元から戻らない。",
+    "why": "どの種類を渡すかは本人が決める（Q3）。取り違えで渡すのを減らすのが Q4",
+    "refs": {
+     "requirements": [
+      "衛星には、読む承認のある種類の記録だけを返す"
+     ],
+     "decisions": [
+      "Q3",
+      "Q4"
+     ]
+    }
+   },
+   {
+    "kind": "one_way_door",
+    "text": "AI の衛星が読んだ記録は、本体の読み出しの台帳に 1 件ごとに残り、消せない。",
+    "why": "期間の上限と結果の使い回しで、行が積み上がるのを抑える",
+    "refs": {
+     "requirements": [
+      "外部 AI とローカル AI は、ほかの衛星と同じ衛星向けの API・承認・台帳で記録を読む"
+     ],
+     "decisions": [
+      "D6",
+      "D7"
+     ]
+    }
+   }
+  ],
+  "targets": [
+   {
+    "id": "T1",
+    "kind": "code",
+    "name": "資格情報マネージャの読み書きの境界（crates/winsvc/src/credential.rs）",
+    "change": "名前を引数に取る関数に広げ、拠点外の鍵の関数はそれを呼ぶ形にする",
+    "searched": "read_offsite_key・write_offsite_key と credential.rs の名前で crates と tools を検索した",
+    "refs": {
+     "requirements": [
+      "資格情報は AI のアプリの設定に書かず、利用者だけが読める保管場所から読む"
+     ],
+     "decisions": [
+      "D3"
+     ]
+    }
+   },
+   {
+    "id": "T2",
+    "kind": "api",
+    "name": "本体の内部の API GET /question-set と docs/openapi.json",
+    "change": "内部の API を 1 つ足す。衛星向けの契約は変えない",
+    "searched": "router（crates/server/src/lib.rs）と読み出しの記録の middleware（access_log.rs）の認可の分け方を読み、docs/openapi.json を触る走っている change を impact_deps で探した",
+    "refs": {
+     "requirements": [
+      "成功条件 2 の 10 問ごとに、要る種類が揃っているかを本体が返す"
+     ],
+     "decisions": [
+      "D11"
+     ]
+    }
+   },
+   {
+    "id": "T3",
+    "kind": "data",
+    "name": "衛星の読み出しの台帳（読んだ記録の行）",
+    "change": "表は変えない。AI の衛星が使い始めると、行の増え方が変わる",
+    "searched": "design の Risks の見積もりと、satellite_read.rs の used の行の書き方を読んだ。台帳を読む側として本体の書き出し（export.rs）を読んだ",
+    "refs": {
+     "requirements": [
+      "外部 AI とローカル AI は、ほかの衛星と同じ衛星向けの API・承認・台帳で記録を読む"
+     ],
+     "decisions": [
+      "D6",
+      "D7"
+     ]
+    }
+   },
+   {
+    "id": "T4",
+    "kind": "auth",
+    "name": "外部 AI・ローカル AI の資格情報と最初の承認",
+    "change": "承認は変えない。AI の資格情報が実際に使われ、承認された種類が AI に渡り始める",
+    "searched": "最初の承認の移行（satellite_kinds.sql）と、種類と論理ソースの表の試験を読んだ",
+    "refs": {
+     "requirements": [
+      "外部 AI とローカル AI は、最初の承認を 1 回だけ持つ"
+     ],
+     "decisions": [
+      "Q3"
+     ]
+    }
+   },
+   {
+    "id": "T5",
+    "kind": "file",
+    "name": "本人の PC の calls.jsonl・ratings.jsonl と AI のアプリの設定ファイル",
+    "change": "新しく置く",
+    "searched": "calls.jsonl・ratings.jsonl の名前で repo を探した（新しいファイル）",
+    "refs": {
+     "requirements": [
+      "ツールの呼び出しを、本人の PC の手元の追記のみのログに残す",
+      "固定した 10 問をプロンプトとして持ち、本人の採点を手元に残す"
+     ],
+     "decisions": [
+      "D9",
+      "D10"
+     ]
+    },
+    "no_dependents_why": "新しく置くファイルで、本体・ほかの部品・運用のスクリプトのどれも読まない。repo で calls.jsonl・ratings.jsonl の名前を探して見つからなかった"
+   },
+   {
+    "id": "T6",
+    "kind": "lifecycle",
+    "name": "CI の Windows の job（.github/workflows/ci.yml）",
+    "change": "資格情報マネージャと AI の衛星の試験を Windows の job に足す",
+    "searched": "ci.yml を触る走っている change を impact_deps で探した",
+    "refs": {
+     "requirements": [
+      "資格情報は AI のアプリの設定に書かず、利用者だけが読める保管場所から読む"
+     ],
+     "decisions": [
+      "D3"
+     ]
+    }
+   },
+   {
+    "id": "T7",
+    "kind": "data",
+    "name": "(a) の判定に使う種類ごとの記録の時刻",
+    "change": "表は変えない。種類ごとに直近 365 日の記録の有無を引く",
+    "searched": "種類 place に入る論理ソース（s01-place）と、その記録の出来事の時刻がどう決まるかを places.rs で読んだ。stay・app-usage に入る論理ソースと、まとめるツールが数える論理ソースの違い、「出さない」の印の扱いを spec で見比べた",
+    "refs": {
+     "requirements": [
+      "成功条件 2 の 10 問ごとに、要る種類が揃っているかを本体が返す"
+     ],
+     "decisions": [
+      "D11"
+     ]
+    }
+   },
+   {
+    "id": "T8",
+    "kind": "data",
+    "name": "携帯のアプリの利用の集計の記録（c01-app-usage-rollup）",
+    "change": "表は変えない。phone_app_time と day がこの記録を足し合わせ始める",
+    "searched": "収集アプリの AppUsageRollupSourceAdapter.kt と AppUsageRollupRecord.kt で、粒度と積み方を読んだ",
+    "refs": {
+     "requirements": [
+      "まとめて渡すツールで、長い期間を小さく渡す"
+     ],
+     "decisions": [
+      "D6"
+     ]
+    }
+   }
+  ],
+  "dependencies": [
+   {
+    "id": "D1",
+    "target": "T1",
+    "who": "本体の拠点外のバックアップの鍵（crates/server/src/offsite/key.rs）",
+    "role": "reads",
+    "assumes": "資格情報マネージャの名前 ashiato/offsite-key で鍵を読み書きできる",
+    "holds": "yes",
+    "affects": "拠点外のバックアップの暗号化",
+    "basis": "observed",
+    "evidence": [
+     "E1"
+    ]
+   },
+   {
+    "id": "D2",
+    "target": "T1",
+    "who": "unsafe を許す場所の検査（tools/check-unsafe-scope.sh）",
+    "role": "reads",
+    "assumes": "unsafe を許すファイルは決まった 3 つだけ",
+    "holds": "yes",
+    "affects": "CI の検査",
+    "basis": "observed",
+    "evidence": [
+     "E2"
+    ]
+   },
+   {
+    "id": "D3",
+    "target": "T2",
+    "who": "読み出しの記録の middleware（crates/server/src/access_log.rs）",
+    "role": "writes",
+    "assumes": "内部の API は既定で記録に残り、API キーは許した道のほかは 403、衛星の資格情報は 403",
+    "holds": "yes",
+    "affects": "GET /question-set の認可と読み出しの記録",
+    "basis": "observed",
+    "evidence": [
+     "E3"
+    ]
+   },
+   {
+    "id": "D4",
+    "target": "T2",
+    "who": "走っている change ch45-backup-controls-web（バックアップの画面）",
+    "role": "writes",
+    "assumes": "docs/openapi.json と crates/server の router を自分だけが変える",
+    "holds": "unknown",
+    "affects": "先に merge した側の後で、もう一方が docs/openapi.json を作り直す手間",
+    "basis": "observed",
+    "evidence": [
+     "E4"
+    ],
+    "verify": "後から merge する側で openapi の生成をやり直し、契約の検査が通ることを確かめる"
+   },
+   {
+    "id": "D5",
+    "target": "T6",
+    "who": "走っている change ch46-production-like-runtime-tests",
+    "role": "writes",
+    "assumes": "ci.yml の job を自分だけが変える",
+    "holds": "unknown",
+    "affects": "ci.yml の同じ節を両方が変えると衝突を手で解く手間",
+    "basis": "observed",
+    "evidence": [
+     "E5"
+    ],
+    "verify": "ST27 は Windows の job に、ch46 は android と chain の job に足すので、merge のときに衝突の有無を見る"
+   },
+   {
+    "id": "D6",
+    "target": "T3",
+    "who": "導いた結果のエンドポイント（stay-places・place-periods）",
+    "role": "writes",
+    "assumes": "衛星はときどき読むだけで、全期間の材料の行は少ない",
+    "holds": "unknown",
+    "affects": "AI が place_time・day を何度も呼ぶと、1 回ごとに全期間の滞在の行が台帳に足される",
+    "basis": "derived",
+    "evidence": [
+     "E6"
+    ],
+    "leads_to": [
+     "IMP-01"
+    ],
+    "refs": {
+     "requirements": [
+      "外部 AI とローカル AI は、ほかの衛星と同じ衛星向けの API・承認・台帳で記録を読む"
+     ],
+     "scenarios": [
+      "AI の資格情報で導いた結果を読むと、台帳にエンドポイントごとの行が残る"
+     ],
+     "decisions": [
+      "D7"
+     ]
+    }
+   },
+   {
+    "id": "D7",
+    "target": "T4",
+    "who": "最初の承認の移行（migrations/202612031200_satellite_kinds.sql）",
+    "role": "writes",
+    "assumes": "外部 AI は稼働状況を読める",
+    "holds": "yes",
+    "affects": "健康データの許可の記録が外部 AI に渡る",
+    "basis": "observed",
+    "evidence": [
+     "E7",
+     "E8"
+    ]
+   },
+   {
+    "id": "D8",
+    "target": "T7",
+    "who": "登録した場所の記録（crates/server/src/places.rs）",
+    "role": "writes",
+    "assumes": "場所の記録の出来事の時刻は、場所を書いた時刻",
+    "holds": "no",
+    "affects": "1 年より前に登録したきりの場所は、(a) で「不足: place」になる",
+    "basis": "observed",
+    "evidence": [
+     "E9"
+    ],
+    "leads_to": [
+     "IMP-03"
+    ]
+   },
+   {
+    "id": "D9",
+    "target": "T1",
+    "who": "Claude Desktop が起動した AI の衛星",
+    "role": "reads",
+    "assumes": "AI のアプリが起動したプロセスから、ログインしている利用者として資格情報マネージャを読める",
+    "holds": "unknown",
+    "affects": "読めなければ AI の衛星が起動できない（D3（仮）の反転条件）",
+    "basis": "unconfirmed",
+    "evidence": [
+     "E10"
+    ],
+    "verify": "確認バッチ 12.1 で、本人の PC の Claude Desktop から whoami が外部 AI を返すかを見る"
+   },
+   {
+    "id": "D10",
+    "target": "T8",
+    "who": "携帯の収集アプリの利用の集計の取り込み",
+    "role": "writes",
+    "assumes": "phone_app_time は 1 日ごとのまとめが 1 日 1 件だけある前提で足す",
+    "holds": "no",
+    "affects": "年・月・週・日の 4 粒度の箱と、育ち途中の日の箱の版が全部足され、アプリの時間が実際の何倍にもなる",
+    "basis": "observed",
+    "evidence": [
+     "E11",
+     "E12",
+     "E13"
+    ],
+    "leads_to": [
+     "IMP-05"
+    ]
+   },
+   {
+    "id": "D11",
+    "target": "T3",
+    "who": "本体の書き出し（crates/server/src/export.rs）",
+    "role": "reads",
+    "assumes": "台帳の行は書き出しの zip に全部入る",
+    "holds": "yes",
+    "affects": "台帳の行が増えると、書き出しの zip の大きさと所要時間も増える",
+    "basis": "observed",
+    "evidence": [
+     "E14"
+    ],
+    "leads_to": [
+     "IMP-01"
+    ]
+   },
+   {
+    "id": "D12",
+    "target": "T7",
+    "who": "種類と論理ソースの対応（最初の移行）",
+    "role": "writes",
+    "assumes": "10 問が要る種類には、記録を入れる論理ソースがある",
+    "holds": "no",
+    "affects": "health と person には論理ソースが無く、QS-2・QS-6・QS-9 は必ず「不足」になる",
+    "basis": "observed",
+    "evidence": [
+     "E15"
+    ],
+    "leads_to": [
+     "IMP-07"
+    ]
+   }
+  ],
+  "evidence": [
+   {
+    "id": "E1",
+    "source": "code",
+    "loc": "crates/server/src/offsite/key.rs:96",
+    "quote": "ashiato_winsvc::read_offsite_key()"
+   },
+   {
+    "id": "E2",
+    "source": "ops",
+    "loc": "tools/check-unsafe-scope.sh:10",
+    "quote": "ALLOWED=(crates/collector-windows/src/secret.rs crates/installer/src/console.rs crates/winsvc/src/credential.rs)"
+   },
+   {
+    "id": "E3",
+    "source": "code",
+    "loc": "crates/server/src/access_log.rs:310",
+    "quote": "Some(Caller::ApiToken) if !collector_allows(req.method(), &route) => Verdict::Forbidden,"
+   },
+   {
+    "id": "E4",
+    "source": "story",
+    "loc": "openspec/changes/ch45-backup-controls-web/tasks.md:58",
+    "quote": "`GET /backup/settings`"
+   },
+   {
+    "id": "E5",
+    "source": "story",
+    "loc": "openspec/changes/ch46-production-like-runtime-tests/tasks.md:31",
+    "quote": "`.github/workflows/ci.yml`（`notClass` の 1 つと `chain` の 1 段）"
+   },
+   {
+    "id": "E6",
+    "source": "design",
+    "loc": "openspec/changes/st27-ai-satellite/design.md:174",
+    "quote": "約 3,700 行が増える"
+   },
+   {
+    "id": "E7",
+    "source": "code",
+    "loc": "migrations/202612031200_satellite_kinds.sql:261",
+    "quote": "('ashiato.ai-external', 'operation'),"
+   },
+   {
+    "id": "E8",
+    "source": "test",
+    "loc": "crates/server/src/st38_registry_tests.rs:75",
+    "quote": "\"c01-health-permission\""
+   },
+   {
+    "id": "E9",
+    "source": "code",
+    "loc": "crates/server/src/places.rs:1304",
+    "quote": "written_at: row.event_time.with_timezone(&offset),"
+   },
+   {
+    "id": "E10",
+    "source": "design",
+    "loc": "openspec/changes/st27-ai-satellite/design.md:170",
+    "quote": "P8 は未確認"
+   },
+   {
+    "id": "E11",
+    "source": "code",
+    "loc": "collector-android/app/src/main/kotlin/dev/ashiato/collector/AppUsageRollupSourceAdapter.kt:17",
+    "quote": "val ROLLUP_IMPORT_ORDER: List<UsageGranularity> = listOf("
+   },
+   {
+    "id": "E12",
+    "source": "code",
+    "loc": "collector-android/app/src/main/kotlin/dev/ashiato/collector/AppUsageRollupSourceAdapter.kt:304",
+    "quote": "育っている途中の箱は原文が変わるので、そのときは別の 1 件として積む"
+   },
+   {
+    "id": "E13",
+    "source": "code",
+    "loc": "collector-android/app/src/main/kotlin/dev/ashiato/collector/AppUsageRollupRecord.kt:79",
+    "quote": "put(\"granularity\", JsonPrimitive(granularity.key))"
+   },
+   {
+    "id": "E14",
+    "source": "code",
+    "loc": "crates/server/src/export.rs:780",
+    "quote": "\"satellite_read_request\","
+   },
+   {
+    "id": "E15",
+    "source": "test",
+    "loc": "crates/server/src/st38_registry_tests.rs:44",
+    "quote": "const SOURCE_KINDS"
+   }
+  ],
+  "lost": [],
+  "lost_none": "本体に足すのは内部の API 1 つで、既存のエンドポイント・承認・画面の操作は変えない。資格情報マネージャの境界は名前を引数に取るだけで、拠点外の鍵の名前と振る舞いは変えない。この分析では、できなくなる既存の操作を見つけていない。",
+  "situations": [
+   {
+    "id": "normal",
+    "applies": true,
+    "can": "Claude Desktop が資格情報を読め、プロンプトを出せれば（確認バッチ 12.1 で確かめる）、本人の PC から 10 問を投げ、承認された種類で答えさせ、採点を残す",
+    "cannot": "携帯の AI のアプリから使う。1 回のツールで量の多い種類を 7 日（アプリとサイトのまとめは 31 日）を越えて読む。QS-2・QS-6・QS-9 は人物・健康の記録を入れる論理ソースがまだ無いので、要るデータが揃わない",
+    "basis": "unconfirmed",
+    "refs": {
+     "requirements": [
+      "AI の衛星は本体と別のプログラムで、衛星向けの API だけを読む",
+      "衛星向けの API を写すツールで、記録と導いた結果を読める",
+      "まとめて渡すツールで、長い期間を小さく渡す"
+     ],
+     "decisions": [
+      "Q1",
+      "D3",
+      "D10"
+     ]
+    }
+   },
+   {
+    "id": "update",
+    "applies": true,
+    "can": "本体を更新しても、衛星向けの契約 v1 の中なら AI の衛星はそのまま読める。AI の衛星は実行ファイルを置き直せば更新できる",
+    "cannot": "Claude Desktop の更新で MCP の取り決めが変わると、自前の実装が合わず繋がらなくなりうる（D4（仮）の反転条件）",
+    "basis": "derived",
+    "refs": {
+     "requirements": [
+      "AI の衛星は本体と別のプログラムで、衛星向けの API だけを読む"
+     ],
+     "decisions": [
+      "D4"
+     ]
+    }
+   },
+   {
+    "id": "rollback",
+    "applies": true,
+    "can": "本体をこの Story の前の版に戻しても、AI の衛星は衛星向けの API v1 だけを使うので読める",
+    "cannot": "前の版の本体には GET /question-set が無いので、tools/question-set.sh は失敗する",
+    "basis": "derived",
+    "refs": {
+     "requirements": [
+      "成功条件 2 の 10 問ごとに、要る種類が揃っているかを本体が返す"
+     ]
+    }
+   },
+   {
+    "id": "carryover",
+    "applies": true,
+    "can": "これまでの記録・承認・「出さない」の印をそのまま使って読む。本人が取り消した承認は戻らない",
+    "cannot": "1 年より前に登録したきりの場所は、(a) で揃っていないと出る（IMP-03）",
+    "basis": "derived",
+    "refs": {
+     "requirements": [
+      "外部 AI とローカル AI は、最初の承認を 1 回だけ持つ",
+      "成功条件 2 の 10 問ごとに、要る種類が揃っているかを本体が返す"
+     ]
+    }
+   },
+   {
+    "id": "mixed",
+    "applies": true,
+    "can": "本体と別の PC の Claude Desktop から、私設網の https の接続先で読む。外部 AI とローカル AI を同じ PC で別々に設定する",
+    "cannot": "別の PC から http の接続先で繋ぐ（起動しない）",
+    "basis": "spec",
+    "refs": {
+     "requirements": [
+      "AI の衛星は、接続先が loopback 以外で暗号化されていない形のとき起動しない",
+      "外部 AI として動くのが既定で、ローカル AI として動くには明示の指定が要る"
+     ],
+     "decisions": [
+      "Q2"
+     ]
+    }
+   },
+   {
+    "id": "recovery",
+    "applies": true,
+    "can": "資格情報を取り消して発行し直し、credential set で入れ直す",
+    "cannot": "PC を作り直す・失うと、採点と呼び出しのログは本体のバックアップに無いので戻らない（IMP-02）",
+    "basis": "derived",
+    "refs": {
+     "requirements": [
+      "資格情報は AI のアプリの設定に書かず、利用者だけが読める保管場所から読む",
+      "固定した 10 問をプロンプトとして持ち、本人の採点を手元に残す"
+     ],
+     "decisions": [
+      "D10"
+     ]
+    }
+   }
+  ],
+  "rules": [
+   {
+    "id": "R1",
+    "kind": "停止",
+    "rule": "接続先が loopback 以外で http: なら起動しない",
+    "target": "資格情報と記録がネットワークに平文で流れること",
+    "legit": "この分析では見つけていない。PC の収集アプリが同じ決まりで、本体は私設網の https で届く前提",
+    "blocks_legit": false,
+    "basis": "derived",
+    "refs": {
+     "requirements": [
+      "AI の衛星は、接続先が loopback 以外で暗号化されていない形のとき起動しない"
+     ],
+     "decisions": [
+      "D15"
+     ]
+    }
+   },
+   {
+    "id": "R2",
+    "kind": "停止",
+    "rule": "起動の指定と資格情報の衛星が合わなければ、記録を読まずに止まる",
+    "target": "ローカル AI の資格情報が外部の AI のアプリで読まれること",
+    "legit": "本人がローカル AI のアプリに --as local を書き忘れると、止まる（設定を直せば動く）",
+    "blocks_legit": true,
+    "basis": "spec",
+    "refs": {
+     "requirements": [
+      "外部 AI として動くのが既定で、ローカル AI として動くには明示の指定が要る"
+     ],
+     "decisions": [
+      "Q4",
+      "D5"
+     ]
+    }
+   },
+   {
+    "id": "R3",
+    "kind": "拒否",
+    "rule": "量の多い種類は 7 日、アプリとサイトのまとめは 31 日、ほかは 366 日を越える期間を、本体に聞かずに断る",
+    "target": "1 回の問いで消せない台帳に数十万行を積むこと",
+    "legit": "「この 1 年でいちばん使ったアプリ」を 1 回で読むこと。AI が期間を分けて呼べば読めるが、そのぶん台帳に積む",
+    "blocks_legit": true,
+    "basis": "derived",
+    "refs": {
+     "requirements": [
+      "衛星向けの API を写すツールで、記録と導いた結果を読める",
+      "まとめて渡すツールで、長い期間を小さく渡す"
+     ],
+     "decisions": [
+      "D6"
+     ]
+    }
+   },
+   {
+    "id": "R4",
+    "kind": "拒否",
+    "rule": "手元のログに書けないときは、記録を AI に返さない",
+    "target": "AI に渡した分がログに残らないこと",
+    "legit": "ディスクが一杯・フォルダを書き込めないとき、AI が答えられない",
+    "blocks_legit": true,
+    "basis": "spec",
+    "refs": {
+     "requirements": [
+      "ツールの呼び出しを、本人の PC の手元の追記のみのログに残す"
+     ],
+     "decisions": [
+      "D9"
+     ]
+    }
+   },
+   {
+    "id": "R5",
+    "kind": "拒否",
+    "rule": "引数・環境変数の資格情報は使わず、保管場所からだけ読む",
+    "target": "資格情報が AI のアプリの設定ファイルに平文で残ること",
+    "legit": "AI のアプリが起動した AI の衛星から資格情報マネージャを読めない環境では止まる。仕様はほかの渡し方を定めていない（読めるかは確かめていない）",
+    "blocks_legit": "unknown",
+    "basis": "unconfirmed",
+    "refs": {
+     "requirements": [
+      "資格情報は AI のアプリの設定に書かず、利用者だけが読める保管場所から読む"
+     ],
+     "decisions": [
+      "D3"
+     ]
+    }
+   },
+   {
+    "id": "R6",
+    "kind": "拒否",
+    "rule": "承認の無い種類は AI に返さない",
+    "target": "本人が許していない種類が AI に渡ること",
+    "legit": "外部 AI に気持ちの問いを投げても、主観は読めない（10 問のどれも主観を要する）",
+    "blocks_legit": true,
+    "basis": "spec",
+    "refs": {
+     "requirements": [
+      "衛星には、読む承認のある種類の記録だけを返す",
+      "外部 AI とローカル AI は、最初の承認を 1 回だけ持つ"
+     ],
+     "decisions": [
+      "Q3"
+     ]
+    }
+   },
+   {
+    "id": "R7",
+    "kind": "拒否",
+    "rule": "GET /question-set は画面のログインのほかを断る",
+    "target": "衛星や収集アプリの資格情報で、種類ごとの収集の有無を知ること",
+    "legit": "この分析では見つけていない。スクリプトは画面のパスワードでログインする",
+    "blocks_legit": false,
+    "basis": "derived",
+    "refs": {
+     "requirements": [
+      "成功条件 2 の 10 問ごとに、要る種類が揃っているかを本体が返す"
+     ]
+    }
+   },
+   {
+    "id": "R8",
+    "kind": "拒否",
+    "rule": "範囲の外の点・知らない問いの採点を断る",
+    "target": "比べられない採点が残ること",
+    "legit": "この分析では見つけていない",
+    "blocks_legit": false,
+    "basis": "derived",
+    "refs": {
+     "requirements": [
+      "固定した 10 問をプロンプトとして持ち、本人の採点を手元に残す"
+     ]
+    }
+   },
+   {
+    "id": "R9",
+    "kind": "制約",
+    "rule": "最初の承認は 1 回だけ入れ、取り消した承認は戻さない。登録簿の外した衛星と資格情報の行は消さない",
+    "target": "本人が取り消した承認が勝手に戻ること",
+    "legit": "この分析では見つけていない",
+    "blocks_legit": false,
+    "basis": "spec",
+    "refs": {
+     "requirements": [
+      "外部 AI とローカル AI は、最初の承認を 1 回だけ持つ",
+      "衛星の登録簿を持ち、「外部 AI」と「ローカル AI」が最初から登録されている"
+     ]
+    }
+   },
+   {
+    "id": "R10",
+    "kind": "制約",
+    "rule": "AI の衛星は衛星向けの API の 4 つのエンドポイントだけを呼び、ほかへリクエストを出さない。読んだ記録は、採点の答えの文を除いてファイルに書かない",
+    "target": "AI の衛星が内部の API や別の宛先から記録を読む・写しを残すこと",
+    "legit": "この分析では見つけていない。読みに要るエンドポイントは衛星向けの API に揃っている",
+    "blocks_legit": false,
+    "basis": "derived",
+    "refs": {
+     "requirements": [
+      "AI の衛星は本体と別のプログラムで、衛星向けの API だけを読む"
+     ],
+     "decisions": [
+      "D1"
+     ]
+    }
+   },
+   {
+    "id": "R11",
+    "kind": "拒否",
+    "rule": "AI の資格情報も、承認・「出さない」の印・台帳をほかの衛星と同じに通る。外した衛星・取り消した資格情報では読めない",
+    "target": "AI だけが門を通らずに記録を読むこと",
+    "legit": "この分析では見つけていない",
+    "blocks_legit": false,
+    "basis": "spec",
+    "refs": {
+     "requirements": [
+      "外部 AI とローカル AI は、ほかの衛星と同じ衛星向けの API・承認・台帳で記録を読む"
+     ],
+     "scenarios": [
+      "「出さない」の印を付けた記録は、外部 AI にも返らない"
+     ]
+    }
+   }
+  ],
+  "scenarios": [
+   {
+    "id": "S1",
+    "rule": "R2",
+    "goal": "ローカル AI のアプリで主観まで読ませたい",
+    "initial": "ローカル AI の資格情報を --as local で入れたが、アプリの設定の args に --as local を書き忘れた",
+    "action": "AI のアプリを起動し直す",
+    "trigger": "指定なしは外部 AI として動き、外部 AI 用の名前を読む",
+    "result": "外部 AI 用の資格情報が無いか合わないので止まり、理由が標準エラーに出る",
+    "lost": "設定を直すまで AI の衛星が動かない",
+    "decision": "Q4 の答え（明示の指定を求めるか）",
+    "occurs_when": [
+     "ローカル AI のアプリの設定に --as local が無い"
+    ],
+    "not_when": [
+     "設定に --as local を書いている"
+    ],
+    "basis": "spec",
+    "refs": {
+     "requirements": [
+      "外部 AI として動くのが既定で、ローカル AI として動くには明示の指定が要る"
+     ],
+     "scenarios": [
+      "ローカル AI と明示しても、外部 AI の資格情報なら止まる"
+     ],
+     "decisions": [
+      "Q4"
+     ]
+    }
+   },
+   {
+    "id": "S2",
+    "rule": "R3",
+    "goal": "この 1 年でいちばん使ったアプリを知りたい（QS-7）",
+    "initial": "1 年分のウィンドウとアプリの利用の記録がある",
+    "action": "QS-7 を投げる",
+    "trigger": "pc_app_time と phone_app_time は 31 日を越える期間を断る",
+    "result": "AI は 1 回では 1 年分を読めず、31 日ずつ呼ぶか、短い期間で答える",
+    "lost": "1 回で 1 年分を読むこと。分けて呼ぶと、そのぶん台帳に行が積まれる",
+    "decision": "上限と台帳の行の積み上がりを受け入れるか（IMP-01）",
+    "occurs_when": [
+     "問いが 31 日より長い期間のアプリ・サイトを要する"
+    ],
+    "not_when": [
+     "直近 1 か月で足りる問い",
+     "場所ごとの時間（366 日まで）で足りる問い"
+    ],
+    "basis": "derived",
+    "imp": "IMP-01",
+    "refs": {
+     "requirements": [
+      "まとめて渡すツールで、長い期間を小さく渡す"
+     ],
+     "scenarios": [
+      "PC と携帯のアプリの時間とサイトは 31 日を越える期間を断る"
+     ],
+     "decisions": [
+      "D6"
+     ]
+    }
+   },
+   {
+    "id": "S3",
+    "rule": "R4",
+    "goal": "AI に問いに答えさせたい",
+    "initial": "PC のディスクが一杯で、calls.jsonl に書けない",
+    "action": "問いを投げ、AI がツールを呼ぶ",
+    "trigger": "ログに書けないときは記録を返さない",
+    "result": "ツールが「手元のログに書けない」のエラーを返し、AI は記録なしで答える",
+    "lost": "空きを作るまで AI が記録を読めない",
+    "decision": "なし（AI に渡した分を必ずログに残す側を取った）",
+    "occurs_when": [
+     "状態のフォルダに書けない"
+    ],
+    "not_when": [
+     "書ける"
+    ],
+    "basis": "spec",
+    "refs": {
+     "requirements": [
+      "ツールの呼び出しを、本人の PC の手元の追記のみのログに残す"
+     ],
+     "scenarios": [
+      "ログに書けないときは、記録を返さない"
+     ],
+     "decisions": [
+      "D9"
+     ]
+    }
+   },
+   {
+    "id": "S4",
+    "rule": "R5",
+    "goal": "Claude Desktop で AI の衛星を使い始めたい",
+    "initial": "credential set で資格情報マネージャに入れた",
+    "action": "Claude Desktop を起動し直す",
+    "trigger": "資格情報は保管場所からだけ読む",
+    "result": "読めれば動く。読めない環境なら止まり、ほかの渡し方は無い（確かめていない）",
+    "lost": "読めない環境では AI の衛星を使えない",
+    "decision": "D3（仮）の反転条件（利用者だけが読めるファイルに置く）",
+    "occurs_when": [
+     "AI のアプリが起動したプロセスから資格情報マネージャを読めない"
+    ],
+    "not_when": [
+     "読める（確認バッチ 12.1 で確かめる）"
+    ],
+    "basis": "unconfirmed",
+    "refs": {
+     "requirements": [
+      "資格情報は AI のアプリの設定に書かず、利用者だけが読める保管場所から読む"
+     ],
+     "decisions": [
+      "D3"
+     ]
+    }
+   },
+   {
+    "id": "S5",
+    "rule": "R6",
+    "goal": "外部 AI に QS-1（いちばん長く居た場所と、そのときの気持ち）を答えさせたい",
+    "initial": "外部 AI は最初の承認のまま（主観なし）",
+    "action": "Claude Desktop から QS-1 を投げる",
+    "trigger": "承認の無い種類は返さない",
+    "result": "場所は答えるが、気持ちは「承認されていない」で読めない",
+    "lost": "外部 AI で気持ちまで答えること",
+    "decision": "Q3（最初の承認のまま渡すか）。主観を外部 AI に承認するかは本人が設定画面で決める",
+    "occurs_when": [
+     "外部 AI に主観を承認していない"
+    ],
+    "not_when": [
+     "ローカル AI で聞く",
+     "本人が主観を外部 AI に承認した"
+    ],
+    "basis": "spec",
+    "refs": {
+     "requirements": [
+      "衛星には、読む承認のある種類の記録だけを返す"
+     ],
+     "scenarios": [
+      "外部 AI は最初の承認に無い種類を読めない"
+     ],
+     "decisions": [
+      "Q3"
+     ]
+    }
+   }
+  ],
+  "findings": [
+   {
+    "id": "IMP-01",
+    "severity": "medium",
+    "status": "open",
+    "title": "期間の上限は 1 回ごとで、分けて呼ぶと台帳に積み上がる",
+    "text": "上限は 1 回の呼び出しに当たり、回数は数えない。31 日ずつ 12 回呼べば 1 年分を読め、その件数だけ消せない台帳に残る。stay-places はページの最後の滞在までの材料をページごとに足すので、1 年の place_time 1 回で 8,000 行を越えうる。",
+    "basis": "derived",
+    "derived": "期間の上限は 1 回ごと（D6（仮））、読んだ記録は 1 件ごとに台帳に残る（satellite-platform）。だから分けて呼べば上限を越えた分も台帳に積む",
+    "undefined": "1 回の問い・1 日あたりで読む量の上限。仕様は決めていない",
+    "feasibility": "unverified",
+    "unknowns": [
+     "AI が実際に期間を分けて何度も呼ぶかは確かめていない",
+     "本番の 1 年分のウィンドウとアプリの利用の件数は数えていない",
+     "台帳の行が増えたとき、DB とバックアップの大きさがどれだけ増えるかは確かめていない",
+     "1 年の place_time 1 回の行数は、レビューがコードから見積もった値で、実物で数えていない",
+     "書き出しの zip の大きさと所要時間がどれだけ増えるかは確かめていない"
+    ],
+    "options": [
+     {
+      "label": "このまま受け入れ、確認バッチ 12.2 で台帳の増え方を数えてから決める"
+     },
+     {
+      "label": "AI の衛星に、1 つのプロセスで読む件数の合計の上限を足す"
+     },
+     {
+      "label": "本体に論理ソースで絞るエンドポイントを足す change にする（D6（仮）の反転条件）"
+     }
+    ],
+    "verify": "確認バッチ 12.2 で、10 問の前後の台帳の行の増え方を数え、design の Risks に書く",
+    "deps": [
+     "D6",
+     "D11"
+    ],
+    "evidence": [
+     "E6",
+     "E14"
+    ],
+    "refs": {
+     "requirements": [
+      "まとめて渡すツールで、長い期間を小さく渡す",
+      "外部 AI とローカル AI は、ほかの衛星と同じ衛星向けの API・承認・台帳で記録を読む"
+     ],
+     "decisions": [
+      "D6",
+      "D7"
+     ]
+    },
+    "harm": {
+     "when": "AI が長い期間の問いに、期間を分けて何度もツールを呼んだとき。",
+     "who": "本人だけ（台帳は本体の中にあり、外には出ない）。",
+     "link": "本体の DB・バックアップ・書き出しの zip の大きさ。読み出しの台帳は消せない。",
+     "unknown": "行が増えたときの DB とバックアップの大きさへの効き方は確かめていない。"
+    }
+   },
+   {
+    "id": "IMP-02",
+    "severity": "medium",
+    "status": "open",
+    "title": "採点の記録は PC にだけあり、PC を失うと 6 か月ごとに比べる材料も失う",
+    "text": "ratings.jsonl と calls.jsonl は本人の PC にだけ置き、本体にも本体のバックアップにも入らない。PC を作り直す・別の PC に移ると、前の回の採点が残らず、6 か月ごとに比べられない。",
+    "basis": "derived",
+    "derived": "採点は repo・GitHub・本体に置かない（要求）。本体のバックアップは本体の DB と状態のフォルダを写すので、PC の手元のファイルは入らない",
+    "undefined": "採点のファイルを写して残す手順。仕様は決めていない",
+    "feasibility": "unverified",
+    "unknowns": [
+     "本人が PC のファイルを別にバックアップしているかは確かめていない"
+    ],
+    "options": [
+     {
+      "label": "受け入れる（本人が自分で写す）"
+     },
+     {
+      "label": "採点のファイルの置き場を本人が選べるようにし、同期するフォルダに置けるようにする"
+     },
+     {
+      "label": "本体に採点を置く change にする（D10（仮）の反転条件）"
+     }
+    ],
+    "verify": "確認バッチ 12.2 で採点した後、ratings.jsonl がどこにあるかを本人が確かめる",
+    "refs": {
+     "requirements": [
+      "固定した 10 問をプロンプトとして持ち、本人の採点を手元に残す",
+      "ツールの呼び出しを、本人の PC の手元の追記のみのログに残す"
+     ],
+     "decisions": [
+      "D10",
+      "D9"
+     ]
+    },
+    "harm": {
+     "when": "PC を作り直す・買い替える・壊れたとき。次の 6 か月の採点で前の回と比べようとして気づく。",
+     "who": "本人だけ。",
+     "link": "NFR-14 の (b) の 6 か月ごとの比べ。",
+     "unknown": "本人の PC のバックアップの有無は確かめていない。"
+    }
+   },
+   {
+    "id": "IMP-03",
+    "severity": "medium",
+    "status": "open",
+    "title": "1 年より前に登録したきりの場所は、(a) で「不足: place」になる",
+    "text": "場所の記録の出来事の時刻は場所を書いた時刻。直近 365 日に場所を登録・書き直していないと、場所があっても QS-1・QS-3・QS-4 が「不足: place」と出て、収集の不足に見える。",
+    "basis": "observed",
+    "derived": "(a) は種類ごとに直近 365 日の出来事の時刻の記録を見る（要求）。場所の記録の時刻は書いた時刻（E9）。だから古い登録だけでは揃っていない",
+    "undefined": "場所のように、一度書いたら続けて効く記録をどう数えるか",
+    "feasibility": "unverified",
+    "unknowns": [
+     "本番の場所の記録が、いつ書かれたかは確かめていない"
+    ],
+    "options": [
+     {
+      "label": "場所は 365 日の線を外し、消していない記録が 1 件でもあれば揃っているにする"
+     },
+     {
+      "label": "このまま受け入れ、表を読むときに本人が場所の行だけ割り引く"
+     }
+    ],
+    "verify": "本番の DB で、消していない場所の記録の最新の時刻を数える",
+    "deps": [
+     "D8"
+    ],
+    "evidence": [
+     "E9"
+    ],
+    "refs": {
+     "requirements": [
+      "成功条件 2 の 10 問ごとに、要る種類が揃っているかを本体が返す"
+     ],
+     "scenarios": [
+      "365 日より前の記録と消した記録は、揃っているに数えない"
+     ],
+     "decisions": [
+      "D11"
+     ]
+    },
+    "harm": {
+     "when": "tools/question-set.sh の表を見て、点の低い問いの原因を分けるとき。",
+     "who": "本人だけ。",
+     "link": "QS-1・QS-3・QS-4 の原因の切り分け（収集の不足と誤って読む）。",
+     "unknown": "本番の場所がいつ登録されたかは確かめていない。"
+    }
+   },
+   {
+    "id": "IMP-04",
+    "severity": "low",
+    "status": "open",
+    "title": "外部 AI の承認の列には、10 問のどれにも subjective が並ぶ",
+    "text": "最初の承認のままなら、(a) の表は 10 問すべてで「承認なし: 外部 AI=subjective」を出す。本人が意図した状態でも毎回出る。",
+    "basis": "derived",
+    "derived": "10 問はどれも主観を要し（要件の表）、外部 AI は主観を最初から承認されていない（PERM-4）",
+    "undefined": "意図して承認していない種類を、表で目立たなくするか",
+    "feasibility": "unverified",
+    "unknowns": [
+     "本人が表をどう読むかは確かめていない"
+    ],
+    "options": [
+     {
+      "label": "Q3 の答えで決まる（主観を外部 AI に承認するかは本人が設定画面で決める）"
+     }
+    ],
+    "verify": "確認バッチ 12.2 で表を読み、紛らわしいかを本人が見る",
+    "refs": {
+     "requirements": [
+      "成功条件 2 の 10 問ごとに、要る種類が揃っているかを本体が返す"
+     ],
+     "decisions": [
+      "Q3"
+     ]
+    },
+    "harm": {
+     "when": "表を読むたび。",
+     "who": "本人だけ。",
+     "link": "なし（表の読みやすさだけ）。",
+     "unknown": "なし。"
+    }
+   },
+   {
+    "id": "IMP-05",
+    "severity": "medium",
+    "status": "open",
+    "title": "携帯のアプリの時間が、粒度と育ち途中の箱を重ねて足し、何倍にもなる",
+    "text": "c01-app-usage-rollup は年・月・週・日の 4 粒度の箱を同じ論理ソースに積み、育ち途中の日の箱も別の 1 件として積む。仕様は粒度も育ち途中の箱も絞らないので、phone_app_time と day の携帯のアプリの時間が実際の何倍にもなり、AI はその数字のまま答える。",
+    "basis": "observed",
+    "derived": "phone_app_time は rollup を数える（要求）。rollup は 4 粒度と途中の版を積む（E11〜E13）。だから重ねて足す",
+    "undefined": "どの粒度・どの版を数えるか。仕様は定めていない",
+    "feasibility": "unverified",
+    "unknowns": [
+     "本番の rollup の粒度ごとの件数と、途中の版がどれだけ積まれているかは数えていない"
+    ],
+    "options": [
+     {
+      "label": "仕様を直す: 日の粒度だけを、アプリと箱の始まりごとに最新の 1 件に畳んで数える（day も同じ）"
+     },
+     {
+      "label": "このまま進め、確認バッチで数字を見てから直す"
+     }
+    ],
+    "verify": "本番の DB で、ある日の c01-app-usage-rollup を粒度ごとに数え、phone_app_time の合計と画面のアプリの利用を比べる",
+    "deps": [
+     "D10"
+    ],
+    "evidence": [
+     "E11",
+     "E12",
+     "E13"
+    ],
+    "refs": {
+     "requirements": [
+      "まとめて渡すツールで、長い期間を小さく渡す"
+     ],
+     "scenarios": [
+      "携帯のアプリの時間は 1 日ごとのまとめから数え、1 回ごとの利用の記録を二重に数えない"
+     ],
+     "decisions": [
+      "D6"
+     ]
+    },
+    "harm": {
+     "when": "QS-7・QS-10 など、携帯のアプリの時間を AI に聞いたとき。",
+     "who": "本人だけ（誤った数字を AI から受け取る）。外部 AI なら誤った数字も提供元に送られる。",
+     "link": "(b) の採点。数字の誤りが渡し方の問題に見える。",
+     "unknown": "本番で何倍になるかは数えていない。"
+    }
+   },
+   {
+    "id": "IMP-06",
+    "severity": "medium",
+    "status": "open",
+    "title": "(a) の「揃っている」は、AI が実際に読める範囲より広い",
+    "text": "(a) は種類の論理ソースのどれかに記録があれば真。「出さない」の印の記録、タイムラインの訪問だけの stay、1 回ごとの利用だけの app-usage でも真になるが、まとめるツールはそれを使わない。表が両方真でも AI は答えられず、原因が「渡し方」に見える。",
+    "basis": "derived",
+    "derived": "(a) の条件（要求）と、まとめるツールが数える論理ソース・印の扱い（要求）が違う",
+    "undefined": "(a) を衛星が読める条件に揃えるか",
+    "feasibility": "unverified",
+    "unknowns": [
+     "本番でどの種類がこの差に当たるかは数えていない"
+    ],
+    "options": [
+     {
+      "label": "(a) の条件を、印を除き、まとめるツールが数える論理ソースに揃える"
+     },
+     {
+      "label": "受け入れ、表を読むときの限界として本人が知っておく"
+     }
+    ],
+    "verify": "本番の DB で、stay と app-usage の論理ソースごとの直近 365 日の件数を数える",
+    "deps": [
+     "D8"
+    ],
+    "refs": {
+     "requirements": [
+      "成功条件 2 の 10 問ごとに、要る種類が揃っているかを本体が返す",
+      "まとめて渡すツールで、長い期間を小さく渡す"
+     ],
+     "decisions": [
+      "D11"
+     ]
+    },
+    "harm": {
+     "when": "点の低い問いの原因を、表で分けるとき。",
+     "who": "本人だけ。",
+     "link": "NFR-14 の収集か渡し方かの切り分け。",
+     "unknown": "本番でどれだけ差が出るかは確かめていない。"
+    }
+   },
+   {
+    "id": "IMP-07",
+    "severity": "low",
+    "status": "open",
+    "title": "QS-2・QS-6・QS-9 は、この Story の後も「不足」と出る",
+    "text": "health と person には記録を入れる論理ソースがまだ無い（健康の取り込みは ST34）。AI を繋いでも 10 問のうち 3 問は要るデータが揃わず、(a) は収集の不足と出る。",
+    "basis": "observed",
+    "derived": "(a) は種類ごとの記録の有無を見る（要求）。health と person の論理ソースは無い（E15）",
+    "undefined": "なし（収集の Story が入れば揃う）",
+    "feasibility": "unverified",
+    "unknowns": [
+     "人物の記録を入れる Story がいつ入るかは確かめていない"
+    ],
+    "options": [
+     {
+      "label": "受け入れる（収集の Story を待つ）"
+     }
+    ],
+    "verify": "確認バッチ 12.2 の表で 3 問が「不足」と出ることを見る",
+    "deps": [
+     "D12"
+    ],
+    "evidence": [
+     "E15"
+    ],
+    "refs": {
+     "requirements": [
+      "成功条件 2 の 10 問ごとに、要る種類が揃っているかを本体が返す"
+     ],
+     "decisions": [
+      "D11"
+     ]
+    },
+    "harm": {
+     "when": "表を読み、3 問の点が低いとき。",
+     "who": "本人だけ。",
+     "link": "NFR-14 の (a)。原因は収集の不足と正しく出る。",
+     "unknown": "なし。"
+    }
+   }
+  ],
+  "acceptance": [
+   {
+    "text": "Scenario が全部通り、縦串で本物の本体に対して全部のツールと tools/question-set.sh が動く",
+    "refs": {}
+   },
+   {
+    "text": "確認バッチ 12.1 で、本人の PC の Claude Desktop から whoami が外部 AI を返し、QS-1〜QS-10 を選べる",
+    "refs": {
+     "decisions": [
+      "D3",
+      "D10"
+     ]
+    }
+   },
+   {
+    "text": "確認バッチ 12.2 で 10 問を投げて採点し、台帳の行の増え方を数えている（IMP-01）",
+    "refs": {
+     "decisions": [
+      "D6"
+     ]
+    }
+   },
+   {
+    "text": "確認バッチ 12.3 で、本番の最長の滞在が 7 日を越えないかを数えている",
+    "refs": {
+     "decisions": [
+      "D8"
+     ]
+    }
+   }
+  ],
+  "scope": {
+   "covers": [
+    {
+     "text": "本人の PC で AI のアプリが起動する AI の衛星と、それが読む衛星向けの API の 4 つのエンドポイント",
+     "refs": {
+      "requirements": [
+       "AI の衛星は本体と別のプログラムで、衛星向けの API だけを読む"
+      ]
+     }
+    },
+    {
+     "text": "10 問の (a) を返す本体の内部の API とスクリプト",
+     "refs": {
+      "requirements": [
+       "成功条件 2 の 10 問ごとに、要る種類が揃っているかを本体が返す"
+      ]
+     }
+    }
+   ],
+   "preconditions": [
+    {
+     "text": "AI のアプリが手元のプログラムを MCP として起動できる（Claude Desktop は公式文書で確かめた）",
+     "refs": {
+      "decisions": [
+       "Q1",
+       "Q2"
+      ]
+     }
+    },
+    {
+     "text": "ローカル AI として動くのは --as local を明示したときだけ。指定なしは外部 AI",
+     "refs": {
+      "requirements": [
+       "外部 AI として動くのが既定で、ローカル AI として動くには明示の指定が要る"
+      ]
+     }
+    },
+    {
+     "text": "接続先は loopback か https のときだけ",
+     "refs": {
+      "requirements": [
+       "AI の衛星は、接続先が loopback 以外で暗号化されていない形のとき起動しない"
+      ]
+     }
+    },
+    {
+     "text": "AI に返るのは承認された種類で「出さない」の印の無い記録だけ。最初の承認は 1 回だけ入る",
+     "refs": {
+      "requirements": [
+       "衛星には、読む承認のある種類の記録だけを返す",
+       "外部 AI とローカル AI は、最初の承認を 1 回だけ持つ",
+       "外部 AI とローカル AI は、ほかの衛星と同じ衛星向けの API・承認・台帳で記録を読む"
+      ]
+     }
+    },
+    {
+     "text": "まとめるツールは本体が位置から作った滞在だけを数え、期間の始まりより 7 日以上前から続く滞在は数えない",
+     "refs": {
+      "requirements": [
+       "まとめて渡すツールで、長い期間を小さく渡す"
+      ]
+     }
+    },
+    {
+     "text": "1 回の応答は 200 件まで。続きのトークンはプロセスが動いている間だけ",
+     "refs": {
+      "requirements": [
+       "衛星向けの API を写すツールで、記録と導いた結果を読める"
+      ]
+     }
+    },
+    {
+     "text": "資格情報は保管場所からだけ読み、Windows でない機械では 0600 のファイルだけ",
+     "refs": {
+      "requirements": [
+       "資格情報は AI のアプリの設定に書かず、利用者だけが読める保管場所から読む"
+      ]
+     }
+    },
+    {
+     "text": "ログと採点は追記だけ。採点の答えの文はログに書かない",
+     "refs": {
+      "requirements": [
+       "ツールの呼び出しを、本人の PC の手元の追記のみのログに残す",
+       "固定した 10 問をプロンプトとして持ち、本人の採点を手元に残す"
+      ]
+     }
+    },
+    {
+     "text": "最初から登録されているのは外部 AI とローカル AI の 2 つだけ",
+     "refs": {
+      "requirements": [
+       "衛星の登録簿を持ち、「外部 AI」と「ローカル AI」が最初から登録されている"
+      ]
+     }
+    },
+    {
+     "text": "AI の衛星が本体へ出すリクエストは衛星向けの API の 4 つのエンドポイントだけ",
+     "refs": {
+      "requirements": [
+       "AI の衛星は本体と別のプログラムで、衛星向けの API だけを読む"
+      ]
+     }
+    },
+    {
+     "text": "GET /question-set は画面のログインのときだけ通り、本文は種類ごとの真偽だけ",
+     "refs": {
+      "requirements": [
+       "成功条件 2 の 10 問ごとに、要る種類が揃っているかを本体が返す"
+      ]
+     }
+    }
+   ],
+   "excludes": [
+    {
+     "text": "携帯の AI のアプリ・クラウドのコネクタから使うこと",
+     "refs": {
+      "decisions": [
+       "Q1"
+      ]
+     }
+    },
+    {
+     "text": "AI のアプリのモデルがどこで動くかを確かめること（--as local の誤設定は止められない）",
+     "refs": {
+      "requirements": [
+       "外部 AI として動くのが既定で、ローカル AI として動くには明示の指定が要る"
+      ]
+     }
+    }
+   ],
+   "residual": [
+    {
+     "text": "外部 AI に渡った記録は戻らない",
+     "refs": {
+      "decisions": [
+       "Q3"
+      ]
+     }
+    },
+    {
+     "text": "分けて呼べば上限を越えた分も台帳に積む（IMP-01）",
+     "refs": {}
+    },
+    {
+     "text": "採点は PC を失うと戻らない（IMP-02）",
+     "refs": {}
+    }
+   ]
+  },
+  "coverage": {
+   "examined": [
+    {
+     "text": "change の Requirement の全部と、資格情報マネージャの境界・本体の認可と読み出しの記録・最初の承認の移行・場所の記録の時刻のコード",
+     "refs": {
+      "requirements": [
+       "AI の衛星は本体と別のプログラムで、衛星向けの API だけを読む",
+       "資格情報は AI のアプリの設定に書かず、利用者だけが読める保管場所から読む",
+       "外部 AI として動くのが既定で、ローカル AI として動くには明示の指定が要る",
+       "AI の衛星は、接続先が loopback 以外で暗号化されていない形のとき起動しない",
+       "衛星向けの API を写すツールで、記録と導いた結果を読める",
+       "まとめて渡すツールで、長い期間を小さく渡す",
+       "ツールの呼び出しを、本人の PC の手元の追記のみのログに残す",
+       "固定した 10 問をプロンプトとして持ち、本人の採点を手元に残す",
+       "成功条件 2 の 10 問ごとに、要る種類が揃っているかを本体が返す",
+       "外部 AI とローカル AI は、最初の承認を 1 回だけ持つ",
+       "衛星には、読む承認のある種類の記録だけを返す",
+       "衛星の登録簿を持ち、「外部 AI」と「ローカル AI」が最初から登録されている",
+       "外部 AI とローカル AI は、ほかの衛星と同じ衛星向けの API・承認・台帳で記録を読む"
+      ],
+      "decisions": [
+       "D3",
+       "D11",
+       "D15"
+      ]
+     }
+    },
+    {
+     "text": "同じファイルを触る走っている change（ch45-backup-controls-web・ch46-production-like-runtime-tests）",
+     "refs": {}
+    }
+   ],
+   "not_examined": [
+    {
+     "text": "Claude Desktop が起動したプロセスから資格情報マネージャを読めるか・プロンプトを選べる形で出すか",
+     "why": "本人の PC の実物が要る（確認バッチ 12.1）"
+    },
+    {
+     "text": "提供元が会話をどれだけ保存し、学習に使うか",
+     "why": "本人の契約と設定による"
+    },
+    {
+     "text": "本番の記録の件数と、最長の滞在の長さ",
+     "why": "本番の DB を読んでいない（確認バッチ 12.2・12.3）"
+    },
+    {
+     "text": "AI のアプリ（外部 AI・ローカル AI）がツールの応答を会話やログとして PC に残すか",
+     "why": "AI のアプリの実物を調べていない"
+    }
+   ],
+   "excluded": [
+    {
+     "text": "画面（web）",
+     "why": "この Story は画面を変えない"
+    }
+   ]
+  }
+ },
+ "sections": {
+  "makes": {
+   "tldr": "本人の PC で動く AI の衛星を作り、AI のアプリから承認された記録を読ませる。",
+   "gist": [
+    "AI の衛星は衛星向けの API だけを読み、本体には AI のための API を足さない。",
+    "固定した 10 問を同じ文で投げ、揃っているかの判定と採点も残せる。"
+   ],
+   "words": [
+    {
+     "term": "AI の衛星",
+     "def": "AI のアプリが起動し、AI の代わりに本体から記録を読む別のプログラム"
+    }
+   ],
+   "picture": {
+    "svg": "<svg viewBox=\"0 0 560 160\" role=\"img\" aria-label=\"AI のアプリが AI の衛星を起動し、AI の衛星が資格情報を付けて本体の衛星向けの API から読む。外部 AI なら提供元へも送られる\"><g font-size=\"12\" fill=\"var(--ink)\"><rect x=\"0\" y=\"60\" width=\"120\" height=\"40\" rx=\"8\" fill=\"var(--surface)\" stroke=\"var(--line)\"/><text x=\"60\" y=\"85\" text-anchor=\"middle\">AI のアプリ</text><rect x=\"160\" y=\"60\" width=\"130\" height=\"40\" rx=\"8\" fill=\"var(--pick-soft)\" stroke=\"var(--pick)\"/><text x=\"225\" y=\"78\" text-anchor=\"middle\">AI の衛星</text><text x=\"225\" y=\"93\" text-anchor=\"middle\" font-size=\"10\" fill=\"var(--ink-2)\">本人の PC・新規</text><rect x=\"340\" y=\"60\" width=\"220\" height=\"40\" rx=\"8\" fill=\"var(--surface)\" stroke=\"var(--line)\"/><text x=\"450\" y=\"78\" text-anchor=\"middle\">本体の衛星向けの API</text><text x=\"450\" y=\"93\" text-anchor=\"middle\" font-size=\"10\" fill=\"var(--ink-2)\">承認・印・台帳（変えない）</text><rect x=\"0\" y=\"0\" width=\"120\" height=\"36\" rx=\"8\" fill=\"var(--warn-bg)\" stroke=\"var(--warn)\"/><text x=\"60\" y=\"23\" text-anchor=\"middle\" fill=\"var(--warn)\">提供元（外部 AI）</text><rect x=\"160\" y=\"120\" width=\"130\" height=\"36\" rx=\"8\" fill=\"var(--surface)\" stroke=\"var(--line)\"/><text x=\"225\" y=\"143\" text-anchor=\"middle\">PC のログと採点</text></g><g stroke=\"var(--pick)\" stroke-width=\"2\" fill=\"none\" marker-end=\"url(#aa)\"><path d=\"M122 80 L156 80\"/><path d=\"M292 80 L336 80\"/></g><g stroke=\"var(--warn)\" stroke-width=\"2\" fill=\"none\" marker-end=\"url(#aw)\"><path d=\"M60 58 L60 40\"/></g><g stroke=\"var(--ink-3)\" stroke-width=\"2\" fill=\"none\" marker-end=\"url(#as)\"><path d=\"M225 102 L225 116\"/></g></svg>",
+    "caption": "AI が記録を読む流れ"
+   }
+  },
+  "change": {
+   "tldr": "AI のアプリに AI の衛星を設定すると、AI が自分で記録を読んで答えるようになる。"
+  },
+  "lost": {
+   "tldr": "この分析ではいまできる操作でできなくなるものを見つけていない。"
+  },
+  "uses": {
+   "tldr": "Claude Desktop で QS-1 を選ぶと、1 年の場所の時間から答え、採点を残せる。"
+  },
+  "watch": {
+   "tldr": "外部 AI に渡った記録は戻らない。--as local の誤設定と、1 回の期間の上限に注意。"
+  },
+  "findings": {
+   "tldr": "この分析で重大なものは見つけていない。携帯のアプリの時間の膨らみなど中くらいが 5 件。"
+  },
+  "rest": {
+   "tldr": "携帯からの利用・配布物への同梱・採点を促す仕組みは作らない。MCP の部品（SDK）とツールの版の約束は AI に任せた。"
+  }
+ }
+}
