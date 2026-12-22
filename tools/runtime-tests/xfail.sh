@@ -66,8 +66,9 @@ list_xfails() {
     else
       type='ふつう'
     fi
-    # 受ける落ち方の無い印は、どの段の落ちも受ける（review/code.md R29）
-    printf '| %s | %s | %s | %s |\n' "$name" "$issue" "$type" "${accepts:-（どの段でも）}"
+    # 受ける落ち方の無い印は、どの段の落ちも受ける（review/code.md R29）。欄の `|` は表を崩すので逃がす（R36）
+    accepts=${accepts:-（どの段でも）}
+    printf '| %s | %s | %s | %s |\n' "${name//|/\\|}" "$issue" "$type" "${accepts//|/\\|}"
   done <"$xfail_file"
 }
 
@@ -157,6 +158,10 @@ xfail_self_test() {
   [[ "$rc" == 1 ]]
   rc=0; RUNTIME_TESTS_XFAIL_FILE="$work/accepts.txt" "$0" apply '段の決まった試験' 0 >/dev/null || rc=$?
   [[ "$rc" == 0 ]]
+  # 欄に `|` があっても表の列は 4 つのまま（review/code.md R36）
+  printf '縦棒の試験\t#322\tflaky\ta|b\n' >"$work/pipe.txt"
+  RUNTIME_TESTS_XFAIL_FILE="$work/pipe.txt" "$0" list >"$work/pipe-list"
+  grep -Fxq '| 縦棒の試験 | #322 | 揺れる | a\|b |' "$work/pipe-list"
   echo 'OK: xfail self-test'
 }
 

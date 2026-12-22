@@ -31,6 +31,18 @@ run_evidence() {
   [[ "$branch" != */ && "$branch" != */.* ]] || { echo '枝の名前が不正' >&2; return 2; }
   sha="$($git_command rev-parse HEAD)"
 
+  # 同じ名前の枝が先にあれば push しない。先にある枝の子孫の commit なら push は早送りで通り、終わりにその枝を
+  # 消してしまう（並走するセッションの枝を消す。review/code.md R35）。ls-remote は無ければ 2、あれば 0 を返す
+  local remote_rc=0
+  "$git_command" ls-remote --exit-code origin "refs/heads/$branch" >/dev/null 2>&1 || remote_rc=$?
+  if [[ "$remote_rc" != 2 ]]; then
+    if [[ "$remote_rc" == 0 ]]; then
+      echo "同じ名前の枝が先にある（$branch。別の名前で）" >&2
+    else
+      echo "枝があるかを確かめられない（$branch。git ls-remote rc=$remote_rc）" >&2
+    fi
+    return 2
+  fi
   # 消す印は push が通った後に置く（同じ名前の枝が先にあって push が断られたとき、その枝を消さない。review/code.md R30）
   "$git_command" push origin "HEAD:$branch" >/dev/null || {
     echo "枝を push できない（$branch。同じ名前の枝が先にあれば別の名前で）" >&2
@@ -86,6 +98,8 @@ self_test() {
 #!/usr/bin/env bash
 echo "git $*" >>"$FAKE_LOG"
 [[ "$1" == rev-parse ]] && echo abc123
+[[ "$1" == ls-remote && "${4:-}" == refs/heads/runtime-check/existing ]] && exit 0
+[[ "$1" == ls-remote ]] && exit 2
 [[ "$1 ${3:-}" == "push HEAD:runtime-check/taken" ]] && exit 1
 exit 0
 FAKE
@@ -118,6 +132,14 @@ FAKE
   set -e
   [[ "$rc" == 2 ]] || { echo "NG: push が断られたときの rc が $rc（2 のはず）: $out" >&2; return 1; }
   ! grep -q -- '--delete' "$work/log" || { echo 'NG: 先にあった枝を消した' >&2; return 1; }
+  echo '同じ名前の枝が先にあれば、push が早送りで通る場合でも push せず、その枝を消さない'
+  : >"$work/log"
+  set +e
+  out="$(FAKE_LOG="$work/log" RUNTIME_TESTS_GIT="$work/git" RUNTIME_TESTS_GH="$work/gh" "$0" existing 2>&1)"
+  rc=$?
+  set -e
+  [[ "$rc" == 2 ]] || { echo "NG: 先に枝があるときの rc が $rc（2 のはず）: $out" >&2; return 1; }
+  ! grep -q 'git push' "$work/log" || { echo 'NG: 先に枝があるのに push した' >&2; return 1; }
   echo 'OK: evidence-run self-test'
 }
 

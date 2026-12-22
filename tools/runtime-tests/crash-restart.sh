@@ -312,10 +312,12 @@ unmatched_ids() {
   comm -23 <(grep -v '^$' <<<"$before" | sort -u) <(sort -u <<<"$after") | while IFS= read -r id; do
     [[ -n "$id" ]] || continue
     IFS=$'\t' read -r t m < <(content_key "$id") || { echo "$id"; continue; }
+    m=${m%$'\r'}   # Windows の Python が行末に CR を付けても照合を外さない（review/code.md R32）
     [[ -n "$t" && -n "$m" ]] || { echo "$id"; continue; }
     n=$(db_query "SELECT count(*) FROM core.event WHERE event_time = '$t'::timestamptz AND md5(raw) = '$m'") || { echo "$id"; continue; }
     [[ "$n" =~ ^[0-9]+$ && "$n" -ge 1 ]] && continue
     if IFS=$'\t' read -r source external version < <(external_key "$id"); then
+      version=${version%$'\r'}
       n=$(db_query "SELECT count(*) FROM core.event WHERE logical_source = '$source' AND external_id = '$external' AND source_updated_at >= '$version'::timestamptz") || { echo "$id"; continue; }
       if [[ "$n" == 1 ]]; then
         echo "新しい版に置き換わった: id=$id source=$source external_id=$external version=$version" >&2
@@ -646,6 +648,10 @@ EOF
   if external_key a >/dev/null; then return 1; fi
   [[ "$(db_query() { case "$1" in *external_id*">= '2026-12-21T00:00:05Z'"*) echo 1 ;; *) echo 0 ;; esac; }; unmatched_ids $'d\nc' $'c' 2>/dev/null)" == '' ]] || return 1
   [[ "$(db_query() { echo 0; }; unmatched_ids $'d\nc' $'c' 2>/dev/null)" == d ]] || return 1
+  # 鍵の行が CRLF で返っても（Windows の Python）、同じ内容があれば欠けに数えない（review/code.md R32）
+  [[ "$(content_key() { printf '2026-12-21T00:00:01.000Z\t%s\r\n' "$(printf '%s' '{"kind":"x"}' | md5sum | cut -d' ' -f1)"; }
+        db_query() { [[ "$1" == *"md5(raw) = '$(printf '%s' '{"kind":"x"}' | md5sum | cut -d' ' -f1)'"* ]] && echo 1 || echo 0; }
+        unmatched_ids $'a\nc' $'c')" == '' ]] || { echo 'NG: CRLF の鍵で照合が外れる' >&2; return 1; }
   server_restart_ok "$(effective_before $'a\nc' $'c')" $'c' 0 || return 1
   if server_restart_ok "$(effective_before $'a\nb\nc' $'c')" $'c' 0; then return 1; fi
   # 止めた時点で控えが全部 DB にあれば、取り込みの最中に止めていない

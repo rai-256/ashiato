@@ -254,8 +254,9 @@ run_volume() {
   }
   device=${BASH_REMATCH[1]}; sent=${BASH_REMATCH[2]}; refused=${BASH_REMATCH[3]}; left=${BASH_REMATCH[4]}
   db_rows=$(cd "$root" && docker compose exec -T db psql -X -Atqc "SELECT count(*) FROM core.event WHERE logical_source = 'c02-window' AND device_id = '$device'" -U ashiato -d ashiato)
-  # 重複は記録ごとに違う題名（row-<n>）で数える。content_hash は一意の索引 event_dedup_hash が畳むので
-  # 構造上 0 にしかならない（review/code.md R30）
+  # 重複の数。content_hash は logical_source・event_time・raw から作り（ingest.rs）、題名は raw の中にあるので、
+  # 再送された同じ記録は一意の索引 event_dedup_hash が畳み、題名で数えても索引がある限り構造上 0 にしかならない
+  # （索引が外れたときの見張り。crash-restart と同じ）。欠けと二重の判定は行数（db_rows と expected）が担う（review/code.md R30・R33）
   db_duplicates=$(cd "$root" && docker compose exec -T db psql -X -Atqc "SELECT count(*) - count(DISTINCT payload->>'title') FROM core.event WHERE logical_source = 'c02-window' AND device_id = '$device'" -U ashiato -d ashiato)
   db_body=$(cd "$root" && docker compose exec -T db psql -X -Atqc "SELECT coalesce(sum(octet_length(raw::text)), 0) FROM core.event WHERE logical_source = 'c02-window' AND device_id = '$device'" -U ashiato -d ashiato)
   printf 'sent=%s db_rows=%s duplicate=%s 413=%s left=%s body=%s\n' "$sent" "$db_rows" "$db_duplicates" "$refused" "$left" "$db_body"
