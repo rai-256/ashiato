@@ -187,6 +187,9 @@ fn tool_error(id: Value, message: &str) -> Value {
 }
 
 fn returned_count(name: &str, body: &Value) -> usize {
+    if name == "day" {
+        return day_returned_count(body);
+    }
     let field = match name {
         "read_records" => "records",
         "stay_places" => "stays",
@@ -196,21 +199,25 @@ fn returned_count(name: &str, body: &Value) -> usize {
         "site_visits" => "sites",
         _ => "records",
     };
-    if name == "day" {
-        let top_level = ["places", "phone_apps", "pc_apps", "sites"]
-            .into_iter()
-            .map(|field| body[field].as_array().map_or(0, Vec::len))
-            .sum::<usize>();
-        let subjective = body["subjective"]["records"].as_array().map_or(0, Vec::len);
-        let material = body["material_counts"].as_object().map_or(0, |counts| {
-            counts.values().filter_map(Value::as_u64).sum::<u64>() as usize
-        });
-        return top_level + subjective + material;
-    }
     if name == "record_rating" {
         return 1;
     }
     body[field].as_array().map_or(0, Vec::len)
+}
+
+/// `day` は記録本体ではなく、まとめて返した契約上の行数を記録する。
+fn day_returned_count(body: &Value) -> usize {
+    let summaries = ["places", "phone_apps", "pc_apps", "sites"]
+        .into_iter()
+        .map(|field| body[field].as_array().map_or(0, Vec::len))
+        .sum::<usize>();
+    let subjective = body["subjective"]["records"]
+        .as_array()
+        .map_or(0, Vec::len);
+    let material = body["material_counts"].as_object().map_or(0, |counts| {
+        counts.values().filter_map(Value::as_u64).sum::<u64>() as usize
+    });
+    summaries + subjective + material
 }
 
 fn request_log_entry(endpoint: &str, params: &[(&str, String)]) -> Value {
