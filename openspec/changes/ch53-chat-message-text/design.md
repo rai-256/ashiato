@@ -2,7 +2,7 @@
 
 ## Context
 
-なぜ変えるかは `proposal.md`。深掘りの Q1・Q2 は答え待ちで、推奨の答えで書いた。今の形:
+なぜ変えるかは `proposal.md`。深掘りの Q1・Q2 は `deep.md`（2026-12-23 本人の答え）。今の形:
 
 - 携帯: `LocationService` が未送信の置き場（`Outbox`）を開く唯一の書き手で、ソースは `CollectionSource.kt` の一覧で回る。更新の後は `PackageReplacedReceiver` が収集を再開する。通知へのアクセスは宣言していない
 - PC: `runtime.rs` が 1 秒ごとに前景の窓を見る。ブラウザ履歴は別のスレッドで読み、取得のたびに除外の登録（`exclusions.json`）を読み直す。`windows` crate 0.62 は通知を出す機能だけを使っている
@@ -92,7 +92,7 @@
 
 ### D10. 除外は通知 1 件ごとに当て、時刻と件数だけの記録にする
 
-- 出所: 深掘り Q2（答え待ち・推奨）・defaults.md#C9・正典「除外された対象は本文を残さず、除外した事実だけを残す」
+- 出所: 深掘り Q2（2026-12-23 本人の答え）・defaults.md#C9・正典「除外された対象は本文を残さず、除外した事実だけを残す」
 - 読み取りのたびに `exclusions.json` を読み直す（履歴と同じ）。ファイルが無いのは「登録なし」、読めないのは `exclusions` の理由で取得できない状態
 - 差出人の実行ファイルの名前は固定の対応表（Discord → `Discord.exe`、ブラウザは `hits_history` と同じ Chrome・Edge・Brave・Vivaldi・Opera・Firefox）。対応の分からないブラウザの通知は保存する。関係の無い登録 1 つで発言を失わない側（review/spec.md R3）
 - URL の登録は `https://<サイト>/` に当てる
@@ -185,4 +185,4 @@
 
 ## Open Questions
 
-なし（Q1・Q2 は深掘りの答え待ち）
+なし

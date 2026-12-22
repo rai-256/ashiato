@@ -1,6 +1,6 @@
 # CH53 実装タスク — メッセージの文字（Discord・LINE・X）を記録として取り込む
 
-読む順: `deep.md`（Q1・Q2。答え待ち・推奨で書いた）→ このファイル → `specs/*/spec.md` → `design.md` → `premises.md` → `docs/changes/CH53.md` → `CLAUDE.md`。
+読む順: `deep.md`（Q1・Q2。2026-12-23 本人の答え）→ このファイル → `specs/*/spec.md` → `design.md` → `premises.md` → `docs/changes/CH53.md` → `CLAUDE.md`。
 
 検証は各項目に書いてある。「動いた」ではなくコマンドと終了コードで判定する。DB を使う検査は `.env` の接続先が前提（`docs/testing.md`）。
 Windows の実行時テスト（`tests/runtime_windows.rs`）は CI の `collector-windows-runtime` か、手元の Windows（`docs/testing.md` §5）で走る。
