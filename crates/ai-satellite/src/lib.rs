@@ -1,17 +1,75 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-ashiato-play-services
 
 use anyhow::{bail, Context as _};
+use chrono::{DateTime, FixedOffset, NaiveDate, TimeZone as _};
 use serde_json::{json, Value};
+use std::collections::VecDeque;
 use std::path::Path;
 #[cfg(not(windows))]
 use std::path::PathBuf;
 
 const MCP_PROTOCOL_VERSION: &str = "2025-06-18";
 const MCP_OLD_PROTOCOL_VERSION: &str = "2025-03-26";
+const PAGE_TOKEN_LIMIT: usize = 16;
+const PAGE_SIZE: usize = 200;
+
+/// 記録の種類ごとの期間上限（日）。
+pub fn allowed_period_days(kind: &str) -> i64 {
+    match kind {
+        "location" | "window" | "browser-history" | "app-usage" | "search-watch" => 7,
+        _ => 366,
+    }
+}
+
+pub fn page_token_limit() -> usize {
+    PAGE_TOKEN_LIMIT
+}
+
+/// MCP の引数に使う期間を本体契約の RFC 3339 へ直す。
+pub fn normalize_period(from: &str, to: Option<&str>) -> anyhow::Result<(String, String)> {
+    let japan = FixedOffset::east_opt(9 * 60 * 60).expect("JST offset");
+    let start = if let Ok(date) = NaiveDate::parse_from_str(from, "%Y-%m-%d") {
+        japan
+            .from_local_datetime(&date.and_hms_opt(0, 0, 0).expect("midnight"))
+            .single()
+            .expect("JST is unambiguous")
+    } else {
+        DateTime::parse_from_rfc3339(from).context("期間の始まりが RFC 3339 ではありません")?
+    };
+    let end = match to {
+        Some(value) if NaiveDate::parse_from_str(value, "%Y-%m-%d").is_ok() => {
+            let date = NaiveDate::parse_from_str(value, "%Y-%m-%d").expect("parsed above");
+            japan
+                .from_local_datetime(&date.and_hms_opt(0, 0, 0).expect("midnight"))
+                .single()
+                .expect("JST is unambiguous")
+        }
+        Some(value) => {
+            DateTime::parse_from_rfc3339(value).context("期間の終わりが RFC 3339 ではありません")?
+        }
+        None => start + chrono::Duration::days(1),
+    };
+    if end <= start {
+        bail!("期間の終わりは始まりより後でなければなりません");
+    }
+    Ok((
+        start.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true),
+        end.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true),
+    ))
+}
 
 /// MCP で現在公開しているツール名を返す。
 pub fn mcp_tool_names() -> Vec<&'static str> {
-    vec!["whoami"]
+    vec!["whoami", "read_records", "stay_places", "place_periods"]
+}
+
+fn mcp_tools() -> Value {
+    json!([
+        {"name":"whoami","description":"役と衛星の名前を確かめる","inputSchema":{"type":"object","properties":{},"additionalProperties":false}},
+        {"name":"read_records","description":"種類と期間を指定して記録を読む","inputSchema":{"type":"object","properties":{"kind":{"type":"string"},"from":{"type":"string"},"to":{"type":"string"},"next_page":{"type":"string"}},"required":["kind","from"],"additionalProperties":false}},
+        {"name":"stay_places","description":"期間に始まる滞在ごとの場所を読む","inputSchema":{"type":"object","properties":{"from":{"type":"string"},"to":{"type":"string"},"next_page":{"type":"string"}},"required":["from"],"additionalProperties":false}},
+        {"name":"place_periods","description":"場所ごとの最初と最後の日と合計時間を読む","inputSchema":{"type":"object","properties":{},"additionalProperties":false}}
+    ])
 }
 
 /// MCP の状態を持たない要求を JSON-RPC の応答へ変換する。
@@ -39,10 +97,7 @@ pub fn mcp_dispatch(request: Value) -> Value {
         }
         "notifications/initialized" => Value::Null,
         "ping" => json!({"jsonrpc":"2.0", "id":id, "result":{}}),
-        "tools/list" => json!({
-            "jsonrpc":"2.0", "id":id,
-            "result":{"tools":[{"name":"whoami","description":"役と衛星の名前を確かめる","inputSchema":{"type":"object","properties":{},"additionalProperties":false}}]}
-        }),
+        "tools/list" => json!({"jsonrpc":"2.0", "id":id, "result":{"tools":mcp_tools()}}),
         "prompts/list" => json!({"jsonrpc":"2.0", "id":id, "result":{"prompts":[]}}),
         "prompts/get" => json!({
             "jsonrpc": "2.0",
@@ -51,6 +106,25 @@ pub fn mcp_dispatch(request: Value) -> Value {
         }),
         "tools/call" => {
             let name = request["params"]["name"].as_str().unwrap_or("");
+            if name == "read_records" {
+                let args = &request["params"]["arguments"];
+                if let (Some(kind), Some(from)) = (args["kind"].as_str(), args["from"].as_str()) {
+                    if let Ok((start, end)) = normalize_period(from, args["to"].as_str()) {
+                        if let (Ok(start), Ok(end)) = (
+                            DateTime::parse_from_rfc3339(&start),
+                            DateTime::parse_from_rfc3339(&end),
+                        ) {
+                            let max_days = allowed_period_days(kind);
+                            if end - start > chrono::Duration::days(max_days) {
+                                return tool_error(
+                                    id,
+                                    &format!("期間が上限の {max_days} 日を越えています"),
+                                );
+                            }
+                        }
+                    }
+                }
+            }
             if name == "whoami" {
                 tool_error(id, "起動時の接続がありません")
             } else {
@@ -90,6 +164,7 @@ pub struct SatelliteSession {
     satellite_name: String,
     api_versions: Value,
     revoked: bool,
+    page_tokens: VecDeque<String>,
 }
 
 fn http_agent() -> ureq::Agent {
@@ -157,7 +232,89 @@ pub fn connect(server: &str, credential: &str) -> anyhow::Result<SatelliteSessio
         satellite_name: satellite["name"].as_str().unwrap_or("").to_owned(),
         api_versions: body["api_versions"].clone(),
         revoked: false,
+        page_tokens: VecDeque::new(),
     })
+}
+
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+struct PageToken {
+    endpoint: String,
+    kind: Option<String>,
+    from: String,
+    to: String,
+    cursor: Option<String>,
+    last_time: Option<String>,
+    last_id: Option<String>,
+    offset: usize,
+}
+
+fn hex_encode(bytes: &[u8]) -> String {
+    const HEX: &[u8] = b"0123456789abcdef";
+    bytes
+        .iter()
+        .flat_map(|b| [HEX[(b >> 4) as usize], HEX[(b & 15) as usize]])
+        .map(char::from)
+        .collect()
+}
+
+fn hex_decode(text: &str) -> Option<Vec<u8>> {
+    if text.len() % 2 != 0 {
+        return None;
+    }
+    text.as_bytes()
+        .chunks_exact(2)
+        .map(|pair| {
+            let hi = (pair[0] as char).to_digit(16)?;
+            let lo = (pair[1] as char).to_digit(16)?;
+            Some(((hi << 4) | lo) as u8)
+        })
+        .collect()
+}
+
+fn encode_page_token(token: &PageToken) -> anyhow::Result<String> {
+    Ok(hex_encode(&serde_json::to_vec(token)?))
+}
+
+fn decode_page_token(text: &str) -> anyhow::Result<PageToken> {
+    let bytes = hex_decode(text).context("続きのトークンが不正")?;
+    serde_json::from_slice(&bytes).context("続きのトークンが不正")
+}
+
+fn query_escape(value: &str) -> String {
+    value.bytes().fold(String::new(), |mut out, byte| {
+        if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
+            out.push(byte as char);
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+        out
+    })
+}
+
+fn endpoint_url(server: &str, endpoint: &str, params: &[(&str, String)]) -> String {
+    let query = params
+        .iter()
+        .map(|(name, value)| format!("{name}={}", query_escape(value)))
+        .collect::<Vec<_>>()
+        .join("&");
+    format!("{server}{endpoint}?{query}")
+}
+
+fn api_error(endpoint: &str, kind: Option<&str>, body: &Value, role: AiRole) -> String {
+    if body["error"] == "not_approved" {
+        return match (endpoint, kind) {
+            ("/satellite/v1/records", Some(kind)) => {
+                format!("{kind} は、この AI に承認されていない")
+            }
+            _ => "材料の種類（stay・place）のどれかが、この AI に承認されていない".to_owned(),
+        };
+    }
+    let _ = role;
+    match body["error"].as_str() {
+        Some("unauthorized") => "資格情報が認められない".to_owned(),
+        Some(error) => format!("本体が要求を断った: {error}"),
+        None => "本体の応答が不正".to_owned(),
+    }
 }
 
 impl SatelliteSession {
@@ -203,11 +360,205 @@ impl SatelliteSession {
                 "structuredContent": {"as":self.role.as_str(), "satellite":{"name":self.satellite_name}, "api_versions":self.api_versions}
             }});
         }
-        let mut response = mcp_dispatch(request);
         if method == "tools/call" {
-            response["result"]["structuredContent"] = json!({"as": self.role.as_str()});
+            let name = request["params"]["name"].as_str().unwrap_or("");
+            let arguments = request["params"]
+                .get("arguments")
+                .cloned()
+                .unwrap_or_else(|| json!({}));
+            return match self.call_tool(name, &arguments) {
+                Ok(body) => json!({"jsonrpc":"2.0", "id":id, "result": {
+                    "isError": false, "as": self.role.as_str(),
+                    "content": [{"type":"text", "text": serde_json::to_string(&body).unwrap_or_default()}],
+                    "structuredContent": {"as": self.role.as_str(), "data": body}
+                }}),
+                Err(message) => self.tool_error(id, &message.to_string()),
+            };
         }
+        let response = mcp_dispatch(request);
         response
+    }
+
+    fn call_tool(&mut self, name: &str, args: &Value) -> anyhow::Result<Value> {
+        if self.revoked {
+            bail!("資格情報が認められない");
+        }
+        match name {
+            "read_records" => self.read_records(args),
+            "stay_places" => self.stay_places(args),
+            "place_periods" => self.place_periods(),
+            _ => bail!("そのツールはありません"),
+        }
+    }
+
+    fn get_endpoint(
+        &mut self,
+        endpoint: &str,
+        params: &[(&str, String)],
+        kind: Option<&str>,
+    ) -> anyhow::Result<Value> {
+        let (status, body) = get_json(
+            &http_agent(),
+            &endpoint_url(&self.server, endpoint, params),
+            &self.credential,
+        )
+        .context("本体に届かない")?;
+        if status == 401 {
+            self.revoked = true;
+            bail!("資格情報が認められない");
+        }
+        if !(200..300).contains(&status) {
+            bail!("{}", api_error(endpoint, kind, &body, self.role));
+        }
+        Ok(body)
+    }
+
+    fn remember_token(&mut self, token: String) {
+        self.page_tokens.push_back(token);
+        while self.page_tokens.len() > PAGE_TOKEN_LIMIT {
+            self.page_tokens.pop_front();
+        }
+    }
+
+    fn read_records(&mut self, args: &Value) -> anyhow::Result<Value> {
+        let kind = args["kind"].as_str().context("kind がありません")?;
+        let from_arg = args["from"].as_str().context("from がありません")?;
+        let (from, to) = normalize_period(from_arg, args["to"].as_str())?;
+        let max_days = allowed_period_days(kind);
+        if DateTime::parse_from_rfc3339(&to)? - DateTime::parse_from_rfc3339(&from)?
+            > chrono::Duration::days(max_days)
+        {
+            bail!("期間が上限の {max_days} 日を越えています");
+        }
+        let supplied = args["next_page"].as_str();
+        let mut token = match supplied {
+            Some(text) if !self.page_tokens.iter().any(|known| known == text) => {
+                bail!("続きのトークンが古い")
+            }
+            Some(text) => decode_page_token(text)?,
+            None => PageToken {
+                endpoint: "/satellite/v1/records".into(),
+                kind: Some(kind.into()),
+                from: from.clone(),
+                to: to.clone(),
+                cursor: None,
+                last_time: None,
+                last_id: None,
+                offset: 0,
+            },
+        };
+        if token.endpoint != "/satellite/v1/records"
+            || token.kind.as_deref() != Some(kind)
+            || token.from != from
+            || token.to != to
+        {
+            bail!("続きのトークンがこの要求のものではありません");
+        }
+        let mut records = Vec::new();
+        loop {
+            let mut params = vec![
+                ("kind", kind.to_owned()),
+                ("from", from.clone()),
+                ("to", to.clone()),
+            ];
+            if let Some(cursor) = &token.cursor {
+                params.push(("cursor", cursor.clone()));
+            }
+            let body = self.get_endpoint(
+                "/satellite/v1/records",
+                &params
+                    .iter()
+                    .map(|(k, v)| (*k, v.clone()))
+                    .collect::<Vec<_>>(),
+                Some(kind),
+            )?;
+            let page = body["records"]
+                .as_array()
+                .context("本体の records が不正")?;
+            for record in page {
+                let after = match (&token.last_time, &token.last_id) {
+                    (Some(time), Some(id)) => {
+                        record["event_time"].as_str().unwrap_or("") > time.as_str()
+                            || (record["event_time"].as_str() == Some(time)
+                                && record["id"].as_str().unwrap_or("") > id.as_str())
+                    }
+                    _ => true,
+                };
+                if after {
+                    records.push(record.clone());
+                }
+                if records.len() == PAGE_SIZE {
+                    break;
+                }
+            }
+            if records.len() == PAGE_SIZE {
+                let last = records.last().expect("page has records");
+                token.last_time = last["event_time"].as_str().map(str::to_owned);
+                token.last_id = last["id"].as_str().map(str::to_owned);
+                let next = encode_page_token(&token)?;
+                self.remember_token(next.clone());
+                return Ok(json!({"records": records, "next_page": next}));
+            }
+            match body["next_cursor"].as_str() {
+                Some(cursor) => {
+                    token.cursor = Some(cursor.to_owned());
+                }
+                None => return Ok(json!({"records": records})),
+            }
+        }
+    }
+
+    fn stay_places(&mut self, args: &Value) -> anyhow::Result<Value> {
+        let from_arg = args["from"].as_str().context("from がありません")?;
+        let (from, to) = normalize_period(from_arg, args["to"].as_str())?;
+        if DateTime::parse_from_rfc3339(&to)? - DateTime::parse_from_rfc3339(&from)?
+            > chrono::Duration::days(366)
+        {
+            bail!("期間が上限の 366 日を越えています");
+        }
+        let supplied = args["next_page"].as_str();
+        let mut token = match supplied {
+            Some(text) if !self.page_tokens.iter().any(|known| known == text) => {
+                bail!("続きのトークンが古い")
+            }
+            Some(text) => decode_page_token(text)?,
+            None => PageToken {
+                endpoint: "/satellite/v1/stay-places".into(),
+                kind: None,
+                from: from.clone(),
+                to: to.clone(),
+                cursor: None,
+                last_time: None,
+                last_id: None,
+                offset: 0,
+            },
+        };
+        if token.endpoint != "/satellite/v1/stay-places" || token.from != from || token.to != to {
+            bail!("続きのトークンがこの要求のものではありません");
+        }
+        let mut stays = Vec::new();
+        loop {
+            let mut params = vec![("from", from.clone()), ("to", to.clone())];
+            if let Some(cursor) = &token.cursor {
+                params.push(("cursor", cursor.clone()));
+            }
+            let body = self.get_endpoint("/satellite/v1/stay-places", &params, None)?;
+            let page = body["stays"].as_array().context("本体の stays が不正")?;
+            stays.extend(page.iter().cloned().take(PAGE_SIZE - stays.len()));
+            if stays.len() == PAGE_SIZE {
+                let next = encode_page_token(&token)?;
+                self.remember_token(next.clone());
+                return Ok(json!({"stays": stays, "next_page": next}));
+            }
+            match body["next_cursor"].as_str() {
+                Some(cursor) => token.cursor = Some(cursor.to_owned()),
+                None => return Ok(json!({"stays": stays})),
+            }
+        }
+    }
+
+    fn place_periods(&mut self) -> anyhow::Result<Value> {
+        self.get_endpoint("/satellite/v1/place-periods", &[], None)
     }
 
     fn tool_error(&self, id: Value, message: &str) -> Value {
