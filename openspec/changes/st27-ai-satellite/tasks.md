@@ -32,7 +32,7 @@
 
 ## Task 1: 資格情報マネージャの境界を、名前を受け取る形に広げる（D3（仮））
 
-- [ ] 1.1 `crates/winsvc/src/credential.rs` に、名前（target）を受け取る `write_generic(target, value)`・`read_generic(target) -> Result<Option<String>, String>`・`delete_generic(target)` を足し、`write_offsite_key`・`read_offsite_key` はそれを `"ashiato/offsite-key"` で呼ぶ形にする（拠点外の鍵の振る舞いは変えない）。`delete_generic` は項目が無いとき `Ok(())`。
+- [x] 1.1 `crates/winsvc/src/credential.rs` に、名前（target）を受け取る `write_generic(target, value)`・`read_generic(target) -> Result<Option<String>, String>`・`delete_generic(target)` を足し、`write_offsite_key`・`read_offsite_key` はそれを `"ashiato/offsite-key"` で呼ぶ形にする（拠点外の鍵の振る舞いは変えない）。`delete_generic` は項目が無いとき `Ok(())`。
   Windows でだけ走る試験（`#[cfg(windows)]`。名前は `st27_cred_` で始める）: 試験だけの名前（`ashiato-ai/test-<乱数>`）で書く → 読む → 消す → 読むと `None`。CI の Windows の job で走る（Task 10）。
   検証: `./tools/check-winsvc-credential-test.sh` rc=0（`st27_cred_` は Linux では走らない。走るのは CI の Windows の job（Task 10））/
   `cargo clippy -p ashiato-winsvc --all-targets --target x86_64-pc-windows-gnu -- -D warnings` rc=0 /
