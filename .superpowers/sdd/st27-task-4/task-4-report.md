@@ -81,3 +81,36 @@ Task 4 の範囲内で実装し、後続 Task のまとめツールやログ機�
 ### Fix round 2 self-review
 
 指摘された F1/F2/F8/F9 の範囲だけを変更し、後続 Task の実装は追加していない。`git diff --check` も通過している。追加の懸念はない。
+
+## Fix round 3 report
+
+- F8: `stay_places` が部分的に消費した本体ページから `next_cursor` で次ページへ移るとき、旧ページの `last_id` と `offset` を `None` / `0` にリセットするよう修正した。
+- F8 の回帰試験 `st27_tools_stay_places_resets_position_after_partial_page_transition` を追加し、250 件のページを 200+50 件で読み、次ページの 150 件を飛ばさず合計 400 件を返すことを確認した。
+
+### Fix round 3 TDD Evidence
+
+- RED: `scripts/quiet-run red-f8b -- cargo test -p ashiato-ai-satellite st27_tools_stay_places_resets_position_after_partial_page_transition -- --nocapture` — rc=101、250 件しか返らず、次ページの記録が欠落した。
+- GREEN: `scripts/quiet-run green-f8 -- cargo test -p ashiato-ai-satellite st27_tools_stay_places_resets_position_after_partial_page_transition -- --nocapture` — rc=0、1/1 passing。
+
+### Fix round 3 verification
+
+- `scripts/quiet-run task4-focused -- bash -c 'cargo test -p ashiato-ai-satellite st27_tools_ -- --nocapture && test "$(cargo test -p ashiato-ai-satellite st27_tools_ -- --list 2>/dev/null | grep -c ": test$")" -ge 11'` — rc=0、21/21 passing。
+- `scripts/quiet-run crate-full -- cargo test -p ashiato-ai-satellite` — rc=0。
+- `scripts/verify-run 4.1` — PASS、21 tests、rc=0。証跡は `openspec/changes/st27-ai-satellite/evidence.jsonl` に追加された。
+- `git diff --check` — rc=0。
+
+### Fix round 3 self-review
+
+F8 の指摘に必要な本番コードと回帰試験だけを変更した。レビュー記録にある final review 担当の `place_periods` 上限と Task 9 の縦串検証は、この Task の fix 対象外として実装していない。
+
+## Fix round 4 report
+
+- F8: 現在の本番コード（`3b6070cf`）で `stay_places` が本体の `next_cursor` へ進むとき、`last_id = None` と `offset = 0` にリセットされることを確認した。既存の二ページ回帰試験がこの境界を検証しているため、追加のコード変更は行っていない。
+
+### Fix round 4 verification
+
+- `scripts/quiet-run f8-focused -- cargo test -p ashiato-ai-satellite st27_tools_stay_places_resets_position_after_partial_page_transition -- --nocapture` — rc=0、1/1 passing。
+
+### Fix round 4 self-review
+
+F8 の対象範囲を確認し、`stay_places` のページ遷移時に前ページの `last_id` と `offset` が残らないこと、回帰試験が 250 件の前ページと 150 件の次ページを重複・欠落なく返すことを確認した。F8 以外の指摘対象外の変更は行っていない。
