@@ -2,21 +2,9 @@
  "tool": "yomiyasu",
  "version": "2.4.0",
  "source": "prose.final.md",
- "fields": 137,
+ "fields": 136,
  "applied": [
-  "impact.overview",
-  "walkthroughs[W1].scene",
-  "sections.lost.tldr",
-  "sections.rest.tldr",
-  "points[connect.1].text",
-  "points[approvals.4].text",
-  "points[tools.2].text",
-  "points[tools.5].text",
-  "points[tools.8].text",
-  "impact.findings[IMP-02].title",
-  "impact.findings[IMP-03].text",
-  "impact.findings[IMP-05].title",
-  "impact.findings[IMP-05].text"
+  "impact.findings[IMP-01].text"
  ],
  "kept": [],
  "missing": [],
