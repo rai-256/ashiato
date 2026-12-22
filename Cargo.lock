@@ -166,6 +166,7 @@ dependencies = [
  "anyhow",
  "ashiato-winsvc",
  "chrono",
+ "rpassword",
  "serde",
  "serde_json",
  "tempfile",

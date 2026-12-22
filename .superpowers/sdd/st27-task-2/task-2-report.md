@@ -32,3 +32,21 @@
 ## 自己レビュー
 
 Task 3 以降の MCP 通信や衛星向け API 呼び出しは実装していない。資格情報値は成功時の出力に出さず、serve は資格情報の読込前に接続を開始しない。最新の `scripts/verify-run 2.1` は 4 検証すべて PASS。
+
+## Fix round 1
+
+- F1: 端末の標準入力では `rpassword` を使ってエコーを抑止し、パイプ入力は従来どおり読み取るようにした。
+- F2: 未知の引数のエラーは `=` より前の引数名だけを出し、資格情報の値を標準エラーへ出さないようにした。
+- F3: 依存関係テストを `cargo metadata` の resolve graph 全体の推移的探索へ変更し、`ashiato-server` の package metadata も必須にした。
+- F4: 接続先検査テストへ collector-windows と同じ拒否・受入れ例（userinfo、大文字 scheme、末尾 `/` を含む）を追加した。
+- F5: 失敗理由・資格情報値の不在を確認し、拒否経路ごとに `TcpListener` への接続が無いことを確認した。
+
+### Fix の検証
+
+- focused: `scripts/quiet-run st27-fix-final -- cargo test -p ashiato-ai-satellite st27_cli_` — 10 passed; 0 failed。
+- gate: `scripts/quiet-run verify-2.1-final -- scripts/verify-run 2.1` — rc=0、test / Windows clippy / licenses / SPDX の 4 検証が PASS。証跡は `openspec/changes/st27-ai-satellite/evidence.jsonl`。
+
+## Fix round 1 自己レビュー
+
+- F1〜F5 の指摘に対応し、Task 3 以降の通信機能は追加していない。
+- Windows の実資格情報マネージャ実行と `--config-dir` の意味は、指摘どおり Task 10 / final review の確認範囲として残る。

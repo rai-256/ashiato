@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-ashiato-play-services
 
 use anyhow::{bail, Context as _};
-use std::io::BufRead as _;
+use std::io::{BufRead as _, IsTerminal as _};
 use std::path::PathBuf;
 
 fn main() {
@@ -17,8 +17,13 @@ fn run(args: Vec<String>) -> anyhow::Result<()> {
     let config_dir = options.config_dir.as_deref();
     match command.as_str() {
         "credential set" => {
-            let mut line = String::new();
-            std::io::stdin().lock().read_line(&mut line)?;
+            let line = if std::io::stdin().is_terminal() {
+                rpassword::read_password().context("資格情報を読めない")?
+            } else {
+                let mut line = String::new();
+                std::io::stdin().lock().read_line(&mut line)?;
+                line
+            };
             ashiato_ai_satellite::credential_set(config_dir, name, line.trim())?;
         }
         "credential clear" => ashiato_ai_satellite::credential_clear(config_dir, name)?,
@@ -67,7 +72,13 @@ fn parse_args(args: &[String]) -> anyhow::Result<(String, Options)> {
                 options.state_dir = Some(PathBuf::from(value(&mut index)?))
             }
             "--server" if command == "serve" => options.server = Some(value(&mut index)?),
-            _ => bail!("未知の引数: {flag}"),
+            _ => {
+                let flag_name = flag.split_once('=').map_or(flag.as_str(), |(name, _)| name);
+                if flag_name.starts_with('-') {
+                    bail!("未知の引数: {flag_name}");
+                }
+                bail!("未知の引数");
+            }
         }
         index += 1;
     }
