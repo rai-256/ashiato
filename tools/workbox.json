@@ -31,7 +31,7 @@
     "tools/android-side-by-side\\.sh",
     "tools/usage-volume\\.sh",
     "tools/release/sandbox-probe\\.sh",
-    "tools/runtime-tests/(sandbox-install|volume-android|evidence-run)\\.sh"
+    "tools/runtime-tests/(sandbox-install|sandbox-upgrade-local|volume-android|evidence-run)\\.sh"
   ],
   "env": {
     "CARGO_BUILD_JOBS": "4"
