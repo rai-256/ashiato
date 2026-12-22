@@ -140,3 +140,25 @@
 - 提案: `run_stats` の最初に、前の実行の残り（同じ接頭辞で、番号のプロセスが生きていないもの）を消す。終わりに消えたことを確かめ、残れば名前を出して rc を 0 以外にする。自己試験に `kill -KILL` の後の実行を足す
 
 範囲外: なし
+
+## /code-review（2273dfd..64df81e）
+
+見た: Claude Code の組み込みの `/code-review`（3 件）。写しは scripts/code_review_record.py
+
+## R16. Scenarios (1) and (1') can fail with "送り始めない" even when the collector works. `wait_for_rows_to_grow "$(db_row_count)"` takes its baseline only after `start_collector` has returned, so the first batch (12 template rows, one batch) can already be in the DB; the next send is 5 minutes away, so the 60 s wait times out. Line 446 has the same race. Scenario (2) already fixes it at lines 469-471. Fix: read `rows_before=$(db_row_count)` before `start_collector` in scenarios (1) and (1') too, and pass that value in.
+- 成果物: tools/runtime-tests/crash-restart.sh:424
+- 根拠: On a fast Windows runner the collector POSTs its 12 seeded rows at startup before the PowerShell `Start-Process` wrapper returns. The baseline already includes them, no further rows arrive within 60 s, `fail_scenario` sets rc=1, and the nightly job opens a false "crash-restart が落ちた" issue.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R17. Downloading the PR's zips can fail even though CI built them. `gh run list --commit` lists successful runs from every workflow and the script takes the first one. That can be runtime-nightly (newly triggered on pull_request), vulns, or label, and none of them upload `package-windows-release`. `sandbox-install.sh` `download_commit_zips` (line 103) has the same bug. Fix: add `--workflow ci.yml`, or filter by `workflowName == "ci"` in the jq.
+- 成果物: tools/runtime-tests/sandbox-prs.sh:34
+- 根拠: A PR touching tools/runtime-tests/** gets a ci run and a runtime-nightly run on the same head. If runtime-nightly is listed first, `gh run download --name package-windows-release` fails and the batch note says "#N: fresh: 走らなかった（CI の package-windows-release を取れない）". The Sandbox test silently never runs for that PR.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R18. A failed aggregation never reports the real error class; it always prints `集計: XX000`. `sqlstate()` greps for a bare `^[0-9A-Z]{5}$` line, but psql with `VERBOSITY=sqlstate` writes `ERROR: 42883`, or `psql:<stdin>:N: ERROR: 42883` for stdin input. The fallback then always fires. The self-test accepts this because XX000 also matches `[0-9A-Z]{5}`. Fix: extract the code with something like `grep -oE 'ERROR: +[0-9A-Z]{5}' | grep -oE '[0-9A-Z]{5}$'`, and make the self-test reject XX000 for the broken-aggregate case.
+- 成果物: tools/runtime-tests/stats.sh:32
+- 根拠: Running the self-test's `broken.sql` case (event_time as text, so `AT TIME ZONE` raises 42883) prints `集計: XX000` instead of `集計: 42883`. Design D7's promise of the stage plus the SQLSTATE is never met.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
