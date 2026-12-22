@@ -83,6 +83,7 @@
 - 判定: ADDRESSED（re-review 6 @9202e345b22fd27b76cdf43e155d9d827c8d21c8）
 - 判定: ADDRESSED（re-review 9 @7d8fceb816908f213d89fcf5dcd703611a2ceda3）
 - 判定: ADDRESSED（re-review 10 @9ea443e23cf3c13c62edd398cd64d1c5fe12fb26）
+- 判定: ADDRESSED（re-review 11 @c2d8449e5560520ad105ccf5180a22ae39d41e16）
 
 ## R4. 拠点外の保持の試験が、何も壊さなくても 4 回に 1 回落ちた（3.1 の検証の一部）
 - 処置: fixed 3.1
@@ -382,6 +383,7 @@ reviewer の判定: Ready to merge = No（直してから）。R22 と R23 は�
 - 提案: 種類ごとに領域を照らす（`offsite_*` は `offsite`）。試験の材料はサーバの応答の形（領域 `offsite`）で作る
 - 判定: ADDRESSED（re-review 4 @11e4fcd2fccd7e2fe39d963b6dbb2266e049fc50）
 - 判定: ADDRESSED（re-review 5 @52552d6342495578d584a669fe048ac913d5d4fb）
+- 判定: ADDRESSED（re-review 11 @c2d8449e5560520ad105ccf5180a22ae39d41e16）
 
 ## R24. R13 の直しが本物のサーバでは効かない。`/backup/drives` が既定の置き場を「今の置き場」として渡すので、選んだドライブのラジオが選ばれない
 - 処置: fixed D13
@@ -432,6 +434,7 @@ reviewer の判定: Ready to merge = No（直してから）。R22 と R23 は�
 - 判定: ADDRESSED（re-review 6 @9202e345b22fd27b76cdf43e155d9d827c8d21c8）
 - 判定: ADDRESSED（re-review 9 @7d8fceb816908f213d89fcf5dcd703611a2ceda3）
 - 判定: ADDRESSED（re-review 10 @9ea443e23cf3c13c62edd398cd64d1c5fe12fb26）
+- 判定: ADDRESSED（re-review 11 @c2d8449e5560520ad105ccf5180a22ae39d41e16）
 
 ## R28. now.rs の Scenario の印が、Scenario の全部を観ない試験に付いている（Global Constraints の「印は全部を観る試験にだけ」）
 - 処置: fixed 12.2
@@ -479,6 +482,7 @@ reviewer の判定: Ready to merge = No（直してから）。R22 と R23 は�
 - 判定: ADDRESSED（re-review 7 @f49739d7163f7ce10d18c3bc94070954b7cf1610）
 - 判定: ADDRESSED（re-review 9 @7d8fceb816908f213d89fcf5dcd703611a2ceda3）
 - 判定: ADDRESSED（re-review 10 @9ea443e23cf3c13c62edd398cd64d1c5fe12fb26）
+- 判定: ADDRESSED（re-review 11 @c2d8449e5560520ad105ccf5180a22ae39d41e16）
 
 ## final review の付記（指摘ではない）
 - HEAD での workspace の試験の緑は未確認。evidence.jsonl の最後の PASS は d03bc309c（settle の直し a5addade1 より前）。reviewer の別の worktree では DB が起動しておらず、`ch45_` の 60 本が基盤の理由で落ち、DB を使わない 100 本は通った
@@ -631,6 +635,7 @@ reviewer の判定: Ready to merge = With fixes。R22〜R42 は実質直って�
 - 提案: `spawn_blocking` / `off_runtime` で包む。あるいは鍵を読まずに置き場と送り先だけを読み直す軽い関数を分ける。入口の `current_config` 自体を async にして中で blocking へ逃がすと、同じ型の指摘がまた出るのを防げる
 - 判定: ADDRESSED（re-review 9 @7d8fceb816908f213d89fcf5dcd703611a2ceda3）
 - 判定: ADDRESSED（re-review 10 @9ea443e23cf3c13c62edd398cd64d1c5fe12fb26）
+- 判定: ADDRESSED（re-review 11 @c2d8449e5560520ad105ccf5180a22ae39d41e16）
 
 ## R47. 今すぐの回は、更新の印を待つ間に上限なく黙って止まりうる。この待ちを観る試験も無い（Important。R35 の後半「この待ちを観る試験も無い」が今も成り立つ）
 - 処置: fixed D6
@@ -655,6 +660,7 @@ reviewer の判定: Ready to merge = With fixes。R22〜R42 は実質直って�
 - kind: technical
 - 提案: Scenario を「日曜 2:00 を逃し、同じ日に今すぐ送る」のような、区別の付く筋書きに直すかを spec の持ち主が決める
 - 判定: ADDRESSED（re-review 9 @7d8fceb816908f213d89fcf5dcd703611a2ceda3）
+- 判定: ADDRESSED（re-review 11 @c2d8449e5560520ad105ccf5180a22ae39d41e16）
 
 ## R50. `controls::write` が、名前の付け替えに成功した後に親フォルダの sync の失敗で Err を返しうる。画面には「保存できませんでした」が出るのに、実際は保存されている（Minor）
 - 処置: fixed 1.1
@@ -688,3 +694,10 @@ reviewer の判定: Ready to merge = With fixes。R22〜R42 は実質直って�
 - kind: technical
 - 提案: 注釈の 403 に description を付けて作り直す
 - 判定: ADDRESSED（re-review 9 @7d8fceb816908f213d89fcf5dcd703611a2ceda3）
+
+## settle_review（re-review 11 @c2d8449）: 処置の直しが新しく壊したもの
+
+## R54. D19 が `## Open Questions`（「（無し）」）の節の下に足されている。決定の節の外にあるので、未決の問いのように読める。
+- 成果物: openspec/changes/ch45-backup-controls-web/design.md
+- 根拠: openspec/changes/ch45-backup-controls-web/design.md:171（re-review 11 の New Breakage。Minor）
+- kind: technical
