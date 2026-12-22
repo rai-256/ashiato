@@ -1,11 +1,11 @@
 {
   "status": "accepted",
-  "digest": "f36a83a54c1b3274ffc2b9a6c28e8247cbc41a0ab4691f45e1fdd2777261d6d7",
-  "head": "6bbdf8abcb68ef52440f6b28f3bcf3aa91e74986",
-  "answers": "deep-answers-1.txt",
+  "digest": "77715d5e1792ef7aac3b4b1eeb30e5cd36e2bf4ab25877eb7fd7009948ed27c1",
+  "head": "1e9dd631564d6b0a2939b0eec9c515d208fac299",
+  "answers": "deep-answers-2.txt",
   "picked": "合意する",
   "notes": [],
-  "at": "2026-12-22T03:54:15Z",
+  "at": "2026-12-22T06:40:57Z",
   "minor_accepted": [
     {
       "id": "IMP-01",
