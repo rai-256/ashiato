@@ -346,3 +346,121 @@
 - R34: 直っている。design.md:183 の Q13 の行が、4 つの Scenario・確認バッチの Requirement・受け皿の Requirement の「走らなかった」の列・D5・D6・D12・tasks 4.2・4.3・5.1・10.2・13.3 を挙げている
 
 新しい指摘: なし。答えの写りの判定は `review/answers.md`（digest を取り直した）。
+
+---
+
+# 第 5 段: `spec --answers Q13,Q14,Q15`（下流から戻った Q14・Q15 の写し。2026-12-20）
+
+機械の検査: `openspec validate --strict` valid / `check_chain.py` OK（warn 1 件: FR-109） / `check_scenarios.py` FAIL 担保なし 3 件（新しい Scenario「使い捨ての DB に無いロールへの権限の設定を含む写しでも、統計を取る」は Task 12 の前なので想定どおり。残り 2 件は Task 11 の前） / `review_triage.py` OK / `spec_overlap.py candidates` `[]` / `wording.py` 0 件。
+
+答えの写りの判定は `review/answers.md`（Q13・Q14・Q15 とも写った。答え以外の変更は D17（仮）だけ）。
+
+## R35. Task 7.2 で `volume-android` に xfail の印を足すと、`volume-android.sh --self-test` が rc=1 になり、CI の `chain` の自己試験が落ちる
+- 成果物: openspec/changes/ch46-production-like-runtime-tests/tasks.md
+- 根拠: tools/runtime-tests/volume-android.sh:98-105（`--self-test` の rc も最後の `"$xfail" apply "$test_name" "$rc"` を通る）/ tools/runtime-tests/xfail.sh:34-36（印があって rc=0 なら「印が残っている」で rc=1）/ tools/runtime-tests/self-test-all.sh:10-16 が各スクリプトの `--self-test` を走らせ、.github/workflows/ci.yml:955 がそれを `chain` で走らせる。7.2（tasks.md:145-150）が `xfail.txt` に `volume-android<TAB>#<番号>` を足した時点で、7.1 の検証 `volume-android.sh --self-test` rc=0（tasks.md:141）も落ちる。7.2 の検証は `volume-android.sh`（本物の量）と `xfail.sh --check` だけで、自己試験を走らせ直さないので Task の中では気付かない。volume-pc.sh:179-184・crash-restart.sh:350-356 も同じ末尾で、印が付けば同じく落ちる
+- kind: technical
+- 提案: 7.1 に「`--self-test` の rc は xfail の印を当てずに返す」を足す（volume-pc.sh・crash-restart.sh も同じ形に揃えるかは範囲の内で決める）。7.2 の検証に `tools/runtime-tests/self-test-all.sh` rc=0（印を足した後）を足す
+- 処置: fixed 7.1 —— 7.1 に「`--self-test` の rc は印を当てずに返す」を足し、`volume-pc.sh`・`crash-restart.sh` も同じ形に揃える。7.2 の検証に 3 つの自己試験（印を足した後）を足した（`self-test-all.sh` は 10.3 の項目なので、7.2 では個々の自己試験を走らせる）
+
+## R36. Task 10.2 が求める「xfail を通す前の試験の rc」を出す手段を、7.1 が作らない
+- 成果物: openspec/changes/ch46-production-like-runtime-tests/tasks.md / design.md（D17）
+- 根拠: tasks.md:187 以下の 10.2 が「証跡の rc は `xfail.sh apply` を通す前の試験の rc を書く」と言うが、volume-android.sh:105 は常に印を当てた rc で終わり、通す前の rc は出さない（7.1 の書き直し tasks.md:138-140 も `--rows` を足すだけ）。7.2 の後は印があるので、今の版が `--rows` で通ると script は rc=1（「印が残っている」）で終わり、check-reverted.sh が求める `- 今の版: … rc=0` は script の rc と食い違う手書きになる（標準エラーの文から読み取るしかない）
+- kind: technical
+- 提案: D17 と 7.1 に、どちらかを書く —— (a) `--rows` を渡した実行は夜間の試験でないので印を当てない、(b) 印を当てる前に `試験の rc=<n>` を 1 行出す。7.1 の `--self-test` にその形を足し、10.2 はその rc を写す
+- 処置: fixed D17 仮 —— (b) を採り、7.1 に「印を当てる前に `試験の rc=<n>` を 1 行出す」を足し、10.2 と D17 はその行の rc を写す、と書いた
+
+## R37. 携帯の量の Requirement の「送信のサービスを直に起こさない」「起動が応えなければ落ちる」が、Scenario に無い
+- 成果物: openspec/changes/ch46-production-like-runtime-tests/specs/runtime-tests/spec.md
+- 根拠: spec.md:140-142（Requirement の本文だけが言う）/ Scenario は spec.md:145-147 の通る場合 1 つだけ。tasks 7.1 の grep の検証（tasks.md:142。`launchMainSkippingSetup` があり `start(Foreground)?Service(` が無い）は在るが、Scenario の印を持たないので `check_scenarios.py` の担保に数えられない
+- kind: technical
+- 提案: 重大度は低。Scenario を 1 つ足す（例: WHEN 携帯の量の計測試験の起こし方を読む / THEN 利用者と同じ起動の画面を開いて起こし、送信のサービスを直に起こす呼び出しが無い）。7.1 の grep の検証にその Scenario の印を付ける
+- 処置: fixed 7.1 —— spec の携帯の量の Requirement に Scenario「携帯の量の試験は、利用者と同じ起動の画面を開いて起こし、送信のサービスを直に起こさない」を足し、7.1 の grep の検証に `echo` で印を置いた
+
+## R38. design D7 の「戻しの段が `XX000` で落ちた」は、`stats.sh` が SQLSTATE を拾えなかったときの代わりの値で、原因を示していない
+- 成果物: openspec/changes/ch46-production-like-runtime-tests/design.md
+- 根拠: tools/runtime-tests/stats.sh:30-39（SQLSTATE の形の行が無ければ `XX000` を出す）/ stats.sh:108-109 の `pg_restore` の標準エラーには SQLSTATE の形の行が出ないので、戻しの段の失敗はどれも `XX000` になる。spec.md の統計の Requirement は「エラーの種類（SQLSTATE か終了コード）」、design D7（design.md:90）は「戻しの道具の出力は…終了コードだけを使う」と言い、いまの実装はどちらとも違う。design.md:95 はこれを観測として書き、Task 12 の自己試験（無いロールへの GRANT）は `--no-acl` が効くことは示すが、2026-12-20 の失敗がそれだったことは示さない。13.1 で `--no-acl` でも落ちれば、本人に返す A の問いにはまた `戻し: XX000` だけが載る
+- kind: technical
+- 提案: 重大度は低。D7 の 2026-12-20 の行に「`XX000` は SQLSTATE を拾えなかった印で、権限の設定が原因とは確かめていない（`--no-acl` は本人の見立て）」と書く。戻しの段の出力を spec と D7 のとおり道具の終了コードにするかは、Task 12 の範囲で決める
+- 処置: fixed D7 —— D7 に「`XX000` は代わりの値で、権限の設定が原因とは確かめていない」を書き、12.1 に SQLSTATE が無いときは戻しの道具の終了コードを出す（spec の既存の文のとおり）直しを足した。写しの扱い・`--no-acl`・同じ写しで取り直す本人の答えは変えない
+
+## R39. D17 は仮の決定なのに、完了の判定 1 と「答えに依る部分」の表で【Q14】の写しとして書かれている
+- 成果物: docs/changes/CH46.md / openspec/changes/ch46-production-like-runtime-tests/design.md
+- 根拠: docs/changes/CH46.md:144（「【Q14】CH33 は、今の版で `MainActivity` 経由の起動が通る件数で…（design D17）」）/ design.md:204（Q14 の行が D16・D17 と tasks 10.2 を Q14 の写し先に数える）/ deep.md の Q14 の「これで決まること」は件数を減らす証跡に触れていない。D17 の見出しは「（仮）」で provisional.jsonl にも載っている
+- kind: technical
+- 提案: 重大度は低。完了の判定 1 の行の印を「（仮。D17）」にし、表の Q14 の行から D17・10.2 を外して「D17（仮）は Q14 に伴う AI の判断」と書き分ける（確認バッチで本人が本人の答えと AI の仮を見分けられるように）
+- 処置: fixed D17 仮 —— docs/changes/CH46.md の完了の判定 1 の印を「（仮。design D17。Q14 に伴う AI の判断）」にし、design の表の Q14 の行から D17・10.2 を外して AI の判断と書き分けた
+
+## R40. spec に実装の名前（`pg_restore --no-acl`・`MainActivity`）が入った
+- 成果物: openspec/changes/ch46-production-like-runtime-tests/specs/runtime-tests/spec.md
+- 根拠: spec.md:102（「`pg_restore --no-acl`」）/ spec.md:140・146（「`MainActivity` を開く」）。観測できる振る舞いは「権限の設定（GRANT / REVOKE）を戻さない」「利用者と同じ起動（アプリの最初の画面を開く）」で言えている
+- kind: technical
+- 提案: 重大度は低。spec からは道具の引数・クラスの名前を外し、design D7・D16 と tasks に残す
+- 処置: rejected: 正典のこの capability は既に道具とスクリプトの名前（`tools/runtime-tests/stats.sh`・`volumes.env` など）で振る舞いを書いており、本人の答え（Q14 の「MainActivity」、Q15 の「--no-acl」）の字面がそのまま判定の対象になる。言い換えると、どの起動・どの引数かが曖昧になり、検証の grep と Scenario の突き合わせが弱くなる
+
+## 第 5 段の観点ごとのまとめ
+
+- 観点 1: Q14 は spec の携帯の量の Requirement と Scenario・D16・tasks 7.1・7.2・完了の判定 3 に、Q15 は spec の統計の Requirement と新しい Scenario・D7・tasks 12.1・13.1・完了の判定 3 に写った（`--no-acl` でも落ちたら問いに返す、同じ写し、レビューの後に当てる、も 13.1 と D7 にある）。Q13 は表の注と 13.3 → 14.3 の番号替えのほか変わっていない。仮の扱いの書き分けは R39
+- 観点 2: R37
+- 観点 3: R40。D16・D17 に観測できる振る舞いで spec に無いものは無い（D16 の中身は spec の携帯の量の Requirement にある）
+- 観点 4: R35・R36。順: 7.2 は Task 3 の `report.sh`・`xfail.sh` を使い、10.2 は 7.1 の `--rows` を使い、13.1 は 12.1 の後にある。番号替えの後の参照（tasks.md:15・24、CH46.md:149・155、design.md:92-96・203）に古い番号は残っていない
+- 観点 5（change）: 完了の判定 1・3・9 は spec・design と合う（仮の印は R39）。依頼の範囲を越える足し分は無い（製品の直しは入れない、と D16・7.2 にある）
+- 観点 7: 該当なし（spec_overlap.py candidates が 0 件）
+- 観点 8: 該当なし（wording.py は 0 件。読んだ範囲で比喩の言い換えは見つからなかった）
+- 観点 9: 該当なし（`explain.md` が無い）
+
+---
+
+# 第 6 段: R35〜R40 の処置の確かめ（2026-12-20）
+
+機械の検査: `openspec validate --strict` valid / `check_scenarios.py` FAIL 担保なし 4 件（新しい 2 つの Scenario は Task 7・Task 12 の前、残り 2 件は Task 11 の前なので想定どおり）。
+
+- R35: 直っている。tasks 7.1 に「`--self-test` の rc は印を当てずに返す」とあり、印を当てる末尾を持つスクリプトは `volume-android.sh`・`volume-pc.sh`・`crash-restart.sh` の 3 つで漏れは無い（`sandbox-install.sh` は自己試験を印の前に `exit 0` で抜ける。sandbox-install.sh:376）。ただし処置の置き場は R41、検証の届き方は R42
+- R36: 直っている。D17 と 7.1・10.2 が `試験の rc=<n>` の行で揃った。検証は R42
+- R37: 直っている。spec に Scenario が足され、7.1 の grep の検証に `echo "== Scenario: …"` の印がある
+- R38: 直っている。D7 に代わりの値の注があり、12.1 が spec の「SQLSTATE か終了コード」に合わせる。検証は R42
+- R39: 直っている。完了の判定 1 の行は「（仮。design D17。Q14 に伴う AI の判断）」、design の表の Q14 の行は D16 だけを本人の答えに数え、D17 を書き分けた
+- R40: rejected の理由（この capability は既に道具とスクリプトの名前で振る舞いを書いている、本人の答えの字面が判定の対象）を受ける。追って指摘しない
+
+答えの写りの判定は `review/answers.md`（digest を取り直した。R35 の処置がどの D<n> の節にも無いので、`答え以外の変更の決定:` の行は書いていない。R41）。
+
+## R41. R35 の処置（自己試験に印を当てない・`volume-pc.sh`・`crash-restart.sh` も揃える）が tasks にだけあり、design のどの D<n> の節にも無い
+- 成果物: openspec/changes/ch46-production-like-runtime-tests/design.md
+- 根拠: design.md:145-148 の D13（仮）は「各スクリプトの最後で共通の部品（`xfail.sh`）が結果を読み替える」とだけ言い、自己試験を外すことを書いていない / tasks 7.1（tasks.md:140）にだけ「`--self-test` の rc は xfail の印を当てずにそのまま返す…`volume-pc.sh`・`crash-restart.sh` も同じ形に揃える」がある。Q14・Q15 の答えの外の変更で、Q14 の携帯の試験に閉じず PC と異常終了の試験の振る舞いも変えるので、どの決定に依るかを名指せない（review/answers.md の `答え以外の変更の決定:` を書けない）
+- kind: technical
+- 提案: D13（仮）の節に「印を当てるのは本物の試験の実行だけで、`--self-test` の rc には当てない（印を足しても chain の自己試験が落ちないように）」を 1 行足す。足せば、この変更は D7・D13・D17 の仮の決定だけに依る
+- 処置: fixed D13 仮 —— D13 に「印を当てるのは本物の試験の実行だけで、`--self-test` の rc には当てない」「当てる前の rc を `試験の rc=<n>` で出す」を足した
+
+## R42. R35・R36・R38 の処置で足した振る舞いに、それを確かめる検証が無い
+- 成果物: openspec/changes/ch46-production-like-runtime-tests/tasks.md
+- 根拠:
+  - R35: 7.1 は `volume-pc.sh`・`crash-restart.sh` を変えるが、7.1 の検証（tasks.md:142-145）はどちらの自己試験も走らせない。7.2 の検証（tasks.md:152）は「印を足した後」に 3 つの自己試験を走らせるが、7.2 で携帯の試験が通れば印は足されず、印がある状態での確かめにならない。7.2 は host_only の項目で、印に依らない自己試験の確かめがエミュレータの実地に結び付いている。`crash-restart.sh` は Task 8 の物（Task 8 は済み `[x]` なので、いまは在る）
+  - R36: 7.1 の「印を当てる前に `試験の rc=<n>` を 1 行出す」を確かめる検証が無い（10.2 の証跡がこの行に依る）
+  - R38: 12.1 の「SQLSTATE が無いときは `戻し: rc=<n>`」を確かめる自己試験の場合が無い（12.1 の `--self-test` に足すのは、無いロールへの GRANT で通る場合だけ。tasks.md:211-218）
+- kind: technical
+- 提案: 重大度は低。
+- 処置: fixed 7.1 —— 7.1 に一時の印の表（`RUNTIME_TESTS_XFAIL_FILE`）で 3 つの自己試験を走らせる検証と、`試験の rc=<n>` の行の自己試験を足した。12.1 の自己試験に SQLSTATE の出ない壊れた写しで `戻し: rc=<n>` が出る場合を足した
+  - 7.1 の検証に、`RUNTIME_TESTS_XFAIL_FILE`（xfail.sh:5）を 3 つの試験の名前の印を持つ一時のファイルに向けて、`volume-android.sh`・`volume-pc.sh`・`crash-restart.sh` の `--self-test` が rc=0 になることを足す（印の有無に依らず確かめられる）。7.2 の 3 つの自己試験の検証は 7.1 へ移す
+  - 7.1 の `--self-test` に、印を当てる前に `試験の rc=<n>` の行が出る場合を足す
+  - 12.1 の `--self-test` に、SQLSTATE の出ない壊れたカスタム形式の写しで `戻し: rc=<n>` の形だけが出る場合を足す
+
+---
+
+# 第 7 段: R41・R42 の処置の確かめ（2026-12-20）
+
+- R41: 直っている。D13（仮）の節（design.md:148）に「印を当てるのは本物の試験の実行だけで、`--self-test` の rc には当てない」「当てる前の rc を `試験の rc=<n>` で出す」があり、R35 の処置（7.1・7.2）はこの節の中身になった。`review/answers.md` の `答え以外の変更の決定:` は `D7 D13 D17`（どれも仮）にした
+- R42: 直っている。7.1 に一時の印の表（`RUNTIME_TESTS_XFAIL_FILE`。3 つの試験の名前に印）で 3 つの自己試験を走らせる検証があり、印の有無に依らずに確かめられる（3 つのスクリプトの中で xfail の部品を使うのは最後の 1 行だけなので、外から向けた表が自己試験の中の判定に混ざらない）。`試験の rc=<n>` の自己試験の場合（7.1）、壊れた `PGDMP` の写しで `戻し: rc=<n>` が出て `XX000` が出ない場合（12.1）も足された
+
+## R43. D13 は印を当てる前の `試験の rc=<n>` をすべての試験に言うが、tasks は `volume-android.sh` にしか足さない
+- 成果物: openspec/changes/ch46-production-like-runtime-tests/design.md / tasks.md
+- 根拠: design.md:148（D13 は各スクリプトの最後の読み替えについて「印を当てる前に、当てる前の rc を `試験の rc=<n>` の 1 行で出す」と一般に言う）/ tasks 7.1（tasks.md:139）は `volume-android.sh` にだけ足し、`volume-pc.sh`・`crash-restart.sh` には「`--self-test` に印を当てない」形だけを揃える（tasks.md:140）。`sandbox-install.sh:408` も印を当てるが、どちらにも挙がっていない
+- kind: technical
+- 提案: 重大度は低。D13 の文を「証跡に要る `volume-android`（D17）だけ」に狭めるか、出すのを共通の部品（`xfail.sh apply`）の側に置いて全部の試験で揃える旨を 7.1 に書く。どちらでも D13（仮）の中で閉じる
+- 処置: fixed D13 仮 —— D13 の文を `volume-android.sh` だけに狭め、ほかの試験には印を付けたまま証跡を取る必要が出たときに足す、と書いた
+
+---
+
+# 第 8 段: R43 の処置の確かめ（2026-12-20）
+
+- R43: 直っている。D13（仮）の 2 文目（design.md:148）が「`volume-android.sh` は、印を当てる前に…`試験の rc=<n>` の 1 行で出す」に狭まり、tasks 7.1（tasks.md:139）が足すのも `volume-android.sh` だけで、design と tasks が合う。ほかの試験は「必要が出たときに足す」とあり、いま証跡に要るのは CH33（D17）だけなので足りている
+
+新しい指摘: なし。`review/answers.md` の digest を取り直した（判定の行は変わらない。決定は D7 D13 D17）。

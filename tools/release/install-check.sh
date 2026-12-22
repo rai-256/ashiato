@@ -5,6 +5,7 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # 観測を出す部品（die・die_seen・ng_report と、命令の記録の包み）。NG の行は部品の口だけが出す（CH16）
 . "$root/tools/release/check-ng-observations.sh"
 . "$root/tools/release/test-label-env.sh"
+. "$root/tools/runtime-tests/guard.sh"
 usage() { echo "使い方: $0 <配布 zip> | --self-test | --list | --probe-console | --check-coverage <change>" >&2; exit 2; }
 
 scenario_names=(
@@ -2399,4 +2400,5 @@ EOF
 [[ "${1:-}" == --probe-console && $# == 1 ]] && { console_probe; exit 0; }
 [[ "${1:-}" == --check-coverage && $# == 2 ]] && { check_coverage "$2"; exit 0; }
 [[ $# == 1 ]] || usage
+runtime_guard
 check_zip "$1"

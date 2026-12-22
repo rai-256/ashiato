@@ -13,6 +13,7 @@ testdb.rs の docstring に散っている」と出たので、ここに寄せ�
 | collector-android（Kotlin） | `src/test`（JUnit4 + Robolectric） | — | `src/androidTest`（エミュレータでも実機でも同じ） | — |
 | 組み立ての印（server・collector-windows・collector-android の `<版番号>+<commit>[.dirty][.debug]`。ST49 の design D5・D6） | 印を組む関数は `crates/build-stamp` の `#[cfg(test)]` | — | — | `tools/check-build-stamp.sh tool\|server\|windows\|android`。節ごとに repo を使い捨ての場所へ clone し、本物の組み立て（cargo / gradle）を走らせて成果物に埋め込まれた印を読む。commit を進めた後・add していない変更の後の差分の組み立てで印が作り直されること（`.dirty`・release の `.debug` なし）と、C-01 では環境変数 `ASHIATO_BUILD_COMMIT` が git の HEAD より先に使われることを担保する（これを見るのはこの台本だけ）。CI の `build-stamp` job が 4 節を走らせる。節ごとに使い捨ての target で組み立てて重い（server・windows は数分）ので、`changes` の `stamp`（`crates/build-stamp/`・2 つの `build.rs`・`app/build.gradle.kts`・この台本・`Cargo.*`・`.github/` が変わったとき）だけで走る。各節は、ほかの部品の木だけの変更で `.dirty` にならず、部品の道の別の場所（S-01 の `migrations/`・`crates/build-stamp`）の変更で `.dirty` になることも見る |
 | web（React） | `src/__tests__`（vitest + jsdom） | — | **`web/e2e`（playwright + 本物の Chromium）**。実寸・スクロール・フォーカスはここ | `tools/stack.sh up`（DB → サーバ → 偽データ → 画面。確認バッチの `run.sh` と**同じもの**） |
+| 本番相当の実行時試験（CH46。§5.5） | 各台本の `--self-test`（`tools/runtime-tests/self-test-all.sh`） | `volume-pc.sh`（Linux の本物の DB とサーバ。**夜間**） | まっさらな Windows は **Windows Sandbox**、携帯の量はエミュレータ、異常終了と再起動は Windows の runner（**夜間**） | — |
 
 **CI は何が変わったかで出し分ける**（2026-09-19）。`changes` job が差分を見て、
 `code`（`docs/` `openspec/` `*.md` 以外）/ `android` / `windows` の 3 つの旗を立てる。
@@ -224,6 +225,24 @@ deep.md の「本人の答え」にある数値・列挙・する/しないは�
 - 観測を出さずに NG で終わる道は、`tools/release/check-ng-observations.sh <台本>…` が静的に落とす。`install-check.sh` と `update-apply-install.sh` の `--self-test`、および `soak-install.sh` の `--self-test` がこれを呼ぶ
 - `soak-install.sh` も観測の部品を使い、`--self-test` は `rust` の job で走らせる
 - `backup-install.sh --self-test`（`rust` の job）は、判定が壊れた値で落ちること・合言葉を psql の引数に載せないこと・`--list` と実地の印の一致を偽の道具で見て、観測の検査も呼ぶ
+
+## 5.5 本番相当の実行時試験（CH46）
+
+CH46 の実行時試験は `tools/runtime-tests/` に置く。製品のコードや配布物は変更せず、次の置き場と入口で走らせる。
+
+| 試験の種類 | 置き場 | 走らせ方 |
+|---|---|---|
+| まっさらな Windows への導入 | 本人の Windows 側の Windows Sandbox（網を切ったもの）。確認バッチの準備では PR の入口から走る | `tools/runtime-tests/sandbox-install.sh --path fresh --zips <置き場>`。更新経路は `--path upgrade --upgrade-zips <置き場> --commit <sha> [--prev-zips <置き場>]`（`--upgrade-zips` は今の版の試験の組み立て（`package.sh windows … --test-build` の zip と署名ファイル、隣の `*.label-test-key.pub`。前の版の正式版の系統が入った Windows はラベルの署名の無い組み立てを入れないため）。`--commit` は今の版の commit。`--prev-zips` を省くと前の版の配布物は台本が取る）。手では `tools/runtime-tests/sandbox-install.sh <commit>` で、その commit の `ci` の run から配る zip と試験の組み立てを取って両方の経路を走らせる。手元の木から更新の経路を走らせるときは `tools/runtime-tests/sandbox-upgrade-local.sh` が、配る zip（`tools/tsukau/build-pc.sh <置き場>`）と試験の組み立て（`tools/tsukau/build-pc.sh --test-build 0.0.3 <置き場>`。CI の `package-windows-test-new` と同じ版で、署名ファイルと公開鍵も置き場に並ぶ）を組んで渡す。Sandbox と `gh` が必要な入口は `tools/workbox.json` の `host_only` で作業箱の外へ出す |
+| 本物の大きさのデータ | 夜間の `runtime-nightly.yml`。PC は Linux の本物の DB（job `volume-pc`）、携帯は Android エミュレータ（本物の量の job `volume-android` と、判定まで届く 2,000 件の job `volume-android-reach`） | `tools/runtime-tests/volume-pc.sh` と `tools/runtime-tests/volume-android.sh`（2,000 件は `--rows 2000`）。後者は `am instrument -e ashiatoVolumeRows <量>` で専用の計測テストを呼ぶ。PC の 1 件の本文の大きさは `core.event.raw` の長さで数え（統計と同じ物差し）、作った本文の合計が `PC_DAY_BYTES × 22` から外れたら「走らなかった」にする。自己試験は各スクリプトの `--self-test` |
+| 異常終了と再起動 | 夜間の `runtime-nightly.yml` の Windows runner（job `crash-restart`） | `tools/runtime-tests/crash-restart.sh <サーバの zip> <収集アプリの zip>`。収集アプリを 25 秒後・5 分後に起こす場面、サーバの再起動、6 時間超の未送信通知を確かめる |
+
+全スクリプトの終了コードは、`0` = 通った、`1` = 試験が落ちた、`2` = 前提を満たせず走らなかった、`3` = 本番の守りで断った、で統一する。各試験の台本は終わりに自分の rc を `xfail.sh apply` に通す。既知の失敗は `tools/runtime-tests/xfail.txt` に `<試験の名前><TAB>#<issue番号>`（ときどき起きる不具合は、後ろに `<TAB>flaky`。印が受ける落ち方を限るときは、さらに `<TAB><落ちた段に含まれる語>`）で置く。印のある rc=1 は既知の失敗として 0 にする（落ち方を限った印は、ほかの段で落ちたら 1 のまま）。印のある rc=0 は印が古いとして 1 にする（`flaky` の印は 0 のままで、issue は開いたままにする）。rc=2・3 は置き換えない。
+
+夜間の workflow（`runtime-nightly.yml`）は 4 つの試験の job（`volume-pc`・`volume-android`・`volume-android-reach`・`crash-restart`）と、結果を受け皿へ送る `issues` の job を持つ。定時（毎日 16:00 UTC）のほか、`tools/runtime-tests/**` か workflow 自身を変えた PR と、`runtime-check/**` の push（`evidence-run.sh` が使う）でも起動する（`issues` の job は定時の run だけ）。各試験の job は成果物（artifact）に `rc`（終了コード）と `stage`（`report.sh stage` が抜いた段の名前の 1 行）を置き、`volume-*` はさらに試験のログ `log` も置く。`crash-restart` のログは成果物に入れない（job のログの伏せ字が成果物には効かず、合言葉が写るため）。job summary には `| 試験 | rc |` の表と、`xfail.sh list` の表（試験の名前・issue・種類・受ける落ち方）を出す。
+
+rc=1 または rc=2 の結果は `tools/runtime-tests/report.sh <試験の名前> <failed|not-run> <段の名前> <ログの URL か置き場>` で受け皿へ送る。夜間の試験は定時の run の `issues` の job が呼び（PR と push の run では送らない。段の名前は各試験の job が `report.sh stage <ログ>` で残した 1 行）、`sandbox-install.sh` は自分で呼ぶ（段の名前は通らなかった経路の結果の行、ログは `~/.local/state/ashiato2/runtime-tests/logs/` へ写した置き場。手で `--no-report` を付けたときは送らない）。確認バッチの準備（`sandbox-prs.sh`）は `--no-report` を付けずに呼び、試験まで進まなかった PR と、確認バッチの PR の番号を読めないときは自分で送る。結果は手順書の冒頭にも書く。同じ試験の名前の開いた issue（落ちた・走らなかったのどちらの表題でも）があれば追記し、無ければラベル `依頼`・`寝かせ中`・`実行時試験` を付けて開く。issue 本文には試験名・段名・結果の種類・ログへのリンクだけを書く。
+
+本番の守りは、入れる・止める処理の前に `runtime_guard` を呼ぶ。Windows Sandbox の `WDAGUtilityAccount` と GitHub Actions runner 以外では、`ashiato-server`・`ashiato-db`・`ashiato-server-dev`・`ashiato-db-dev` の登録を検査し、登録があれば何も変更せず rc=3 で断る。本人の PC の `C:\ProgramData\ashiato`・`C:\Program Files\ashiato`・サービス・動いている収集アプリには触れず、強制終了は試験が起こした PID にだけ `/PID` で向ける。
 
 ## 6. tasks の検証コマンドは実在し、rc=0 になる
 

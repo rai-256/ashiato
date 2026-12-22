@@ -533,7 +533,7 @@ jobs:
           # ST09: 写真と動画は**別のアプリが入れたもの**として入れる（位置を伏せるのは他のアプリの項目だけ。tools/android-media-fixtures.sh）
           script: |
             ../tools/android-media-fixtures.sh
-            ./gradlew :app:connectedDebugAndroidTest -Pashiato.baseUrl=http://127.0.0.1:18787 -Pandroid.testInstrumentationRunnerArguments.notAnnotation=dev.ashiato.collector.NeedsPristinePermissions -Pandroid.testInstrumentationRunnerArguments.notClass=dev.ashiato.collector.St56BackupTest,dev.ashiato.collector.UsageVolumeInstrumentedTest,dev.ashiato.collector.St58PackageReplacedInstrumentedTest
+            ./gradlew :app:connectedDebugAndroidTest -Pashiato.baseUrl=http://127.0.0.1:18787 -Pandroid.testInstrumentationRunnerArguments.notAnnotation=dev.ashiato.collector.NeedsPristinePermissions -Pandroid.testInstrumentationRunnerArguments.notClass=dev.ashiato.collector.St56BackupTest,dev.ashiato.collector.UsageVolumeInstrumentedTest,dev.ashiato.collector.Ch46VolumeInstrumentedTest,dev.ashiato.collector.St58PackageReplacedInstrumentedTest
             ./gradlew :app:installDebug :app:installDebugAndroidTest
             adb shell bmgr enable true
             adb shell bmgr enabled | grep -qx 'Backup Manager currently enabled'
@@ -1095,6 +1095,8 @@ jobs:
       - run: ./tools/release/pgsql-prev-lock.sh check-workflow
       # CH03: 残りを測る台本が、偽の命令で正しく落ち・通ること（と、CI の試験の段がその台本から走ること）
       - run: ./tools/tmp-leak-check.sh --self-test
+      # CH46 Task 10: runtime-tests の自己試験を一括で確認する（stats.sh は CI では飛ばさない）
+      - run: RUNTIME_TESTS_CI_CHAIN=1 ./tools/runtime-tests/self-test-all.sh
       # DB の合言葉が配布物に字面で無いこと。(b) は DB を使うので、合言葉を乱数で作って立てる
       - run: ./tools/ci-db-env.sh
       - run: docker compose up -d --wait db

@@ -474,9 +474,10 @@ up_pc() {
     ranges=(); why="GitHub の番地の表を取れなかったので、外向きを全部塞いだ。"
   fi
 
-  # 網は切らず（.wsb に網の要素を書かない）、起こしてから塞ぐ
+  # 既定は網を切らず（.wsb に網の要素を書かない）、起こしてから塞ぐ。TSUKAU_PC_NETWORKING=Disable のときだけ網の要素を書いて切る（CH46 の Sandbox の試験）
   cfg="<Configuration>
   <MemoryInMB>$PC_MEMORY_MB</MemoryInMB>
+  ${TSUKAU_PC_NETWORKING:+<Networking>$TSUKAU_PC_NETWORKING</Networking>}
   <MappedFolders>
     <MappedFolder><HostFolder>$(winpath "$zipdir")</HostFolder><SandboxFolder>C:\\tsukau\\zips</SandboxFolder><ReadOnly>true</ReadOnly></MappedFolder>
     <MappedFolder><HostFolder>$(winpath "$share")</HostFolder><SandboxFolder>C:\\tsukau\\share</SandboxFolder><ReadOnly>false</ReadOnly></MappedFolder>
@@ -498,28 +499,40 @@ up_pc() {
   [ -n "$id" ] || unavailable "起こした Sandbox の id を読めない: $(tr -d '\r' <<<"$out" | tail -n 1)"
   echo "$id" >"$STATE/sandbox-id"
 
-  # 一時の口と塞ぐ前の確かめ: Sandbox の中から全部の口につながる（届かなければ、確かめられない。design D26（仮））
-  open_targets 47200 "$STATE/listen-win.out" "$share" || unavailable "$OPEN_ERR"
-  probe_all pre
-  pre_reached_all || unavailable "$PRE_ERR。確かめられないので何も入れない"
+  if [ "${TSUKAU_PC_NETWORKING:-}" != Disable ]; then
+    # 一時の口と塞ぐ前の確かめ: Sandbox の中から全部の口につながる（届かなければ、確かめられない。design D26（仮））
+    open_targets 47200 "$STATE/listen-win.out" "$share" || unavailable "$OPEN_ERR"
+    probe_all pre
+    pre_reached_all || unavailable "$PRE_ERR。確かめられないので何も入れない"
+  fi
 
   # 塞ぐ: 既定の「Container: allow outbound」（Sandbox を起こすたびに Windows が足す、何でも通す規則）を切り、外向きの既定を塞ぎ、
   # 外の範囲（GitHub）と既定のゲートウェイの 53 番だけ通す。塞いだ後の同じ口はファイアウォールに拒まれるはず
-  if [ "${#ranges[@]}" -gt 0 ]; then
+  if [ "${TSUKAU_PC_NETWORKING:-}" = Disable ]; then
+    net="網を切った"
+  elif [ "${#ranges[@]}" -gt 0 ]; then
     out="$(pcrun System block.ps1 allow-external)" || unavailable "Sandbox の中のファイアウォールを塞げない: $(tail -n 2 <<<"$out" | tr '\n' ' ')"
     [ "$(probe_val mode "$out")" = allow-external ] || unavailable "ファイアウォールを塞いだ印（mode=allow-external）が無い"
     [ "$(probe_val outbound-allow "$out")" = off ] || unavailable "Container: allow outbound を含む tsukau 以外の外向き Allow 規則を切れた印（outbound-allow=off）が無い"
     probe_all post; out="$PROBE_OUT"
-  fi
-  if [ "${#ranges[@]}" = 0 ] || reached_any "$out"; then
+    if reached_any "$out"; then
+      # 塞げていない: 外向きを全部塞いで確かめ直す。
+      out="$(pcrun System block.ps1 all)" || unavailable "外向きを全部塞ぐ台本が落ちた"
+      [ "$(probe_val mode "$out")" = all ] || unavailable "全部塞いだ印（mode=all）が無い"
+      [ "$(probe_val outbound-allow "$out")" = off ] || unavailable "Container: allow outbound を含む tsukau 以外の外向き Allow 規則を切れた印（outbound-allow=off）が無い"
+      probe_all full; out="$PROBE_OUT"
+      reached_any "$out" && unavailable "外向きを全部塞いでも私設網か手元の網に届く。何も入れない"
+      net="全部塞いだ"
+    elif [ "$(probe_val ext "$out")" != reach ]; then
+      net="外に届かない"
+    fi
+  else
     # 塞げていない（か、外の範囲が無い）: 網を切る側に倒す。外を通す規則も置かず、全部塞いで確かめ直す
     out="$(pcrun System block.ps1 all)" || unavailable "外向きを全部塞ぐ台本が落ちた"
     [ "$(probe_val mode "$out")" = all ] || unavailable "全部塞いだ印（mode=all）が無い"
     [ "$(probe_val outbound-allow "$out")" = off ] || unavailable "Container: allow outbound を含む tsukau 以外の外向き Allow 規則を切れた印（outbound-allow=off）が無い"
     probe_all full; out="$PROBE_OUT"
     if reached_any "$out"; then unavailable "外向きを全部塞いでも私設網か手元の網の口に届く。何も入れない"; fi
-    if [ "${#ranges[@]}" = 0 ]; then net="外に届かない"; else net="全部塞いだ"; fi
-  elif [ "$(probe_val ext "$out")" != reach ]; then
     net="外に届かない"
   fi
   drop_route6

@@ -14,11 +14,19 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 tag="${1:?使い方: $0 <tag>}"
+shift
 out="dist/verify-$tag"
 # 回ごとの compose の project（design D13）。DB の容器と置き場が回ごとに分かれ、前の回の DB を新しい版が書き換えない
 project="ashiato-verify-$(printf '%s' "$tag" | tr 'A-Z' 'a-z' | tr -c 'a-z0-9\n-' '-')"
 mkdir -p "$out"
 note() { echo "  $*"; }
+
+# CH46 D6: 配る物を変えた PR の Sandbox 試験は、通常の準備より先に終えて
+# manifest の冒頭へ置く。試験の失敗・起動不能は確認バッチの準備を止めない。
+# PR の番号の読み方と行の作り方は部品にあり、その自己試験が確かめる（review/code.md R9）
+# shellcheck source=tools/runtime-tests/verify-prep-note.sh
+. tools/runtime-tests/verify-prep-note.sh
+sandbox_prs_note=$(sandbox_prs_note "$tag" "$@")
 
 # 確認バッチの作業ツリー（`<repo>-verify`。2026-10-14 から main の checkout と別）には `.env` が無い。
 # main の checkout の `.env` を写す —— 画面の合言葉と API の合言葉が、人間と端末が知っているもののまま。
@@ -128,6 +136,8 @@ note "c01-clock: $clock_note"
 
 # ---- manifest.md（確認手順書の冒頭に載る。段落ごとに 1 つの note になる）
 cat > "$out/manifest.md" <<EOF
+$sandbox_prs_note
+
 起動: \`./dist/verify-$tag/run.sh\` —— DB → サーバ（release、ビルド済み）→ 画面（build 済み）→ 偽データ（SEED=normal|max|empty）。Ctrl-C で全部止まる。
 
 画面 \`http://127.0.0.1:5180\`（\`WEB_PORT\` で変えられる）/ API は \`.env\` の BIND（既定 \`127.0.0.1:18787\`）。port が使用中なら run.sh がその場で止まる。どの画面がどの URL かは \`docs/screens.md\`。

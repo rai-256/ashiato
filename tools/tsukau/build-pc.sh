@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # PC の配る zip（サーバ・収集アプリ）を、確認バッチの木から手元の Windows 側で組む（design D5（仮））。
-# 使い方: build-pc.sh [<置き場>]   置き場を省くと dist/tsukau-pc/<HEAD のコミット>/
+# 使い方: build-pc.sh [--test-build <版>] [<置き場>]   置き場を省くと dist/tsukau-pc/<HEAD のコミット>/
+#   --test-build <版>: 配る zip でなく、使い捨ての鍵で署名した試験の組み立て（CI の package-windows-test-new と同じ
+#   package.sh windows … --test-build。出所の版は <版> に合わせる）を組み、署名ファイルと公開鍵（<名前>.label-test-key.pub）も
+#   置き場に並べる。前の版から更新する経路の試験（sandbox-install.sh --upgrade-zips）に使う（CH46 review/code.md R19）
 # 木を写すとき本物の合言葉（.env 系）と dist を Windows 側へ置かない。組めなければ rc≠0。
 set -euo pipefail
 
@@ -19,6 +22,12 @@ command -v rsync >/dev/null || die 'rsync が無い'
 [[ -x "$CMD" ]] || die "cmd.exe が無い: $CMD"
 [[ -e "/mnt/c/Program Files/Git/bin/bash.exe" ]] || die 'Windows 側の Git Bash が無い'
 
+test_version=
+if [[ "${1:-}" == --test-build ]]; then
+  [[ $# -ge 2 && "$2" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die '--test-build には <版>（例 0.0.3）が要る'
+  test_version="$2"; shift 2
+fi
+[[ $# -le 1 ]] || die '使い方: build-pc.sh [--test-build <版>] [<置き場>]'
 if [[ $# -ge 1 ]]; then
   dest="$1"
 else
@@ -55,7 +64,12 @@ if ! git -C "$src" -c safe.directory='*' diff --cached --quiet HEAD -- LICENSE 2
   git -C "$src" -c safe.directory='*' -c user.name=tsukau -c user.email=tsukau@localhost commit -q -m license --allow-empty
 fi
 
-rm -rf "$out"; mkdir -p "$out"
+# 試験の組み立ては出所の版を <版> に替えて組む（CI の set_source と同じ。写しの Cargo.toml だけを替え、次の rsync が戻す）
+if [[ -n "$test_version" ]]; then
+  sed -i "/^\[workspace\.package\]/,/^\[/ s/^version = \".*\"/version = \"$test_version\"/" "$src/Cargo.toml"
+  grep -q "^version = \"$test_version\"" "$src/Cargo.toml" || die "写しの出所の版を $test_version に替えられない"
+fi
+rm -rf "$out" "$out.label-test-key.pub"; mkdir -p "$out"
 win_src="$(wslpath -w "$src")" win_out="$(wslpath -w "$out")"
 echo "== build-pc: Windows 側で組む（上限 ${BUILD_LIMIT_S} 秒）"
 # cmd.exe に長い 1 行を渡すと引用符が壊れるので、命令は .cmd の台本に書いて呼ぶ
@@ -68,7 +82,12 @@ step="$WSL_BASE/build-step.cmd"
   printf 'set "PGSQL_CACHE_DIR=%s\\pgsql-cache"\r\n' "$WIN_BASE"
   # RUSTFLAGS は置かない: 置くと .cargo/config.toml の target の rustflags（crt-static）を上書きする（review/code.md R35 の 3）
   printf 'set "RUSTFLAGS="\r\n'
-  printf '"%s" tools/release/package.sh windows "%s"\r\n' "$GIT_BASH" "${win_out//\\//}"
+  if [[ -n "$test_version" ]]; then
+    printf 'set "ASHIATO_BUILD_VERSION=%s"\r\n' "$test_version"
+    printf '"%s" tools/release/package.sh windows "%s" --test-build\r\n' "$GIT_BASH" "${win_out//\\//}"
+  else
+    printf '"%s" tools/release/package.sh windows "%s"\r\n' "$GIT_BASH" "${win_out//\\//}"
+  fi
   printf 'exit /b %%ERRORLEVEL%%\r\n'
 } >"$step"
 # WSL の timeout が殺すのは WSL 側の cmd.exe だけで、Windows 側の bash・cargo・rustc は残る（review/code.md R35 の 2）。
@@ -99,4 +118,12 @@ servers=("$out"/ashiato-server-*-windows-x86_64.zip) collectors=("$out"/ashiato-
 [[ ${#collectors[@]} -eq 1 ]] || die "収集アプリの zip が ${#collectors[@]} 個（1 個のはず）"
 rm -f "$dest"/ashiato-server-*-windows-x86_64.zip "$dest"/ashiato-collector-windows-*.zip
 cp "${servers[0]}" "${collectors[0]}" "$dest/"
+if [[ -n "$test_version" ]]; then
+  sigs=("$out"/ashiato-label-*-build.sig)
+  [[ ${#sigs[@]} -eq 1 ]] || die "試験の組み立ての署名ファイルが ${#sigs[@]} 個（1 個のはず）"
+  [[ -f "$out.label-test-key.pub" ]] || die '試験の組み立ての公開鍵が無い'
+  rm -f "$dest"/ashiato-label-*-build.sig "$dest"/*.label-test-key.pub
+  cp "${sigs[0]}" "$dest/"
+  cp "$out.label-test-key.pub" "$dest/test-build.label-test-key.pub"
+fi
 echo "== build-pc: $((SECONDS - start)) 秒"
