@@ -211,9 +211,7 @@ fn day_returned_count(body: &Value) -> usize {
         .into_iter()
         .map(|field| body[field].as_array().map_or(0, Vec::len))
         .sum::<usize>();
-    let subjective = body["subjective"]["records"]
-        .as_array()
-        .map_or(0, Vec::len);
+    let subjective = body["subjective"]["records"].as_array().map_or(0, Vec::len);
     let material = body["material_counts"].as_object().map_or(0, |counts| {
         counts.values().filter_map(Value::as_u64).sum::<u64>() as usize
     });
@@ -307,7 +305,6 @@ pub struct SatelliteSession {
     credential: String,
     role: AiRole,
     satellite_name: String,
-    api_versions: Value,
     revoked: bool,
     page_tokens: VecDeque<String>,
     state_dir: Option<PathBuf>,
@@ -398,7 +395,6 @@ fn connect_inner(
         credential: credential.to_owned(),
         role,
         satellite_name: satellite["name"].as_str().unwrap_or("").to_owned(),
-        api_versions: body["api_versions"].clone(),
         revoked: false,
         page_tokens: VecDeque::new(),
         state_dir,
@@ -1379,10 +1375,10 @@ pub fn serve_with_state_dir(
 fn default_state_dir() -> anyhow::Result<PathBuf> {
     #[cfg(windows)]
     {
-        return std::env::var_os("USERPROFILE")
+        std::env::var_os("USERPROFILE")
             .map(PathBuf::from)
             .map(|path| path.join("ashiato-ai"))
-            .context("手元のフォルダを決められない");
+            .context("手元のフォルダを決められない")
     }
     #[cfg(not(windows))]
     {
