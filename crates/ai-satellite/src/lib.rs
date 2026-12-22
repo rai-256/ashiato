@@ -1,13 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-ashiato-play-services
 
 use anyhow::{bail, Context as _};
-use chrono::{DateTime, FixedOffset, NaiveDate, TimeZone as _};
+use chrono::{DateTime, FixedOffset, NaiveDate, TimeZone as _, Utc};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::fmt;
-use std::path::Path;
-#[cfg(not(windows))]
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 const MCP_PROTOCOL_VERSION: &str = "2025-06-18";
 const MCP_OLD_PROTOCOL_VERSION: &str = "2025-03-26";
@@ -22,6 +20,39 @@ const DAY_OTHER_MATERIAL_KINDS: [&str; 7] = [
     "person",
     "unclassified",
 ];
+
+const QUESTIONS: [&str; 10] = [
+    "この 1 年で、いちばん長く時間を使った場所はどこか。そこにいるとき私はどう感じていたか",
+    "「良かった」と感じた日に共通していることは何か",
+    "初めて行った場所と繰り返し行った場所とで、感じ方はどう違ったか",
+    "次の休みに旅行するなら、過去の記録からどこを勧めるか。その根拠は何か",
+    "行く前に期待していたことと、実際に良かったことは、どれくらい一致しているか",
+    "誰と一緒にいたときに、いちばん機嫌が良かったか",
+    "いちばん時間を使ったアプリ・サイトは何か。それは自分が好きだと思っているものと一致しているか",
+    "ある日付を指定したとき、その日に何をしていて、何を感じていたか",
+    "体調が悪かった時期と、気分が落ちていた時期は重なっているか",
+    "この 1 年で、関心は何から何へ移ったか",
+];
+
+pub fn question_text(id: &str) -> Option<&'static str> {
+    let number = id.strip_prefix("QS-")?.parse::<usize>().ok()?;
+    (1..=QUESTIONS.len())
+        .contains(&number)
+        .then(|| QUESTIONS[number - 1])
+}
+
+fn prompt_list() -> Value {
+    Value::Array(
+        (1..=QUESTIONS.len())
+            .map(|number| {
+                json!({
+                    "name": format!("QS-{number}"),
+                    "description": QUESTIONS[number - 1]
+                })
+            })
+            .collect(),
+    )
+}
 
 /// 記録の種類ごとの期間上限（日）。
 pub fn allowed_period_days(kind: &str) -> i64 {
@@ -80,6 +111,7 @@ pub fn mcp_tool_names() -> Vec<&'static str> {
         "pc_app_time",
         "site_visits",
         "day",
+        "record_rating",
     ]
 }
 
@@ -93,7 +125,8 @@ fn mcp_tools() -> Value {
         {"name":"phone_app_time","description":"携帯のアプリ利用時間をまとめる","inputSchema":{"type":"object","properties":{"from":{"type":"string"},"to":{"type":"string"}},"required":["from"],"additionalProperties":false}},
         {"name":"pc_app_time","description":"PCのアプリ利用時間をまとめる","inputSchema":{"type":"object","properties":{"from":{"type":"string"},"to":{"type":"string"}},"required":["from"],"additionalProperties":false}},
         {"name":"site_visits","description":"サイトごとの訪問をまとめる","inputSchema":{"type":"object","properties":{"from":{"type":"string"},"to":{"type":"string"}},"required":["from"],"additionalProperties":false}},
-        {"name":"day","description":"日本時間の一日の様子をまとめる","inputSchema":{"type":"object","properties":{"from":{"type":"string"}},"required":["from"],"additionalProperties":false}}
+        {"name":"day","description":"日本時間の一日の様子をまとめる","inputSchema":{"type":"object","properties":{"from":{"type":"string"}},"required":["from"],"additionalProperties":false}},
+        {"name":"record_rating","description":"本人が点を言ったときだけ呼ぶ。点を AI が付けない","inputSchema":{"type":"object","properties":{"question":{"type":"string"},"answer":{"type":"string"},"score":{"type":"integer"}},"required":["question","answer","score"],"additionalProperties":false}}
     ])
 }
 
@@ -123,12 +156,18 @@ pub fn mcp_dispatch(request: Value) -> Value {
         "notifications/initialized" => Value::Null,
         "ping" => json!({"jsonrpc":"2.0", "id":id, "result":{}}),
         "tools/list" => json!({"jsonrpc":"2.0", "id":id, "result":{"tools":mcp_tools()}}),
-        "prompts/list" => json!({"jsonrpc":"2.0", "id":id, "result":{"prompts":[]}}),
-        "prompts/get" => json!({
-            "jsonrpc": "2.0",
-            "id": id,
-            "error": {"code": -32602, "message": "そのプロンプトはありません"}
-        }),
+        "prompts/list" => json!({"jsonrpc":"2.0", "id":id, "result":{"prompts":prompt_list()}}),
+        "prompts/get" => {
+            let name = request["params"]["name"].as_str().unwrap_or("");
+            match question_text(name) {
+                Some(text) => {
+                    json!({"jsonrpc":"2.0", "id":id, "result":{"description":text,"messages":[{"role":"user","content":{"type":"text","text":text}}]}})
+                }
+                None => {
+                    json!({"jsonrpc":"2.0", "id":id, "error":{"code":-32602,"message":"そのプロンプトはありません"}})
+                }
+            }
+        }
         "tools/call" => {
             let name = request["params"]["name"].as_str().unwrap_or("");
             if name == "whoami" {
@@ -145,6 +184,45 @@ pub fn mcp_dispatch(request: Value) -> Value {
 
 fn tool_error(id: Value, message: &str) -> Value {
     json!({"jsonrpc":"2.0", "id":id, "result":{"isError":true,"content":[{"type":"text","text":message}]}})
+}
+
+fn returned_count(name: &str, body: &Value) -> usize {
+    let field = match name {
+        "read_records" => "records",
+        "stay_places" => "stays",
+        "place_periods" => "periods",
+        "place_time" => "places",
+        "phone_app_time" | "pc_app_time" => "apps",
+        "site_visits" => "sites",
+        _ => "records",
+    };
+    if name == "record_rating" {
+        return 1;
+    }
+    body[field].as_array().map_or(0, Vec::len)
+}
+
+fn request_log(name: &str, args: &Value) -> Value {
+    let (endpoint, kind) = match name {
+        "read_records" => ("/satellite/v1/records", args.get("kind").cloned()),
+        "stay_places" => ("/satellite/v1/stay-places", Some(json!("place"))),
+        "place_periods" => ("/satellite/v1/place-periods", None),
+        "place_time" | "day" => ("/satellite/v1/records", Some(json!("stay"))),
+        "phone_app_time" => ("/satellite/v1/records", Some(json!("app-usage"))),
+        "pc_app_time" => ("/satellite/v1/records", Some(json!("window"))),
+        "site_visits" => ("/satellite/v1/records", Some(json!("browser-history"))),
+        _ => return json!([]),
+    };
+    let mut entry = json!({"endpoint":endpoint});
+    if let Some(kind) = kind {
+        entry["kind"] = kind;
+    }
+    for field in ["from", "to"] {
+        if let Some(value) = args.get(field) {
+            entry[field] = value.clone();
+        }
+    }
+    json!([entry])
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -171,6 +249,7 @@ pub struct SatelliteSession {
     api_versions: Value,
     revoked: bool,
     page_tokens: VecDeque<String>,
+    state_dir: Option<PathBuf>,
 }
 
 fn http_agent() -> ureq::Agent {
@@ -207,6 +286,23 @@ fn get_json(agent: &ureq::Agent, url: &str, credential: &str) -> anyhow::Result<
 
 /// 接続先・資格情報・`/me` を順に確かめ、MCP のセッションを作る。
 pub fn connect(server: &str, credential: &str) -> anyhow::Result<SatelliteSession> {
+    connect_inner(server, credential, None)
+}
+
+/// 手元のログと採点の置き場を指定して接続する。
+pub fn connect_with_state_dir(
+    server: &str,
+    credential: &str,
+    state_dir: &Path,
+) -> anyhow::Result<SatelliteSession> {
+    connect_inner(server, credential, Some(state_dir.to_owned()))
+}
+
+fn connect_inner(
+    server: &str,
+    credential: &str,
+    state_dir: Option<PathBuf>,
+) -> anyhow::Result<SatelliteSession> {
     let agent = http_agent();
     let (status, body) = get_json(
         &agent,
@@ -239,6 +335,7 @@ pub fn connect(server: &str, credential: &str) -> anyhow::Result<SatelliteSessio
         api_versions: body["api_versions"].clone(),
         revoked: false,
         page_tokens: VecDeque::new(),
+        state_dir,
     })
 }
 
@@ -418,7 +515,11 @@ impl SatelliteSession {
                 .get("arguments")
                 .cloned()
                 .unwrap_or_else(|| json!({}));
-            return match self.call_tool(name, &arguments) {
+            let call_result = self.call_tool(name, &arguments);
+            if self.state_dir.is_some() && self.log_call(name, &arguments, &call_result).is_err() {
+                return self.tool_error(id, "手元のログに書けないため、記録を返せない");
+            }
+            return match call_result {
                 Ok(body) => json!({"jsonrpc":"2.0", "id":id, "result": {
                     "isError": false, "as": self.role.as_str(),
                     "content": [{"type":"text", "text": serde_json::to_string(&body).unwrap_or_default()}],
@@ -443,8 +544,90 @@ impl SatelliteSession {
             "pc_app_time" => self.pc_app_time(args),
             "site_visits" => self.site_visits(args),
             "day" => self.day(args),
+            "record_rating" => self.record_rating(args),
             _ => bail!("そのツールはありません"),
         }
+    }
+
+    fn record_rating(&self, args: &Value) -> anyhow::Result<Value> {
+        let question = args["question"].as_str().context("question がありません")?;
+        let answer = args["answer"].as_str().context("answer がありません")?;
+        let score = args["score"].as_i64().context("score がありません")?;
+        if question_text(question).is_none() {
+            bail!("知らない問いです");
+        }
+        if !(1..=5).contains(&score) {
+            bail!("点は 1 から 5 の範囲で指定してください");
+        }
+        let entry = json!({
+            "at": Utc::now().to_rfc3339(),
+            "as": self.role.as_str(),
+            "satellite": self.satellite_name,
+            "question": question,
+            "answer": answer,
+            "score": score,
+        });
+        self.append_state_line("ratings.jsonl", &entry)?;
+        Ok(json!({"recorded":true}))
+    }
+
+    fn append_state_line(&self, filename: &str, value: &Value) -> anyhow::Result<()> {
+        let Some(state_dir) = &self.state_dir else {
+            return Ok(());
+        };
+        use std::io::Write as _;
+        std::fs::create_dir_all(state_dir).context("手元のフォルダを作れない")?;
+        let path = state_dir.join(filename);
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+            .with_context(|| format!("手元のファイルを書けない: {}", path.display()))?;
+        serde_json::to_writer(&mut file, value).context("手元のファイルへ JSON を書けない")?;
+        file.write_all(b"\n")
+            .context("手元のファイルへ改行を書けない")?;
+        file.flush().context("手元のファイルを flush できない")?;
+        Ok(())
+    }
+
+    fn log_call(
+        &self,
+        name: &str,
+        args: &Value,
+        result: &anyhow::Result<Value>,
+    ) -> anyhow::Result<()> {
+        let mut safe_args = if name == "record_rating" {
+            json!({"question":args["question"],"score":args["score"]})
+        } else {
+            args.clone()
+        };
+        if let Some(next_page) = args["next_page"].as_str() {
+            if let Ok(token) = decode_page_token(next_page) {
+                safe_args["offset"] = json!(token.offset);
+            }
+        }
+        let (returned, result_name) = match result {
+            Ok(body) => (returned_count(name, body), "ok"),
+            Err(error) => (
+                0,
+                if not_approved_kind(error).is_some() {
+                    "not_approved"
+                } else {
+                    "error"
+                },
+            ),
+        };
+        let request = request_log(name, &safe_args);
+        let entry = json!({
+            "at": Utc::now().to_rfc3339(),
+            "as": self.role.as_str(),
+            "tool": name,
+            "args": safe_args,
+            "requests": request,
+            "returned": returned,
+            "result": result_name,
+        });
+        self.append_state_line("calls.jsonl", &entry)
     }
 
     fn get_endpoint(
@@ -1013,8 +1196,27 @@ impl SatelliteSession {
 
 /// 標準入出力で改行区切りの JSON-RPC を処理する。
 pub fn serve(server: &str, credential: &str) -> anyhow::Result<()> {
-    let mut session = connect(server, credential)?;
+    let state_dir = default_state_dir()?;
+    serve_with_state_dir(server, credential, &state_dir)
+}
+
+/// 標準入出力で改行区切りの JSON-RPC を処理し、指定した手元のフォルダへ記録する。
+pub fn serve_with_state_dir(
+    server: &str,
+    credential: &str,
+    state_dir: &Path,
+) -> anyhow::Result<()> {
+    let mut session = connect_with_state_dir(server, credential, state_dir)?;
     use std::io::{BufRead as _, Write as _};
+    let absolute_state_dir = state_dir
+        .canonicalize()
+        .unwrap_or_else(|_| state_dir.to_owned());
+    writeln!(
+        std::io::stderr().lock(),
+        "手元のフォルダ: {}",
+        absolute_state_dir.display()
+    )
+    .context("標準エラーへ手元のフォルダを書けない")?;
     let stdin = std::io::stdin();
     let mut stdout = std::io::BufWriter::new(std::io::stdout().lock());
     for line in stdin.lock().lines() {
@@ -1037,6 +1239,26 @@ pub fn serve(server: &str, credential: &str) -> anyhow::Result<()> {
         }
     }
     Ok(())
+}
+
+fn default_state_dir() -> anyhow::Result<PathBuf> {
+    #[cfg(windows)]
+    {
+        return std::env::var_os("USERPROFILE")
+            .map(PathBuf::from)
+            .map(|path| path.join("ashiato-ai"))
+            .context("手元のフォルダを決められない");
+    }
+    #[cfg(not(windows))]
+    {
+        Ok(std::env::var_os("XDG_STATE_HOME")
+            .map(PathBuf::from)
+            .or_else(|| {
+                std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/state"))
+            })
+            .context("手元のフォルダを決められない")?
+            .join("ashiato-ai"))
+    }
 }
 
 /// 接続先が許可されたスキームと loopback 規則を満たすことを検査する。

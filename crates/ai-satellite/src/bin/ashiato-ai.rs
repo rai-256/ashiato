@@ -33,8 +33,11 @@ fn run(args: Vec<String>) -> anyhow::Result<()> {
             ashiato_ai_satellite::validate_server_url(&server).context("接続先を検査できない")?;
             let credential = ashiato_ai_satellite::credential_read(config_dir, name)?
                 .context("資格情報が無い")?;
-            ashiato_ai_satellite::serve(&server, &credential)?;
-            let _ = options.state_dir;
+            if let Some(state_dir) = options.state_dir.as_deref() {
+                ashiato_ai_satellite::serve_with_state_dir(&server, &credential, state_dir)?;
+            } else {
+                ashiato_ai_satellite::serve(&server, &credential)?;
+            }
         }
         _ => bail!("未知のコマンド"),
     }

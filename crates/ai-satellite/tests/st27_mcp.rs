@@ -42,6 +42,26 @@ fn assert_me_request(request: &Request, credential: &str) {
     assert_eq!(request.authorization.as_deref(), Some(credential));
 }
 
+fn session_with_state(
+    test_server: &support::TestServer,
+    state: &Path,
+) -> ashiato_ai_satellite::SatelliteSession {
+    ashiato_ai_satellite::connect_with_state_dir(
+        &test_server.url,
+        "sat_TESTVALUE_LOCAL_0001",
+        state,
+    )
+    .expect("connect")
+}
+
+fn empty_tool_server() -> support::TestServer {
+    let body = serde_json::json!({
+        "satellite":{"id":"ashiato.ai-local","name":"ローカル AI"},
+        "api_versions":[], "records":[], "stays":[], "periods":[], "next_cursor":null
+    });
+    server_responses((0..256).map(|_| (body.clone(), 200)).collect())
+}
+
 #[test]
 fn st27_mcp_initialize_returns_protocol_version() {
     let test_server = server(
@@ -859,16 +879,299 @@ fn st27_mcp_prompts_list_is_empty() {
     let response = ashiato_ai_satellite::mcp_dispatch(
         serde_json::json!({"jsonrpc":"2.0","id":2,"method":"prompts/list"}),
     );
-    assert_eq!(response["result"]["prompts"], serde_json::json!([]));
+    assert_eq!(response["result"]["prompts"].as_array().unwrap().len(), 10);
 }
 
 #[test]
 fn st27_mcp_prompts_get_unknown_is_error() {
     let response = ashiato_ai_satellite::mcp_dispatch(
-        serde_json::json!({"jsonrpc":"2.0","id":3,"method":"prompts/get","params":{"name":"QS-1"}}),
+        serde_json::json!({"jsonrpc":"2.0","id":3,"method":"prompts/get","params":{"name":"QS-11"}}),
     );
     assert_eq!(response["error"]["code"], -32602);
     assert!(response.get("result").is_none());
+}
+
+#[test]
+// Scenario: ツールを呼ぶと、中身なしの 1 行がログに足される
+fn st27_local_tool_call_is_logged_without_record_contents() {
+    let server = server_responses(vec![
+        (
+            serde_json::json!({"satellite":{"id":"ashiato.ai-external","name":"外部 AI"},"api_versions":[]}),
+            200,
+        ),
+        (
+            serde_json::json!({"records":[{"id":"r1","payload":{"coordinate":"ST27-PROBE-7f3a"}},{"id":"r2"},{"id":"r3"}],"next_cursor":null}),
+            200,
+        ),
+    ]);
+    let state = tempfile::tempdir().unwrap();
+    let mut session = session_with_state(&server, state.path());
+    let response = session.dispatch(serde_json::json!({
+        "jsonrpc":"2.0","id":1,"method":"tools/call",
+        "params":{"name":"read_records","arguments":{"kind":"location","from":"2026-11-10"}}
+    }));
+    assert_eq!(
+        response["result"]["structuredContent"]["data"]["records"]
+            .as_array()
+            .unwrap()
+            .len(),
+        3
+    );
+    let line = std::fs::read_to_string(state.path().join("calls.jsonl")).unwrap();
+    let log: serde_json::Value = serde_json::from_str(line.trim()).unwrap();
+    assert_eq!(log["as"], "external");
+    assert_eq!(log["tool"], "read_records");
+    assert_eq!(log["returned"], 3);
+    assert_eq!(log["result"], "ok");
+    assert!(line.contains("/satellite/v1/records"));
+    assert!(!line.contains("ST27-PROBE-7f3a"));
+}
+
+#[test]
+// Scenario: ログに書けないときは、記録を返さない
+fn st27_local_tool_call_returns_no_records_when_log_fails() {
+    let server = server_responses(vec![
+        (
+            serde_json::json!({"satellite":{"id":"ashiato.ai-local","name":"ローカル AI"},"api_versions":[]}),
+            200,
+        ),
+        (
+            serde_json::json!({"records":[{"id":"r1"}],"next_cursor":null}),
+            200,
+        ),
+    ]);
+    let state_root = tempfile::tempdir().unwrap();
+    let state_path = state_root.path().join("state");
+    std::fs::write(&state_path, "not a directory").unwrap();
+    let mut session = session_with_state(&server, &state_path);
+    let response = session.dispatch(serde_json::json!({
+        "jsonrpc":"2.0","id":1,"method":"tools/call",
+        "params":{"name":"read_records","arguments":{"kind":"location","from":"2026-11-10"}}
+    }));
+    assert_eq!(response["result"]["isError"], true);
+    assert!(response["result"].get("data").is_none());
+}
+
+#[test]
+// Scenario: 採点のツールの答えの文はログに残らない
+fn st27_local_rating_call_log_omits_answer() {
+    let server = {
+        let body = serde_json::json!({
+            "satellite":{"id":"ashiato.ai-local","name":"ローカル AI"},
+            "api_versions":[], "records":[], "stays":[], "periods":[], "next_cursor":null
+        });
+        server_responses((0..25).map(|_| (body.clone(), 200)).collect())
+    };
+    let state = tempfile::tempdir().unwrap();
+    let mut session = session_with_state(&server, state.path());
+    let response = session.dispatch(serde_json::json!({
+        "jsonrpc":"2.0","id":1,"method":"tools/call",
+        "params":{"name":"record_rating","arguments":{"question":"QS-7","answer":"ST27-ANSWER-PROBE","score":4}}
+    }));
+    assert_eq!(response["result"]["isError"], false);
+    let line = std::fs::read_to_string(state.path().join("calls.jsonl")).unwrap();
+    assert!(line.contains("QS-7") && line.contains('4'));
+    assert!(!line.contains("ST27-ANSWER-PROBE"));
+}
+
+#[test]
+// Scenario: 10 問がプロンプトとして一字一句そのまま出る
+fn st27_local_prompts_are_the_fixed_question_set() {
+    let list = ashiato_ai_satellite::mcp_dispatch(
+        serde_json::json!({"jsonrpc":"2.0","id":1,"method":"prompts/list"}),
+    );
+    assert_eq!(list["result"]["prompts"].as_array().unwrap().len(), 10);
+    for number in 1..=10 {
+        let id = format!("QS-{number}");
+        let get = ashiato_ai_satellite::mcp_dispatch(serde_json::json!({
+            "jsonrpc":"2.0","id":number,"method":"prompts/get","params":{"name":id}
+        }));
+        assert_eq!(
+            get["result"]["messages"][0]["content"]["text"]
+                .as_str()
+                .unwrap(),
+            ashiato_ai_satellite::question_text(&id).unwrap()
+        );
+    }
+}
+
+#[test]
+// Scenario: 採点を手元のファイルに 1 行残す
+fn st27_local_rating_is_saved_to_ratings_file() {
+    let server = empty_tool_server();
+    let state = tempfile::tempdir().unwrap();
+    let mut session = session_with_state(&server, state.path());
+    session.dispatch(serde_json::json!({
+        "jsonrpc":"2.0","id":1,"method":"tools/call",
+        "params":{"name":"record_rating","arguments":{"question":"QS-1","answer":"自宅に一番長く居た","score":3}}
+    }));
+    let line = std::fs::read_to_string(state.path().join("ratings.jsonl")).unwrap();
+    let rating: serde_json::Value = serde_json::from_str(line.trim()).unwrap();
+    assert_eq!(rating["as"], "local");
+    assert_eq!(rating["question"], "QS-1");
+    assert_eq!(rating["answer"], "自宅に一番長く居た");
+    assert_eq!(rating["score"], 3);
+    assert!(rating["at"].is_string() && rating["satellite"].is_string());
+}
+
+#[test]
+// Scenario: 採点のツールの説明は、本人が点を言ったときだけ呼ぶと書く
+fn st27_local_rating_description_requires_the_person_score() {
+    let response = ashiato_ai_satellite::mcp_dispatch(
+        serde_json::json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}),
+    );
+    let rating = response["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|tool| tool["name"] == "record_rating")
+        .unwrap();
+    assert!(rating["description"]
+        .as_str()
+        .unwrap()
+        .contains("本人が点を言ったときだけ呼ぶ。点を AI が付けない"));
+}
+
+#[test]
+// Scenario: 範囲の外の点と知らない問いは断る
+fn st27_local_rating_rejects_unknown_question_and_score() {
+    let server = empty_tool_server();
+    let state = tempfile::tempdir().unwrap();
+    let mut session = session_with_state(&server, state.path());
+    for (question, score) in [("QS-1", 6), ("QS-11", 3)] {
+        let response = session.dispatch(serde_json::json!({
+            "jsonrpc":"2.0","id":1,"method":"tools/call",
+            "params":{"name":"record_rating","arguments":{"question":question,"answer":"x","score":score}}
+        }));
+        assert_eq!(response["result"]["isError"], true);
+    }
+    assert!(!state.path().join("ratings.jsonl").exists());
+}
+
+#[test]
+// Scenario: 読んだ記録の中身を手元のファイルに書かない
+fn st27_local_files_never_contain_read_record_contents() {
+    let server = server_responses((0..256).map(|_| (serde_json::json!({
+        "satellite":{"id":"ashiato.ai-local","name":"ローカル AI"},"api_versions":[],
+        "records":[{"id":"r1","payload":{"value":"ST27-PROBE-7f3a"}}],"stays":[],"periods":[],"next_cursor":null
+    }), 200)).collect());
+    let state = tempfile::tempdir().unwrap();
+    let mut session = session_with_state(&server, state.path());
+    for request in [
+        serde_json::json!({"name":"read_records","arguments":{"kind":"location","from":"2026-11-10"}}),
+        serde_json::json!({"name":"day","arguments":{"from":"2026-11-10"}}),
+    ] {
+        session.dispatch(
+            serde_json::json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":request}),
+        );
+    }
+    for entry in std::fs::read_dir(state.path()).unwrap() {
+        let contents = std::fs::read_to_string(entry.unwrap().path()).unwrap();
+        assert!(!contents.contains("ST27-PROBE-7f3a"));
+    }
+}
+
+#[test]
+// Scenario: ツールを呼んでも、衛星向けの API のほかへリクエストを出さない
+// Scenario: どのリクエストにも設定した資格情報を付ける
+// Scenario: どのツールの応答も、動いている役を持つ
+fn st27_local_all_tools_use_only_authenticated_satellite_requests() {
+    let server = {
+        let body = serde_json::json!({
+            "satellite":{"id":"ashiato.ai-local","name":"ローカル AI"},
+            "api_versions":[], "records":[], "stays":[], "periods":[], "next_cursor":null
+        });
+        server_responses((0..25).map(|_| (body.clone(), 200)).collect())
+    };
+    let state = tempfile::tempdir().unwrap();
+    let mut session = session_with_state(&server, state.path());
+    let calls = [
+        ("whoami", serde_json::json!({})),
+        (
+            "read_records",
+            serde_json::json!({"kind":"location","from":"2026-11-10"}),
+        ),
+        ("stay_places", serde_json::json!({"from":"2026-11-10"})),
+        ("place_periods", serde_json::json!({})),
+        ("place_time", serde_json::json!({"from":"2026-11-10"})),
+        ("phone_app_time", serde_json::json!({"from":"2026-11-10"})),
+        ("pc_app_time", serde_json::json!({"from":"2026-11-10"})),
+        ("site_visits", serde_json::json!({"from":"2026-11-10"})),
+        ("day", serde_json::json!({"from":"2026-11-10"})),
+        (
+            "record_rating",
+            serde_json::json!({"question":"QS-1","answer":"x","score":3}),
+        ),
+    ];
+    for (id, (name, arguments)) in calls.into_iter().enumerate() {
+        let response = session.dispatch(serde_json::json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":name,"arguments":arguments}}));
+        assert_eq!(response["result"]["as"], "local");
+        assert_eq!(response["result"]["isError"], false, "{name}");
+    }
+    for request in server.requests.join().unwrap() {
+        assert!(matches!(
+            request.path.split('?').next().unwrap(),
+            "/satellite/v1/me"
+                | "/satellite/v1/records"
+                | "/satellite/v1/stay-places"
+                | "/satellite/v1/place-periods"
+        ));
+        assert_eq!(
+            request.authorization.as_deref(),
+            Some("Bearer sat_TESTVALUE_LOCAL_0001")
+        );
+    }
+}
+
+#[test]
+// Scenario: 2 回呼ぶとログが 2 行で、1 行目が書き換わらない
+fn st27_local_calls_log_is_append_only() {
+    let server = empty_tool_server();
+    let state = tempfile::tempdir().unwrap();
+    let mut session = session_with_state(&server, state.path());
+    for id in 1..=2 {
+        session.dispatch(serde_json::json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":"record_rating","arguments":{"question":format!("QS-{id}"),"answer":"x","score":id}}}));
+    }
+    let lines: Vec<_> = std::fs::read_to_string(state.path().join("calls.jsonl"))
+        .unwrap()
+        .lines()
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(lines.len(), 2);
+    assert!(lines[0].contains("QS-1"));
+    assert!(lines[1].contains("QS-2"));
+}
+
+#[test]
+fn st27_local_prompt_list_has_exactly_ten_entries() {
+    let response = ashiato_ai_satellite::mcp_dispatch(
+        serde_json::json!({"jsonrpc":"2.0","id":1,"method":"prompts/list"}),
+    );
+    let prompts = response["result"]["prompts"].as_array().unwrap();
+    assert_eq!(prompts.first().unwrap()["name"], "QS-1");
+    assert_eq!(prompts.last().unwrap()["name"], "QS-10");
+    assert_eq!(prompts.len(), 10);
+}
+
+#[test]
+fn st27_local_rating_log_contains_only_safe_call_arguments() {
+    let server = empty_tool_server();
+    let state = tempfile::tempdir().unwrap();
+    let mut session = session_with_state(&server, state.path());
+    session.dispatch(serde_json::json!({
+        "jsonrpc":"2.0","id":1,"method":"tools/call",
+        "params":{"name":"record_rating","arguments":{"question":"QS-2","answer":"secret-answer","score":5}}
+    }));
+    let log: serde_json::Value = serde_json::from_str(
+        std::fs::read_to_string(state.path().join("calls.jsonl"))
+            .unwrap()
+            .trim(),
+    )
+    .unwrap();
+    assert_eq!(
+        log["args"],
+        serde_json::json!({"question":"QS-2","score":5})
+    );
 }
 
 #[test]
@@ -1513,8 +1816,14 @@ fn st27_sum_day_reports_unapproved_material() {
     let empty = serde_json::json!({"records":[],"next_cursor":null});
     let test_server = server_responses(vec![
         (me, 200),
-        (serde_json::json!({"records":[{"id":stay_id,"logical_source":"s01-stay","event_time":"2026-11-10T01:00:00Z","end_time":"2026-11-10T02:00:00Z"}],"next_cursor":null}), 200),
-        (serde_json::json!({"stays":[{"stay_id":stay_id,"place_id":"home","place_name":"自宅"}],"next_cursor":null}), 200),
+        (
+            serde_json::json!({"records":[{"id":stay_id,"logical_source":"s01-stay","event_time":"2026-11-10T01:00:00Z","end_time":"2026-11-10T02:00:00Z"}],"next_cursor":null}),
+            200,
+        ),
+        (
+            serde_json::json!({"stays":[{"stay_id":stay_id,"place_id":"home","place_name":"自宅"}],"next_cursor":null}),
+            200,
+        ),
         (empty.clone(), 200),
         (empty.clone(), 200),
         (empty.clone(), 200),
