@@ -72,6 +72,9 @@ curl -sS -f -H "cookie: $cookie" "$server/question-set" -o "$body"
 printf '%s\n' '問いの収集状況（直近365日）'
 jq -r '.questions[] |
   ([.kinds[] | select(.collected | not) | .kind] | unique | join(", ")) as $missing |
-  ([.kinds[] | select((.approved.external_ai | not) and (.approved.local_ai | not)) | .kind] | unique | join(", ")) as $unapproved |
+  ([.kinds[] | select(.approved.external_ai | not) | .kind] | unique | join(", ")) as $external_unapproved |
+  ([.kinds[] | select(.approved.local_ai | not) | .kind] | unique | join(", ")) as $local_unapproved |
   "\(.id)  \(if .complete then "揃っている" else "不足: \($missing)" end)" +
-  (if $unapproved != "" then "  承認なし: \($unapproved)" else "" end)' "$body"
+  (if ($external_unapproved != "" or $local_unapproved != "") then
+     "  承認なし: 外部 AI=\(if $external_unapproved == "" then "なし" else $external_unapproved end) ローカル AI=\(if $local_unapproved == "" then "なし" else $local_unapproved end)"
+   else "" end)' "$body"
