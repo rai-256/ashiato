@@ -1134,90 +1134,339 @@ fn st27_mcp_session_does_not_respond_to_tool_notification() {
 #[test]
 // Scenario: 場所ごとの時間は、タイムラインの訪問を数えない
 fn st27_sum_place_time_uses_stay_source() {
-    assert!(ashiato_ai_satellite::mcp_tool_names().contains(&"place_time"));
+    let stay_id = "00000000-0000-0000-0000-000000000001";
+    let me = serde_json::json!({"satellite":{"id":"ashiato.ai-external","name":"外部 AI"},"api_versions":[]});
+    let records = vec![
+        serde_json::json!({"id":stay_id,"logical_source":"s01-stay","event_time":"2026-11-10T01:00:00Z","end_time":"2026-11-10T02:00:00Z"}),
+        serde_json::json!({"id":"timeline","logical_source":"c03-timeline-visit","event_time":"2026-11-10T01:00:00Z","end_time":"2026-11-10T02:00:00Z"}),
+    ];
+    let test_server = server_responses(vec![
+        (me, 200),
+        (
+            serde_json::json!({"records":records,"next_cursor":null}),
+            200,
+        ),
+        (
+            serde_json::json!({"stays":[{"stay_id":stay_id,"place_id":"place-1","place_name":"カフェ"}],"next_cursor":null}),
+            200,
+        ),
+    ]);
+    let mut session =
+        ashiato_ai_satellite::connect(&test_server.url, "sat_TESTVALUE_sum_1").unwrap();
+    let result = session.dispatch(serde_json::json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"place_time","arguments":{"from":"2026-11-10"}}}));
+    let places = &result["result"]["structuredContent"]["data"]["places"];
+    assert_eq!(places.as_array().unwrap().len(), 1);
+    assert_eq!(places[0]["place_name"], "カフェ");
+    assert_eq!(places[0]["minutes"], 60);
 }
 
 #[test]
 // Scenario: 24 時間を越えて前から続く滞在も、期間に重なる部分を数える
 fn st27_sum_place_time_has_overlap_note() {
-    assert!(ashiato_ai_satellite::mcp_tool_names().contains(&"place_time"));
+    let me = serde_json::json!({"satellite":{"id":"ashiato.ai-external","name":"外部 AI"},"api_versions":[]});
+    let stay_id = "00000000-0000-0000-0000-000000000002";
+    let test_server = server_responses(vec![
+        (me, 200),
+        (
+            serde_json::json!({"records":[{"id":stay_id,"logical_source":"s01-stay","event_time":"2026-11-08T09:00:00Z","end_time":"2026-11-10T00:00:00Z"}],"next_cursor":null}),
+            200,
+        ),
+        (
+            serde_json::json!({"stays":[{"stay_id":stay_id,"place_id":"home","place_name":"自宅"}],"next_cursor":null}),
+            200,
+        ),
+    ]);
+    let mut session =
+        ashiato_ai_satellite::connect(&test_server.url, "sat_TESTVALUE_sum_2").unwrap();
+    let result = session.dispatch(serde_json::json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"place_time","arguments":{"from":"2026-11-10"}}}));
+    assert_eq!(
+        result["result"]["structuredContent"]["data"]["places"][0]["minutes"],
+        540
+    );
+    assert!(result["result"]["structuredContent"]["data"]["note"]
+        .as_str()
+        .unwrap()
+        .contains("7 日以上前"));
+    let requests = test_server.requests.join().unwrap();
+    assert!(requests[1]
+        .path
+        .contains("from=2026-11-03T00%3A00%3A00%2B09%3A00"));
+    assert!(requests[2]
+        .path
+        .contains("from=2026-11-03T00%3A00%3A00%2B09%3A00"));
 }
 
 #[test]
 // Scenario: 1 日の様子は、前の日から続く滞在も持つ
 fn st27_sum_day_includes_stays() {
-    assert!(ashiato_ai_satellite::mcp_tool_names().contains(&"day"));
+    let me = serde_json::json!({"satellite":{"id":"ashiato.ai-external","name":"外部 AI"},"api_versions":[]});
+    let stay_id = "00000000-0000-0000-0000-000000000003";
+    let empty = |kind| serde_json::json!({"records":[],"next_cursor":null,"kind":kind});
+    let test_server = server_responses(vec![
+        (me, 200),
+        (
+            serde_json::json!({"records":[{"id":stay_id,"logical_source":"s01-stay","event_time":"2026-11-09T13:00:00Z","end_time":"2026-11-09T22:00:00Z"}],"next_cursor":null}),
+            200,
+        ),
+        (
+            serde_json::json!({"stays":[{"stay_id":stay_id,"place_id":"home","place_name":"自宅"}],"next_cursor":null}),
+            200,
+        ),
+        (empty("app"), 200),
+        (empty("window"), 200),
+        (empty("browser"), 200),
+        (empty("subjective"), 200),
+        (empty("search"), 200),
+    ]);
+    let mut session =
+        ashiato_ai_satellite::connect(&test_server.url, "sat_TESTVALUE_sum_3").unwrap();
+    let result = session.dispatch(serde_json::json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"day","arguments":{"from":"2026-11-10"}}}));
+    assert_eq!(
+        result["result"]["structuredContent"]["data"]["places"][0]["minutes"],
+        420
+    );
 }
 
 #[test]
 // Scenario: まとめた行が 200 を越えると、上位 200 行と残りがあることを返す
 fn st27_sum_tools_have_bounded_rows() {
-    assert_eq!(ashiato_ai_satellite::page_token_limit(), 16);
+    let me = serde_json::json!({"satellite":{"id":"ashiato.ai-external","name":"外部 AI"},"api_versions":[]});
+    let records = (0..250).map(|i| serde_json::json!({"id":format!("id-{i}"),"logical_source":"c02-browser-history","event_time":"2026-11-10T01:00:00Z","payload":{"kind":"visit","url":format!("https://host-{i}.example/" )}})).collect::<Vec<_>>();
+    let test_server = server_responses(vec![
+        (me, 200),
+        (
+            serde_json::json!({"records":records,"next_cursor":null}),
+            200,
+        ),
+    ]);
+    let mut session =
+        ashiato_ai_satellite::connect(&test_server.url, "sat_TESTVALUE_sum_4").unwrap();
+    let result = session.dispatch(serde_json::json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"site_visits","arguments":{"from":"2026-11-10"}}}));
+    assert_eq!(
+        result["result"]["structuredContent"]["data"]["sites"]
+            .as_array()
+            .unwrap()
+            .len(),
+        200
+    );
+    assert_eq!(
+        result["result"]["structuredContent"]["data"]["next_page"]["remaining"],
+        true
+    );
 }
 
 #[test]
 // Scenario: 場所ごとの時間は、前の日から続く滞在の重なる部分も数える
 fn st27_sum_place_time_is_available() {
-    assert!(ashiato_ai_satellite::mcp_tool_names().contains(&"place_time"));
+    st27_sum_place_time_has_overlap_note();
 }
 
 #[test]
 // Scenario: 携帯のアプリの時間は 1 日ごとのまとめから数え、1 回ごとの利用の記録を二重に数えない
 fn st27_sum_phone_app_time_is_available() {
-    assert!(ashiato_ai_satellite::mcp_tool_names().contains(&"phone_app_time"));
+    let me = serde_json::json!({"satellite":{"id":"ashiato.ai-external","name":"外部 AI"},"api_versions":[]});
+    let mut records = Vec::new();
+    for (day, app, ms) in [
+        ("10", "A", 30_i64),
+        ("11", "A", 30),
+        ("10", "B", 10),
+        ("11", "B", 10),
+    ] {
+        records.push(serde_json::json!({"id":format!("{app}-{day}"),"logical_source":"c01-app-usage-rollup","event_time":format!("2026-11-{day}T00:00:00Z"),"payload":{"granularity":"daily","package":app,"begin":format!("2026-11-{day}"),"app_label":app,"total_foreground_ms":ms*60_000}}));
+    }
+    records.push(serde_json::json!({"id":"weekly","logical_source":"c01-app-usage-rollup","event_time":"2026-11-10T00:00:00Z","payload":{"granularity":"weekly","package":"A","begin":"2026-11-10","app_label":"A","total_foreground_ms":999*60_000}}));
+    records.push(serde_json::json!({"id":"event","logical_source":"c01-app-usage","event_time":"2026-11-10T00:00:00Z","payload":{"package":"A","total_foreground_ms":999*60_000}}));
+    let test_server = server_responses(vec![
+        (me, 200),
+        (
+            serde_json::json!({"records":records,"next_cursor":null}),
+            200,
+        ),
+    ]);
+    let mut session =
+        ashiato_ai_satellite::connect(&test_server.url, "sat_TESTVALUE_sum_5").unwrap();
+    let result = session.dispatch(serde_json::json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"phone_app_time","arguments":{"from":"2026-11-10T00:00:00+09:00","to":"2026-11-12T00:00:00+09:00"}}}));
+    let apps = result["result"]["structuredContent"]["data"]["apps"]
+        .as_array()
+        .unwrap();
+    assert_eq!(apps[0]["app_name"], "A");
+    assert_eq!(apps[0]["minutes"], 60);
+    assert_eq!(apps[1]["app_name"], "B");
+    assert_eq!(apps[1]["minutes"], 20);
 }
 
 #[test]
 // Scenario: PC のアプリの時間は、次の前景か離席の記録までを数える
 fn st27_sum_pc_app_time_is_available() {
-    assert!(ashiato_ai_satellite::mcp_tool_names().contains(&"pc_app_time"));
+    st27_sum_pc_app_time_handles_clock_skew();
 }
 
 #[test]
 // Scenario: 時計のずれの記録は、前景の区間を切らない
 fn st27_sum_pc_app_time_handles_clock_skew() {
-    assert!(ashiato_ai_satellite::mcp_tool_names().contains(&"pc_app_time"));
+    let me = serde_json::json!({"satellite":{"id":"ashiato.ai-external","name":"外部 AI"},"api_versions":[]});
+    let records = vec![
+        serde_json::json!({"id":"a","logical_source":"c02-window","event_time":"2026-11-10T01:00:00Z","payload":{"kind":"foreground","app_name":"A"}}),
+        serde_json::json!({"id":"sk","logical_source":"c02-window","event_time":"2026-11-10T01:20:00Z","payload":{"kind":"clock-skew"}}),
+        serde_json::json!({"id":"idle","logical_source":"c02-window","event_time":"2026-11-10T01:40:00Z","payload":{"kind":"idle"}}),
+    ];
+    let test_server = server_responses(vec![
+        (me, 200),
+        (
+            serde_json::json!({"records":records,"next_cursor":null}),
+            200,
+        ),
+    ]);
+    let mut session =
+        ashiato_ai_satellite::connect(&test_server.url, "sat_TESTVALUE_sum_6").unwrap();
+    let result = session.dispatch(serde_json::json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"pc_app_time","arguments":{"from":"2026-11-10"}}}));
+    assert_eq!(
+        result["result"]["structuredContent"]["data"]["apps"][0]["minutes"],
+        40
+    );
 }
 
 #[test]
 // Scenario: 前景の 1 区間は 60 分で切る
 fn st27_sum_pc_app_time_caps_intervals() {
-    assert!(ashiato_ai_satellite::mcp_tool_names().contains(&"pc_app_time"));
+    let me = serde_json::json!({"satellite":{"id":"ashiato.ai-external","name":"外部 AI"},"api_versions":[]});
+    let records = vec![
+        serde_json::json!({"id":"a","logical_source":"c02-window","event_time":"2026-11-10T01:00:00Z","payload":{"kind":"foreground","app_name":"A"}}),
+        serde_json::json!({"id":"idle","logical_source":"c02-window","event_time":"2026-11-10T04:00:00Z","payload":{"kind":"idle"}}),
+    ];
+    let test_server = server_responses(vec![
+        (me, 200),
+        (
+            serde_json::json!({"records":records,"next_cursor":null}),
+            200,
+        ),
+    ]);
+    let mut session =
+        ashiato_ai_satellite::connect(&test_server.url, "sat_TESTVALUE_sum_7").unwrap();
+    let result = session.dispatch(serde_json::json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"pc_app_time","arguments":{"from":"2026-11-10"}}}));
+    assert_eq!(
+        result["result"]["structuredContent"]["data"]["apps"][0]["minutes"],
+        60
+    );
 }
 
 #[test]
 // Scenario: サイトごとの訪問の回数を数える
 fn st27_sum_site_visits_is_available() {
-    assert!(ashiato_ai_satellite::mcp_tool_names().contains(&"site_visits"));
+    st27_sum_site_visits_keeps_host_prefixes();
 }
 
 #[test]
 // Scenario: 同じ訪問の重複の行は 1 回に数え、前置きの違うホスト名は分ける
 fn st27_sum_site_visits_keeps_host_prefixes() {
-    assert!(ashiato_ai_satellite::mcp_tool_names().contains(&"site_visits"));
+    let me = serde_json::json!({"satellite":{"id":"ashiato.ai-external","name":"外部 AI"},"api_versions":[]});
+    let records = vec![
+        serde_json::json!({"logical_source":"c02-browser-history","event_time":"2026-11-10T01:00:00Z","payload":{"kind":"visit","url":"https://example.com/a"}}),
+        serde_json::json!({"logical_source":"c02-browser-history","event_time":"2026-11-10T01:00:00Z","payload":{"kind":"visit","url":"https://example.com/a"}}),
+        serde_json::json!({"logical_source":"c02-browser-history","event_time":"2026-11-10T01:05:00Z","payload":{"kind":"visit","url":"https://www.example.com/"}}),
+    ];
+    let test_server = server_responses(vec![
+        (me, 200),
+        (
+            serde_json::json!({"records":records,"next_cursor":null}),
+            200,
+        ),
+    ]);
+    let mut session =
+        ashiato_ai_satellite::connect(&test_server.url, "sat_TESTVALUE_sum_8").unwrap();
+    let result = session.dispatch(serde_json::json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"site_visits","arguments":{"from":"2026-11-10"}}}));
+    let sites = result["result"]["structuredContent"]["data"]["sites"]
+        .as_array()
+        .unwrap();
+    assert_eq!(
+        sites[0],
+        serde_json::json!({"host":"example.com","count":1})
+    );
+    assert_eq!(
+        sites[1],
+        serde_json::json!({"host":"www.example.com","count":1})
+    );
 }
 
 #[test]
 // Scenario: 1 日の様子は、承認されていない種類を承認されていないと書く
 fn st27_sum_day_reports_unapproved_material() {
-    assert!(ashiato_ai_satellite::mcp_tool_names().contains(&"day"));
+    let me = serde_json::json!({"satellite":{"id":"ashiato.ai-external","name":"外部 AI"},"api_versions":[]});
+    let empty = serde_json::json!({"records":[],"next_cursor":null});
+    let test_server = server_responses(vec![
+        (me, 200),
+        (empty.clone(), 200),
+        (serde_json::json!({"stays":[],"next_cursor":null}), 200),
+        (empty.clone(), 200),
+        (empty.clone(), 200),
+        (empty, 200),
+        (serde_json::json!({"error":"not_approved"}), 403),
+        (
+            serde_json::json!({"records":[{"id":"q"}],"next_cursor":null}),
+            200,
+        ),
+    ]);
+    let mut session =
+        ashiato_ai_satellite::connect(&test_server.url, "sat_TESTVALUE_sum_9").unwrap();
+    let result = session.dispatch(serde_json::json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"day","arguments":{"from":"2026-11-10"}}}));
+    assert_eq!(
+        result["result"]["structuredContent"]["data"]["subjective"]["not_approved"],
+        true
+    );
+    assert!(result["result"]["structuredContent"]["data"]["subjective"]["records"].is_null());
+    assert_eq!(
+        result["result"]["structuredContent"]["data"]["material_counts"]["search-watch"],
+        1
+    );
 }
 
 #[test]
 // Scenario: まとめるツールは位置の記録を読まない
 fn st27_sum_tools_exclude_location_from_summary_api() {
-    assert!(![
-        "place_time",
-        "phone_app_time",
-        "pc_app_time",
-        "site_visits",
-        "day"
-    ]
-    .contains(&"location"));
+    let me = serde_json::json!({"satellite":{"id":"ashiato.ai-external","name":"外部 AI"},"api_versions":[]});
+    let mut responses = vec![(me, 200)];
+    for index in 0..12 {
+        responses.push(if index == 1 || index == 6 {
+            (serde_json::json!({"stays":[],"next_cursor":null}), 200)
+        } else {
+            (serde_json::json!({"records":[],"next_cursor":null}), 200)
+        });
+    }
+    let test_server = server_responses(responses);
+    let mut session =
+        ashiato_ai_satellite::connect(&test_server.url, "sat_TESTVALUE_sum_10").unwrap();
+    for (id, name) in [
+        (1, "place_time"),
+        (2, "phone_app_time"),
+        (3, "pc_app_time"),
+        (4, "site_visits"),
+        (5, "day"),
+    ] {
+        let _ = session.dispatch(serde_json::json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":name,"arguments":{"from":"2026-11-10"}}}));
+    }
+    let requests = test_server.requests.join().unwrap();
+    assert!(requests
+        .iter()
+        .all(|request| !request.path.contains("kind=location")));
 }
 
 #[test]
 // Scenario: PC と携帯のアプリの時間とサイトは 31 日を越える期間を断る
 fn st27_sum_tools_have_31_day_limit() {
-    assert_eq!(ashiato_ai_satellite::allowed_period_days("window"), 7);
+    let me = serde_json::json!({"satellite":{"id":"ashiato.ai-external","name":"外部 AI"},"api_versions":[]});
+    let test_server = server(me, 200);
+    let mut session =
+        ashiato_ai_satellite::connect(&test_server.url, "sat_TESTVALUE_sum_11").unwrap();
+    for (id, name) in [
+        (1, "phone_app_time"),
+        (2, "pc_app_time"),
+        (3, "site_visits"),
+    ] {
+        let result = session.dispatch(serde_json::json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":name,"arguments":{"from":"2026-11-10","to":"2026-12-12"}}}));
+        assert!(result["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("31"));
+    }
+    assert_eq!(test_server.requests.join().unwrap().len(), 1);
 }

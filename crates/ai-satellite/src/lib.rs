@@ -653,13 +653,53 @@ impl SatelliteSession {
     }
 
     fn records(&mut self, kind: &str, from: &str, to: &str) -> anyhow::Result<Vec<Value>> {
-        let value = self.read_records(&json!({"kind":kind,"from":from,"to":to}))?;
-        Ok(value["records"].as_array().cloned().unwrap_or_default())
+        let mut records = Vec::new();
+        let mut cursor: Option<String> = None;
+        loop {
+            let mut params = vec![
+                ("kind", kind.to_owned()),
+                ("from", from.to_owned()),
+                ("to", to.to_owned()),
+            ];
+            if let Some(cursor) = &cursor {
+                params.push(("cursor", cursor.clone()));
+            }
+            let body = self.get_endpoint("/satellite/v1/records", &params, Some(kind))?;
+            records.extend(
+                body["records"]
+                    .as_array()
+                    .context("本体の records が不正")?
+                    .iter()
+                    .cloned(),
+            );
+            match body["next_cursor"].as_str() {
+                Some(next) => cursor = Some(next.to_owned()),
+                None => return Ok(records),
+            }
+        }
     }
 
     fn stays(&mut self, from: &str, to: &str) -> anyhow::Result<Vec<Value>> {
-        let value = self.stay_places(&json!({"from":from,"to":to}))?;
-        Ok(value["stays"].as_array().cloned().unwrap_or_default())
+        let mut stays = Vec::new();
+        let mut cursor: Option<String> = None;
+        loop {
+            let mut params = vec![("from", from.to_owned()), ("to", to.to_owned())];
+            if let Some(cursor) = &cursor {
+                params.push(("cursor", cursor.clone()));
+            }
+            let body = self.get_endpoint("/satellite/v1/stay-places", &params, None)?;
+            stays.extend(
+                body["stays"]
+                    .as_array()
+                    .context("本体の stays が不正")?
+                    .iter()
+                    .cloned(),
+            );
+            match body["next_cursor"].as_str() {
+                Some(next) => cursor = Some(next.to_owned()),
+                None => return Ok(stays),
+            }
+        }
     }
 
     fn place_time(&mut self, args: &Value) -> anyhow::Result<Value> {
@@ -669,11 +709,17 @@ impl SatelliteSession {
         let widened = (from_time - chrono::Duration::days(7)).to_rfc3339();
         let records = self.records("stay", &widened, &to)?;
         let stays = self.stays(&widened, &to)?;
-        let names: std::collections::HashMap<_, _> = stays
+        let places: std::collections::HashMap<_, _> = stays
             .iter()
-            .filter_map(|s| Some((s["stay_id"].as_str()?.to_owned(), s["place_name"].clone())))
+            .filter_map(|s| {
+                Some((
+                    s["stay_id"].as_str()?.to_owned(),
+                    (s["place_id"].clone(), s["place_name"].clone()),
+                ))
+            })
             .collect();
-        let mut totals: BTreeMap<String, i64> = BTreeMap::new();
+        let japan = FixedOffset::east_opt(9 * 60 * 60).expect("JST offset");
+        let mut totals: BTreeMap<String, (String, i64, HashSet<NaiveDate>)> = BTreeMap::new();
         for record in records.iter().filter(|r| r["logical_source"] == "s01-stay") {
             let Some(start) = parse_time(record["event_time"].as_str()) else {
                 continue;
@@ -686,16 +732,40 @@ impl SatelliteSession {
             if finish <= begin {
                 continue;
             }
-            let name = names
-                .get(record["id"].as_str().unwrap_or_default())
-                .and_then(Value::as_str)
-                .unwrap_or("名前のない場所")
-                .to_owned();
-            *totals.entry(name).or_default() += (finish - begin).num_minutes();
+            let Some((place_id, place_name)) =
+                places.get(record["id"].as_str().unwrap_or_default())
+            else {
+                continue;
+            };
+            let key = place_id
+                .as_str()
+                .map(str::to_owned)
+                .unwrap_or_else(|| record["id"].as_str().unwrap_or_default().to_owned());
+            let name = place_name.as_str().unwrap_or("名前のない場所").to_owned();
+            let entry = totals
+                .entry(key)
+                .or_insert_with(|| (name, 0, HashSet::new()));
+            entry.1 += (finish - begin).num_milliseconds();
+            let mut cursor = begin;
+            while cursor < finish {
+                let date = cursor.with_timezone(&japan).date_naive();
+                entry.2.insert(date);
+                let next = japan
+                    .from_local_datetime(
+                        &(date + chrono::Days::new(1))
+                            .and_hms_opt(0, 0, 0)
+                            .expect("midnight"),
+                    )
+                    .single()
+                    .expect("JST is unambiguous");
+                cursor = next.min(finish);
+            }
         }
         let mut rows: Vec<_> = totals
             .into_iter()
-            .map(|(name, minutes)| json!({"place_name":name,"minutes":minutes}))
+            .map(|(_, (name, milliseconds, days))| {
+                json!({"place_name":name,"minutes":milliseconds / 60_000,"days":days.len()})
+            })
             .collect();
         sort_rows(&mut rows, "minutes", "place_name");
         let (rows, next) = cap_rows(rows);
@@ -707,22 +777,34 @@ impl SatelliteSession {
     fn phone_app_time(&mut self, args: &Value) -> anyhow::Result<Value> {
         let (from, to) = self.period_with_limit(args, 31)?;
         let records = self.records("app-usage", &from, &to)?;
-        let mut totals: BTreeMap<String, i64> = BTreeMap::new();
+        let mut latest: BTreeMap<(String, String), (String, i64)> = BTreeMap::new();
         for record in records
             .iter()
             .filter(|r| r["logical_source"] == "c01-app-usage-rollup")
         {
             let payload = &record["payload"];
+            if payload["granularity"] != "daily" {
+                continue;
+            }
+            let package = payload["package"].as_str().unwrap_or_default().to_owned();
+            let begin = payload["begin"].as_str().unwrap_or_default().to_owned();
             let name = payload["app_label"]
                 .as_str()
                 .or_else(|| payload["package"].as_str())
                 .unwrap_or("不明なアプリ");
             let ms = payload["total_foreground_ms"].as_i64().unwrap_or(0);
-            *totals.entry(name.to_owned()).or_default() += ms / 60_000;
+            let key = (package, begin);
+            if latest.get(&key).is_none_or(|(_, old)| ms > *old) {
+                latest.insert(key, (name.to_owned(), ms));
+            }
+        }
+        let mut totals: BTreeMap<String, i64> = BTreeMap::new();
+        for (name, milliseconds) in latest.into_values() {
+            *totals.entry(name).or_default() += milliseconds;
         }
         let mut rows: Vec<_> = totals
             .into_iter()
-            .map(|(app, minutes)| json!({"app_name":app,"minutes":minutes}))
+            .map(|(app, milliseconds)| json!({"app_name":app,"minutes":milliseconds / 60_000}))
             .collect();
         sort_rows(&mut rows, "minutes", "app_name");
         let (rows, next) = cap_rows(rows);
@@ -753,22 +835,22 @@ impl SatelliteSession {
                     .then(|| parse_time(r["event_time"].as_str()))
                     .flatten()
             });
-            let end = next
-                .unwrap_or(finish)
-                .min(at + chrono::Duration::minutes(60))
-                .min(finish);
+            let Some(next) = next else {
+                continue;
+            };
+            let end = next.min(at + chrono::Duration::minutes(60)).min(finish);
             let begin = at.max(start);
             if end > begin {
                 let name = record["payload"]["app_name"]
                     .as_str()
                     .or_else(|| record["payload"]["process_name"].as_str())
                     .unwrap_or("不明なアプリ");
-                *totals.entry(name.to_owned()).or_default() += (end - begin).num_minutes();
+                *totals.entry(name.to_owned()).or_default() += (end - begin).num_milliseconds();
             }
         }
         let mut rows: Vec<_> = totals
             .into_iter()
-            .map(|(app, minutes)| json!({"app_name":app,"minutes":minutes}))
+            .map(|(app, milliseconds)| json!({"app_name":app,"minutes":milliseconds / 60_000}))
             .collect();
         sort_rows(&mut rows, "minutes", "app_name");
         let (rows, next) = cap_rows(rows);
@@ -823,16 +905,60 @@ impl SatelliteSession {
 
     fn day(&mut self, args: &Value) -> anyhow::Result<Value> {
         let (from, to) = self.period_with_limit(args, 1)?;
-        let places = self.place_time(&json!({"from":from,"to":to}))?;
-        let phone = self.phone_app_time(&json!({"from":from,"to":to}))?;
-        let pc = self.pc_app_time(&json!({"from":from,"to":to}))?;
-        let sites = self.site_visits(&json!({"from":from,"to":to}))?;
+        let mut not_approved = Vec::new();
+        let places = match self.place_time(&json!({"from":from,"to":to})) {
+            Ok(value) => value,
+            Err(error) if error.to_string().contains("承認されていない") => {
+                not_approved.push("stay");
+                json!({"places":[],"note":"期間の始まりより 7 日以上前から続く滞在は数えていない"})
+            }
+            Err(error) => return Err(error),
+        };
+        let phone = match self.phone_app_time(&json!({"from":from,"to":to})) {
+            Ok(value) => value,
+            Err(error) if error.to_string().contains("承認されていない") => {
+                not_approved.push("app-usage");
+                json!({"apps":[]})
+            }
+            Err(error) => return Err(error),
+        };
+        let pc = match self.pc_app_time(&json!({"from":from,"to":to})) {
+            Ok(value) => value,
+            Err(error) if error.to_string().contains("承認されていない") => {
+                not_approved.push("window");
+                json!({"apps":[]})
+            }
+            Err(error) => return Err(error),
+        };
+        let sites = match self.site_visits(&json!({"from":from,"to":to})) {
+            Ok(value) => value,
+            Err(error) if error.to_string().contains("承認されていない") => {
+                not_approved.push("browser-history");
+                json!({"sites":[]})
+            }
+            Err(error) => return Err(error),
+        };
         let subjective = match self.records("subjective", &from, &to) {
             Ok(records) => json!({"records":records}),
-            Err(error) => json!({"not_approved":true,"message":error.to_string()}),
+            Err(_) => {
+                not_approved.push("subjective");
+                json!({"not_approved":true,"message":"subjective は、この AI に承認されていない"})
+            }
         };
+        let mut material_counts = serde_json::Map::new();
+        for kind in ["search-watch"] {
+            match self.records(kind, &from, &to) {
+                Ok(records) => {
+                    material_counts.insert(kind.to_owned(), json!(records.len()));
+                }
+                Err(error) if error.to_string().contains("承認されていない") => {
+                    not_approved.push(kind);
+                }
+                Err(error) => return Err(error),
+            }
+        }
         Ok(
-            json!({"date":args["from"],"places":places["places"],"phone_apps":phone["apps"],"pc_apps":pc["apps"],"sites":sites["sites"],"subjective":subjective,"note":places["note"]}),
+            json!({"date":args["from"],"places":places["places"],"phone_apps":phone["apps"],"pc_apps":pc["apps"],"sites":sites["sites"],"subjective":subjective,"material_counts":material_counts,"not_approved":not_approved,"note":places["note"]}),
         )
     }
 
