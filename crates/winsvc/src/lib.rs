@@ -3,7 +3,9 @@
 //! Windows サービス入口だけを隔離する crate。サーバ本体の lint 境界を越えない。
 
 mod credential;
-pub use credential::{read_offsite_key, write_offsite_key};
+pub use credential::{
+    delete_generic, read_generic, read_offsite_key, write_generic, write_offsite_key,
+};
 
 use std::ffi::OsString;
 use std::sync::{Arc, OnceLock};
