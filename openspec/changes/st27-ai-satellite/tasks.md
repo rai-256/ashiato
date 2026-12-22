@@ -118,9 +118,10 @@
 ## Task 10: CI の Windows の job で、資格情報マネージャと AI の衛星の単体を走らせる（D3（仮））
 
 - [ ] 10.1 `.github/workflows/ci.yml` の `collector-windows-runtime` の job に `cargo test -p ashiato-winsvc --lib st27_cred_` と `cargo test -p ashiato-ai-satellite`（走った本数が 1 以上であることも確かめる。既存の step の書き方に揃える）を足し、`collector-windows` の job の Windows 向けのクロスの clippy に `-p ashiato-ai-satellite` を足す。job を走らせる旗（`windows`）の対象のパスに `crates/ai-satellite/**` と `crates/winsvc/**` を入れる。
-  検証: `bash -c 'grep -q "cargo test -p ashiato-winsvc --lib st27_cred_" .github/workflows/ci.yml && grep -q "cargo test -p ashiato-ai-satellite" .github/workflows/ci.yml && grep -q "ashiato-ai-satellite.*x86_64-pc-windows-gnu\|x86_64-pc-windows-gnu.*ashiato-ai-satellite" .github/workflows/ci.yml && grep -q "crates/ai-satellite" .github/workflows/ci.yml'` rc=0 /
+  検証: `tools/check-st27-task-10.sh` rc=0 /
   `cargo clippy -p ashiato-ai-satellite -p ashiato-winsvc --all-targets --target x86_64-pc-windows-gnu -- -D warnings` rc=0
 
+  （訂正 2026-12-23: 検証の入口を「bash -c 'grep -q "cargo test -p ashiato-winsvc --lib st27_cred_" .github/workflows/ci.yml && grep -q "cargo test -p ashiato-ai-satellite" .github/workflows/ci.yml && grep -q "ashiato-ai-satellite.*x86_64-pc-windows-gnu\|x86_64-pc-windows-gnu.*ashiato-ai-satellite" .github/workflows/ci.yml && grep -q "crates/ai-satellite" .github/workflows/ci.yml'」から上の入口に。受け入れ条件は変えない。理由: 静的な CI 配線検査なのに、コマンド文字列中の cargo test を共通の実行本数判定が誤検出して rc=0 を FAIL にするため、同じ4条件をリポジトリ内の検査台本へ移す 実証: evidence.jsonl 2026-12-22T17:51:00+00:00 FAIL。承認: machine: evidence.jsonl 2026-12-22T17:51:15+00:00 PASS。記録: plan-corrections.md）
 ## Task 11: 全体
 
 - [ ] 11.1 `cargo fmt --all -- --check`・`cargo clippy --workspace --all-targets -- -D warnings`・`cargo test --workspace`・契約と境界と許諾と SPDX の検査・Scenario の突き合わせ・縦串
