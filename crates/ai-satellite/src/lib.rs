@@ -4,6 +4,7 @@ use anyhow::{bail, Context as _};
 use chrono::{DateTime, FixedOffset, NaiveDate, TimeZone as _};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashSet, VecDeque};
+use std::fmt;
 use std::path::Path;
 #[cfg(not(windows))]
 use std::path::PathBuf;
@@ -340,6 +341,25 @@ fn api_error(endpoint: &str, kind: Option<&str>, body: &Value, role: AiRole) -> 
     }
 }
 
+#[derive(Debug)]
+struct NotApproved {
+    kind: String,
+}
+
+impl fmt::Display for NotApproved {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} は、この AI に承認されていない", self.kind)
+    }
+}
+
+impl std::error::Error for NotApproved {}
+
+fn not_approved_kind(error: &anyhow::Error) -> Option<&str> {
+    error
+        .downcast_ref::<NotApproved>()
+        .map(|error| error.kind.as_str())
+}
+
 impl SatelliteSession {
     /// MCP 応答に載せる AI の役を返す。
     pub fn role_name(&self) -> &'static str {
@@ -435,6 +455,12 @@ impl SatelliteSession {
             bail!("資格情報が認められない");
         }
         if !(200..300).contains(&status) {
+            if body["error"] == "not_approved" {
+                let kind = kind
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| "stay-places".to_owned());
+                return Err(anyhow::Error::new(NotApproved { kind }));
+            }
             bail!("{}", api_error(endpoint, kind, &body, self.role));
         }
         Ok(body)
@@ -908,51 +934,52 @@ impl SatelliteSession {
         let mut not_approved = Vec::new();
         let places = match self.place_time(&json!({"from":from,"to":to})) {
             Ok(value) => value,
-            Err(error) if error.to_string().contains("承認されていない") => {
-                not_approved.push("stay");
+            Err(error) if not_approved_kind(&error).is_some() => {
+                not_approved.push(not_approved_kind(&error).unwrap().to_owned());
                 json!({"places":[],"note":"期間の始まりより 7 日以上前から続く滞在は数えていない"})
             }
             Err(error) => return Err(error),
         };
         let phone = match self.phone_app_time(&json!({"from":from,"to":to})) {
             Ok(value) => value,
-            Err(error) if error.to_string().contains("承認されていない") => {
-                not_approved.push("app-usage");
+            Err(error) if not_approved_kind(&error).is_some() => {
+                not_approved.push(not_approved_kind(&error).unwrap().to_owned());
                 json!({"apps":[]})
             }
             Err(error) => return Err(error),
         };
         let pc = match self.pc_app_time(&json!({"from":from,"to":to})) {
             Ok(value) => value,
-            Err(error) if error.to_string().contains("承認されていない") => {
-                not_approved.push("window");
+            Err(error) if not_approved_kind(&error).is_some() => {
+                not_approved.push(not_approved_kind(&error).unwrap().to_owned());
                 json!({"apps":[]})
             }
             Err(error) => return Err(error),
         };
         let sites = match self.site_visits(&json!({"from":from,"to":to})) {
             Ok(value) => value,
-            Err(error) if error.to_string().contains("承認されていない") => {
-                not_approved.push("browser-history");
+            Err(error) if not_approved_kind(&error).is_some() => {
+                not_approved.push(not_approved_kind(&error).unwrap().to_owned());
                 json!({"sites":[]})
             }
             Err(error) => return Err(error),
         };
         let subjective = match self.records("subjective", &from, &to) {
             Ok(records) => json!({"records":records}),
-            Err(_) => {
-                not_approved.push("subjective");
+            Err(error) if not_approved_kind(&error) == Some("subjective") => {
+                not_approved.push("subjective".to_owned());
                 json!({"not_approved":true,"message":"subjective は、この AI に承認されていない"})
             }
+            Err(error) => return Err(error),
         };
         let mut material_counts = serde_json::Map::new();
-        for kind in ["search-watch"] {
+        for kind in ["search-watch", "operation"] {
             match self.records(kind, &from, &to) {
                 Ok(records) => {
                     material_counts.insert(kind.to_owned(), json!(records.len()));
                 }
-                Err(error) if error.to_string().contains("承認されていない") => {
-                    not_approved.push(kind);
+                Err(error) if not_approved_kind(&error) == Some(kind) => {
+                    not_approved.push(kind.to_owned());
                 }
                 Err(error) => return Err(error),
             }
