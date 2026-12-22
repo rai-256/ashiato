@@ -17,3 +17,11 @@
 - 理由: 静的な CI 配線検査なのに、コマンド文字列中の cargo test を共通の実行本数判定が誤検出して rc=0 を FAIL にするため、同じ4条件をリポジトリ内の検査台本へ移す
 - 実証: evidence.jsonl の 2026-12-22T17:51:00+00:00（FAIL、rc=0、ログ .superpowers/sdd/logs/20261223-025100-evidence-10.1-0-06cadc-vcsk08f_g.log、HEAD 9503e8d）
 - 承認: machine: evidence.jsonl 2026-12-22T17:51:15+00:00 PASS
+
+## 2026-12-23 11.1
+
+- 旧: `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && scripts/quiet-run all -- cargo test --workspace'`
+- 新: `tools/check-workspace.sh`
+- 理由: 全体の試験には拠点外（ST31）の試験用 rest-server が要り、元のコマンドは起こさないので、手元の検証では st31_ の試験が必ず落ちる（CI は rust の job が別の段で起こす）。共通の準備（verify-env.sh）に置くと、どの Task・change の検証でも起きるので、この検査の間だけ起こして片付ける台本にした。見るもの（fmt・clippy・cargo test --workspace）は同じ
+- 実証: evidence.jsonl の 2026-12-22T22:52:01+00:00（FAIL、rc=101、ログ .superpowers/sdd/logs/20261223-075201-evidence-11.1-0-2634e4-v447s2jlu.log、HEAD 92357a3）
+- 承認: machine: evidence.jsonl 2026-12-22T23:21:01+00:00 PASS

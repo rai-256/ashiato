@@ -125,12 +125,13 @@
 ## Task 11: 全体
 
 - [ ] 11.1 `cargo fmt --all -- --check`・`cargo clippy --workspace --all-targets -- -D warnings`・`cargo test --workspace`・契約と境界と許諾と SPDX の検査・Scenario の突き合わせ・縦串
-  検証: `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && scripts/quiet-run all -- cargo test --workspace'` rc=0 /
+  検証: `tools/check-workspace.sh` rc=0 /
   絞った検証: `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-ai-satellite st27_ && scripts/quiet-run ct -- cargo test -p ashiato-server st27_'` rc=0 /
   `bash -c 'tools/check-openapi.sh && tools/check-satellite-contract.sh && tools/check-satellite-boundary.sh && tools/check-unsafe-scope.sh && tools/check-log-private.sh && tools/check-secrets.sh && tools/check-licenses.sh && tools/check-spdx.sh && python3 scripts/check_scenarios.py . st27-ai-satellite'` rc=0 /
   `scripts/quiet-run smoke -- tools/smoke.sh` rc=0 /
   `scripts/quiet-run vulns -- tools/check-vulns.sh` rc=0
 
+  （訂正 2026-12-23: 検証の入口を「bash -c 'set -a; [ -f .env ] && . ./.env; set +a; cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && scripts/quiet-run all -- cargo test --workspace'」から上の入口に。受け入れ条件は変えない。理由: 全体の試験には拠点外（ST31）の試験用 rest-server が要り、元のコマンドは起こさないので、手元の検証では st31_ の試験が必ず落ちる（CI は rust の job が別の段で起こす）。共通の準備（verify-env.sh）に置くと、どの Task・change の検証でも起きるので、この検査の間だけ起こして片付ける台本にした。見るもの（fmt・clippy・cargo test --workspace）は同じ 実証: evidence.jsonl 2026-12-22T22:52:01+00:00 FAIL。承認: machine: evidence.jsonl 2026-12-22T23:21:01+00:00 PASS。記録: plan-corrections.md）
 ## 人間の確認待ち（確認バッチ）
 
 - [ ] 12.1 本人の Windows の PC（Q2 の答えの PC）で、確認バッチの準備で組んだ `ashiato-ai.exe` を置き、`ashiato-ai credential set` で「外部 AI」の資格情報を入れ、Claude Desktop の設定ファイルに `serve --server <本体の接続先>` を書いて起動し直す。Claude Desktop のツールの一覧に AI の衛星のツールが出て、`whoami` が外部 AI を返すこと（資格情報マネージャを、Claude Desktop が起動した AI の衛星から読めること。premises P8・design D3（仮））と、プロンプト `QS-1`〜`QS-10` を Claude Desktop から選べること（premises P9・design D10）と、ツールを 1 回呼んだ後に `calls.jsonl` が `serve` の出した手元のフォルダ（`%USERPROFILE%\ashiato-ai\`）に実際にあること（design D10。Claude Desktop がパッケージの形でも AppData の下へ移されていない）を確かめる。あわせて、Claude Desktop の設定ファイルが実際にどこにあったか（`%APPDATA%\Claude\` か、パッケージの `LocalCache\Roaming\Claude\` か。premises P1）を書き留める。どちらかが成り立たなければ、その D の反転条件に進む
