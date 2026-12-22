@@ -2671,7 +2671,18 @@ mod tests {
             "--cache-dir",
             &root.path().join("restore-cache").display().to_string(),
         ])
-        .args(["restore", &id, "--target", &restored.display().to_string()])
+        .args([
+            "restore",
+            &format!(
+                "{id}:{}",
+                root.path()
+                    .join("state/offsite/staging")
+                    .join(second)
+                    .display()
+            ),
+            "--target",
+            &restored.display().to_string(),
+        ])
         .env(
             "RESTIC_PASSWORD",
             sender.config.offsite_key.as_ref().unwrap().as_str(),
@@ -2812,7 +2823,12 @@ mod tests {
             "--cache-dir",
             &root.path().join("restore-cache").display().to_string(),
         ])
-        .args(["restore", &id, "--target", &restored.display().to_string()])
+        .args([
+            "restore",
+            &format!("{id}:{}", set.parent().unwrap().display()),
+            "--target",
+            &restored.display().to_string(),
+        ])
         .env(
             "RESTIC_PASSWORD",
             sender.config.offsite_key.as_ref().unwrap().as_str(),

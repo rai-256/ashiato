@@ -37,6 +37,25 @@ decision=$(plan)
 . tools/ports.sh
 tools/env-init.sh     # `.env` が無い worktree（下流で新しく作ったもの）でも DB を起動できるように
 
+# workspace 全体の Rust 試験には ST31 の rest-server 通しも含まれる。CI は別段で起こすが、
+# `scripts/verify-run` はこの準備だけを呼ぶため、同じ環境をここで用意し `.env` から検証へ渡す。
+st31_tmp="${ASHIATO_ST31_VERIFY_TMP:-/tmp/ashiato2-st31-${ASHIATO_REST_PORT}}"
+mkdir -p "$st31_tmp"
+TMPDIR="$st31_tmp" ASHIATO_ST31_OFFSITE_ROOT="$st31_tmp/work" tools/st31-offsite-env.sh up >/dev/null
+offsite_env="$st31_tmp/st31-offsite.env"
+offsite_dotenv="$(mktemp "$PWD/.env.offsite.XXXXXX")"
+trap 'rm -f "$offsite_dotenv"' EXIT
+verify_tool_dir="$PWD/target/verify-tools"
+mkdir -p "$verify_tool_dir"
+cache_root="${XDG_CACHE_HOME:-$HOME/.cache}/ashiato2"
+[[ -x "$verify_tool_dir/gitleaks" ]] || cp "$cache_root/gitleaks-8.30.1/gitleaks" "$verify_tool_dir/gitleaks"
+[[ -x "$verify_tool_dir/osv-scanner" ]] || cp "$cache_root/osv-scanner-v2.7.0/osv-scanner_linux_amd64" "$verify_tool_dir/osv-scanner"
+awk '!/^ASHIATO_TEST_REST/ && !/^ASHIATO_OFFSITE_ALLOWED_NETS=/ && !/^GITLEAKS_BIN=/ && !/^OSV_SCANNER_BIN=/' .env >"$offsite_dotenv"
+sed 's/^export //' "$offsite_env" >>"$offsite_dotenv"
+printf 'GITLEAKS_BIN=%s\nOSV_SCANNER_BIN=%s\n' "$verify_tool_dir/gitleaks" "$verify_tool_dir/osv-scanner" >>"$offsite_dotenv"
+mv "$offsite_dotenv" .env
+trap - EXIT
+
 # 切った接続の 1 行（design D3）。動いている DB の client backend（この問い合わせ自身を除く）を出所ごとに数える。問えなければ 0。
 # 出所（application_name）は空白やカンマを含みうるので、タブで区切る
 cut_line() {
