@@ -352,3 +352,37 @@
   - 壊して確かめた: `落ちた（送信の観測）` を消し本文の外れを `走らなかった（作った本文の合計）` に戻すと self-test が
     `self-test: 観測の外れと本文の外れが重なった回の判定が違う（rc=1: …）` で rc=1。戻して差分は修正だけ。
   - 本物のサーバでの全体（夜間の量の実走）は走らせていない。
+
+## settle（final review 2 回目の R32〜R36）
+
+### R32 crash-restart の内容の照合（fixed 8.1）
+- 0c79a8594: ブランチの外の直し 82774825b を cherry-pick した。content_key と external_key が `\n` で書く。外部識別子を持つ記録は、同じか新しい版が DB にあれば欠けに数えない
+- be05c44bc: unmatched_ids で、読んだ後にも `m` と版の末尾の CR を落とす。自己試験に、content_key が CRLF の鍵を返す偽の場面を足した
+- `tools/runtime-tests/crash-restart.sh --self-test` → `OK: crash-restart self-test`（rc=0）。CR を落とす行を消すと `NG: CRLF の鍵で照合が外れる` で落ちることを確かめた
+- 実走 1: run 50997532329（82774825b）は volume-pc・volume-android・volume-android-reach・crash-restart が success で、issues は skipped。場面 1〜5 はすべて通り、「新しい版に置き換わった」の行は出なかった
+- 実走 2: run 51000111771（be05c44bc。`tools/runtime-tests/evidence-run.sh ch46-settle-r32` で走らせ、rc=1。一時の枝は消えたことを ls-remote で確かめた）は volume-* の 3 つが success で、crash-restart が failure だった
+  - 場面 1: `控え=814 識別子で DB に無い=14 内容でも無い=14 重複=0 置き場に残る=21`。DB に無いのは 07:42:24〜52 の foreground（強制終了の前後に収集アプリ自身が作ったもの）と、07:25:13 の idle の 1 件
+  - 場面 2: `downtime=0`
+  - 場面 1 は 9 分かかった（実走 1 では 6 分）
+  - 判定の台本は実走 1 と同じで、違うのは冗長な CR の落としだけ。台本の数え違いの形ではない。欠けた記録が送り残し（置き場の 21 件）か本当の欠けかは、ログに出していないので決められない。14.1 は満たしていない
+- code.md の R32 にあった `- loss:` の行は、loss の語に当たらない誤検知の説明だった（triage の FAIL）。行の名前を `- 影響:` に書き換え、理由を同じ行に書いた。成果物と根拠には触れていない
+
+### R33 volume-pc の重複（fixed 6.1）
+- content_hash の作り方は ingest.rs:258-266 で確かめた。注記を「索引が外れたときの見張り。構造上 0。欠けと二重は行数が担う」に正した。判定は変えていない
+- `tools/runtime-tests/volume-pc.sh --self-test` → OK（rc=0）
+
+### R34 帯域と統計の整合（fixed D19）
+- design D19 に「統計を取り直したときの注意」を 1 行足した
+
+### R35 evidence-run の枝の削除（fixed 10.1）
+- push の前に `git ls-remote --exit-code origin refs/heads/<枝>` を見る。rc=0（枝がある）か 2 以外（確かめられない）なら、rc=2 で止め、push も削除もしない
+- 自己試験に、push が早送りで通る偽の git で「existing」の枝が先にある場面を足した。`tools/runtime-tests/evidence-run.sh --self-test` → `OK: evidence-run self-test`。判定を外すと `NG: 先に枝があるときの rc が 1（2 のはず）` で落ちることを確かめた
+- 実走 2 は新しい枝の名前で通った（push・run・削除）
+
+### R36 xfail の表の `|`（fixed 3.3）
+- list が、名前と受ける落ち方の欄の `|` を `\|` に置き換える。自己試験に `a|b` の場面を足した。置き換えを外すと rc=1 で落ちることを確かめた
+- `tools/runtime-tests/xfail.sh --self-test` → `OK: xfail self-test`
+
+### 全体
+- `tools/runtime-tests/self-test-all.sh` → rc=0
+- `python3 scripts/review_triage.py . ch46-production-like-runtime-tests --no-verdict` → triage: OK

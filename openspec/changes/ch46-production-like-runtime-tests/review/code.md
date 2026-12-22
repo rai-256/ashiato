@@ -338,28 +338,33 @@
 - 根拠: `tools/runtime-tests/crash-restart.sh:310`（`IFS=$'\t' read -r t m < <(content_key "$id")`）と `:319-334`（`content_key` は Windows の Python の `print` で行を出すので末尾が CRLF）。`m` に `\r` が残り、`:312` の `md5(raw) = '$m'` は Windows では一致しない。同じ台本の `db_query`（`:178`）と `outbox_ids`（`:375`）は `tr -d '\r'` で落としているのに、ここだけ落としていない。偽の試験は Linux で走るので捕まえない / R27 の処置に書いた run 50983065783 の crash-restart の落ち方（控え 617 件のうち `visit` と `profiles` の 2 件が DB に無い）は、本当の欠けか、内容の鍵で除くはずの記録（外部識別子を持つ記録が強制終了の後に別の識別子・新しい版で畳まれる場合を含む）の数え違いかを、今の HEAD の試験では見分けられない。tasks 14.1 の「PR の runtime-nightly の crash-restart が緑」を満たせない / これに当たる直しがブランチの外の commit 82774825b（`runtime-check/ch46-loss`。HEAD の祖先ではない）にあり、その run 50997532329 はレビューの時点で走っていた
 - kind: technical
 - 提案: `content_key` の出力の CR を落とす（`| tr -d '\r'` か read の後で `m=${m%$'\r'}`）。偽の試験に CRLF の行を返す場面を足す。外部識別子を持つ記録は同じか新しい版で照合する（82774825b の直しを取り込むか、同じことをする）。その HEAD で `tools/runtime-tests/evidence-run.sh` を 1 回走らせ、crash-restart が緑の run を evidence.jsonl に残す。直しの後も 2 件が欠けとして残るなら製品の不具合として受け皿へ送る
-- loss: crash-restart の夜間の issue が台本の誤検知で開き、本当の欠けと見分けられない
+- 影響: crash-restart の夜間の issue が台本の誤検知で開き、本当の欠けと見分けられない（settle で `loss:` から書き換えた。loss の語（uncaptured / discarded / exported / rewrite-all）に当たらない、夜間の誤検知の説明なので）
+- 処置: fixed 8.1 —— 再現: `content_key` の `print` は Windows の Python で CRLF になり、`:312` の `md5(raw) = '$m'` の `m` に CR が残る（同じ台本の `db_query` と `outbox_ids` だけが `tr -d '\r'` で落としていた）。ブランチの外の直し 82774825b を取り込み（0c79a8594。`content_key` と `external_key` が `\n` で書く。外部識別子を持つ記録は、同じ外部識別子の同じか新しい版が DB にあれば欠けに数えない）、その上で be05c44bc で、読んだ後にも `m` と版の末尾の CR を落とし、CRLF の鍵を返す偽の場面を自己試験に足した（CR を落とす行を消すと `NG: CRLF の鍵で照合が外れる` で落ちる）。`crash-restart.sh --self-test`・`self-test-all.sh` は rc=0。実走: 82774825b の run 50997532329 は crash-restart を含む 4 つの job が緑（場面 1〜5 がすべて通り、「新しい版に置き換わった」の行は出なかった）。be05c44bc を `evidence-run.sh ch46-settle-r32` で走らせた run 51000111771（https://github.com/rai-256/ashiato/actions/runs/51000111771。一時の枝は消えた）は volume-pc・volume-android・volume-android-reach が緑で、**crash-restart は落ちた**。落ち方はこの指摘の形と違う: 場面 1 で `控え=814 識別子で DB に無い=14 内容でも無い=14 重複=0 置き場に残る=21`（無いのは強制終了の前後 07:42:24〜52 に収集アプリ自身が作った前景の記録と、07:25 の idle の 1 件）、場面 2 で `downtime=0`。場面 1 は 82774825b の run の 6 分に対して 9 分かかった。欠けた記録が置き場に残る 21 件に入っているか（待ちの 420 秒のうちに送り切っていないだけか、失われたのか）は、ログに出していないので今の試験では決められない。台本の数え違いではないので、この指摘の直しはここまでとする。14.1（PR の CI の crash-restart が緑）は満たしていない。2 回の run で結果が分かれたことは report に書いた
 
 ## R33. volume-pc の重複の数え直しも、構造上 0 にしかならない（Minor）
 - 成果物: tools/runtime-tests/volume-pc.sh
 - 根拠: `tools/runtime-tests/volume-pc.sh:254-256`。R30 の処置は「題名で数える」としたが、`content_hash` は `logical_source`・`event_time`・`raw` から作り（`crates/server/src/ingest.rs:258-266`）、題名は raw の中にあって記録ごとに違う（`row-<n>`）。再送された同じ記録は同じ hash で畳まれるので、題名で数えても 0 にしかならない
 - kind: technical
 - 提案: crash-restart と同じく「索引が外れたときの見張り。構造上 0」と注記を正すか、検査を外す
+- 処置: fixed 6.1 —— 再現: `ingest.rs:258-266` の content_hash は logical_source・event_time・raw から作り、題名（`row-<n>`）は raw の中にあるので、同じ記録の再送は event_dedup_hash に畳まれ、題名で数えても 0 にしかならないことを確かめた。`volume-pc.sh` の注記を「索引が外れたときの見張り。構造上 0。欠けと二重は行数が担う」に正した（検査は索引の見張りとして残す）。`volume-pc.sh --self-test` と `self-test-all.sh` は rc=0
 
 ## R34. 本文の合計の帯域は統計どうしの整合も見ており、統計を取り直すと送信に不具合が無くても夜間が「走らなかった」になり続けうる（Minor）
 - 成果物: tools/runtime-tests/volume-pc.sh / openspec/changes/ch46-production-like-runtime-tests/design.md
 - 根拠: `tools/runtime-tests/volume-pc.sh:41-47`。example は `PC_DAY_BYTES` を読まず P50・P95・MAX と件数から本文を作り、帯域の検査はそれが `PC_DAY_BYTES × 22` の 0.8〜1.25 倍かを見る。統計を取り直して分布と 1 日の合計の関係が変わると rc=2 が続く（今の値では 0.98 倍）
 - kind: technical
 - 提案: design D19 の反転条件か `docs/testing.md` §5.5 に「統計を取り直したら、まず帯域の外れを疑う」と 1 行書く
+- 処置: fixed D19 —— `volume-pc.sh:41-47` の帯域が `PC_DAY_BYTES × 22` と分布から作った本文の比を見ることを確かめ、design D19 に「統計を取り直したときの注意」（夜間の volume-pc が『走らなかった（作った本文の合計 …）』を続けたら、送信より先に分布と 1 日の合計の関係の変化を疑い、埋め方か帯域を見直す）を 1 行足した。判定は変えない
 
 ## R35. evidence-run.sh は、同じ名前の枝が先にあっても push が早送りで通ればその枝を消す（Minor）
 - 成果物: tools/runtime-tests/evidence-run.sh
 - 根拠: `tools/runtime-tests/evidence-run.sh:34-40`。R30 の直しで push が断られた場合は守るが、先にある枝の子孫の commit なら push は通り、終わりにその枝を消す。並走するセッション（例: `runtime-check/ch46-loss`）と名前が重なると、相手の枝を消す
 - kind: technical
 - 提案: push の前に `git ls-remote --exit-code origin "refs/heads/$branch"` で枝があるかを見て、あれば rc=2 で止める。自己試験に場面を足す
+- 処置: fixed 10.1 —— push の前に `git ls-remote --exit-code origin refs/heads/<枝>` を見て、あれば（rc=0）「同じ名前の枝が先にある」、確かめられなければ（2 以外）その旨で rc=2 にし、push も削除もしない。自己試験に「先に枝があれば、push が早送りで通る場合でも push せず消さない」場面を足した（偽の git は push を通す）。判定の行を外すと自己試験が `NG: 先に枝があるときの rc が 1（2 のはず）` で落ちることを確かめた
 
 ## R36. xfail の「受ける落ち方」の欄に `|` が入ると job summary の表が崩れる（Minor）
 - 成果物: tools/runtime-tests/xfail.sh
 - 根拠: `tools/runtime-tests/xfail.sh:69`。今の印（`Input dispatching timed out`）では起きない
 - kind: technical
 - 提案: 欄に書く前に `|` を `\|` に置き換える
+- 処置: fixed 3.3 —— `xfail.sh list` が試験の名前と受ける落ち方の欄の `|` を `\|` に置き換える。自己試験に `a|b` を受ける印の行が `| 縦棒の試験 | #322 | 揺れる | a\|b |` になる場面を足し、置き換えを外すと自己試験が落ちる（rc=1）ことを確かめた
