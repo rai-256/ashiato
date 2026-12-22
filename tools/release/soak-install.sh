@@ -6,6 +6,7 @@ root="$(cd "$(dirname "$0")/../.." && pwd)"
 # shellcheck source=check-ng-observations.sh
 source "$root/tools/release/check-ng-observations.sh"
 source "$root/tools/release/test-label-env.sh"
+source "$root/tools/runtime-tests/guard.sh"
 
 # Git Bash が Windows のスイッチを POSIX の場所へ書き換えないようにする。
 # `/FI` や `/grant` が化けると、置く段の観測と掃除が黙って無効になる。
@@ -1053,6 +1054,7 @@ soak_self_test_command_guard() {
 }
 
 main() {
+  [[ "${1:-}" == --* ]] || runtime_guard || return $?
   trap soak_cleanup EXIT
   case "${1:-}" in
     --self-test-run)

@@ -1,13 +1,28 @@
 ﻿# Sandbox の中へ配る形のサーバを入れる（-r System。合言葉は共有のフォルダの in\pw.txt から読んで消す）。
 # 入れたら loopback で応えるまで待ち、収集アプリの置き場と環境（in\collector-env.json）を作る。
+# 引数で配る zip の置き場を替えられる（既定は起動時に読み取り専用で割り当てた C:\tsukau\zips。
+# 前の版から更新する経路は、今の版の zip を書ける共有の下に置いてここに渡す）
+param([string]$Zips = 'C:\tsukau\zips')
+# 引数なしでも wrap.ps1 は空の 1 行を渡すので、空なら既定に戻す
+if (-not $Zips) { $Zips = 'C:\tsukau\zips' }
 $ErrorActionPreference = 'Stop'
-$zips = 'C:\tsukau\zips'
 $share = 'C:\tsukau\share'
 $server = Get-ChildItem "$zips\ashiato-server-*-windows-x86_64.zip" | Select-Object -First 1
 $collector = Get-ChildItem "$zips\ashiato-collector-windows-*.zip" | Select-Object -First 1
 if (-not $server -or -not $collector) { throw '配る zip が Sandbox から見えない' }
 Expand-Archive -LiteralPath $server.FullName -DestinationPath 'C:\tsukau\server' -Force
 Expand-Archive -LiteralPath $collector.FullName -DestinationPath 'C:\tsukau\collector' -Force
+# 試験の組み立てで更新するとき（CH46 の前の版から更新する経路）は、zip の隣の署名ファイルをインストーラの横に置き、
+# 試験の公開鍵（16 進）をインストーラの環境に渡す。正式版の系統が入った Windows はラベルの署名を求める（ST64 の守り。
+# CH46 review/code.md R1）。配る zip にはどちらも無いので、新しく入れる経路と CH21 の試用は何も変わらない
+$sig = Get-ChildItem "$zips\ashiato-label-*-build.sig" -ErrorAction SilentlyContinue | Select-Object -First 1
+if ($sig) { Copy-Item -LiteralPath $sig.FullName -Destination 'C:\tsukau\server\' -Force }
+$keyFile = Join-Path $zips 'label-test-pubkey.hex'
+if (Test-Path -LiteralPath $keyFile) {
+  $key = (Get-Content -LiteralPath $keyFile -Raw).Trim()
+  if ($key -notmatch '^[0-9a-f]{64}$') { throw '試験の公開鍵の形が違う' }
+  $env:ASHIATO_SETUP_TEST_LABEL_PUBKEY = $key
+}
 $pwFile = Join-Path $share 'in\pw.txt'
 $pw = (Get-Content -LiteralPath $pwFile -Raw).Trim()
 Remove-Item -LiteralPath $pwFile -Force
