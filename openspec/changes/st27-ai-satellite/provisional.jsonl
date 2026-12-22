@@ -11,3 +11,5 @@
 {"id": "D7", "resolved": true, "reason": "否（exported: 続きを本体に聞き直さず、取り消し後も残りが提供元へ渡る）。正典の「取り消しは次のリクエストから効く」に合わせ、続きのたびに本体へ聞き直す側へ直した（自律。design D7 の出所）", "at": "2026-12-22"}
 {"id": "D9", "resolved": true, "reason": "否（uncaptured: 続きの行が元の呼び出しと何件目かを持たない）。PERM-13 に合わせ、続きの行に元の引数と offset を足した（自律。design D9 の出所）", "at": "2026-12-22"}
 {"id": "D10", "resolved": true, "reason": "否（discarded: MSIX の Claude Desktop では AppData の下が入れ直しで消えうる）。置き場を AppData の外の %USERPROFILE%\\ashiato-ai に直し、12.1 で実際の場所を確かめる（自律。置き場を PC にするのは IMP-02 で本人が受けた）", "at": "2026-12-22"}
+{"id": "D16", "question": "続きの呼び出しで、AI に何を渡したかをどこまで残すか", "chosen": "続きの行に、元の引数と何件目からかを残す。記録の中身は残さない", "keeps": "続きで渡した分も、どの呼び出しの何件目からかを後から引ける（残さなかった分は後から作れない）", "cost": "ログの 1 行が少し長くなる", "follows": null, "rests_on": ["D7"], "source": "review/deep.md#R5", "at": "2026-12-22"}
+{"id": "D17", "question": "手元のログと採点を PC のどこに置くか", "chosen": "Windows では %USERPROFILE%\\ashiato-ai。AppData の下に置かない", "keeps": "Claude Desktop の入れ直しで、過去の採点とログが消えない", "cost": "ユーザーフォルダに 1 つフォルダが増える", "follows": null, "rests_on": [], "source": "review/deep.md#R6", "at": "2026-12-22", "look": "確認バッチで、実際にこのフォルダに書かれているか"}
