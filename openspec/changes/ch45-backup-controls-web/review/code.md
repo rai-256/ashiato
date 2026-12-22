@@ -44,6 +44,7 @@
 - 判定: ADDRESSED（re-review 5 @52552d6342495578d584a669fe048ac913d5d4fb）
 - 判定: ADDRESSED（re-review 6 @9202e345b22fd27b76cdf43e155d9d827c8d21c8）
 - 判定: ADDRESSED（re-review 13 @7168e959dfa2ecb94310d307955e61c0e26ae542）
+- 判定: ADDRESSED（re-review 14 @0504fdd19395e609cee197778b808aefb9684c02）
 
 ## R2. 画面の e2e が、印を置いた Scenario の主張の一部しか観ていない（3 か所を消しても、その 3 か所を観る試験は落ちない）
 - 処置: fixed 11.2
@@ -320,6 +321,7 @@ R3（壊れた `controls.json` から戻る道が無い。退避しないと残�
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 判定: ADDRESSED（re-review 1 @2a422cba62857f0c988660a010f139af3f482681）
 - 判定: ADDRESSED（re-review 13 @7168e959dfa2ecb94310d307955e61c0e26ae542）
+- 判定: ADDRESSED（re-review 14 @0504fdd19395e609cee197778b808aefb9684c02）
 
 ## R18. `put_offsite` drops the login-check permit as soon as `password_gate` returns (`if let Err(r) = ...`), while `put_local` keeps it as `_permit` until the write is done. web_session says the permit must be held until the replacement finishes, so a concurrent secret or password change can now interleave with the offsite settings write after the check. Fix: bind the permit (`let _permit = ...`) and hold it through `write_controls_and_settings`, as put_local does.
 - 処置: fixed D9
