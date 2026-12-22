@@ -700,6 +700,57 @@ fn st27_tools_stay_places_resets_position_when_following_next_cursor() {
 }
 
 #[test]
+fn st27_tools_stay_places_resets_position_after_partial_page_transition() {
+    let me = serde_json::json!({
+        "satellite":{"id":"ashiato.ai-external","name":"外部 AI"}, "api_versions":[]
+    });
+    let stay = |n: usize| {
+        serde_json::json!({
+            "stay_id": format!("00000000-0000-0000-0000-{n:012}"),
+            "place_kind":"unnamed", "place_id":null, "place_name":null
+        })
+    };
+    let first: Vec<_> = (0..250).map(stay).collect();
+    let second: Vec<_> = (250..400).map(stay).collect();
+    let test_server = server_responses(vec![
+        (me, 200),
+        (serde_json::json!({"stays":first,"next_cursor":"page-2"}), 200),
+        (serde_json::json!({"stays":first,"next_cursor":"page-2"}), 200),
+        (serde_json::json!({"stays":second,"next_cursor":null}), 200),
+    ]);
+    let mut session =
+        ashiato_ai_satellite::connect(&test_server.url, "sat_TESTVALUE_0036").unwrap();
+    let mut next_page = None;
+    let mut all_ids = Vec::new();
+    for id in 1..=2 {
+        let mut arguments = serde_json::json!({"from":"2026-11-10"});
+        if let Some(token) = next_page.take() {
+            arguments["next_page"] = token;
+        }
+        let response = session.dispatch(serde_json::json!({
+            "jsonrpc":"2.0", "id":id, "method":"tools/call",
+            "params":{"name":"stay_places","arguments":arguments}
+        }));
+        let data = &response["result"]["structuredContent"]["data"];
+        all_ids.extend(
+            data["stays"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|stay| stay["stay_id"].as_str().unwrap().to_owned()),
+        );
+        next_page = data.get("next_page").cloned();
+    }
+    assert_eq!(all_ids.len(), 400);
+    assert_eq!(
+        all_ids.windows(2).filter(|pair| pair[0] == pair[1]).count(),
+        0
+    );
+    assert!(all_ids.contains(&"00000000-0000-0000-0000-000000000250".to_owned()));
+    assert_eq!(test_server.requests.join().unwrap().len(), 4);
+}
+
+#[test]
 fn st27_tools_read_records_does_not_return_empty_continuation() {
     let me = serde_json::json!({
         "satellite":{"id":"ashiato.ai-external","name":"外部 AI"},

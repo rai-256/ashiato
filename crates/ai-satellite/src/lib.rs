@@ -580,7 +580,11 @@ impl SatelliteSession {
                 return Ok(json!({"stays": stays, "next_page": next}));
             }
             match body["next_cursor"].as_str() {
-                Some(cursor) => token.cursor = Some(cursor.to_owned()),
+                Some(cursor) => {
+                    token.cursor = Some(cursor.to_owned());
+                    token.last_id = None;
+                    token.offset = 0;
+                }
                 None => return Ok(json!({"stays": stays})),
             }
         }
