@@ -76,23 +76,20 @@ printf '%s\n' "$feeling_response" | jq -e '.[0].accepted == true' >/dev/null
 PLACE_ID=$(cat /proc/sys/kernel/random/uuid)
 PLACE_NAME_RECORD=$(cat /proc/sys/kernel/random/uuid)
 PLACE_COORD_RECORD=$(cat /proc/sys/kernel/random/uuid)
+PLACE_RADIUS_RECORD=$(cat /proc/sys/kernel/random/uuid)
 docker compose exec -T db psql -q -U ashiato -d ashiato -v ON_ERROR_STOP=1 \
   -c "INSERT INTO core.place (id,user_id) VALUES ('$PLACE_ID','00000000-0000-0000-0000-000000000000');" \
   -c "INSERT INTO core.event (id,user_id,logical_source,device_id,origin,event_time,tz_offset_min,tz_id,schema_version,content_hash,raw,payload) VALUES
       ('$PLACE_NAME_RECORD','00000000-0000-0000-0000-000000000000','s01-place','server','derived','2026-09-08T08:00:00+09:00',540,'Asia/Tokyo',1,'st27-name','{}',jsonb_build_object('record','$PLACE_NAME_RECORD','place','$PLACE_ID','field','name','name','ST27 Office')),
-      ('$PLACE_COORD_RECORD','00000000-0000-0000-0000-000000000000','s01-place','server','derived','2026-09-08T08:00:01+09:00',540,'Asia/Tokyo',1,'st27-coord','{}',jsonb_build_object('record','$PLACE_COORD_RECORD','place','$PLACE_ID','field','coord','lat',35.681236,'lon',139.767125,'change','first','valid_from',null,'supersedes',null));"
-docker compose exec -T db psql -q -U ashiato -d ashiato -v ON_ERROR_STOP=1 \
-  -c "INSERT INTO core.event (id,user_id,logical_source,device_id,origin,event_time,end_time,tz_offset_min,tz_id,end_tz_offset_min,end_tz_id,schema_version,content_hash,raw,payload) VALUES
-      ('$(cat /proc/sys/kernel/random/uuid)','00000000-0000-0000-0000-000000000000','s01-stay','server','derived','2026-09-08T08:00:00+09:00','2026-09-08T09:00:00+09:00',540,'Asia/Tokyo',540,'Asia/Tokyo',1,'st27-stay','{}',jsonb_build_object('end','2026-09-08T09:00:00+09:00','lat',35.681236,'lon',139.767125));"
-
+      ('$PLACE_COORD_RECORD','00000000-0000-0000-0000-000000000000','s01-place','server','derived','2026-09-08T08:00:01+09:00',540,'Asia/Tokyo',1,'st27-coord','{}',jsonb_build_object('record','$PLACE_COORD_RECORD','place','$PLACE_ID','field','coord','lat',35.123456,'lon',139.123456,'change','first','valid_from',null,'supersedes',null)),
+      ('$PLACE_RADIUS_RECORD','00000000-0000-0000-0000-000000000000','s01-place','server','derived','2026-09-08T08:00:02+09:00',540,'Asia/Tokyo',1,'st27-radius','{}',jsonb_build_object('record','$PLACE_RADIUS_RECORD','place','$PLACE_ID','field','radius','radius_m',1000));"
 # Scenario: 200 件を越える分は続きのトークンで返し、続きのたびに本体へ聞き直す
-large_records=$(jq -cn '[range(0;450) as $n | {id:("00000000-0000-0000-0000-" + (("000000000000" + ($n|tostring))[-12:])), user_id:"00000000-0000-0000-0000-000000000000", logical_source:"c01-location", external_id:null, device_id:"st27-device", origin:"collected", event_time:("2026-12-20T13:" + (($n/60)|floor|tostring) + ":" + (("0" + ($n%60|tostring))[-2:]) + "+09:00"), tz_offset_min:540, tz_id:"Asia/Tokyo", schema_version:1, raw:"{}", payload:{lat:35.681236,lon:139.767125}}]')
+large_records=$(jq -cn '[range(0;450) as $n | {id:("00000000-0000-0000-0000-" + (("000000000000" + ($n|tostring))[-12:])), user_id:"00000000-0000-0000-0000-000000000000", logical_source:"c01-location", external_id:null, device_id:"st27-device", origin:"collected", event_time:("2026-12-20T13:" + (($n/60)|floor|tostring) + ":" + (("0" + ($n%60|tostring))[-2:]) + "+09:00"), tz_offset_min:540, tz_id:"Asia/Tokyo", schema_version:1, raw:"{}", payload:{lat:35.123456,lon:139.123456}}]')
 printf '%s' "$large_records" >"$AI_INPUT"
 curl -sSf "${AUTH[@]}" -H 'content-type: application/json' -X POST "http://$BIND/ingest" --data-binary "@$AI_INPUT" >/dev/null
 docker compose exec -T db psql -q -U ashiato -d ashiato -v ON_ERROR_STOP=1 \
   -c "INSERT INTO core.event (id,user_id,logical_source,device_id,origin,event_time,end_time,tz_offset_min,tz_id,end_tz_offset_min,end_tz_id,schema_version,content_hash,raw,payload) VALUES
-      ('$(cat /proc/sys/kernel/random/uuid)','00000000-0000-0000-0000-000000000000','s01-stay','server','derived','2026-09-08T08:00:00+09:00','2026-09-08T09:00:00+09:00',540,'Asia/Tokyo',540,'Asia/Tokyo',1,'st27-stay-after-location','{}',jsonb_build_object('end','2026-09-08T09:00:00+09:00','lat',35.681236,'lon',139.767125));"
-
+      ('$(cat /proc/sys/kernel/random/uuid)','00000000-0000-0000-0000-000000000000','s01-stay','server','derived','2026-09-08T08:00:00+09:00','2026-09-08T09:00:00+09:00',540,'Asia/Tokyo',540,'Asia/Tokyo',1,'st27-stay-after-location','{}',jsonb_build_object('end','2026-09-08T09:00:00+09:00','lat',35.123456,'lon',139.123456));"
 printf '%s\n' \
   '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"whoami","arguments":{}}}' \
   '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"read_records","arguments":{"kind":"subjective","from":"2026-09-08"}}}' \
@@ -116,16 +113,17 @@ test "$(jq -s '[.[] | select(.id >= 1 and .id <= 10 and .result.isError != true)
 echo 'OK local no errors'
 jq -e 'select(.id == 2 and (.result.structuredContent.data.records | length) == 1 and .result.structuredContent.data.records[0].payload.note == "ST27 subjective smoke")' "$AI_OUTPUT" >/dev/null
 echo 'OK subjective'
+jq -e 'select(.id == 5 and .result.isError == false and .result.structuredContent.data.places == [{"place_name":"ST27 Office","minutes":60,"days":1}])' "$AI_OUTPUT" >/dev/null
 docker compose exec -T db psql -tA -q -U ashiato -d ashiato -c \
   "SELECT count(*) FROM core.event WHERE logical_source = 's01-place' AND payload->>'name' = 'ST27 Office' AND deleted_at IS NULL;" | grep -qx '1'
 echo 'OK place'
-jq -e 'select(.id == 6 and (.result.structuredContent.data | tostring | contains("ST27 Phone")) and (.result.structuredContent.data | tostring | contains("42")))' "$AI_OUTPUT" >/dev/null
+jq -e 'select(.id == 6 and .result.isError == false and any(.result.structuredContent.data.apps[]; .app_name == "ST27 Phone" and .minutes == 42))' "$AI_OUTPUT" >/dev/null
 echo 'OK phone'
-jq -e 'select(.id == 7 and (.result.structuredContent.data | tostring | contains("ST27 Editor")) and (.result.structuredContent.data | tostring | contains("30")))' "$AI_OUTPUT" >/dev/null
+jq -e 'select(.id == 7 and .result.isError == false and any(.result.structuredContent.data.apps[]; .app_name == "ST27 Editor" and .minutes == 30))' "$AI_OUTPUT" >/dev/null
 echo 'OK pc'
-jq -e 'select(.id == 8 and (.result.structuredContent.data | tostring | contains("st27.example.test")))' "$AI_OUTPUT" >/dev/null
+jq -e 'select(.id == 8 and .result.isError == false and any(.result.structuredContent.data.sites[]; .host == "st27.example.test" and .count == 1))' "$AI_OUTPUT" >/dev/null
 echo 'OK sites'
-jq -e 'select(.id == 9 and (.result.structuredContent.data | tostring | contains("ST27 subjective smoke")))' "$AI_OUTPUT" >/dev/null
+jq -e 'select(.id == 9 and .result.isError == false and (.result.structuredContent.data.subjective.records | length) == 1 and .result.structuredContent.data.subjective.records[0].payload.note == "ST27 subjective smoke")' "$AI_OUTPUT" >/dev/null
 echo 'OK local values'
 grep -F 'ST27 subjective smoke' "$AI_OUTPUT" >/dev/null
 test -s "$AI_STATE_DIR/calls.jsonl"
