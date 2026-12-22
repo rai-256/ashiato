@@ -1113,7 +1113,12 @@ impl SatelliteSession {
 
     fn phone_app_time(&mut self, args: &Value) -> anyhow::Result<Value> {
         let (from, to) = self.period_with_limit(args, 31)?;
-        let records = self.records("app-usage", &from, &to)?;
+        let from_time = DateTime::parse_from_rfc3339(&from)?;
+        let to_time = DateTime::parse_from_rfc3339(&to)?;
+        // 日ごとのまとめの出来事の時刻は、その日の箱の**終わり**（携帯の AppUsageRollupRecord）。本体は出来事の時刻で
+        // 期間を切るので、そのまま読むと最後の日の締まった箱が外れ、前の日の箱が入る。1 日先まで読み、箱の始まりで選ぶ
+        let widened = (to_time + chrono::Duration::days(1)).to_rfc3339();
+        let records = self.records("app-usage", &from, &widened)?;
         let mut latest: BTreeMap<(String, String), (String, i64)> = BTreeMap::new();
         for record in records
             .iter()
@@ -1125,6 +1130,12 @@ impl SatelliteSession {
             }
             let package = payload["package"].as_str().unwrap_or_default().to_owned();
             let begin = payload["begin"].as_str().unwrap_or_default().to_owned();
+            let Some(started) = parse_time(Some(&begin)) else {
+                continue;
+            };
+            if started < from_time || started >= to_time {
+                continue;
+            }
             let name = payload["app_label"]
                 .as_str()
                 .or_else(|| payload["package"].as_str())

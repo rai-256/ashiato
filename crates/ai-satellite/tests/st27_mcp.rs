@@ -1854,9 +1854,9 @@ fn st27_sum_phone_app_time_is_available() {
         ("10", "B", 10),
         ("11", "B", 10),
     ] {
-        records.push(serde_json::json!({"id":format!("{app}-{day}"),"logical_source":"c01-app-usage-rollup","event_time":format!("2026-11-{day}T00:00:00Z"),"payload":{"granularity":"daily","package":app,"begin":format!("2026-11-{day}"),"app_label":app,"total_foreground_ms":ms*60_000}}));
+        records.push(serde_json::json!({"id":format!("{app}-{day}"),"logical_source":"c01-app-usage-rollup","event_time":format!("2026-11-{day}T15:00:00Z"),"payload":{"granularity":"daily","package":app,"begin":format!("2026-11-{:02}T15:00:00Z", day.parse::<u32>().unwrap() - 1),"app_label":app,"total_foreground_ms":ms*60_000}}));
     }
-    records.push(serde_json::json!({"id":"weekly","logical_source":"c01-app-usage-rollup","event_time":"2026-11-10T00:00:00Z","payload":{"granularity":"weekly","package":"A","begin":"2026-11-10","app_label":"A","total_foreground_ms":999*60_000}}));
+    records.push(serde_json::json!({"id":"weekly","logical_source":"c01-app-usage-rollup","event_time":"2026-11-10T00:00:00Z","payload":{"granularity":"weekly","package":"A","begin":"2026-11-09T15:00:00Z","app_label":"A","total_foreground_ms":999*60_000}}));
     records.push(serde_json::json!({"id":"event","logical_source":"c01-app-usage","event_time":"2026-11-10T00:00:00Z","payload":{"package":"A","total_foreground_ms":999*60_000}}));
     let test_server = server_responses(vec![
         (me, 200),
@@ -2233,4 +2233,55 @@ fn st27_sum_tools_have_31_day_limit() {
             .contains("31"));
     }
     assert_eq!(test_server.requests.join().unwrap().len(), 1);
+}
+
+#[test]
+fn st27_sum_phone_app_time_picks_the_day_by_when_the_box_began() {
+    let me = serde_json::json!({"satellite":{"id":"ashiato.ai-external","name":"外部 AI"},"api_versions":[]});
+    // 出来事の時刻は箱の終わり。日本時間の 11-10 の箱は 11-09T15:00Z に始まり 11-10T15:00Z に終わる
+    let rollup = |id: &str, begin: &str, end: &str, minutes: i64| serde_json::json!({"id":id,"logical_source":"c01-app-usage-rollup","event_time":end,"payload":{"granularity":"daily","package":"a","begin":begin,"end":end,"app_label":"A","total_foreground_ms":minutes * 60_000}});
+    let records = vec![
+        rollup(
+            "before",
+            "2026-11-08T15:00:00Z",
+            "2026-11-09T15:00:00Z",
+            500,
+        ),
+        rollup(
+            "growing-1",
+            "2026-11-09T15:00:00Z",
+            "2026-11-09T21:00:00Z",
+            10,
+        ),
+        rollup(
+            "growing-2",
+            "2026-11-09T15:00:00Z",
+            "2026-11-10T03:00:00Z",
+            25,
+        ),
+        rollup("closed", "2026-11-09T15:00:00Z", "2026-11-10T15:00:00Z", 40),
+        rollup("after", "2026-11-10T15:00:00Z", "2026-11-10T21:00:00Z", 700),
+    ];
+    let test_server = server_responses(vec![
+        (me, 200),
+        (
+            serde_json::json!({"records":records,"next_cursor":null}),
+            200,
+        ),
+    ]);
+    let mut session =
+        ashiato_ai_satellite::connect(&test_server.url, "sat_TESTVALUE_sum_day_edge").unwrap();
+    let result = session.dispatch(serde_json::json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"phone_app_time","arguments":{"from":"2026-11-10"}}}));
+    assert_eq!(
+        result["result"]["structuredContent"]["data"]["apps"],
+        serde_json::json!([{"app_name":"A","minutes":40}])
+    );
+    let requests = test_server.requests.join().unwrap();
+    assert!(
+        requests[1]
+            .path
+            .contains("to=2026-11-12T00%3A00%3A00%2B09%3A00"),
+        "{}",
+        requests[1].path
+    );
 }
