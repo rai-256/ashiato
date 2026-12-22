@@ -338,3 +338,4 @@
 - 6.1: `scripts/verify-run 6.1` → PASS。手元の本物の量で `sent=160000 db_rows=160000 duplicate=0 413=0 left=0 body=79969040`、`試験の rc=0`、2,317 秒。ログは `.superpowers/sdd/logs/20261222-152017-evidence-6.1-1-7740f6-v8izh7w__.log`。
 - 2.1・3.1・3.2・3.3・9.1・10.3・11.1・8.1 → PASS。
 - 4.2・4.3（`--command 'tools/runtime-tests/sandbox-install.sh --self-test'`）と 7.1: 1 回目は、絞った検証の後に code.md を書き換えて木が変わったため BLOCKED になった。処置の記録を commit した後に走らせ直す（結果は次の追記）。
+- 走らせ直し（56bf588 の後）: 7.1 → PASS。4.2・4.3（`--command 'tools/runtime-tests/sandbox-install.sh --self-test'`）→ PASS（項目ごとに、絞った検証と全体の検証を続けて走らせた）。
