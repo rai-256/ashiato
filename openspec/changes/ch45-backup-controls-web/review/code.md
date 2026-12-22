@@ -84,6 +84,7 @@
 - 判定: ADDRESSED（re-review 9 @7d8fceb816908f213d89fcf5dcd703611a2ceda3）
 - 判定: ADDRESSED（re-review 10 @9ea443e23cf3c13c62edd398cd64d1c5fe12fb26）
 - 判定: ADDRESSED（re-review 11 @c2d8449e5560520ad105ccf5180a22ae39d41e16）
+- 判定: ADDRESSED（re-review 12 @e230f654098a2094aac3ee63db52e27b27392587）
 
 ## R4. 拠点外の保持の試験が、何も壊さなくても 4 回に 1 回落ちた（3.1 の検証の一部）
 - 処置: fixed 3.1
@@ -702,3 +703,4 @@ reviewer の判定: Ready to merge = With fixes。R22〜R42 は実質直って�
 - 成果物: openspec/changes/ch45-backup-controls-web/design.md
 - 根拠: openspec/changes/ch45-backup-controls-web/design.md:171（re-review 11 の New Breakage。Minor）
 - kind: technical
+- 判定: ADDRESSED（re-review 12 @e230f654098a2094aac3ee63db52e27b27392587）
