@@ -31,14 +31,14 @@
 - 根拠: docs/requirements.md:1670-1679（QS-1〜QS-10 の「必要なデータ種」の列に、10 問すべてで主観（FR-36・FR-37・FR-39・FR-41）がある）/ openspec/specs/data-sensitivity/spec.md:1105-1108（外部 AI に `subjective` の承認なし）/ deep-questions.json Q2 の `before.assume`「ローカル AI はまだ使っていない」と推奨 / Q3 の why「10 問のうち『どう感じたか』を聞く部分は外部 AI では答えられない」（数を書いていない）/ docs/brief.md の成功の基準「(a) が足りて (b) が低いなら渡し方の問題」/ defaults.md C10（(a) は本体がすべての記録を見て判定する。承認の有無は分けない）
 - kind: conflict
 - 提案: Q2 の points（と Q3 の points）に「10 問すべてが主観を要し、外部 AI だけでは主観が渡らないので、NFR-14 の (b) はどの問いも主観抜きで答えることになる」を書く。C10 の表に、AI の衛星ごとの承認の有無の列も足し、(b) が低い原因を「収集の不足」「承認していない」「渡し方」の 3 つに分けられるようにする（再計算で戻るので自律でよい）。
-- 処置: fixed defaults.md C10 仮 —— Q3 の why を「10 問はどれも主観を要するので、外部 AI だけでは、どの問いも気持ち抜きの答えになる」に直した。C10 の判定に「承認」の列（外部 AI・ローカル AI のそれぞれが読む承認を持つか）を足し、(b) の低さを「収集の不足」「承認していない」「渡し方」に分けて見られるようにした
+- 処置: fixed D11 仮 —— （spec の段で design D11（仮）と台帳に写した） Q3 の why を「10 問はどれも主観を要するので、外部 AI だけでは、どの問いも気持ち抜きの答えになる」に直した。C10 の判定に「承認」の列（外部 AI・ローカル AI のそれぞれが読む承認を持つか）を足し、(b) の低さを「収集の不足」「承認していない」「渡し方」に分けて見られるようにした
 
 ## R3. Q3 の推奨の出所は PERM-3 だけを挙げ、ブリーフの価値観 2「私的データを外へ出さない。便利さより先」と、ぶつかったときの決まりを示していない
 - 成果物: openspec/changes/st27-ai-satellite/deep-questions.json
 - 根拠: docs/brief.md:46（価値観 2）/ docs/brief.md:86-88（「目的・価値観…は、このブリーフが正」）/ docs/requirements.md:1403-1424（PERM-3 の補足。2026-09-12〜10-01 に、QS-7・QS-10・QS-1〜5 に答えるため題名・URL・滞在・場所を外部 AI 側に置いた本人の決定）/ deep-questions.json Q3 の第 1 案の gain「要件の本人の決定（PERM-3）どおり」
 - kind: conflict
 - 提案: Q3 の why に、2 つの出所（PERM-3 の本人の決定・ブリーフの価値観 2）が引き合うことと、どちらの日付が新しいかを書く。推奨の理由がそのうえで PERM-3 を取るなら、その理由も書く（ブリーフの成功の基準の「衛星（AI を含む）が承認された範囲で」が根拠になりうる）。人間が何を選ぶかは書かない。
-- 処置: fixed deep-questions.json —— Q3 の why に、ブリーフの価値観 2「私的データを外へ出さない。便利さより先」と、ぶつかったときは価値観（ブリーフ）が正であることを足した
+- 処置: escalated Q3 —— 引き合い（PERM-3 の本人の決定とブリーフの価値観 2）は Q3 で本人に聞く。Q3 の why に、ブリーフの価値観 2「私的データを外へ出さない。便利さより先」と、ぶつかったときは価値観（ブリーフ）が正であることを足した
 
 ## R4. Q3 の「健康」は今は記録が 0 本の種類で、8 種類のまま渡すと、後で健康データの取り込み（ST34）が入れた睡眠・心拍がそのまま外部 AI へ出る。そのことが問いに無い
 - 成果物: openspec/changes/st27-ai-satellite/deep-questions.json
@@ -54,7 +54,7 @@
 - kind: irreversible
 - loss: uncaptured
 - 提案: AI の衛星が、道具の呼び出しごとに「どの道具を・どの資格情報で・何件を AI に渡したか（識別子か件数）」を手元に残すかを Q にする。残す側は本体の外に記録の写し（少なくとも識別子・まとめた値）を置くことになり、消した記録が届かない（データの写しの置き場の選択）ので、失わない側が安いとは限らない。残さない側は、PERM-13 の「何が渡ったか」が「読んだ分以上」でしか言えなくなる。あわせて「AI の衛星は記録の中身を手元に保存しない」を defaults に置く（置かないなら理由）。
-- 処置: fixed defaults.md C13 仮 —— 失わない側（残す側）を選んだ仮。spec の段で design の D<n>（仮）と provisional.py add に写す。defaults.md に C13（仮）を足した: AI の衛星は道具の呼び出しごとに時刻・道具・引数・本体への求め・返した件数を手元の追記のみのログに残し、中身の写しは残さない（残す側＝後から作れないものを失わない側。中身は本体の台帳と求めから辿れる）。中身の写しを残すかは、要るとなったときに本人に問う反転条件にした
+- 処置: fixed D9 仮 —— （spec の段で design D9（仮）と provisional.jsonl に写した） 失わない側（残す側）を選んだ仮。spec の段で design の D<n>（仮）と provisional.py add に写す。defaults.md に C13（仮）を足した: AI の衛星は道具の呼び出しごとに時刻・道具・引数・本体への求め・返した件数を手元の追記のみのログに残し、中身の写しは残さない（残す側＝後から作れないものを失わない側。中身は本体の台帳と求めから辿れる）。中身の写しを残すかは、要るとなったときに本人に問う反転条件にした
 
 ## R6. NFR-14 の (b)（10 問の AI の答えと本人の採点）を、どこに残すか・6 か月ごとに誰が促すかが決まっていない
 - 成果物: openspec/changes/st27-ai-satellite/defaults.md
@@ -62,7 +62,7 @@
 - kind: defer
 - loss: uncaptured
 - 提案: (b) の答えの文と採点を残す置き場（例: `docs/observations/` に回ごとのファイル、本体には入れない）と、6 か月の促し方（例: 確認バッチ・知らせを作らない）を defaults に足す。残す側が安く範囲を越えないなら仮で進めてよい（失わない側）。完了の判定が (a) しか見ていないことも design に書く。
-- 処置: fixed defaults.md C14 仮 —— 失わない側（残す側）を選んだ仮。spec の段で design の D<n>（仮）と provisional.py add に写す。defaults.md に C14（仮）を足した: (b) の答えと採点は AI の衛星の道具で本人の PC の手元の追記のみのファイルに残し、repo・GitHub には置かない。6 か月ごとに促す仕組みは範囲を広げるので作らず、受け皿へ回す候補とした
+- 処置: fixed D10 仮 —— （spec の段で design D10（仮）と provisional.jsonl に写した） 失わない側（残す側）を選んだ仮。spec の段で design の D<n>（仮）と provisional.py add に写す。defaults.md に C14（仮）を足した: (b) の答えと採点は AI の衛星の道具で本人の PC の手元の追記のみのファイルに残し、repo・GitHub には置かない。6 か月ごとに促す仕組みは範囲を広げるので作らず、受け皿へ回す候補とした
 
 ## R7. C10 は本体に内部の API を足すのに、C1・`makes`・Q1 の context は「本体（サーバ）には何も足さない」と書いている
 - 成果物: openspec/changes/st27-ai-satellite/defaults.md
@@ -76,7 +76,7 @@
 - 根拠: collector-android/app/src/main/kotlin/dev/ashiato/collector/LocationFix.kt:14（`FIX_INTERVAL_MS = 60_000`。位置は最大 1,440 件/日 ≒ 52 万件/年）/ openspec/specs/satellite-platform/spec.md:870-871（1 回 1,000 件・1 回 1 種類）/ migrations/202611201000_satellite_read_ledger.sql:26-35・41-59（返した記録 1 件ごとに 1 行。UPDATE・DELETE・TRUNCATE を拒む）/ premises.md P7「未確認（本番の件数を数えていない）」確かさ 1 / 本体がまとめた値を返す口はもうある（`/satellite/v1/place-periods`・`stay-places`。論理ソース `c01-app-usage-rollup`）
 - kind: daily
 - 提案: P7 を既存のコードの間隔から件数の桁を出して確かさ 3 に上げ、C5 に「1 年分を聞く道具は、本体がまとめた口（場所ごとの期間・滞在ごとの場所・アプリの利用のまとめ）を先に使い、生の位置・ウィンドウを長い期間で読まない」と、1 問あたりの台帳の行数と求めの回数の見込みを書く。台帳が消せないことを C5 の反転条件に入れる。本体にまとめる口を足す必要が出たら別の change（C5 のとおり）。
-- 処置: fixed defaults.md C5 仮 —— C5（仮）を、本体にある集計（`place-periods`・`stay-places`・`c01-app-usage-rollup`）を先に使い、生の記録を読む道具は 1 回に読む期間に上限を置く形に直した。P7 を `LocationFix.kt:14` から出した桁（年に約 52 万件。確かさ 3）に直した
+- 処置: fixed D6 仮 —— （spec の段で design D6（仮）と台帳に写した）C5（仮）を、本体にある集計（`place-periods`・`stay-places`・`c01-app-usage-rollup`）を先に使い、生の記録を読む道具は 1 回に読む期間に上限を置く形に直した。P7 を `LocationFix.kt:14` から出した桁（年に約 52 万件。確かさ 3）に直した
 
 ## R9. P6 の確かさ 4 は示した試験より広く、P5 の「中身の形」は確かさ 3 のまま外部への送信の問いに載っている
 - 成果物: openspec/changes/st27-ai-satellite/premises.md
@@ -104,14 +104,14 @@
 - 根拠: defaults.md C8（「配布物には、本体とは別の実行ファイルとして足し」）/ Cargo.toml:8（workspace の許諾は `AGPL-3.0-only WITH …`。`crates/*/Cargo.toml` は `license.workspace = true`）/ openspec/specs/satellite-platform/spec.md:326-327（衛星を本体の派生物にしないことを、有料のまま配れるための約束にしている）/ docs/release.md:42（配布物が 1 つでも欠けたら公開しない）
 - kind: technical
 - 提案: C8 に、AI の衛星の crate の許諾（workspace をそのまま継ぐか）と、配布物の検査・許諾の一覧・依存の脆弱性の検査に新しい実行ファイルとその依存（MCP の部品）を足すことを書く。許諾は継げば後から緩められる。
-- 処置: fixed defaults.md C8 仮 —— C8（仮）を、この Story では公開の配布物にもインストーラにも入れない形に直し、許諾は workspace と同じ AGPL-3.0、配布物の許諾の一覧・配布の道具は変わらず、脆弱性の検査は workspace 全体に当たると書いた
+- 処置: fixed D2 仮 —— （spec の段で design D2（仮）と台帳に写した） C8（仮）を、この Story では公開の配布物にもインストーラにも入れない形に直し、許諾は workspace と同じ AGPL-3.0、配布物の許諾の一覧・配布の道具は変わらず、脆弱性の検査は workspace 全体に当たると書いた
 
 ## R13. 外部 AI の会話は本人の AI の利用枠を使うが、開発と同じ枠かは本人しか知らず、C5 の上限の決め方にも Q2 にも出てこない
 - 成果物: openspec/changes/st27-ai-satellite/deep-questions.json
 - 根拠: docs/brief.md:69（「AI の利用枠を使い切って開発が止まることは避ける（2026-12-06 本人）」）/ defaults.md C5（1 回の応答で AI に渡す量の上限。値の根拠が無い）/ deep-questions.json Q2（使う AI のアプリを聞くが、契約・枠を聞かない）
 - kind: daily
 - 提案: Q2 の points か `before.assume` に「その AI のアプリの契約が開発に使う枠と同じか」を足し、C5 の上限の反転条件に「開発の枠を圧迫したら下げる」を入れる。
-- 処置: fixed defaults.md C5 仮 —— C5 に「AI に渡す量は本人の AI の利用枠を使うので小さく保つ」を、Q1 の context に「A では衛星の側でまとめてから渡すので AI に渡す量を小さく保てる」を足した。利用枠が開発と同じかは答えを変えないので問いにしない（どちらでも小さく保つ側を取る）
+- 処置: fixed D7 仮 —— （spec の段で design D7（仮）と台帳に写した）C5 に「AI に渡す量は本人の AI の利用枠を使うので小さく保つ」を、Q1 の context に「A では衛星の側でまとめてから渡すので AI に渡す量を小さく保てる」を足した。利用枠が開発と同じかは答えを変えないので問いにしない（どちらでも小さく保つ側を取る）
 
 ## R14. Q3 の「どれくらい困るか」に、出所の無い言い切りと、確かめていないことでない文がある
 - 成果物: openspec/changes/st27-ai-satellite/deep-questions.json
