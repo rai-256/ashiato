@@ -303,16 +303,50 @@ PY
 # 識別子で DB に無い控えのうち、内容（event_time と raw）でも DB に無いものだけを出す。
 # サーバは重複を内容の鍵（logical_source・event_time・raw）で弾くので、同じ内容の記録が別の識別子で先に入っていれば、
 # 後から送った識別子は DB に残らない（強制終了の後に収集アプリが同じ記録を別の識別子で積み直したときに起きる。
-# 2026-12-22 run 50891869461 の場面 1 の 2 件）。これは欠けではない
+# 2026-12-22 run 50891869461 の場面 1 の 2 件）。これは欠けではない。
+# 外部識別子を持つ記録（ブラウザの訪問など）は、読み直しで中身が変わっていると内容の鍵でも一致しない。サーバは同じ
+# 外部識別子の 1 件に畳み、新しい版だけを今の行にする（前の版は core.event_version か、古い到着なら残さない）。
+# そこで、同じ外部識別子の行が**この控えと同じか新しい版**（source_updated_at）で DB にあるときだけ、欠けに数えない
 unmatched_ids() {
-  local before=$1 after=$2 id t m n
+  local before=$1 after=$2 id t m n source external version
   comm -23 <(grep -v '^$' <<<"$before" | sort -u) <(sort -u <<<"$after") | while IFS= read -r id; do
     [[ -n "$id" ]] || continue
     IFS=$'\t' read -r t m < <(content_key "$id") || { echo "$id"; continue; }
     [[ -n "$t" && -n "$m" ]] || { echo "$id"; continue; }
     n=$(db_query "SELECT count(*) FROM core.event WHERE event_time = '$t'::timestamptz AND md5(raw) = '$m'") || { echo "$id"; continue; }
-    [[ "$n" =~ ^[0-9]+$ && "$n" -ge 1 ]] || echo "$id"
+    [[ "$n" =~ ^[0-9]+$ && "$n" -ge 1 ]] && continue
+    if IFS=$'\t' read -r source external version < <(external_key "$id"); then
+      n=$(db_query "SELECT count(*) FROM core.event WHERE logical_source = '$source' AND external_id = '$external' AND source_updated_at >= '$version'::timestamptz") || { echo "$id"; continue; }
+      if [[ "$n" == 1 ]]; then
+        echo "新しい版に置き換わった: id=$id source=$source external_id=$external version=$version" >&2
+        continue
+      fi
+    fi
+    echo "$id"
   done
+}
+
+# 控えた行から、外部識別子を持つ記録の logical_source・external_id・版を出す。SQL に入れるので、形の決まった値だけを通す
+external_key() {
+  [[ -n "${work:-}" && -f "$work/outbox-seen.jsonl" ]] || return 1
+  PYTHONUTF8=1 python3 - "$work/outbox-seen.jsonl" "$1" <<'PY'
+import json, re, sys
+sys.stdout.reconfigure(newline="\n")      # CR を付けない（content_key と同じ）
+path, wanted = sys.argv[1:3]
+with open(path, encoding="utf-8") as src:
+    for line in src:
+        try:
+            r = json.loads(line)
+        except ValueError:
+            continue
+        if r.get("id") != wanted:
+            continue
+        v = [r.get("logical_source"), r.get("external_id"), r.get("source_updated_at")]
+        if all(isinstance(x, str) and re.fullmatch(r"[0-9A-Za-z:._+-]+", x) for x in v):
+            sys.stdout.write("\t".join(v) + "\n")
+            sys.exit(0)
+sys.exit(1)
+PY
 }
 
 # 控えた行（outbox-seen.jsonl）から、識別子の event_time と raw の md5 を出す（Windows の Python でも UTF-8 で読む）
@@ -320,6 +354,8 @@ content_key() {
   [[ -n "${work:-}" && -f "$work/outbox-seen.jsonl" ]] || return 1
   PYTHONUTF8=1 python3 - "$work/outbox-seen.jsonl" "$1" <<'PY'
 import hashlib, json, sys
+# Windows の Python は改行を CRLF で書く。CR が md5 の末尾に付くと、同じ内容の記録があっても必ず「無い」になる
+sys.stdout.reconfigure(newline="\n")
 path, wanted = sys.argv[1:3]
 with open(path, encoding="utf-8") as src:
     for line in src:
@@ -603,6 +639,13 @@ EOF
   printf '%s\n' '{"id":"a","event_time":"2026-12-21T00:00:01.000Z","raw":"{\"kind\":\"x\"}"}' '{"id":"b","event_time":"2026-12-21T00:00:02.000Z","raw":"{\"kind\":\"y\"}"}' >"$work/outbox-seen.jsonl"
   db_query() { [[ "$1" == *"$(printf '%s' '{"kind":"x"}' | md5sum | cut -d' ' -f1)"* ]] && echo 1 || echo 0; }
   [[ "$(unmatched_ids $'a\nb\nc' $'c')" == b ]] || return 1
+  # 外部識別子を持つ記録: 同じ外部識別子の、同じか新しい版が DB にあれば欠けでない。古い版しか無ければ欠け
+  printf '%s\n' '{"id":"d","event_time":"2026-12-21T00:00:03.000Z","raw":"{\"kind\":\"visit\"}","logical_source":"c02-browser-history","external_id":"v1:visit:ab","source_updated_at":"2026-12-21T00:00:05Z"}' >>"$work/outbox-seen.jsonl"
+  [[ "$(external_key d)" == $'c02-browser-history\tv1:visit:ab\t2026-12-21T00:00:05Z' ]] || return 1
+  [[ "$(content_key d; external_key d)" != *$'\r'* ]] || return 1
+  if external_key a >/dev/null; then return 1; fi
+  [[ "$(db_query() { case "$1" in *external_id*">= '2026-12-21T00:00:05Z'"*) echo 1 ;; *) echo 0 ;; esac; }; unmatched_ids $'d\nc' $'c' 2>/dev/null)" == '' ]] || return 1
+  [[ "$(db_query() { echo 0; }; unmatched_ids $'d\nc' $'c' 2>/dev/null)" == d ]] || return 1
   server_restart_ok "$(effective_before $'a\nc' $'c')" $'c' 0 || return 1
   if server_restart_ok "$(effective_before $'a\nb\nc' $'c')" $'c' 0; then return 1; fi
   # 止めた時点で控えが全部 DB にあれば、取り込みの最中に止めていない
