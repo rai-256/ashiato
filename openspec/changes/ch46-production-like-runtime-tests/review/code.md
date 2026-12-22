@@ -258,3 +258,37 @@
 - kind: technical
 - 処置: fixed 4.3 —— tools/runtime-tests/sandbox-upgrade-local.sh: 自己試験の見出しの echo を `== Scenario:` から `== 場面:` に変えた（spec の Scenario を担保する印ではないため）。check_scenarios.py の出力で sandbox-upgrade-local.sh を指す warn が 0 件になった
 - 判定: ADDRESSED（re-review 3 @c53ade563681f058cab7dd645204fc3c3c29247f）
+
+## final review（2273dfd..d16c4d8）
+
+見た: `superpowers:requesting-code-review` の `code-reviewer.md`（whole-branch。R1〜R25 と各 Task の Minor・⚠️・Ruling を渡した）。R1〜R25 の直しは読んだ範囲で効いており、直しが新しく壊したものは無い。Ruling（Task 11・Task 13）はブランチ全体で成り立つ。自己試験は全部 rc=0、`check_scenarios.py` は OK。判定は With fixes。
+
+## R26. PC の本物の量の試験は、1 件の大きさを統計と違う物差しで作り、本番の約半分の大きさの本文しか流していない
+- 成果物: crates/collector-windows/examples/volume_backlog.rs / tools/runtime-tests/volume-pc.sh
+- 根拠: `tools/runtime-tests/stats.sh:180-186` が測るのは `octet_length(raw::text)`（記録の本文だけ）。`crates/collector-windows/examples/volume_backlog.rs:83-99` は `IngestRequest::of(...)` を丸ごと直列化した長さが目標に届くまで埋める。`IngestRequest` は同じ payload を `raw`（文字列）と `payload`（object）の 2 回持ち、約 300 バイトの封筒（id・user_id・device_id・時刻など）が付く（`contract.rs:357-374`） / P50 の 450 では埋める前の直列化（約 540 バイト）が目標を超え、行の 95% は埋められず raw は約 100 バイト。P95 の 980 では raw は約 300 バイト、MAX の 170,000 では約 85 KB で、どれも統計の値の半分以下 / spec の「統計の 1 件の大きさの分布に合わせた本文」を満たさず、CH34 の型（束の大きさで 413）を半分の大きさで判定している。`PC_DAY_BYTES` を読むコードが無い（Task 13 F2）ので、ずれに気づく仕組みも無い
+- kind: technical
+- 提案: 目標を raw の長さ（`serde_json::to_string(&payload)` の長さ）に当てて埋めるか、`volumes.env` の側を直列化の長さに換算するかのどちらかに決め、design D8 か D19 に「本文」が何を指すかを 1 行書く。作った raw の合計が `PC_DAY_BYTES × 22` の近くにあることを example か台本で確かめる
+
+## R27. 仕上がった夜間の workflow（本物の量・reach の job・180 分）が CI で一度も走っていない
+- 成果物: .github/workflows/runtime-nightly.yml / openspec/changes/ch46-production-like-runtime-tests/evidence.jsonl
+- 根拠: `runtime-nightly.yml` の run の一覧の最後は 50923321244（2026-12-21T23:16Z、553241a90）。その後の `volumes.env` の本物の量（cbd9a6bb5。PC 160,000 件・携帯 290,000 件）、`volume-android-reach` の job と 180 分への引き上げ（de812469b）、settle の直しは CI で走っていない。このブランチの `ci.yml` の chain に足した `self-test-all.sh` の段も今の HEAD では未確認 / `runtime-nightly.yml:18` の `volume-pc` の上限は 60 分で、手元で試験だけで 1,861 秒かかった。runner では Rust のキャッシュが無いままサーバと release の example を組むので、毎晩時間切れで「走らなかった」になるおそれがある（Task 13 の ⚠ が解けていない）
+- kind: technical
+- 提案: `runtime-check/*` の push か PR の `runtime-nightly` の run を今の HEAD で 1 回通し、4 つの job の時間を証跡に残す。`volume-pc` が 60 分を超えるなら上限か組み立て（rust-cache など）を直す
+
+## R28. 更新の経路は「今の版に替わったか」を直接見ておらず、その判定を通す自己試験も無い（Task 10 F6）
+- 成果物: tools/runtime-tests/sandbox-install.sh
+- 根拠: `tools/runtime-tests/sandbox-install.sh:309-384`（`run_upgrade`）の判定は `server=ok` と `wrap-error:` の有無・更新の前後の記録の行・原本の受け口・ACL だけで、入った版の番号（またはサーバの exe の版）を更新の前後で比べない。同じファイルの 323-325 行の注記が、前の版を入れ直したまま「通った」になった実例を書いている。今回は CH44 の戻した版が落ちたことで間接に示されているだけで、インストーラが更新に入らない形になったときは偽の PASS になりうる / 自己試験は `upgrade_observation_ok` とラベルの入力を見るだけで、偽の hook や pc で `run_upgrade` を通して `wrap-error:` で落ちることを確かめる場面が無い
+- kind: technical
+- 提案: 更新の後に入った版（`C:\Program Files\ashiato` の exe の版か組み立ての印）を読み、前の版と違うことを段として見る。偽の pc で `wrap-error:` を返す自己試験を足す
+
+## R29. 夜間の job summary と §5.5 の書き方が実物とずれている（Minor。Task 9 F6・Task 11 F3・F5）
+- 成果物: .github/workflows/runtime-nightly.yml / docs/testing.md
+- 根拠: `runtime-nightly.yml:44,90,143,240` の job summary の `| <名前> | rc |` に見出しの行が無く、表として描かれない。`xfail.sh list` の表は「受ける落ち方」の欄を出さない / `docs/testing.md` §5.5 の「夜間 workflow は rc とログを成果物に保存し」は crash-restart に当てはまらない（rc と段の 1 行だけ）。`volume-android-reach` の job が書かれていない。「PR と runtime-check/** の push でも起動」が異常終了の行にだけある
+- kind: technical
+- 提案: summary の表に見出しと区切りの行を足す。§5.5 を今の workflow（4 つの job・成果物の中身・起動の条件）に合わせる
+
+## R30. 台本の端の扱いの残り（Minor。Task 2 F1・F3、Task 4 F11・F12、Task 5 F3、Task 6 F6、Task 7 F2・F4、Task 10 F7）
+- 成果物: tools/runtime-tests/guard.sh / tools/runtime-tests/volume-android.sh / tools/runtime-tests/sandbox-install.sh / tools/runtime-tests/verify-prep-note.sh / tools/runtime-tests/evidence-run.sh / tools/runtime-tests/report.sh / tools/runtime-tests/volume-pc.sh
+- 根拠: `guard.sh:34` の偽の `sc.exe` の pattern に末尾の `*` が無く、`:23` の `trap RETURN` は `set -e` で落ちたとき一時の置き場を残す / `volume-android.sh:48` の `grep -q ashiatoVolumeRows` は `self_test || rc=$?` の下で `set -e` が効かず、落ちても止まらない / `sandbox-install.sh:92` の共通の祖先を求める git の呼び出しに `-C "$root"` が無く、repo の外から呼ぶと前の版を選べず「走らなかった」になる。`:253` の `INFO_NET=網を切った` は自分で書いた環境変数を読み返すだけで、`env-hook.sh:477` 付近の「網は切らず」の注記も古い / `verify-prep-note.sh:31` の `2>&1` で gh などの標準エラーが手順書の冒頭に混ざる / `evidence-run.sh:34` は trap を push の前に張るので、同じ名前の枝が先にあって push が断られるとその枝を消す / `report.sh:64` の issue の一覧は既定の 30 件までしか引かない。issue の job で 1 つの試験の `report.sh` が落ちると `set -e` で残りの試験を報告しない / `volume-pc.sh:183` は example の build の失敗を「落ちた」（rc=1）にする。試験の組み立ての失敗なので「走らなかった」が終了コードの意味に合う / `volume-pc.sh:197` と `crash-restart.sh` の `db_duplicates` は一意の索引 `event_dedup_hash` があるので構造上 0 にしかならない（判定は行数と識別子が担うので害は小さい）
+- kind: technical
+- 提案: 各箇所をそれぞれ直す（`-C "$root"`・`--limit` を足す・issue の job は試験ごとに `|| rc=…` で続ける・build の失敗は rc=2 など）。重複の検査は外すか、索引で 0 になることを注記する
