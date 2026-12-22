@@ -53,7 +53,7 @@
 
 ## Task 3: MCP のやり取りと、起動時に資格情報から役を読む（D1・D4（仮）・D5）
 
-- [ ] 3.1 `serve` の中身: 改行区切りの JSON-RPC 2.0 を標準入力から読み、標準出力へ返す（標準出力には JSON-RPC のほかを書かない。理由は標準エラーへ）。`initialize`（相手の `protocolVersion` が `2025-06-18` か `2025-03-26` ならそれを、ほかなら `2025-06-18` を返す。`capabilities` は `tools` と `prompts`）・`notifications/initialized`・`ping`・`tools/list`・`tools/call`・`prompts/list`・`prompts/get` を受け、知らないメソッドは JSON-RPC の `-32601`。ツールの失敗は `tools/call` の結果の `isError: true` と日本語の理由で返す。
+- [x] 3.1 `serve` の中身: 改行区切りの JSON-RPC 2.0 を標準入力から読み、標準出力へ返す（標準出力には JSON-RPC のほかを書かない。理由は標準エラーへ）。`initialize`（相手の `protocolVersion` が `2025-06-18` か `2025-03-26` ならそれを、ほかなら `2025-06-18` を返す。`capabilities` は `tools` と `prompts`）・`notifications/initialized`・`ping`・`tools/list`・`tools/call`・`prompts/list`・`prompts/get` を受け、知らないメソッドは JSON-RPC の `-32601`。ツールの失敗は `tools/call` の結果の `isError: true` と日本語の理由で返す。
   起動時の確かめ（D5）: 接続先の検査 → 資格情報の読み → `GET /satellite/v1/me`。`satellite.id` が `ashiato.ai-external` なら外部 AI、`ashiato.ai-local` ならローカル AI として動き、役をプロセスの中に持つ（起動の引数で役を受けない。役と資格情報の一致は確かめない）。どちらでもなければ、`me` の名前を使った理由（「この資格情報は <名前> のもので、AI の衛星では使えない」）を標準エラーに出し、終了コード 2 で止まる。401 は「資格情報が認められない」、届かないときは「本体に届かない」で、どちらも終了コード 2。動いている途中の 401 は、そのツールと以後のツールをエラーにし、本体にリクエストを出さない。
   HTTP の係は collector-windows の `tls::agent_builder` と同じ作り方（OS の根の検証）。
   試験用のサーバ（衛星向けの API と同じ形で、試験が決めた応答を返し、受けたリクエストの URL パスとヘッダーを控える）を crate の中の試験の部品として置く（`std::net::TcpListener`）。ツールの試験はこの部品を Task 4〜6 でも使う。
