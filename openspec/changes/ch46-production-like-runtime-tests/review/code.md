@@ -250,9 +250,11 @@
 - 根拠: tools/runtime-tests/sandbox-upgrade-local.sh:76（re-review 2 の New Breakage。Minor）
 - kind: technical
 - 処置: fixed 4.3 —— tools/runtime-tests/sandbox-upgrade-local.sh: 置き場を省いたときだけ、mktemp -d で作った置き場を EXIT の trap で消す（渡された置き場は消さない）。自己試験に「置き場を省くと、自分で作った置き場を終わりに消す」場面を足した（TMPDIR を自己試験の下に向け、走った後に空であること・渡した置き場が残ることを見る。trap を外すと「NG: 置き場が残った」で落ちることを確かめた）
+- 判定: ADDRESSED（re-review 3 @c53ade563681f058cab7dd645204fc3c3c29247f）
 
 ## R25. spec に無い名前の `== Scenario:` の印を 3 つ（:50,:57,:61）足したため、check_scenarios.py の「spec に無い Scenario を指す印」の warn が 3 件増える（判定は OK）。
 - 成果物: tools/runtime-tests/sandbox-upgrade-local.sh
 - 根拠: tools/runtime-tests/sandbox-upgrade-local.sh:50（re-review 2 の New Breakage。Minor）
 - kind: technical
 - 処置: fixed 4.3 —— tools/runtime-tests/sandbox-upgrade-local.sh: 自己試験の見出しの echo を `== Scenario:` から `== 場面:` に変えた（spec の Scenario を担保する印ではないため）。check_scenarios.py の出力で sandbox-upgrade-local.sh を指す warn が 0 件になった
+- 判定: ADDRESSED（re-review 3 @c53ade563681f058cab7dd645204fc3c3c29247f）
