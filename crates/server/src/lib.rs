@@ -311,6 +311,8 @@ pub mod sources;
 mod sources_tests;
 pub mod spawn;
 #[cfg(test)]
+mod st27_ai_reads_tests;
+#[cfg(test)]
 mod st27_question_set_tests;
 #[cfg(test)]
 pub(crate) mod st30_tests;
