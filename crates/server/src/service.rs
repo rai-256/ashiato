@@ -267,16 +267,47 @@ pub fn replace_setting(key: &str, value: &str) -> Result<(), SettingsWriteError>
     let path = std::env::var_os("ASHIATO_SETTINGS_PATH")
         .map(std::path::PathBuf::from)
         .ok_or(SettingsWriteError::PathMissing)?;
-    replace_setting_at(&path, key, value)
+    let mut values = BTreeMap::new();
+    values.insert(key.to_owned(), value.to_owned());
+    replace_settings_at(&path, &values)
 }
 
 /// 指定した `server.json` の 1 つの秘密だけを書き戻す。
 pub fn replace_setting_at(path: &Path, key: &str, value: &str) -> Result<(), SettingsWriteError> {
-    if !matches!(key, "WEB_PASSWORD_VERIFIER" | "API_TOKEN") {
+    let mut values = BTreeMap::new();
+    values.insert(key.to_owned(), value.to_owned());
+    replace_settings_at(path, &values)
+}
+
+/// 指定した `server.json` の複数の設定を 1 回の原子的な置き換えで書く。
+/// 鍵の集合を先に検査し、書きかけのファイルを同じ名前へ残さない。
+pub fn replace_settings_at(
+    path: &Path,
+    replacements: &BTreeMap<String, String>,
+) -> Result<(), SettingsWriteError> {
+    const ALLOWED: &[&str] = &[
+        "WEB_PASSWORD_VERIFIER",
+        "API_TOKEN",
+        "ASHIATO_BACKUP_ENCRYPT",
+        "ASHIATO_BACKUP_CHOSEN_DIR",
+        "ASHIATO_BACKUP_CHOSEN_ID",
+        "ASHIATO_OFFSITE_URL",
+        "ASHIATO_OFFSITE_PASSWORD",
+    ];
+    if replacements
+        .keys()
+        .any(|key| !ALLOWED.iter().any(|allowed| allowed == key))
+    {
         return Err(SettingsWriteError::InvalidKey);
     }
     let mut settings = load_settings(path).map_err(SettingsWriteError::Read)?;
-    settings.0.insert(key.to_owned(), value.to_owned());
+    for (key, value) in replacements {
+        if value.is_empty() {
+            settings.0.remove(key);
+        } else {
+            settings.0.insert(key.clone(), value.clone());
+        }
+    }
     let temporary = path.with_file_name("server.json.writing");
     let bytes = serde_json::to_vec_pretty(&settings.0).map_err(|_| SettingsWriteError::Write)?;
     let write_result = (|| {

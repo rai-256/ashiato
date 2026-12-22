@@ -7,10 +7,14 @@
 //! 本人が置き場を選んでいれば、見直しのたびに組を書く置き場を決めてから判定する（D35（仮）・D38）。
 
 pub mod alert;
+pub mod controls;
 pub mod encryption;
 pub mod files;
+pub mod now;
+pub mod place;
 pub mod plan;
 pub mod run;
+pub mod settings;
 pub mod status;
 
 #[cfg(test)]
@@ -25,8 +29,8 @@ use sqlx::PgPool;
 
 use crate::purge_compaction::{Clock, MaintenanceLock, POLL};
 use plan::{
-    clock_skip, decide, japan_date, taken_elsewhere, Decision, Destination, Place, ScheduleInput,
-    SetInfo, Wait, DEFAULT_MARK,
+    clock_skip, japan_date, taken_elsewhere, Decision, Destination, Place, ScheduleInput, SetInfo,
+    SetOrigin, Wait, DEFAULT_MARK,
 };
 use run::{read_status, run_to, sets_in, BackupConfig, CompletedSet};
 
@@ -70,6 +74,154 @@ impl BackupProgress {
 
 pub type SharedProgress = Arc<Mutex<BackupProgress>>;
 
+/// 回の「取っています」を立て、戻っても途中で panic しても下ろす（`begin_run` と `finish_run` の対。code.md R52）。
+pub(crate) struct RunningMark(Option<SharedProgress>);
+
+impl RunningMark {
+    pub(crate) fn begin(progress: Option<SharedProgress>, at: DateTime<Utc>) -> Self {
+        if let Some(progress) = &progress {
+            progress
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .begin_run(at);
+        }
+        Self(progress)
+    }
+}
+
+impl Drop for RunningMark {
+    fn drop(&mut self) {
+        if let Some(progress) = &self.0 {
+            progress
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .finish_run();
+        }
+    }
+}
+pub(crate) type SharedSender = Arc<Mutex<crate::offsite::sender::Sender>>;
+pub(crate) type SenderSlot = Arc<Mutex<Option<SharedSender>>>;
+
+/// 画面から受けた今すぐの要求を、予定の仕事とは別に 1 つだけ待たせる。
+pub use now::NowGate;
+
+pub(crate) fn planned_kind(config: &BackupConfig, now: DateTime<Utc>) -> plan::SetKind {
+    let sets: Vec<SetInfo> = sets_in(&config.current_place())
+        .into_iter()
+        .map(|set| set.info())
+        .collect();
+    let controls = controls::read_or_default(&config.controls_file()).unwrap_or_default();
+    let due = plan::last_due(now, controls.schedule(), config.channel).unwrap_or(now);
+    plan::kind_for(&sets, due, controls.schedule())
+}
+
+pub(crate) async fn run_now(
+    pool: PgPool,
+    config: BackupConfig,
+    origin: SetOrigin,
+    lock: MaintenanceLock,
+    clock: Clock,
+    sender_slot: SenderSlot,
+    progress: Option<SharedProgress>,
+) {
+    let previous_started_at = read_status(&config).last_attempt;
+    // 印を消す更新もこの錠を使うため、待つ間は錠を取らない。
+    // 更新が途中で落ちて印が残ると待ち続けるので、待ち始めを 1 回だけログに残し、止めの求めでは抜ける（code.md R47）
+    let mut waiting_logged = false;
+    let _held = loop {
+        while config.update_mark.try_exists().unwrap_or(false) {
+            if config.stop.is_requested() {
+                return;
+            }
+            if !waiting_logged {
+                waiting_logged = true;
+                tracing::warn!(
+                    kind = "backup_now",
+                    reason = "update_mark",
+                    "更新の印が消えるまで今すぐの回を待つ"
+                );
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        let held = lock.lock().await;
+        if !config.update_mark.try_exists().unwrap_or(false) {
+            break held;
+        }
+    };
+    let now = clock();
+    let requested = if origin == SetOrigin::SendNow {
+        plan::SetKind::Full
+    } else {
+        planned_kind(&config, now)
+    };
+    let destination = config.destination(true);
+    let running = RunningMark::begin(progress, now);
+    let result =
+        run::run_to_with_origin(&pool, &config, destination, requested, origin, &clock).await;
+    drop(running);
+    if origin != SetOrigin::SendNow {
+        return;
+    }
+    let Ok(set) = result else { return };
+    let sender = sender_slot.lock().ok().and_then(|slot| slot.clone());
+    let Some(sender) = sender else {
+        tracing::error!(
+            kind = "offsite",
+            reason = "send_failed",
+            "今すぐの送り手が無い"
+        );
+        let error = anyhow::anyhow!("sender_unavailable");
+        crate::offsite::status::record_send_failure(&config.offsite.state_dir, clock(), &error);
+        return;
+    };
+    let sets_dir = if set.manifest.place == DEFAULT_MARK {
+        config.sets_dir.clone()
+    } else {
+        config
+            .chosen
+            .as_ref()
+            .map(|place| place.sets_dir.clone())
+            .unwrap_or_else(|| config.sets_dir.clone())
+    };
+    let set_dir = sets_dir.join(set.name.as_str());
+    let now = clock();
+    let notice = crate::offsite::sender::BackupNotice {
+        kind: set.manifest.kind,
+        origin: SetOrigin::SendNow,
+        set_dir: Some(set_dir),
+        verified: true,
+        clock: clock_decision(set.manifest.taken_at, previous_started_at),
+        started_at: set.manifest.taken_at,
+        previous_started_at,
+    };
+    let state_dir = config.offsite.state_dir.clone();
+    match tokio::task::spawn_blocking(move || {
+        let mut sender = lock_sender(&sender);
+        sender.receive_now_at(notice, now)
+    })
+    .await
+    {
+        Ok(Ok(())) => {}
+        Ok(Err(error)) => {
+            tracing::error!(
+                kind = "offsite",
+                reason = "send_failed",
+                "今すぐの送りに失敗した"
+            );
+            crate::offsite::status::record_send_failure(&state_dir, clock(), &error);
+        }
+        Err(error) => {
+            tracing::error!(
+                kind = "offsite",
+                reason = "send_failed",
+                "今すぐの送りが落ちた"
+            );
+            let error = anyhow::anyhow!("sender_join_failed: {error}");
+            crate::offsite::status::record_send_failure(&state_dir, clock(), &error);
+        }
+    }
+}
+
 /// バックアップ予定の仕事の設定状態。
 #[derive(Debug, Clone)]
 pub enum BackupState {
@@ -86,6 +238,7 @@ pub const RUNNING_LIMIT: chrono::TimeDelta = chrono::TimeDelta::hours(24);
 pub struct Started {
     pub state: BackupState,
     task: Option<tokio::task::JoinHandle<()>>,
+    sender_slot: SenderSlot,
 }
 
 impl Started {
@@ -95,6 +248,10 @@ impl Started {
 
     pub fn into_state(self) -> BackupState {
         self.state
+    }
+
+    pub(crate) fn sender_slot(&self) -> SenderSlot {
+        self.sender_slot.clone()
     }
 }
 
@@ -112,16 +269,26 @@ pub fn start(
         return Started {
             state: BackupState::Off,
             task: None,
+            sender_slot: Arc::new(Mutex::new(None)),
         };
     }
     match BackupConfig::from_values(channel, values) {
         Ok(config) => {
             let booted_at = clock();
             let progress = Arc::new(Mutex::new(BackupProgress::new(booted_at)));
-            let task = spawn_with_progress(pool, config, lock, clock, progress.clone());
+            let sender_slot = Arc::new(Mutex::new(None));
+            let task = spawn_with_progress(
+                pool,
+                config,
+                lock,
+                clock,
+                progress.clone(),
+                sender_slot.clone(),
+            );
             Started {
                 state: BackupState::Running(progress),
                 task: Some(task),
+                sender_slot,
             }
         }
         Err(_) => {
@@ -133,6 +300,7 @@ pub fn start(
             Started {
                 state: BackupState::Unconfigured { booted_at: clock() },
                 task: None,
+                sender_slot: Arc::new(Mutex::new(None)),
             }
         }
     }
@@ -146,7 +314,14 @@ pub fn spawn(
     clock: Clock,
 ) -> tokio::task::JoinHandle<()> {
     let progress = Arc::new(Mutex::new(BackupProgress::new(clock())));
-    spawn_with_progress(pool, config, lock, clock, progress)
+    spawn_with_progress(
+        pool,
+        config,
+        lock,
+        clock,
+        progress,
+        Arc::new(Mutex::new(None)),
+    )
 }
 
 fn spawn_with_progress(
@@ -155,15 +330,31 @@ fn spawn_with_progress(
     lock: MaintenanceLock,
     clock: Clock,
     progress: SharedProgress,
+    sender_slot: SenderSlot,
 ) -> tokio::task::JoinHandle<()> {
-    tokio::spawn(watch_with_progress(
+    tokio::spawn(watch_with_sender(
         pool,
         config,
         lock,
         clock,
         || {},
         progress,
+        sender_slot,
     ))
+}
+
+fn settings_file_bytes() -> Option<Vec<u8>> {
+    std::env::var_os("ASHIATO_SETTINGS_PATH").and_then(|path| std::fs::read(path).ok())
+}
+
+pub(crate) fn reload_config_from_settings(config: &BackupConfig) -> Option<BackupConfig> {
+    let path = std::env::var_os("ASHIATO_SETTINGS_PATH")?;
+    let settings = crate::service::load_settings(std::path::Path::new(&path))
+        .ok()?
+        .0;
+    let mut values: BTreeMap<String, String> = std::env::vars().collect();
+    values.extend(settings);
+    BackupConfig::from_values(config.channel, &values).ok()
 }
 
 /// 見直しの繰り返し。`reviewed` は見直し 1 回（取った回は取り終え）の後に呼ぶ。
@@ -184,8 +375,29 @@ pub(crate) async fn watch_with_progress(
     config: BackupConfig,
     lock: MaintenanceLock,
     clock: Clock,
+    reviewed: impl FnMut() + Send,
+    progress: SharedProgress,
+) {
+    watch_with_sender(
+        pool,
+        config,
+        lock,
+        clock,
+        reviewed,
+        progress,
+        Arc::new(Mutex::new(None)),
+    )
+    .await;
+}
+
+async fn watch_with_sender(
+    pool: PgPool,
+    config: BackupConfig,
+    lock: MaintenanceLock,
+    clock: Clock,
     mut reviewed: impl FnMut() + Send,
     progress: SharedProgress,
+    sender_slot: SenderSlot,
 ) {
     let booted_at = clock();
     // 起き直しても失敗の回数と間を数え直さない。記録を書けない回があるので、起きた後は手元でも数える
@@ -206,7 +418,13 @@ pub(crate) async fn watch_with_progress(
             .map_err(anyhow::Error::from)
             .and_then(|created| created);
     let sender = match created {
-        Ok(sender) => Some(Arc::new(Mutex::new(sender))),
+        Ok(sender) => {
+            let sender = Arc::new(Mutex::new(sender));
+            if let Ok(mut slot) = sender_slot.lock() {
+                *slot = Some(sender.clone());
+            }
+            Some(sender)
+        }
         Err(_) => {
             // 黙って拠点外を無効にしない: ログと状態の口に残す（review R80）。誤りの本文はパスを含みうるので出さない
             tracing::warn!(
@@ -228,9 +446,12 @@ pub(crate) async fn watch_with_progress(
         booted_at,
         progress,
         sender,
+        settings_bytes: settings_file_bytes(),
     };
+    let mut schedule = schedule;
     let mut seen = Seen::default();
     loop {
+        schedule.reload_settings().await;
         schedule.review(&mut failures, &mut seen).await;
         reviewed();
         tokio::time::sleep(POLL).await;
@@ -294,6 +515,7 @@ struct Schedule {
     booted_at: DateTime<Utc>,
     progress: SharedProgress,
     sender: Option<Arc<Mutex<crate::offsite::sender::Sender>>>,
+    settings_bytes: Option<Vec<u8>>,
 }
 
 /// 失敗した回の時刻。取りにいった置き場ごとに別に数える（D38）。
@@ -344,6 +566,25 @@ async fn survey(config: BackupConfig) -> Option<Survey> {
 }
 
 impl Schedule {
+    async fn reload_settings(&mut self) {
+        let current_bytes = settings_file_bytes();
+        if current_bytes == self.settings_bytes {
+            return;
+        }
+        self.settings_bytes = current_bytes;
+        let Some(config) = reload_config_from_settings(&self.config) else {
+            return;
+        };
+        if let Some(sender) = self.sender.clone() {
+            let sender_config = offsite_sender_config(&config)();
+            let _ = tokio::task::spawn_blocking(move || {
+                lock_sender(&sender).refresh_config(sender_config);
+            })
+            .await;
+        }
+        self.config = config;
+    }
+
     /// 失敗した拠点外の送りの試し直しの時刻を過ぎていれば、送りを起こす（次の完全の知らせを待たない。review R77）。
     /// 送っている最中（錠を握っている）なら、その回に任せる。
     fn retry_offsite(&self) {
@@ -351,22 +592,46 @@ impl Schedule {
             return;
         };
         let now = (self.clock)();
-        let due = match sender.try_lock() {
-            Ok(held) => held.retry_due(now),
-            Err(std::sync::TryLockError::Poisoned(poisoned)) => {
-                poisoned.into_inner().retry_due(now)
+        let config = self.config.clone();
+        drop(tokio::task::spawn_blocking(move || {
+            let Ok(mut sender) = sender.try_lock() else {
+                return;
+            };
+            sender.refresh_sets_dir(config.current_place().dir);
+            if sender.retry_due(now) {
+                let _ = sender.retry_if_due(now);
+            } else if sender.should_reconcile_on_review() {
+                let _ = sender.send_latest_if_needed(now);
             }
-            Err(std::sync::TryLockError::WouldBlock) => false,
-        };
-        if due {
-            drop(tokio::task::spawn_blocking(move || {
-                let _ = lock_sender(&sender).retry_if_due(now);
-            }));
-        }
+        }));
     }
 
     /// 今取るかを決め、取るなら 1 回取る。
     async fn review(&self, failures: &mut Failures, seen: &mut Seen) {
+        if self.retention_only_due().await {
+            let Ok(_held) = self.lock.try_lock() else {
+                return;
+            };
+            let started = (self.clock)();
+            if let Err(_error) = run::run_retention_only(&self.config, started).await {
+                tracing::warn!(kind = "backup_retention_failed", "保持だけの回に失敗");
+            }
+            if let Some(sender) = self.sender.clone() {
+                let offsite_state_dir = self.config.offsite.state_dir.clone();
+                let _ = tokio::task::spawn_blocking(move || {
+                    let mut sender = lock_sender(&sender);
+                    if let Err(error) = sender.retain_only(started) {
+                        crate::offsite::status::record_retention_failure(
+                            &offsite_state_dir,
+                            started,
+                            &error,
+                        );
+                    }
+                })
+                .await;
+            }
+            return;
+        }
         self.retry_offsite();
         if let Some(wait) = self.nothing_to_do(failures, seen).await {
             if settles_boot(wait) {
@@ -435,13 +700,9 @@ impl Schedule {
             let Ok(_held) = self.lock.try_lock() else {
                 return;
             };
-            if let Ok(mut progress) = self.progress.lock() {
-                progress.begin_run((self.clock)());
-            }
+            let running = RunningMark::begin(Some(self.progress.clone()), (self.clock)());
             let result = run_to(&self.pool, &self.config, destination, kind, &self.clock).await;
-            if let Ok(mut progress) = self.progress.lock() {
-                progress.finish_run();
-            }
+            drop(running);
             match result {
                 Ok(set) => Some(set),
                 Err(_) => {
@@ -489,6 +750,7 @@ impl Schedule {
                 let _ = lock_sender(&sender).receive_at(
                     crate::offsite::sender::BackupNotice {
                         kind,
+                        origin: SetOrigin::Scheduled,
                         set_dir,
                         verified,
                         clock,
@@ -499,6 +761,51 @@ impl Schedule {
                 );
             }));
         }
+    }
+
+    /// 切っている拠点内の、始まりの時刻に 1 日 1 回の保持だけの回（D5）。
+    /// `controls.json` が壊れていれば、入切を決めずに何もしない（D18）。
+    async fn retention_only_due(&self) -> bool {
+        let controls = match controls::read_or_default(&self.config.controls_file()) {
+            Ok(value) => value,
+            Err(_) => return false,
+        };
+        if controls.local.enabled && controls.offsite.enabled {
+            return false;
+        }
+        let now = (self.clock)();
+        let daily = plan::Schedule {
+            frequency: plan::Frequency::Daily,
+            hour: controls.hour,
+            full_weekday: controls.full_weekday,
+        };
+        let Some(due) = plan::last_due(now, daily, self.config.channel) else {
+            return false;
+        };
+        if japan_date(due) != japan_date(now) {
+            return false;
+        }
+        let config = self.config.clone();
+        let local = controls.local.enabled;
+        let has_sender = self.sender.is_some();
+        tokio::task::spawn_blocking(move || {
+            if !local {
+                return read_status(&config)
+                    .last_attempt
+                    .is_none_or(|last| last < due);
+            }
+            // sender が無いと retain_only は last_retention_only を進められない。
+            // 拠点外を切っている間にここへ入ると、毎回 review を保持だけで終え、
+            // 拠点内の予定の回まで止めてしまう（code.md R10）。
+            if config.offsite.repository.is_none() || !has_sender {
+                return false;
+            }
+            crate::offsite::status::read(&config.offsite.state_dir)
+                .last_retention_only
+                .is_none_or(|last| last < due)
+        })
+        .await
+        .unwrap_or(false)
     }
 
     fn settle_boot_if_idle(&self) {
@@ -640,18 +947,30 @@ impl Schedule {
         destination: Destination,
         failures: &mut Failures,
     ) -> Decision {
-        let decision = decide(&ScheduleInput {
-            now: (self.clock)(),
-            channel: self.config.channel,
-            sets,
-            other_taken,
-            booted_at: self.booted_at,
-            // 見直しは順に 1 つずつなので、見直しの時に走っている回は無い
-            running: false,
-            updating: self.updating(),
-            rewriting: self.lock.try_lock().is_err(),
-            failures: failures.of(destination.place),
-        });
+        let controls = match controls::read_or_default(&self.config.controls_file()) {
+            Ok(value) => value,
+            Err(_) => return Decision::Wait(Wait::Unreadable),
+        };
+        if !controls.local.enabled {
+            return Decision::Wait(Wait::Disabled);
+        }
+        let decision = plan::decide_with_schedule_and_change(
+            &ScheduleInput {
+                now: (self.clock)(),
+                channel: self.config.channel,
+                sets,
+                other_taken,
+                booted_at: self.booted_at,
+                // 見直しは順に 1 つずつなので、見直しの時に走っている回は無い
+                running: false,
+                updating: self.updating(),
+                rewriting: self.lock.try_lock().is_err(),
+                failures: failures.of(destination.place),
+            },
+            controls.schedule(),
+            controls.local.enabled_since,
+            controls.schedule_changed_at,
+        );
         // 試験の差し込み（Windows の実地の確かめ）: 組がまだ無ければ、時刻と起動の後の待ちを飛ばして取る
         #[cfg(ashiato_test_build)]
         let decision = match decision {
@@ -697,10 +1016,29 @@ pub(crate) fn settles_boot(wait: Wait) -> bool {
 }
 
 #[cfg(all(test, unix))]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
     use std::fs;
     use std::os::unix::fs::PermissionsExt;
+
+    // 回が途中で panic しても「取っています」を下ろす（code.md R52）
+    #[test]
+    fn ch45_running_mark_is_cleared_when_the_round_panics() {
+        let at: DateTime<Utc> = "2026-12-07T18:00:00Z".parse().unwrap();
+        let progress: SharedProgress = Arc::new(Mutex::new(BackupProgress::new(at)));
+        progress.lock().unwrap().settle();
+        let shared = progress.clone();
+        let result = std::panic::catch_unwind(move || {
+            let _running = RunningMark::begin(Some(shared), at);
+            panic!("回の途中で panic した");
+        });
+        assert!(result.is_err());
+        assert!(!progress
+            .lock()
+            .unwrap()
+            .pending(at + chrono::TimeDelta::minutes(1)));
+    }
 
     // 起動の後の再開と試し直しは、回の知らせより前でも、選んだ置き場が読めればそこの組を送る（review R109）
     #[tokio::test]
@@ -742,6 +1080,7 @@ mod tests {
             booted_at: now - chrono::TimeDelta::hours(3),
             progress: Arc::new(Mutex::new(BackupProgress::new(now))),
             sender: None,
+            settings_bytes: None,
         };
         let mut failures = Failures {
             default: Vec::new(),
@@ -760,5 +1099,227 @@ mod tests {
         assert_eq!(seen.write_tested, Some(now));
         fs::set_permissions(&chosen, fs::Permissions::from_mode(0o700))
             .expect("選んだ置き場の書込権を戻す");
+    }
+
+    #[tokio::test]
+    async fn ch45_schedule_runs_local_retention_only_at_the_daily_start_time() {
+        let site = crate::st30_tests::run::Site::new().await;
+        std::fs::create_dir_all(site.path("state/backups/sets")).unwrap();
+        let config = site.config();
+        let mut controls = controls::Controls::default();
+        controls.local.enabled = false;
+        controls::write(&config.controls_file(), &controls).unwrap();
+        let now = (site.clock())();
+        let schedule = Schedule {
+            pool: site.pool.clone(),
+            config,
+            lock: MaintenanceLock::default(),
+            clock: site.clock(),
+            booted_at: now - chrono::TimeDelta::hours(3),
+            progress: Arc::new(Mutex::new(BackupProgress::new(now))),
+            sender: None,
+            settings_bytes: None,
+        };
+
+        schedule
+            .review(
+                &mut Failures {
+                    default: Vec::new(),
+                    chosen: Vec::new(),
+                },
+                &mut Seen::default(),
+            )
+            .await;
+
+        assert_eq!(site.status().last_attempt, Some(now));
+        assert_eq!(site.status().last_retention_only.unwrap().at, now);
+    }
+
+    #[tokio::test]
+    async fn ch45_schedule_without_sender_does_not_block_local_backup_with_retention_only() {
+        let site = crate::st30_tests::run::Site::new().await;
+        let mut config = site.config();
+        // ASHIATO_OFFSITE_URL があっても送り手を作れなかった場合を再現する。
+        config.offsite.repository = Some("rest:http://example.invalid/repository".to_owned());
+        let mut controls = controls::Controls::default();
+        controls.offsite.enabled = false;
+        controls::write(&config.controls_file(), &controls).unwrap();
+        let now = (site.clock())();
+        let schedule = Schedule {
+            pool: site.pool.clone(),
+            config,
+            lock: MaintenanceLock::default(),
+            clock: site.clock(),
+            booted_at: now - chrono::TimeDelta::hours(3),
+            progress: Arc::new(Mutex::new(BackupProgress::new(now))),
+            sender: None,
+            settings_bytes: None,
+        };
+
+        assert!(!schedule.retention_only_due().await);
+    }
+
+    #[tokio::test]
+    async fn ch45_schedule_recovered_chosen_place_takes_once_before_next_due() {
+        // Scenario: 12 時間ごとの予定で外付けが戻ると、次の予定の時刻より前に選んだ置き場へ 1 回だけ取る
+        let site = crate::st30_tests::run::Site::new().await;
+        let chosen = site.choose("chosen", "chosen");
+        let unplugged = site.path("unplugged");
+        fs::rename(chosen.parent().unwrap().parent().unwrap(), &unplugged).unwrap();
+
+        let config = site.config();
+        let controls = controls::Controls {
+            frequency: plan::Frequency::Every12h,
+            hour: 3,
+            ..Default::default()
+        };
+        controls::write(&config.controls_file(), &controls).unwrap();
+
+        site.set_now("2026-11-30T03:00:30+09:00".parse().unwrap());
+        run::run_to(
+            &site.pool,
+            &config,
+            Destination {
+                place: Place::Default,
+                chosen_unavailable: true,
+            },
+            plan::SetKind::Full,
+            &site.clock(),
+        )
+        .await
+        .unwrap();
+
+        fs::rename(&unplugged, chosen.parent().unwrap().parent().unwrap()).unwrap();
+        site.set_now("2026-11-30T09:00:30+09:00".parse().unwrap());
+        let chosen_sets = run::scan_sets(&chosen).unwrap().sets;
+        let decision = plan::decide_with_schedule(
+            &plan::ScheduleInput {
+                now: site.clock()(),
+                channel: Channel::Official,
+                sets: &chosen_sets
+                    .iter()
+                    .map(CompletedSet::info)
+                    .collect::<Vec<_>>(),
+                other_taken: &[],
+                booted_at: site.clock()() - chrono::TimeDelta::minutes(11),
+                running: false,
+                updating: false,
+                rewriting: false,
+                failures: &[],
+            },
+            controls.schedule(),
+            None,
+        );
+        assert!(matches!(decision, Decision::Take(_)), "{decision:?}");
+
+        let recovered = run::run_to(
+            &site.pool,
+            &config,
+            Destination {
+                place: Place::Chosen,
+                chosen_unavailable: false,
+            },
+            match decision {
+                Decision::Take(kind) => kind,
+                Decision::Wait(_) => unreachable!(),
+            },
+            &site.clock(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(run::scan_sets(&chosen).unwrap().sets.len(), 1);
+
+        site.set_now("2026-11-30T14:59:30+09:00".parse().unwrap());
+        let recovered_info = vec![recovered.info()];
+        assert_eq!(
+            plan::decide_with_schedule(
+                &plan::ScheduleInput {
+                    now: site.clock()(),
+                    channel: Channel::Official,
+                    sets: &recovered_info,
+                    other_taken: &[],
+                    booted_at: site.clock()() - chrono::TimeDelta::minutes(11),
+                    running: false,
+                    updating: false,
+                    rewriting: false,
+                    failures: &[],
+                },
+                controls.schedule(),
+                None,
+            ),
+            Decision::Wait(Wait::DoneToday)
+        );
+    }
+
+    #[tokio::test]
+    async fn ch45_schedule_disabled_controls_are_wired_to_decision() {
+        // Scenario: 切っている間は予定の時刻に達しても組を取らない
+        let site = crate::st30_tests::run::Site::new().await;
+        let config = site.config();
+        let mut controls = controls::Controls::default();
+        controls.local.enabled = false;
+        controls::write(&config.controls_file(), &controls).unwrap();
+        let now = (site.clock())();
+        let schedule = Schedule {
+            pool: site.pool.clone(),
+            config,
+            lock: MaintenanceLock::default(),
+            clock: site.clock(),
+            booted_at: now - chrono::TimeDelta::hours(3),
+            progress: Arc::new(Mutex::new(BackupProgress::new(now))),
+            sender: None,
+            settings_bytes: None,
+        };
+        let mut failures = Failures {
+            default: Vec::new(),
+            chosen: Vec::new(),
+        };
+        assert_eq!(
+            schedule.decide_from(
+                &[],
+                &[],
+                Destination {
+                    place: Place::Default,
+                    chosen_unavailable: false,
+                },
+                &mut failures,
+            ),
+            Decision::Wait(Wait::Disabled)
+        );
+    }
+
+    #[tokio::test]
+    async fn ch45_schedule_unreadable_controls_are_wired_to_decision() {
+        let site = crate::st30_tests::run::Site::new().await;
+        let config = site.config();
+        fs::create_dir_all(config.controls_file().parent().unwrap()).unwrap();
+        fs::write(config.controls_file(), b"{").unwrap();
+        let now = (site.clock())();
+        let schedule = Schedule {
+            pool: site.pool.clone(),
+            config,
+            lock: MaintenanceLock::default(),
+            clock: site.clock(),
+            booted_at: now,
+            progress: Arc::new(Mutex::new(BackupProgress::new(now))),
+            sender: None,
+            settings_bytes: None,
+        };
+        let mut failures = Failures {
+            default: Vec::new(),
+            chosen: Vec::new(),
+        };
+        assert_eq!(
+            schedule.decide_from(
+                &[],
+                &[],
+                Destination {
+                    place: Place::Default,
+                    chosen_unavailable: false,
+                },
+                &mut failures,
+            ),
+            Decision::Wait(Wait::Unreadable)
+        );
     }
 }

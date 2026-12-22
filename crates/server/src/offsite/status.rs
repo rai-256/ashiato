@@ -74,6 +74,11 @@ pub struct OffsiteStatusRecord {
     pub snapshots: u64,
     pub repository_bytes: u64,
     pub prune_skipped: Option<OffsitePruneSkipped>,
+    pub last_retention_only: Option<DateTime<Utc>>,
+    #[serde(default)]
+    pub last_retention_deleted: u64,
+    #[serde(default)]
+    pub last_retention_reason: Option<String>,
     pub key_fingerprint: Option<String>,
     pub local_encryption: bool,
 }
@@ -121,6 +126,28 @@ pub fn record_start_failure(state_dir: &Path, at: DateTime<Utc>) {
     record.last_failure = Some(OffsiteFailure {
         at,
         kind: OffsiteFailureKind::SendFailed,
+    });
+    let _ = write(state_dir, &record);
+}
+
+/// 保持だけの回の接続失敗を、次の回へ残す。
+pub fn record_retention_failure(state_dir: &Path, at: DateTime<Utc>, error: &anyhow::Error) {
+    let mut record = read(state_dir);
+    record.last_failure = Some(OffsiteFailure {
+        at,
+        kind: failure_kind(error),
+    });
+    let _ = write(state_dir, &record);
+}
+
+/// 今すぐの送りを始められなかった、または送りに失敗したことを残す。
+pub fn record_send_failure(state_dir: &Path, at: DateTime<Utc>, error: &anyhow::Error) {
+    let mut record = read(state_dir);
+    record.status = "failing".to_owned();
+    record.sending = None;
+    record.last_failure = Some(OffsiteFailure {
+        at,
+        kind: failure_kind(error),
     });
     let _ = write(state_dir, &record);
 }

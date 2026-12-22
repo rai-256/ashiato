@@ -18,10 +18,15 @@ sealed interface ServerAlertResult {
     data class Ready(val alerts: List<ServerAlert>) : ServerAlertResult
 }
 
+/** 切ったままの知らせの重さ。取れていない・読めないより重い。 */
+private const val OFF_LONG_WEIGHT = 3
+
 enum class ServerAlertKind(val wire: String, val weight: Int) {
     CHOSEN_UNAVAILABLE("backup_chosen_unavailable", 1),
     STALE("backup_stale", 2),
     UNREADABLE("backup_unreadable", 2),
+    BACKUP_OFF_LONG("backup_off_long", OFF_LONG_WEIGHT),
+    OFFSITE_OFF_LONG("offsite_off_long", OFF_LONG_WEIGHT),
     ;
 
     companion object { fun parse(wire: String) = entries.firstOrNull { it.wire == wire } }
@@ -77,7 +82,12 @@ class ServerAlertNotice(private val prefs: SharedPreferences) {
             val all = result.alerts
             val ids = all.map { it.alertId }.toSet()
             val known = all
-                .filter { it.domain == "backup" && ServerAlertKind.parse(it.kind) != null }
+                .filter {
+                    ServerAlertKind.parse(it.kind) != null && when (it.kind) {
+                        "offsite_off_long" -> it.domain == "offsite"
+                        else -> it.domain == "backup"
+                    }
+                }
                 .filterNot {
                     storageLevel == StorageLevel.BACKUP_STOPPED &&
                         it.kind == ServerAlertKind.STALE.wire

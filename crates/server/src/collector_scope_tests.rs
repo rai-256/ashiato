@@ -92,6 +92,7 @@ fn fill(path: &str) -> String {
             "kind" => "location",
             "direction" => "read",
             "logical_source" => "c03-myactivity-maps",
+            "index" => "0",
             _ => panic!("形を埋める値が無い path parameter: {name}"),
         });
         rest = &rest[close + 1..];

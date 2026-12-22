@@ -1,3 +1,5 @@
+#![allow(clippy::unwrap_used)]
+
 use std::fs;
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -53,6 +55,12 @@ mod wired {
         url: String,
         password: String,
         executable: PathBuf,
+        // 予定の仕事は見直しのたびに `ASHIATO_SETTINGS_PATH` の設定を読み直し、変わっていれば設定を組み直す。
+        // 画面の設定の試験が並んでこの値を書き換えると、別の試験の `server.json` で組み直した設定（別の
+        // 予定と入切・状態の置き場）で見直し、保持だけの回や完全を取りこぼす（code.md R4）。試験の間は空にして持つ。
+        // 錠より前に戻す（宣言の順に落ちる）
+        _env: crate::st55_tests::EnvRestore,
+        _env_lock: std::sync::MutexGuard<'static, ()>,
     }
 
     pub(super) fn date(text: &str) -> NaiveDate {
@@ -65,7 +73,15 @@ mod wired {
 
     impl Wired {
         /// 保管庫を作って控え、組の日付 `dates` の完全の写しを置く（この回の前から保管庫にある写し）。
+        #[allow(clippy::await_holding_lock)]
         pub(super) async fn new(name: &str, dates: &[&str]) -> Self {
+            let env_lock = crate::st55_tests::env_lock();
+            let env = crate::st55_tests::EnvRestore::save(&[
+                "ASHIATO_SERVICE_MODE",
+                "ASHIATO_SETTINGS_PATH",
+            ]);
+            std::env::remove_var("ASHIATO_SERVICE_MODE");
+            std::env::remove_var("ASHIATO_SETTINGS_PATH");
             let site = Site::new().await;
             let (executable, url, password) = test_restic_target(name);
             let key = test_key();
@@ -113,6 +129,8 @@ mod wired {
                 url,
                 password,
                 executable,
+                _env: env,
+                _env_lock: env_lock,
             }
         }
 
@@ -174,6 +192,57 @@ mod wired {
                 .collect::<Vec<_>>();
             dates.sort_unstable();
             dates
+        }
+
+        /// 拠点内の既定の置き場に確定した組があることを確かめる。
+        pub(super) fn local_set_count(&self) -> usize {
+            crate::backup::run::sets_in(&self.config().default_place()).len()
+        }
+
+        /// 保管庫に送りかけの区切りを置く。
+        pub(super) fn seed_part(&self, day: &str, seq: u64) {
+            let source = self.site.path("seed-part");
+            must(std::fs::create_dir_all(&source));
+            must(std::fs::write(source.join("payload"), b"part"));
+            must(self.restic.backup_with_options(
+                &source,
+                &[
+                    "set=interrupted".to_owned(),
+                    "part".to_owned(),
+                    "kind=media-1".to_owned(),
+                    format!("seq={seq}"),
+                    "pg=17".to_owned(),
+                ],
+                at(&format!("{day}T00:00:00Z")),
+                None,
+            ));
+        }
+
+        /// 保持規則上の「最後に送れた写し」を、既存の最古の完全に合わせる。
+        pub(super) fn remember_oldest_as_last_sent(&self) {
+            let snapshot = must(self.restic.snapshots())
+                .into_iter()
+                .filter(|snapshot| {
+                    snapshot
+                        .tags
+                        .as_ref()
+                        .is_some_and(|tags| tags.iter().any(|tag| tag == "full"))
+                })
+                .min_by_key(|snapshot| snapshot.time)
+                .expect("完全の写しが必要");
+            let mut receipt = must(target::read_receipt(&self.state())).expect("控えが必要");
+            receipt.retention.last_sent_snapshot = snapshot.id;
+            receipt.retention.last_sent_at = snapshot.time;
+            must(target::write_receipt(&self.state(), &receipt));
+        }
+
+        pub(super) fn has_part_snapshot(&self) -> bool {
+            must(self.restic.snapshots()).iter().any(|snapshot| {
+                snapshot
+                    .tags
+                    .as_ref()
+                    .is_some_and(|tags| tags.iter().any(|tag| tag == "part"))
+            })
         }
 
         /// 送りの仕事（別のスレッド）の結果を、本当の時間で待つ。
@@ -426,6 +495,206 @@ async fn st31_wiring_failed_send_is_retried_after_an_hour_without_a_new_full() {
         .await;
     w.until("試し直しの送り", |w| w.sent_on("2026-12-03")).await;
     assert!(count(&calls) > before);
+}
+
+// Scenario: 拠点外を切ると、毎週の完全が取れても送らない
+#[tokio::test]
+#[cfg(unix)]
+async fn ch45_offsite_disabled_full_is_not_sent() {
+    let w = Wired::new("ch45-disabled-full", &[]).await;
+    let mut controls = crate::backup::controls::Controls::default();
+    controls.offsite.enabled = false;
+    crate::backup::controls::write(&w.config().controls_file(), &controls).unwrap();
+    let _hold = freeze();
+    let mut server = w.boot("2026-12-06T01:58:00").await;
+    server.run_until("2026-12-06T02:05:00").await;
+    assert!(w.nothing_sent());
+    assert_eq!(w.snapshot_count(), 0);
+    assert_eq!(w.local_set_count(), 1, "拠点外を切っても拠点内の完全は取る");
+}
+
+// Scenario: 拠点内だけを切ると、拠点外へ送るためだけに完全を取らない
+#[tokio::test]
+#[cfg(unix)]
+async fn ch45_offsite_does_not_take_a_full_when_local_is_disabled() {
+    let w = Wired::new("ch45-local-disabled", &[]).await;
+    let mut controls = crate::backup::controls::Controls::default();
+    controls.local.enabled = false;
+    crate::backup::controls::write(&w.config().controls_file(), &controls).unwrap();
+    let _hold = freeze();
+    let mut server = w.boot("2026-12-06T01:58:00").await;
+    server.tick(jst("2026-12-06T02:05:00")).await;
+    server.tick(jst("2026-12-13T02:05:00")).await;
+    assert!(w.nothing_sent());
+    assert!(w.dates().is_empty());
+}
+
+// Scenario: 拠点外を入れ直すと、まだ送っていない最新の完全を送る
+#[tokio::test]
+#[cfg(unix)]
+async fn ch45_offsite_reenabled_sends_the_latest_unsent_full() {
+    let w = Wired::new("ch45-reenabled-latest", &[]).await;
+    let mut controls = crate::backup::controls::Controls::default();
+    controls.offsite.enabled = false;
+    crate::backup::controls::write(&w.config().controls_file(), &controls).unwrap();
+    w.earlier_round("2026-11-29T02:00:00", SetKind::Full).await;
+    w.earlier_round("2026-12-06T02:00:00", SetKind::Full).await;
+    let _hold = freeze();
+    let mut server = w.boot("2026-12-06T03:00:00").await;
+    assert!(w.nothing_sent(), "切っている間は起動しても送らない");
+    controls.offsite.enabled = true;
+    crate::backup::controls::write(&w.config().controls_file(), &controls).unwrap();
+    server.tick(jst("2026-12-06T03:01:00")).await;
+    w.until("入れ直した後の最新の完全の送り", |w| {
+        w.sent_on("2026-12-06")
+    })
+    .await;
+    assert_eq!(w.dates().len(), 1);
+}
+
+// Scenario: 拠点外を切っている間も、12 か月より古いスナップショットは外れる
+#[tokio::test]
+#[cfg(unix)]
+async fn ch45_offsite_disabled_retention_prunes_old_fulls() {
+    let w = Wired::new(
+        "ch45-retention-old",
+        &["2025-11-01", "2025-12-22", "2026-01-01", "2026-02-01"],
+    )
+    .await;
+    let mut controls = crate::backup::controls::Controls::default();
+    controls.offsite.enabled = false;
+    crate::backup::controls::write(&w.config().controls_file(), &controls).unwrap();
+    let _hold = freeze();
+    let _server = w.boot("2026-12-21T02:05:00").await;
+    w.until("切断中の保持", |w| w.snapshot_count() == 3).await;
+    assert!(!w.dates().contains(&date("2025-11-01")));
+}
+
+// Scenario: 時計が最後に送れた組より前に戻った日は、拠点外のスナップショットを外さない
+#[tokio::test]
+#[cfg(unix)]
+async fn ch45_offsite_disabled_retention_keeps_snapshots_when_clock_behind() {
+    let w = Wired::new("ch45-retention-behind", &["2026-12-20", "2026-12-21"]).await;
+    let mut controls = crate::backup::controls::Controls::default();
+    controls.offsite.enabled = false;
+    crate::backup::controls::write(&w.config().controls_file(), &controls).unwrap();
+    let before = w.snapshot_count();
+    let sent_at = at("2026-12-20T00:00:00Z");
+    crate::offsite::status::write(
+        &w.config().offsite.state_dir,
+        &crate::offsite::status::OffsiteStatusRecord {
+            last_sent: Some(crate::offsite::status::OffsiteSent {
+                name: "20261220T000000Z-full".to_owned(),
+                started_at: sent_at,
+                finished_at: sent_at,
+            }),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let _hold = freeze();
+    let _server = w.boot("2026-12-15T02:05:00").await;
+    w.until("時計が戻った保持", |w| {
+        crate::offsite::status::read(&w.config().offsite.state_dir)
+            .last_retention_only
+            .is_some()
+    })
+    .await;
+    assert_eq!(w.snapshot_count(), before);
+}
+
+// Scenario: 拠点外を切っている間に、送りかけの区切りが外れる
+#[tokio::test]
+#[cfg(unix)]
+async fn ch45_offsite_disabled_retention_prunes_interrupted_parts() {
+    let w = Wired::new("ch45-retention-part", &["2026-01-01"]).await;
+    w.seed_part("2026-12-21", 2);
+    let mut controls = crate::backup::controls::Controls::default();
+    controls.offsite.enabled = false;
+    crate::backup::controls::write(&w.config().controls_file(), &controls).unwrap();
+    let _hold = freeze();
+    let _server = w.boot("2026-12-21T02:05:00").await;
+    w.until("送りかけの区切りの保持", |w| {
+        w.snapshot_count() == 1
+    })
+    .await;
+    assert!(!w.has_part_snapshot());
+}
+
+// Scenario: 拠点外を切っていても、最後に送れたスナップショットは消えない
+#[tokio::test]
+#[cfg(unix)]
+async fn ch45_offsite_disabled_retention_keeps_the_last_sent_snapshot() {
+    let w = Wired::new("ch45-retention-last-sent", &["2025-11-01", "2025-12-22"]).await;
+    let mut controls = crate::backup::controls::Controls::default();
+    controls.offsite.enabled = false;
+    crate::backup::controls::write(&w.config().controls_file(), &controls).unwrap();
+    w.remember_oldest_as_last_sent();
+    let mut sender = crate::offsite::sender::Sender::new(w.config().offsite).unwrap();
+    sender.retain_only(at("2026-12-21T17:05:00Z")).unwrap();
+    assert!(w.dates().contains(&date("2025-11-01")));
+}
+
+// Scenario: 拠点外を切っている間に送り先に届かなければ、何も外さずに次の日にまた試す
+#[tokio::test]
+#[cfg(unix)]
+async fn ch45_offsite_disabled_retention_retries_after_unreachable() {
+    let mut w = Wired::new("ch45-retention-unreachable", &["2025-11-01"]).await;
+    let (flag, calls) = w.flaky_restic();
+    let mut controls = crate::backup::controls::Controls::default();
+    controls.offsite.enabled = false;
+    crate::backup::controls::write(&w.config().controls_file(), &controls).unwrap();
+    let _hold = freeze();
+    let mut server = w.boot("2026-12-21T01:58:00").await;
+    server.run_until("2026-12-21T02:05:00").await;
+    w.until("保持の接続失敗", |w| {
+        w.last_failure().is_some_and(|failure| {
+            failure.kind == crate::offsite::status::OffsiteFailureKind::Unreachable
+        })
+    })
+    .await;
+    let first_calls = fs::read_to_string(&calls).unwrap().lines().count();
+    assert_eq!(w.snapshot_count(), 1, "届かない日は何も外さない");
+
+    fs::remove_file(flag).unwrap();
+    server.tick(jst("2026-12-22T02:05:00")).await;
+    w.until("次日の保持", |w| {
+        crate::offsite::status::read(&w.config().offsite.state_dir)
+            .last_retention_only
+            .is_some_and(|at| crate::backup::plan::japan_date(at) == date("2026-12-22"))
+    })
+    .await;
+    let second_calls = fs::read_to_string(&calls).unwrap().lines().count();
+    assert!(
+        second_calls > first_calls,
+        "次日にもう一度送り先を確かめていない"
+    );
+}
+
+// Scenario: 送っている途中に拠点外を切っても、今の区切りは止めず、次の区切りを送らない
+// Scenario: 止まった送りの続きも、切っている間は送らない
+#[tokio::test]
+#[cfg(unix)]
+async fn ch45_offsite_disabled_does_not_resume_an_interrupted_send() {
+    let w = Wired::new("ch45-disabled-interrupted", &["2026-12-06"]).await;
+    let mut controls = crate::backup::controls::Controls::default();
+    controls.offsite.enabled = false;
+    crate::backup::controls::write(&w.config().controls_file(), &controls).unwrap();
+    crate::offsite::status::write(
+        &w.config().offsite.state_dir,
+        &crate::offsite::status::OffsiteStatusRecord {
+            sending: Some(crate::offsite::status::OffsiteSending {
+                name: "20261206T020000Z-full".to_owned(),
+                completed_parts: 1,
+            }),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let _hold = freeze();
+    let _server = w.boot("2026-12-07T02:05:00").await;
+    assert!(w.nothing_sent());
+    assert_eq!(w.snapshot_count(), 1);
 }
 
 // Scenario: 取り違えた紙の間は送らず、保管庫の id と保管先を変えない

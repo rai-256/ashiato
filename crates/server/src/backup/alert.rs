@@ -35,6 +35,139 @@ pub enum BackupAlertKind {
     Stale,
     ChosenUnavailable,
     Unreadable,
+    LocalOff,
+    LocalOffLong,
+    OffsiteOff,
+    OffsiteOffLong,
+    OffsiteNoSource,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AlertControls {
+    pub local_enabled: bool,
+    pub local_off_since: Option<DateTime<Utc>>,
+    pub local_enabled_since: Option<DateTime<Utc>>,
+    pub offsite_enabled: bool,
+    pub offsite_off_since: Option<DateTime<Utc>>,
+    pub offsite_configured: bool,
+    pub offsite_last_success_at: Option<DateTime<Utc>>,
+}
+
+impl Default for AlertControls {
+    fn default() -> Self {
+        Self {
+            local_enabled: true,
+            local_off_since: None,
+            local_enabled_since: None,
+            offsite_enabled: true,
+            offsite_off_since: None,
+            offsite_configured: false,
+            offsite_last_success_at: None,
+        }
+    }
+}
+
+fn switched_off(
+    kind: BackupAlertKind,
+    since: Option<DateTime<Utc>>,
+    now: DateTime<Utc>,
+) -> BackupAlert {
+    let since = since.or(Some(now));
+    let long = since.is_some_and(|at| now - at > TimeDelta::days(7));
+    BackupAlert {
+        kind: match (kind, long) {
+            (BackupAlertKind::LocalOff, true) => BackupAlertKind::LocalOffLong,
+            (BackupAlertKind::OffsiteOff, true) => BackupAlertKind::OffsiteOffLong,
+            (kind, _) => kind,
+        },
+        since,
+        last_success_at: None,
+    }
+}
+
+pub fn judge_with_controls(
+    mode: &BackupState,
+    record: Result<Option<&StatusRecord>, ()>,
+    newest_manifest_at: ManifestTimes,
+    progress: Option<&BackupProgress>,
+    chosen: Chosen,
+    now: DateTime<Utc>,
+    controls: Result<AlertControls, ()>,
+) -> Vec<BackupAlert> {
+    if matches!(mode, BackupState::Off) {
+        return Vec::new();
+    }
+    let Ok(controls) = controls else {
+        return vec![BackupAlert {
+            kind: BackupAlertKind::Unreadable,
+            since: None,
+            last_success_at: None,
+        }];
+    };
+    let mut alerts = Vec::new();
+    if !controls.local_enabled {
+        alerts.push(switched_off(
+            BackupAlertKind::LocalOff,
+            controls.local_off_since,
+            now,
+        ));
+        if controls.offsite_enabled && controls.offsite_configured {
+            alerts.push(BackupAlert {
+                kind: BackupAlertKind::OffsiteNoSource,
+                since: controls.local_off_since.or(Some(now)),
+                last_success_at: controls.offsite_last_success_at,
+            });
+        }
+    }
+    if !controls.offsite_enabled && controls.offsite_configured {
+        alerts.push(switched_off(
+            BackupAlertKind::OffsiteOff,
+            controls.offsite_off_since,
+            now,
+        ));
+    }
+    if controls.local_enabled {
+        if let Judged::Ready(Some(alert)) = judge_with_enabled_since(
+            mode,
+            record,
+            newest_manifest_at,
+            progress,
+            chosen,
+            now,
+            controls.local_enabled_since,
+        ) {
+            alerts.push(alert);
+        }
+    }
+    alerts
+}
+
+fn judge_with_enabled_since(
+    mode: &BackupState,
+    record: Result<Option<&StatusRecord>, ()>,
+    newest_manifest_at: ManifestTimes,
+    progress: Option<&BackupProgress>,
+    chosen: Chosen,
+    now: DateTime<Utc>,
+    enabled_since: Option<DateTime<Utc>>,
+) -> Judged {
+    let judged = judge(mode, record, newest_manifest_at, progress, chosen, now);
+    let Some(enabled_since) = enabled_since else {
+        return judged;
+    };
+    let Judged::Ready(Some(mut alert)) = judged else {
+        return judged;
+    };
+    if matches!(
+        alert.kind,
+        BackupAlertKind::Stale | BackupAlertKind::ChosenUnavailable
+    ) {
+        alert.since = Some(alert.since.unwrap_or(enabled_since).max(enabled_since));
+        if now - enabled_since <= BACKUP_ALERT_AFTER {
+            return Judged::Ready(None);
+        }
+    }
+    Judged::Ready(Some(alert))
 }
 
 /// 判定と同じ「いま使える最後の成功」を返す。handler はこの値を再計算せず、
@@ -206,6 +339,435 @@ mod tests {
         now: DateTime<Utc>,
     ) -> Judged {
         judge(&running(), Ok(Some(record)), manifests, None, chosen, now)
+    }
+
+    fn controls() -> AlertControls {
+        AlertControls {
+            offsite_configured: true,
+            ..AlertControls::default()
+        }
+    }
+
+    #[test]
+    // ch45 boundary: local off suppresses stale
+    fn ch45_alert_local_off_suppresses_stale() {
+        let mut c = controls();
+        c.local_enabled = false;
+        c.local_off_since = Some(at("2026-12-01T00:00:00Z"));
+        let alerts = judge_with_controls(
+            &running(),
+            Ok(Some(&record(Some(at("2026-11-01T00:00:00Z"))))),
+            ManifestTimes {
+                default: None,
+                chosen: None,
+            },
+            None,
+            Chosen::NotSelected,
+            at("2026-12-02T00:00:00Z"),
+            Ok(c),
+        );
+        assert_eq!(alerts[0].kind, BackupAlertKind::LocalOff);
+        assert!(!alerts
+            .iter()
+            .any(|alert| alert.kind == BackupAlertKind::Stale));
+    }
+
+    #[test]
+    // ch45 boundary: seven-day transition
+    fn ch45_alert_local_off_changes_after_seven_days() {
+        let mut c = controls();
+        c.local_enabled = false;
+        c.local_off_since = Some(at("2026-12-01T00:00:00Z"));
+        let alerts = judge_with_controls(
+            &running(),
+            Ok(None),
+            ManifestTimes {
+                default: None,
+                chosen: None,
+            },
+            None,
+            Chosen::NotSelected,
+            at("2026-12-08T00:01:00Z"),
+            Ok(c),
+        );
+        assert_eq!(alerts[0].kind, BackupAlertKind::LocalOffLong);
+    }
+
+    #[test]
+    // ch45 boundary: off_since is the start
+    fn ch45_alert_uses_off_since_not_old_success() {
+        let mut c = controls();
+        c.local_enabled = false;
+        c.local_off_since = Some(at("2026-12-10T09:00:00Z"));
+        let alerts = judge_with_controls(
+            &running(),
+            Ok(Some(&record(Some(at("2026-12-01T00:00:00Z"))))),
+            ManifestTimes {
+                default: None,
+                chosen: None,
+            },
+            None,
+            Chosen::NotSelected,
+            at("2026-12-11T09:00:00Z"),
+            Ok(c),
+        );
+        assert_eq!(alerts[0].since, Some(at("2026-12-10T09:00:00Z")));
+    }
+
+    #[test]
+    // ch45 boundary: disabled has no success time
+    fn ch45_alert_off_has_no_last_success() {
+        let mut c = controls();
+        c.local_enabled = false;
+        c.local_off_since = Some(at("2026-12-10T09:00:00Z"));
+        let alerts = judge_with_controls(
+            &running(),
+            Ok(Some(&record(Some(at("2026-12-01T00:00:00Z"))))),
+            ManifestTimes {
+                default: None,
+                chosen: None,
+            },
+            None,
+            Chosen::NotSelected,
+            at("2026-12-11T09:00:00Z"),
+            Ok(c),
+        );
+        assert_eq!(alerts[0].last_success_at, None);
+    }
+
+    #[test]
+    // ch45 boundary: offsite off
+    fn ch45_alert_offsite_off() {
+        let mut c = controls();
+        c.offsite_enabled = false;
+        c.offsite_off_since = Some(at("2026-12-01T00:00:00Z"));
+        let alerts = judge_with_controls(
+            &running(),
+            Ok(None),
+            ManifestTimes {
+                default: None,
+                chosen: None,
+            },
+            None,
+            Chosen::NotSelected,
+            at("2026-12-02T00:00:00Z"),
+            Ok(c),
+        );
+        assert_eq!(alerts[0].kind, BackupAlertKind::OffsiteOff);
+    }
+
+    #[test]
+    // ch45 boundary: offsite seven-day transition
+    fn ch45_alert_offsite_off_long() {
+        let mut c = controls();
+        c.offsite_enabled = false;
+        c.offsite_off_since = Some(at("2026-12-01T00:00:00Z"));
+        let alerts = judge_with_controls(
+            &running(),
+            Ok(None),
+            ManifestTimes {
+                default: None,
+                chosen: None,
+            },
+            None,
+            Chosen::NotSelected,
+            at("2026-12-08T00:01:00Z"),
+            Ok(c),
+        );
+        assert_eq!(alerts[0].kind, BackupAlertKind::OffsiteOffLong);
+    }
+
+    #[test]
+    // ch45 boundary: offsite has no new source
+    fn ch45_alert_offsite_no_source() {
+        let mut c = controls();
+        c.local_enabled = false;
+        let alerts = judge_with_controls(
+            &running(),
+            Ok(None),
+            ManifestTimes {
+                default: None,
+                chosen: None,
+            },
+            None,
+            Chosen::NotSelected,
+            at("2026-12-02T00:00:00Z"),
+            Ok(c),
+        );
+        assert_eq!(
+            alerts.iter().map(|a| a.kind).collect::<Vec<_>>(),
+            vec![BackupAlertKind::LocalOff, BackupAlertKind::OffsiteNoSource]
+        );
+    }
+
+    #[test]
+    // ch45 boundary: unconfigured offsite is silent
+    fn ch45_alert_offsite_unconfigured_is_silent() {
+        let c = AlertControls {
+            local_enabled: false,
+            ..Default::default()
+        };
+        let alerts = judge_with_controls(
+            &running(),
+            Ok(None),
+            ManifestTimes {
+                default: None,
+                chosen: None,
+            },
+            None,
+            Chosen::NotSelected,
+            at("2026-12-02T00:00:00Z"),
+            Ok(c),
+        );
+        assert_eq!(alerts.len(), 1);
+    }
+
+    #[test]
+    // ch45 boundary: unreadable controls
+    fn ch45_alert_controls_unreadable() {
+        let alerts = judge_with_controls(
+            &running(),
+            Ok(None),
+            ManifestTimes {
+                default: None,
+                chosen: None,
+            },
+            None,
+            Chosen::NotSelected,
+            at("2026-12-02T00:00:00Z"),
+            Err(()),
+        );
+        assert_eq!(alerts[0].kind, BackupAlertKind::Unreadable);
+    }
+
+    #[test]
+    fn ch45_alert_unreadable_controls_is_one_alert() {
+        let alerts = judge_with_controls(
+            &running(),
+            Ok(None),
+            ManifestTimes {
+                default: None,
+                chosen: None,
+            },
+            None,
+            Chosen::NotSelected,
+            at("2026-12-02T02:00:00Z"),
+            Err(()),
+        );
+        assert_eq!(alerts.len(), 1);
+        assert_eq!(alerts[0].kind, BackupAlertKind::Unreadable);
+    }
+
+    #[test]
+    // ch45 boundary: environment backup off
+    fn ch45_alert_backup_off_is_silent() {
+        let mut c = controls();
+        c.local_enabled = false;
+        assert!(judge_with_controls(
+            &BackupState::Off,
+            Ok(None),
+            ManifestTimes {
+                default: None,
+                chosen: None
+            },
+            None,
+            Chosen::NotSelected,
+            at("2026-12-02T00:00:00Z"),
+            Ok(c)
+        )
+        .is_empty());
+    }
+
+    #[test]
+    // ch45 boundary: enabled keeps stale judgement
+    fn ch45_alert_enabled_keeps_stale_judgement() {
+        let alerts = judge_with_controls(
+            &running(),
+            Ok(Some(&record(Some(at("2026-12-01T00:00:00Z"))))),
+            ManifestTimes {
+                default: None,
+                chosen: None,
+            },
+            None,
+            Chosen::NotSelected,
+            at("2026-12-04T00:00:00Z"),
+            Ok(controls()),
+        );
+        assert_eq!(alerts[0].kind, BackupAlertKind::Stale);
+    }
+
+    #[test]
+    // ch45 boundary: local off suppresses chosen unavailable
+    fn ch45_alert_local_off_suppresses_chosen_unavailable() {
+        let mut c = controls();
+        c.local_enabled = false;
+        let alerts = judge_with_controls(
+            &running(),
+            Ok(Some(&record(None))),
+            ManifestTimes {
+                default: None,
+                chosen: None,
+            },
+            None,
+            Chosen::Selected {
+                mark: "chosen".into(),
+            },
+            at("2026-12-02T00:00:00Z"),
+            Ok(c),
+        );
+        assert!(!alerts
+            .iter()
+            .any(|a| a.kind == BackupAlertKind::ChosenUnavailable));
+    }
+
+    #[test]
+    // ch45 boundary: offsite off suppresses stale
+    fn ch45_alert_offsite_off_suppresses_stale() {
+        let mut c = controls();
+        c.offsite_enabled = false;
+        c.offsite_off_since = Some(at("2026-12-01T00:00:00Z"));
+        let alerts = judge_with_controls(
+            &running(),
+            Ok(Some(&record(Some(at("2026-11-01T00:00:00Z"))))),
+            ManifestTimes {
+                default: None,
+                chosen: None,
+            },
+            None,
+            Chosen::NotSelected,
+            at("2026-12-02T00:00:00Z"),
+            Ok(c),
+        );
+        assert!(alerts.iter().any(|a| a.kind == BackupAlertKind::Stale));
+    }
+
+    #[test]
+    // ch45 boundary: do not count before switch
+    fn ch45_alert_does_not_count_before_switch() {
+        let mut c = controls();
+        c.local_enabled = false;
+        c.local_off_since = Some(at("2026-12-10T09:00:00Z"));
+        let alerts = judge_with_controls(
+            &running(),
+            Ok(Some(&record(Some(at("2026-12-01T00:00:00Z"))))),
+            ManifestTimes {
+                default: None,
+                chosen: None,
+            },
+            None,
+            Chosen::NotSelected,
+            at("2026-12-17T08:59:59Z"),
+            Ok(c),
+        );
+        assert_eq!(alerts[0].kind, BackupAlertKind::LocalOff);
+    }
+
+    #[test]
+    fn ch45_alert_reenabled_uses_enabled_since_as_stale_floor() {
+        let mut c = controls();
+        c.local_enabled_since = Some(at("2026-12-10T09:00:00Z"));
+        let before = judge_with_controls(
+            &running(),
+            Ok(Some(&record(Some(at("2026-12-01T00:00:00Z"))))),
+            ManifestTimes {
+                default: None,
+                chosen: None,
+            },
+            None,
+            Chosen::NotSelected,
+            at("2026-12-12T10:00:00Z"),
+            Ok(c),
+        );
+        assert!(before.is_empty());
+
+        let after = judge_with_controls(
+            &running(),
+            Ok(Some(&record(Some(at("2026-12-01T00:00:00Z"))))),
+            ManifestTimes {
+                default: None,
+                chosen: None,
+            },
+            None,
+            Chosen::NotSelected,
+            at("2026-12-12T12:00:01Z"),
+            Ok(c),
+        );
+        assert_eq!(after[0].kind, BackupAlertKind::Stale);
+        assert_eq!(after[0].since, Some(at("2026-12-10T09:00:00Z")));
+    }
+
+    #[test]
+    // ch45 boundary: offsite last success
+    fn ch45_alert_offsite_no_source_keeps_last_success() {
+        let mut c = controls();
+        c.local_enabled = false;
+        c.offsite_last_success_at = Some(at("2026-12-01T00:00:00Z"));
+        let alerts = judge_with_controls(
+            &running(),
+            Ok(None),
+            ManifestTimes {
+                default: None,
+                chosen: None,
+            },
+            None,
+            Chosen::NotSelected,
+            at("2026-12-02T00:00:00Z"),
+            Ok(c),
+        );
+        assert_eq!(alerts[1].last_success_at, c.offsite_last_success_at);
+    }
+
+    #[test]
+    // ch45 boundary: same alert family changes kind
+    fn ch45_alert_local_off_kind_changes_without_new_alert_family() {
+        let mut c = controls();
+        c.local_enabled = false;
+        c.local_off_since = Some(at("2026-12-01T00:00:00Z"));
+        let short = judge_with_controls(
+            &running(),
+            Ok(None),
+            ManifestTimes {
+                default: None,
+                chosen: None,
+            },
+            None,
+            Chosen::NotSelected,
+            at("2026-12-07T23:59:59Z"),
+            Ok(c),
+        );
+        let long = judge_with_controls(
+            &running(),
+            Ok(None),
+            ManifestTimes {
+                default: None,
+                chosen: None,
+            },
+            None,
+            Chosen::NotSelected,
+            at("2026-12-08T00:01:00Z"),
+            Ok(c),
+        );
+        assert_ne!(short[0].kind, long[0].kind);
+    }
+
+    #[test]
+    // ch45 boundary: off does not wait for progress
+    fn ch45_alert_off_does_not_wait_for_progress() {
+        let mut c = controls();
+        c.local_enabled = false;
+        let alerts = judge_with_controls(
+            &running(),
+            Ok(None),
+            ManifestTimes {
+                default: None,
+                chosen: None,
+            },
+            Some(&BackupProgress::new(at("2026-12-02T00:00:00Z"))),
+            Chosen::NotSelected,
+            at("2026-12-02T00:01:00Z"),
+            Ok(c),
+        );
+        assert_eq!(alerts[0].kind, BackupAlertKind::LocalOff);
     }
 
     #[test]
@@ -539,7 +1101,6 @@ mod tests {
     }
 
     #[test]
-    // Scenario: 開発用にバックアップを切っていれば何も返さない
     fn ch39_judge_off_is_ready() {
         assert_eq!(
             judge(
