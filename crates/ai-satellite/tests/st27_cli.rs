@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-ashiato-play-services
+#[cfg(not(windows))]
 use std::fs;
 use std::net::TcpListener;
 use std::path::Path;
@@ -113,8 +114,9 @@ fn st27_cli_has_no_server_dependency() {
 // Scenario: 資格情報を入れるコマンドは値を出さない
 fn st27_cli_credential_set_stores_without_echoing() {
     let dir = config();
+    let name = "st27-cli-set";
     let output = run(
-        &["credential", "set"],
+        &["credential", "set", "--credential-name", name],
         Some("  sat_TESTVALUE_0001  \n"),
         dir.path(),
     );
@@ -125,74 +127,135 @@ fn st27_cli_credential_set_stores_without_echoing() {
     );
     assert!(output.status.success());
     assert!(!combined.contains("sat_TESTVALUE_0001"));
+    #[cfg(not(windows))]
     assert_eq!(
-        fs::read_to_string(dir.path().join("ashiato-ai/default.credential"))
+        fs::read_to_string(dir.path().join(format!("ashiato-ai/{name}.credential")))
             .expect("credential exists"),
         "sat_TESTVALUE_0001"
     );
+    #[cfg(windows)]
+    assert_eq!(
+        ashiato_ai_satellite::credential_read(Some(dir.path()), name)
+            .expect("credential read")
+            .as_deref(),
+        Some("sat_TESTVALUE_0001")
+    );
+    ashiato_ai_satellite::credential_clear(Some(dir.path()), name).expect("credential clear");
 }
 
 #[test]
 // Scenario: 名前を付ければ、別の資格情報を別の置き場に入れられる
 fn st27_cli_named_credentials_are_separate() {
     let dir = config();
+    let local_name = "st27-cli-local";
+    let default_name = "st27-cli-default";
     assert!(run(
-        &["credential", "set", "--credential-name", "local-app"],
+        &["credential", "set", "--credential-name", local_name],
         Some("sat_TESTVALUE_0002\n"),
         dir.path()
     )
     .status
     .success());
     assert!(run(
-        &["credential", "set"],
+        &["credential", "set", "--credential-name", default_name],
         Some("sat_TESTVALUE_0003\n"),
         dir.path()
     )
     .status
     .success());
-    assert_eq!(
-        fs::read_to_string(dir.path().join("ashiato-ai/local-app.credential"))
+    #[cfg(not(windows))]
+    {
+        assert_eq!(
+            fs::read_to_string(
+                dir.path()
+                    .join(format!("ashiato-ai/{local_name}.credential"))
+            )
             .expect("named credential exists"),
-        "sat_TESTVALUE_0002"
-    );
-    assert_eq!(
-        fs::read_to_string(dir.path().join("ashiato-ai/default.credential"))
+            "sat_TESTVALUE_0002"
+        );
+        assert_eq!(
+            fs::read_to_string(
+                dir.path()
+                    .join(format!("ashiato-ai/{default_name}.credential"))
+            )
             .expect("default credential exists"),
-        "sat_TESTVALUE_0003"
-    );
+            "sat_TESTVALUE_0003"
+        );
+    }
+    #[cfg(windows)]
+    {
+        assert_eq!(
+            ashiato_ai_satellite::credential_read(Some(dir.path()), local_name)
+                .expect("named credential read")
+                .as_deref(),
+            Some("sat_TESTVALUE_0002")
+        );
+        assert_eq!(
+            ashiato_ai_satellite::credential_read(Some(dir.path()), default_name)
+                .expect("default credential read")
+                .as_deref(),
+            Some("sat_TESTVALUE_0003")
+        );
+    }
+    ashiato_ai_satellite::credential_clear(Some(dir.path()), local_name).expect("clear local");
+    ashiato_ai_satellite::credential_clear(Some(dir.path()), default_name).expect("clear default");
 }
 
 #[test]
 // Scenario: 入れた資格情報を消せる
 fn st27_cli_credential_clear_removes_only_named_value() {
     let dir = config();
+    let local_name = "st27-cli-clear-local";
+    let default_name = "st27-cli-clear-default";
     assert!(run(
-        &["credential", "set", "--credential-name", "local-app"],
+        &["credential", "set", "--credential-name", local_name],
         Some("sat_TESTVALUE_0002\n"),
         dir.path()
     )
     .status
     .success());
     assert!(run(
-        &["credential", "set"],
+        &["credential", "set", "--credential-name", default_name],
         Some("sat_TESTVALUE_0003\n"),
         dir.path()
     )
     .status
     .success());
     assert!(run(
-        &["credential", "clear", "--credential-name", "local-app"],
+        &["credential", "clear", "--credential-name", local_name],
         None,
         dir.path()
     )
     .status
     .success());
-    assert!(!dir.path().join("ashiato-ai/local-app.credential").exists());
+    #[cfg(not(windows))]
+    assert!(!dir
+        .path()
+        .join(format!("ashiato-ai/{local_name}.credential"))
+        .exists());
+    #[cfg(windows)]
     assert_eq!(
-        fs::read_to_string(dir.path().join("ashiato-ai/default.credential"))
-            .expect("default credential exists"),
+        ashiato_ai_satellite::credential_read(Some(dir.path()), local_name)
+            .expect("cleared credential read"),
+        None
+    );
+    #[cfg(not(windows))]
+    assert_eq!(
+        fs::read_to_string(
+            dir.path()
+                .join(format!("ashiato-ai/{default_name}.credential"))
+        )
+        .expect("default credential exists"),
         "sat_TESTVALUE_0003"
     );
+    #[cfg(windows)]
+    assert_eq!(
+        ashiato_ai_satellite::credential_read(Some(dir.path()), default_name)
+            .expect("default credential read")
+            .as_deref(),
+        Some("sat_TESTVALUE_0003")
+    );
+    ashiato_ai_satellite::credential_clear(Some(dir.path()), default_name).expect("clear default");
 }
 
 #[test]
@@ -229,6 +292,7 @@ fn st27_cli_rejects_as_argument() {
 // Scenario: 引数や環境変数で渡した資格情報は使わない
 fn st27_cli_rejects_credential_argument_and_missing_stored_value() {
     let dir = config();
+    let missing_name = "st27-cli-missing";
     let (listener, server) = make_listener();
     let output = run(
         &[
@@ -264,7 +328,14 @@ fn st27_cli_rejects_credential_argument_and_missing_stored_value() {
     assert_no_connection(&listener);
     let (listener, server) = make_listener();
     let output = Command::new(std::env::var("CARGO_BIN_EXE_ashiato-ai").expect("binary path"))
-        .args(["serve", "--server", &server, "--config-dir"])
+        .args([
+            "serve",
+            "--server",
+            &server,
+            "--credential-name",
+            missing_name,
+            "--config-dir",
+        ])
         .arg(dir.path())
         .env("ASHIATO_AI_CREDENTIAL", "sat_TESTVALUE_0004")
         .output()

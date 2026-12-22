@@ -12,9 +12,22 @@ fn config() -> tempfile::TempDir {
     tempfile::tempdir().expect("config")
 }
 
-fn run_serve(config: &Path, state: &Path, server: &str, input: &str) -> std::process::Output {
+fn run_serve_with_name(
+    config: &Path,
+    state: &Path,
+    server: &str,
+    input: &str,
+    credential_name: &str,
+) -> std::process::Output {
     let mut child = Command::new(std::env::var("CARGO_BIN_EXE_ashiato-ai").expect("binary"))
-        .args(["serve", "--server", server, "--config-dir"])
+        .args([
+            "serve",
+            "--server",
+            server,
+            "--credential-name",
+            credential_name,
+            "--config-dir",
+        ])
         .arg(config)
         .args(["--state-dir"])
         .arg(state)
@@ -70,15 +83,19 @@ fn st27_mcp_initialize_returns_protocol_version() {
         200,
     );
     let dir = config();
-    ashiato_ai_satellite::credential_set(Some(dir.path()), "default", "sat_TESTVALUE_0001")
+    let credential_name = "st27-mcp-initialize"; // gitleaks:allow
+    ashiato_ai_satellite::credential_set(Some(dir.path()), credential_name, "sat_TESTVALUE_0001")
         .expect("credential");
-    let output = run_serve(
+    let output = run_serve_with_name(
         dir.path(),
         dir.path(),
         &test_server.url,
         "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-03-26\"}}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}\n",
+        credential_name,
     );
     let requests = test_server.requests.join().expect("request thread");
+    ashiato_ai_satellite::credential_clear(Some(dir.path()), credential_name)
+        .expect("credential clear");
     assert_eq!(requests.len(), 1);
     assert_me_request(&requests[0], "Bearer sat_TESTVALUE_0001");
     assert!(output.status.success());
@@ -1416,10 +1433,18 @@ fn st27_mcp_does_not_bind_a_listener() {
         200,
     );
     let dir = config();
-    ashiato_ai_satellite::credential_set(Some(dir.path()), "default", "sat_TESTVALUE_0008")
+    let credential_name = "st27-mcp-no-listener";
+    ashiato_ai_satellite::credential_set(Some(dir.path()), credential_name, "sat_TESTVALUE_0008")
         .expect("credential");
     let mut child = Command::new(std::env::var("CARGO_BIN_EXE_ashiato-ai").expect("binary"))
-        .args(["serve", "--server", &test_server.url, "--config-dir"])
+        .args([
+            "serve",
+            "--server",
+            &test_server.url,
+            "--credential-name",
+            credential_name,
+            "--config-dir",
+        ])
         .arg(dir.path())
         .args(["--state-dir"])
         .arg(dir.path())
@@ -1467,16 +1492,25 @@ fn st27_mcp_does_not_bind_a_listener() {
     drop(stdin);
     child.kill().expect("stop");
     child.wait().expect("wait");
+    ashiato_ai_satellite::credential_clear(Some(dir.path()), credential_name)
+        .expect("credential clear");
 }
 
 fn assert_whoami_role(role_id: &str, expected: &str, credential: &str) {
     let me = serde_json::json!({"satellite":{"id":role_id,"name":"AI"},"api_versions":[]});
     let test_server = server_responses(vec![(me.clone(), 200), (me, 200)]);
     let dir = config();
-    ashiato_ai_satellite::credential_set(Some(dir.path()), "default", credential)
+    let credential_name = if expected == "external" {
+        "st27-mcp-role-external"
+    } else {
+        "st27-mcp-role-local"
+    };
+    ashiato_ai_satellite::credential_set(Some(dir.path()), credential_name, credential)
         .expect("credential");
-    let output = run_serve(dir.path(), dir.path(), &test_server.url, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"whoami\"}}\n");
+    let output = run_serve_with_name(dir.path(), dir.path(), &test_server.url, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"whoami\"}}\n", credential_name);
     let requests = test_server.requests.join().expect("request thread");
+    ashiato_ai_satellite::credential_clear(Some(dir.path()), credential_name)
+        .expect("credential clear");
     assert!(output.status.success());
     let response: serde_json::Value = serde_json::from_slice(&output.stdout).expect("response");
     assert_eq!(response["result"]["as"], expected);
@@ -1527,15 +1561,19 @@ fn st27_mcp_non_ai_satellite_stops_before_mcp() {
         200,
     );
     let dir = config();
-    ashiato_ai_satellite::credential_set(Some(dir.path()), "default", "sat_TESTVALUE_0001")
+    let credential_name = "st27-mcp-non-ai"; // gitleaks:allow
+    ashiato_ai_satellite::credential_set(Some(dir.path()), credential_name, "sat_TESTVALUE_0001")
         .expect("credential");
-    let output = run_serve(
+    let output = run_serve_with_name(
         dir.path(),
         dir.path(),
         &test_server.url,
         "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}\n",
+        credential_name,
     );
     let requests = test_server.requests.join().expect("request thread");
+    ashiato_ai_satellite::credential_clear(Some(dir.path()), credential_name)
+        .expect("credential clear");
     assert_startup_failure(&output, "読書ログ");
     assert_eq!(requests.len(), 1);
     assert_me_request(&requests[0], "Bearer sat_TESTVALUE_0001");
@@ -1545,15 +1583,19 @@ fn st27_mcp_non_ai_satellite_stops_before_mcp() {
 fn st27_mcp_unauthorized_startup_is_rejected() {
     let test_server = server(serde_json::json!({"error":"unauthorized"}), 401);
     let dir = config();
-    ashiato_ai_satellite::credential_set(Some(dir.path()), "default", "sat_TESTVALUE_0001")
+    let credential_name = "st27-mcp-unauthorized";
+    ashiato_ai_satellite::credential_set(Some(dir.path()), credential_name, "sat_TESTVALUE_0001")
         .expect("credential");
-    let output = run_serve(
+    let output = run_serve_with_name(
         dir.path(),
         dir.path(),
         &test_server.url,
         "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}\n",
+        credential_name,
     );
     let requests = test_server.requests.join().expect("request thread");
+    ashiato_ai_satellite::credential_clear(Some(dir.path()), credential_name)
+        .expect("credential clear");
     assert_startup_failure(&output, "資格情報が認められない");
     assert_eq!(requests.len(), 1);
     assert_me_request(&requests[0], "Bearer sat_TESTVALUE_0001");
@@ -1562,14 +1604,18 @@ fn st27_mcp_unauthorized_startup_is_rejected() {
 #[test]
 fn st27_mcp_unreachable_startup_is_rejected() {
     let dir = config();
-    ashiato_ai_satellite::credential_set(Some(dir.path()), "default", "sat_TESTVALUE_0001")
+    let credential_name = "st27-mcp-unreachable"; // gitleaks:allow
+    ashiato_ai_satellite::credential_set(Some(dir.path()), credential_name, "sat_TESTVALUE_0001")
         .expect("credential");
-    let output = run_serve(
+    let output = run_serve_with_name(
         dir.path(),
         dir.path(),
         "http://127.0.0.1:1",
         "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}\n",
+        credential_name,
     );
+    ashiato_ai_satellite::credential_clear(Some(dir.path()), credential_name)
+        .expect("credential clear");
     assert_startup_failure(&output, "本体に届かない");
 }
 
@@ -1613,9 +1659,10 @@ fn st27_mcp_serve_keeps_revocation_error_without_calling_the_server_again() {
         (serde_json::json!({"error":"unauthorized"}), 401),
     ]);
     let dir = config();
-    ashiato_ai_satellite::credential_set(Some(dir.path()), "default", "sat_TESTVALUE_0010")
+    let credential_name = "st27-mcp-serve-revocation"; // gitleaks:allow
+    ashiato_ai_satellite::credential_set(Some(dir.path()), credential_name, "sat_TESTVALUE_0010")
         .expect("credential");
-    let output = run_serve(
+    let output = run_serve_with_name(
         dir.path(),
         dir.path(),
         &test_server.url,
@@ -1623,8 +1670,11 @@ fn st27_mcp_serve_keeps_revocation_error_without_calling_the_server_again() {
             "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"whoami\"}}\n",
             "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"whoami\"}}\n"
         ),
+        credential_name,
     );
     let requests = test_server.requests.join().expect("request thread");
+    ashiato_ai_satellite::credential_clear(Some(dir.path()), credential_name)
+        .expect("credential clear");
     assert!(output.status.success());
     let responses: Vec<_> = String::from_utf8(output.stdout)
         .expect("stdout")
