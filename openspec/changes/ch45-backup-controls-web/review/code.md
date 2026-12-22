@@ -698,6 +698,7 @@ reviewer の判定: Ready to merge = With fixes。R22〜R42 は実質直って�
 ## settle_review（re-review 11 @c2d8449）: 処置の直しが新しく壊したもの
 
 ## R54. D19 が `## Open Questions`（「（無し）」）の節の下に足されている。決定の節の外にあるので、未決の問いのように読める。
+- 処置: fixed D19
 - 成果物: openspec/changes/ch45-backup-controls-web/design.md
 - 根拠: openspec/changes/ch45-backup-controls-web/design.md:171（re-review 11 の New Breakage。Minor）
 - kind: technical
