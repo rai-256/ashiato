@@ -384,12 +384,15 @@ effective_before() {
 
 # 落ちたときに、控えた識別子の数・DB に無い数・重複・置き場に残る数を 1 行で出す（どちらで落ちたかを追うため）
 missing_summary() {
-  local before=$1 after=$2 duplicate=$3 state_dir=$4 n missing lost left
+  local before=$1 after=$2 duplicate=$3 state_dir=$4 n missing lost left waiting
   n=$(grep -c . <<<"$before" || true)
   missing=$(comm -23 <(grep -v '^$' <<<"$before" | sort -u) <(sort -u <<<"$after") | grep -c . || true)
   lost=$(unmatched_ids "$before" "$after" | grep -c . || true)
   left=$(outbox_ids "$state_dir" 2>/dev/null | grep -c . || true)
-  printf '控え=%s 識別子で DB に無い=%s 内容でも無い=%s 重複=%s 置き場に残る=%s' "$n" "$missing" "$lost" "$duplicate" "$left"
+  # 無い記録のうち、まだ置き場にあるもの（送っていないだけ）。残りが、どこにも無い記録
+  waiting=$(comm -12 <(unmatched_ids "$before" "$after" 2>/dev/null | sort -u) <(outbox_ids "$state_dir" 2>/dev/null | sort -u) | grep -c . || true)
+  printf '控え=%s 識別子で DB に無い=%s 内容でも無い=%s（うち未送信で置き場にある=%s・どこにも無い=%s） 重複=%s 置き場に残る=%s' \
+    "$n" "$missing" "$lost" "$waiting" "$((lost - waiting))" "$duplicate" "$left"
   # 識別子でも内容でも DB に無い記録の種別と時刻を標準エラーに出す（Python を使わず grep で。題は出さない）
   if [[ -n "${work:-}" && -f "$work/outbox-seen.jsonl" ]]; then
     unmatched_ids "$before" "$after" | head -n 5 | while IFS= read -r id; do
@@ -458,7 +461,10 @@ run_windows() {
   [[ "$other_pid" =~ ^[0-9]+$ ]] || { fail_scenario "$scenario_pid"; return 1; }
 
   state_dir=${ASHIATO_CRASH_RESTART_STATE_DIR:-}
-  backlog_rows=${ASHIATO_CRASH_RESTART_BACKLOG_ROWS:-400}
+  # 既定は 250 件。1 束（200 件）より多く、起動の直後と 5 分後の 2 契機（400 件）で必ず送り切れる数にする。
+  # 400 件だと、最初の束がサーバに入ってから収集アプリが受理を書く前に強制終了したとき、置き場に 400 件と足した 12 件が
+  # 残り、2 契機で送り切れずに待ちの 420 秒を過ぎる（2026-12-22 run 51000111771: 414 件のうち 14 件が未送信のまま）
+  backlog_rows=${ASHIATO_CRASH_RESTART_BACKLOG_ROWS:-250}
   [[ "$backlog_rows" =~ ^[0-9]+$ && "$backlog_rows" -le 400 ]] || {
     echo '走らなかった（場面ごとの未送信が 400 件を超える）' >&2
     return 2
@@ -523,7 +529,7 @@ run_windows() {
   duplicate=$(db_duplicates) || fail_scenario "$scenario_late（DB を読めない）"
   downtime=$(db_downtime "$restarted_at") || fail_scenario "$scenario_late（DB を読めない）"
   collector_restart_ok "$(effective_before "$before" "$after_late")" "$after_late" "$duplicate" "$(downtime_ok "$downtime" && echo 1 || echo 0)" 1 \
-    || fail_scenario "$scenario_late（欠けか重複か止まっていた期間が無い: downtime=$downtime）"
+    || fail_scenario "$scenario_late（欠けか重複か止まっていた期間が無い: downtime=$downtime。$(missing_summary "$before" "$after_late" "$duplicate" "$state_dir")）"
   kill_owned_pid "$owned_pid" || true
 
   # (2) 取り込み中のサーバをサービスの PID で終了し、サービスを起こし直す。
@@ -654,6 +660,13 @@ EOF
         unmatched_ids $'a\nc' $'c')" == '' ]] || { echo 'NG: CRLF の鍵で照合が外れる' >&2; return 1; }
   server_restart_ok "$(effective_before $'a\nc' $'c')" $'c' 0 || return 1
   if server_restart_ok "$(effective_before $'a\nb\nc' $'c')" $'c' 0; then return 1; fi
+  # 無い記録を「未送信で置き場にある」と「どこにも無い」に分けて出す
+  mkdir -p "$self_work/left" && printf '%s\n' '{"id":"b"}' >"$self_work/left/outbox.jsonl"
+  printf '%s\n' '{"id":"e","event_time":"2026-12-21T00:00:04.000Z","raw":"{\"kind\":\"z\"}"}' >>"$work/outbox-seen.jsonl"
+  missing_summary $'a\nb\nc\ne' $'c' 0 "$self_work/left" 2>/dev/null | grep -Fq '内容でも無い=2（うち未送信で置き場にある=1・どこにも無い=1）' \
+    || { echo 'NG: 未送信とどこにも無い記録を分けていない' >&2; return 1; }
+  # 既定の件数は、1 束より多く、2 契機で送り切れる
+  grep -Fq 'ASHIATO_CRASH_RESTART_BACKLOG_ROWS:-250' <<<"$body" || { echo 'NG: 既定の件数が 2 契機で送り切れない' >&2; return 1; }
   # 止めた時点で控えが全部 DB にあれば、取り込みの最中に止めていない
   ids_remaining $'a\nb\nc' $'a\nc' || return 1
   if ids_remaining $'a\nb' $'a\nb\nc'; then return 1; fi
