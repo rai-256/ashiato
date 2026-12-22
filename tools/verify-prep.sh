@@ -15,16 +15,6 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 tag="${1:?使い方: $0 <tag>}"
 shift
-verify_prs=("$@")
-if [ "${#verify_prs[@]}" -eq 0 ] && [ -n "${VERIFY_BATCH_PRS:-}" ]; then
-  read -r -a verify_prs <<<"$VERIFY_BATCH_PRS"
-fi
-if [ "${#verify_prs[@]}" -eq 0 ]; then
-  # harness2 の現行 verify_batch.sh は tag だけを渡すため、同じ統合木に
-  # 残る「verify: #<番号> …」の merge commit も受け渡しとして読む。
-  mapfile -t verify_prs < <(git log --format='%s' origin/main..HEAD 2>/dev/null \
-    | sed -n 's/^verify: #\([0-9][0-9]*\) .*/\1/p')
-fi
 out="dist/verify-$tag"
 # 回ごとの compose の project（design D13）。DB の容器と置き場が回ごとに分かれ、前の回の DB を新しい版が書き換えない
 project="ashiato-verify-$(printf '%s' "$tag" | tr 'A-Z' 'a-z' | tr -c 'a-z0-9\n-' '-')"
@@ -33,16 +23,10 @@ note() { echo "  $*"; }
 
 # CH46 D6: 配る物を変えた PR の Sandbox 試験は、通常の準備より先に終えて
 # manifest の冒頭へ置く。試験の失敗・起動不能は確認バッチの準備を止めない。
-sandbox_prs_note=""
-if [ -x tools/runtime-tests/sandbox-prs.sh ]; then
-  sandbox_prs_rc=0
-  sandbox_prs_note=$(tools/runtime-tests/sandbox-prs.sh "$tag" "${verify_prs[@]}" 2>&1) || sandbox_prs_rc=$?
-  if [ "$sandbox_prs_rc" -ne 0 ] || [ -z "$sandbox_prs_note" ]; then
-    sandbox_prs_note="まっさらな Windows の試験: 起こせなかった（sandbox-prs.sh rc=$sandbox_prs_rc）"
-  fi
-else
-  sandbox_prs_note="まっさらな Windows の試験: 起こせなかった（sandbox-prs.sh が無い）"
-fi
+# PR の番号の読み方と行の作り方は部品にあり、その自己試験が確かめる（review/code.md R9）
+# shellcheck source=tools/runtime-tests/verify-prep-note.sh
+. tools/runtime-tests/verify-prep-note.sh
+sandbox_prs_note=$(sandbox_prs_note "$tag" "$@")
 
 # 確認バッチの作業ツリー（`<repo>-verify`。2026-10-14 から main の checkout と別）には `.env` が無い。
 # main の checkout の `.env` を写す —— 画面の合言葉と API の合言葉が、人間と端末が知っているもののまま。

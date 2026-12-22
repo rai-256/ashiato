@@ -139,11 +139,13 @@ mod tests {
 
     #[test]
     fn max_body_appears_once_a_day_for_any_volume() {
+        // 本人の決めた「最大の途切れ 11 日の 2 倍」（Q6・design D8）。値そのものを固定する（review/code.md R10）
+        assert_eq!(BACKLOG_DAYS, 11 * 2, "溜まりの日数は 11 日 × 2");
         for rows in [14_000, 160_000, 290_000] {
             let max = (0..rows)
                 .filter(|&n| body_bytes(n, rows, 1, 2, 3) == 3)
                 .count();
-            assert_eq!(max, BACKLOG_DAYS, "rows={rows}");
+            assert_eq!(max, 22, "rows={rows}");
         }
     }
 }

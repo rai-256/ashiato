@@ -8,6 +8,10 @@ if ! command -v python3 >/dev/null 2>&1 && command -v python >/dev/null 2>&1; th
   python3() { python "$@"; }
 fi
 test_name=crash-restart
+# 本人の決めた値（Q12・design D10）。本体はこの名前だけを使い、自己試験が値を確かめる（review/code.md R10）
+fast_restart_wait_s=25      # 場面 1: 強制終了から起こすまで
+late_restart_wait_s=300     # 5 分後の場面: 強制終了から起こすまで
+notice_age_hours=7          # 場面 3: 積んだ時刻を古くする時間（6 時間の知らせを超える）
 xfail="$root/tools/runtime-tests/xfail.sh"
 work=
 
@@ -68,6 +72,11 @@ import json, sys
 data = json.load(open(sys.argv[1], encoding="utf-8"))
 sys.exit(0 if isinstance(data, dict) and isinstance(data.get("notified_at"), str) and data["notified_at"] else 1)
 PY
+}
+
+# 止まっていた期間の記録は、ちょうど 1 件（spec。0 件も 2 件も落とす。review/code.md R11）
+downtime_ok() {
+  [[ "${1:-}" == 1 ]]
 }
 
 collector_started_ok() {
@@ -192,7 +201,7 @@ db_now() {
 db_downtime() {
   local since=$1 device=${ASHIATO_CRASH_RESTART_DEVICE_ID:-}
   [[ -n "$device" && -n "$since" ]] || return 2
-  db_query "SELECT count(*) FROM core.event WHERE logical_source = 'c02-window' AND device_id = '$device' AND payload->>'kind' = 'powered-off' AND ingest_time >= '$since'::timestamptz"
+  db_query "SELECT count(*) FROM core.event WHERE logical_source = 'c02-window' AND device_id = '$device' AND payload->>'kind' = 'powered-off' AND ingest_time >= '$since'::timestamptz AND (payload->>'range_end')::timestamptz - (payload->>'at')::timestamptz >= interval '$((late_restart_wait_s * 4 / 5)) seconds'"
 }
 
 db_row_count() {
@@ -369,7 +378,7 @@ age_enqueue_ledger() {
   local native_dir
   native_dir=$(native_path "$state_dir")
   powershell.exe -NoProfile -NonInteractive -Command \
-    "\$path = '$(ps_quote "$(native_path "$state_dir/outbox.enq.jsonl")")'; \$at = (Get-Date).ToUniversalTime().AddHours(-7).ToString('o'); \$lines = @(Get-Content -LiteralPath \$path | ForEach-Object { \$e = \$_ | ConvertFrom-Json; \$e.at = \$at; \$e | ConvertTo-Json -Compress }); [IO.File]::WriteAllLines(\$path, \$lines, (New-Object Text.UTF8Encoding(\$false)))" \
+    "\$path = '$(ps_quote "$(native_path "$state_dir/outbox.enq.jsonl")")'; \$at = (Get-Date).ToUniversalTime().AddHours(-$notice_age_hours).ToString('o'); \$lines = @(Get-Content -LiteralPath \$path | ForEach-Object { \$e = \$_ | ConvertFrom-Json; \$e.at = \$at; \$e | ConvertTo-Json -Compress }); [IO.File]::WriteAllLines(\$path, \$lines, (New-Object Text.UTF8Encoding(\$false)))" \
     >/dev/null
   [[ -n "$native_dir" ]]
 }
@@ -414,16 +423,26 @@ run_windows() {
     echo '走らなかった（場面ごとの未送信が 400 件を超える）' >&2
     return 2
   }
-  seed_backlog "$state_dir" "$backlog_rows" || { echo '走らなかった（未送信を積むための試験用控えが無い）' >&2; return 2; }
+  # 場面 1 と 5 分後の場面も、場面 2 と同じく複数の束（1 束 200 件まで）になる件数を積み、最初の束が入り始めた所で
+  # 止める。1 束に収まる件数だと、止めた時点で全部入り終わっていても区別できない（review/code.md R11）
+  seed_backlog "$state_dir" "$backlog_rows" replace "$backlog_rows" || { echo '走らなかった（未送信を積むための試験用控えが無い）' >&2; return 2; }
   before=$(outbox_ids "$state_dir") || { echo '走らなかった（未送信の識別子を控えられない）' >&2; return 2; }
   [[ -n "$before" ]] || { echo '走らなかった（未送信の識別子を控えられない）' >&2; return 2; }
+  local rows_before
 
   # (1) 送信中の収集アプリを PID で終了し、25 秒後に起こす。断らずに見回りを続け、記録が欠けずに届く
   echo "== 場面: $scenario_fast"
+  # 基準の行数は起こす前に数える（起こした後だと、最初の束が先に入ると増えなくなる。review/code.md R16）
+  rows_before=$(db_row_count) || fail_scenario "$scenario_fast（DB を読めない）"
   owned_pid=$(start_collector "$collector" "$work/collector-first.out")
-  wait_for_rows_to_grow "$(db_row_count)" || fail_scenario "$scenario_fast（送り始めない）"
+  wait_for_rows_to_grow "$rows_before" || fail_scenario "$scenario_fast（送り始めない）"
   kill_owned_pid "$owned_pid" || fail_scenario "$scenario_fast（止められない）"
-  sleep 25
+  if after=$(db_ids); then
+    ids_remaining "$before" "$after" || skip_scenario "$scenario_fast: 止めた時点で控えが全部 DB にあった"
+  else
+    fail_scenario "$scenario_fast（DB を読めない）"
+  fi
+  sleep "$fast_restart_wait_s"
   seed_backlog "$state_dir" "$backlog_rows" append || fail_scenario "$scenario_fast（積めない）"
   before=$(printf '%s\n%s\n' "$before" "$(outbox_ids "$state_dir")")
   owned_pid=$(start_collector "$collector" "$work/collector-fast-restart.out")
@@ -440,23 +459,30 @@ run_windows() {
 
   # (1') 5 分おいて起こす。止まっていた期間の記録が 1 件残る
   echo "== 場面: $scenario_late"
-  seed_backlog "$state_dir" "$backlog_rows" || fail_scenario "$scenario_late（積めない）"
+  seed_backlog "$state_dir" "$backlog_rows" replace "$backlog_rows" || fail_scenario "$scenario_late（積めない）"
   before=$(outbox_ids "$state_dir") || fail_scenario "$scenario_late（控えられない）"
+  rows_before=$(db_row_count) || fail_scenario "$scenario_late（DB を読めない）"
   owned_pid=$(start_collector "$collector" "$work/collector-second.out")
-  wait_for_rows_to_grow "$(db_row_count)" || fail_scenario "$scenario_late（送り始めない）"
+  wait_for_rows_to_grow "$rows_before" || fail_scenario "$scenario_late（送り始めない）"
   kill_owned_pid "$owned_pid" || fail_scenario "$scenario_late（止められない）"
-  sleep 300
+  if after=$(db_ids); then
+    ids_remaining "$before" "$after" || skip_scenario "$scenario_late: 止めた時点で控えが全部 DB にあった"
+  else
+    fail_scenario "$scenario_late（DB を読めない）"
+  fi
+  sleep "$late_restart_wait_s"
   seed_backlog "$state_dir" "$backlog_rows" append || fail_scenario "$scenario_late（積めない）"
   before=$(printf '%s\n%s\n' "$before" "$(outbox_ids "$state_dir")")
   local restarted_at
   restarted_at=$(db_now) || fail_scenario "$scenario_late（DB を読めない）"
   owned_pid=$(start_collector "$collector" "$work/collector-late-restart.out")
-  wait_for_ids "$before" || true
+  # 残りの束は起動の直後と 5 分後の 2 契機で送る（場面 1 と同じ待ち）
+  wait_for_ids "$before" 420 || true
   wait_for_downtime "$restarted_at" || true
   after_late=$(db_ids) || fail_scenario "$scenario_late（DB を読めない）"
   duplicate=$(db_duplicates) || fail_scenario "$scenario_late（DB を読めない）"
   downtime=$(db_downtime "$restarted_at") || fail_scenario "$scenario_late（DB を読めない）"
-  collector_restart_ok "$(effective_before "$before" "$after_late")" "$after_late" "$duplicate" "$([[ "$downtime" =~ ^[0-9]+$ && "$downtime" -ge 1 ]] && echo 1 || echo 0)" 1 \
+  collector_restart_ok "$(effective_before "$before" "$after_late")" "$after_late" "$duplicate" "$(downtime_ok "$downtime" && echo 1 || echo 0)" 1 \
     || fail_scenario "$scenario_late（欠けか重複か止まっていた期間が無い: downtime=$downtime）"
   kill_owned_pid "$owned_pid" || true
 
@@ -467,7 +493,6 @@ run_windows() {
   seed_backlog "$state_dir" "$backlog_rows" replace "$backlog_rows" || fail_scenario "$scenario_server（積めない）"
   before=$(outbox_ids "$state_dir") || fail_scenario "$scenario_server（控えられない）"
   # 基準の行数は起こす前に数える（起こした後だと、最初の束が先に入ると増えなくなる）
-  local rows_before
   rows_before=$(db_row_count) || fail_scenario "$scenario_server（DB を読めない）"
   owned_pid=$(start_collector "$collector" "$work/collector-server.out")
   if wait_for_rows_to_grow "$rows_before"; then
@@ -551,6 +576,22 @@ EOF
   echo '== Scenario: 数分おいて起こしても記録が続き、止まっていた期間が残る'
   collector_restart_ok $'a\nb\nc' $'a\nb\nc\nd' 0 1 1 || return 1
   if collector_restart_ok $'a\nb\nc' $'a\nb\nc\nd' 0 0 1; then return 1; fi
+  # 止まっていた期間はちょうど 1 件（review/code.md R11）
+  downtime_ok 1 || return 1
+  for n in 0 2 '' x; do if downtime_ok "$n"; then echo "NG: 止まっていた期間 '$n' 件を通した" >&2; return 1; fi; done
+  # 本人の決めた値（Q12・D10）: 25 秒・5 分・7 時間（review/code.md R10）
+  [[ "$fast_restart_wait_s" == 25 && "$late_restart_wait_s" == 300 && "$notice_age_hours" == 7 ]] \
+    || { echo "NG: 待ちの値が本人の決めた値と違う（$fast_restart_wait_s・$late_restart_wait_s・$notice_age_hours）" >&2; return 1; }
+  local body
+  body=$(declare -f run_windows age_enqueue_ledger)
+  grep -Fq 'sleep "$fast_restart_wait_s"' <<<"$body" && grep -Fq 'sleep "$late_restart_wait_s"' <<<"$body" \
+    && grep -Fq 'AddHours(-$notice_age_hours)' <<<"$body" \
+    || { echo 'NG: 本体が待ちの値を使っていない' >&2; return 1; }
+  if grep -Eq 'sleep +[0-9]{2,}|AddHours\(-[0-9]' <<<"$body"; then echo 'NG: 本体に待ちの値が直に書いてある' >&2; return 1; fi
+  # 場面 1・5 分後・場面 2 は、起こす前に基準の行数を数え、止めた時点で控えが残ることを確かめる（review/code.md R11・R16）
+  [[ "$(grep -c 'wait_for_rows_to_grow "$rows_before"' <<<"$body")" == 3 ]] || { echo 'NG: 起こす前の基準で待たない場面がある' >&2; return 1; }
+  if grep -q 'wait_for_rows_to_grow "$(db_row_count)"' <<<"$body"; then echo 'NG: 起こした後に基準を数えている' >&2; return 1; fi
+  [[ "$(grep -c 'ids_remaining "$before" "$after"' <<<"$body")" == 3 ]] || { echo 'NG: 止めた時点の控えを見ない場面がある' >&2; return 1; }
   echo '== Scenario: 取り込みの最中にサーバを強制終了して起こし直しても、欠けも重複も無く届く'
   server_restart_ok $'a\nb\nc' $'a\nb\nc' 0 || return 1
   if server_restart_ok $'a\nb\nc' $'a\nb\nc' 1; then return 1; fi
@@ -594,6 +635,12 @@ PY
   CRASH_RESTART_CALLS="$calls" PATH="$fake_bin:$PATH" kill_owned_pid 123 || return 1
   grep -Fxq '/F /PID 123' "$calls" || return 1
   if grep -q '/IM' "$calls"; then return 1; fi
+  # 本体はプロセスの名前で終了させない。入口は本番の守りを最初に呼ぶ（review/code.md R10）
+  body=$(declare -f run_windows kill_owned_pid cleanup)
+  if grep -Eiq 'taskkill(\.exe)?[^|;]*/IM|Stop-Process[^|;]*-Name' <<<"$body"; then echo 'NG: 名前で終了させる行がある' >&2; return 1; fi
+  local first
+  first=$(grep -nE 'runtime_guard|extract_zip|sc\.exe|start_collector|taskkill' <<<"$(declare -f run_windows)" | head -n 1)
+  [[ "$first" == *'runtime_guard || return'* ]] || { echo "NG: 入口で本番の守りを最初に呼んでいない（$first）" >&2; return 1; }
   echo 'OK: crash-restart self-test'
 )
 

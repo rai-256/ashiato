@@ -51,7 +51,11 @@ EOF
   [[ "$(wc -l <"$work/output")" == 1 ]] || { echo 'guard self-test: reason is not one line' >&2; return 1; }
 
   echo '== Scenario: 開発版のサービスだけが登録された PC でも、入れる試験を断る'
-  run_guard ashiato-server-dev '' test-user 3
+  # 守る 4 つのサービスを 1 つずつ登録して確かめる（1 つでも見なくなれば落ちる。review/code.md R10）
+  local one
+  for one in ashiato-server ashiato-db ashiato-server-dev ashiato-db-dev; do
+    run_guard "$one" '' test-user 3 || { echo "guard self-test: $one だけが登録された PC を断らない" >&2; return 1; }
+  done
 
   echo '== Scenario: Windows Sandbox の中では、本番の守りは断らない'
   run_guard ashiato-server '' WDAGUtilityAccount 0
@@ -86,10 +90,10 @@ EOF
     USERNAME=test-user GUARD_CALLS="$calls" \
     "$guard_root/tools/release/soak-install.sh" "$work/server.zip" "$work/collector.zip") >"$work/soak.out" 2>&1 || rc=$?
   [[ "$rc" == 3 ]] || { echo "guard self-test: soak-install rc=$rc" >&2; return 1; }
-  ! grep -Eq '^(msiexec\.exe|taskkill\.exe|icacls\.exe) |^sc\.exe create ' "$calls" || {
+  if grep -Eq '^(msiexec\.exe|taskkill\.exe|icacls\.exe) |^sc\.exe create ' "$calls"; then
     echo 'guard self-test: install or stop command was called after the guard' >&2
     return 1
-  }
+  fi
   echo 'OK: runtime guard self-test'
 }
 

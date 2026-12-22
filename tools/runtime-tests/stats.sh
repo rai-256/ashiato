@@ -13,23 +13,61 @@ db_password=''
 stderr_file=''
 stdout_file=''
 
+prefix=ashiato-runtime-stats-
+
+# 消せたかを確かめる。残れば名前を出し、終了コードを 0 以外にする（review/code.md R15）
 cleanup() {
-  [ -z "$container" ] || docker rm -f "$container" >/dev/null 2>&1 || true
-  [ -z "$volume" ] || docker volume rm "$volume" >/dev/null 2>&1 || true
+  local rc=$? left=''
+  if [ -n "$container" ]; then
+    docker rm -f "$container" >/dev/null 2>&1 || true
+    if docker ps -a --format '{{.Names}}' 2>/dev/null | grep -Fxq "$container"; then left="$left コンテナ $container"; fi
+  fi
+  if [ -n "$volume" ]; then
+    docker volume rm "$volume" >/dev/null 2>&1 || true
+    if docker volume ls --format '{{.Name}}' 2>/dev/null | grep -Fxq "$volume"; then left="$left volume $volume"; fi
+  fi
   [ -z "$stderr_file" ] || rm -f "$stderr_file"
   [ -z "$stdout_file" ] || rm -f "$stdout_file"
   [ -z "$work" ] || rm -rf "$work"
+  if [ -n "$left" ]; then
+    echo "後始末: 消せなかった:$left（本番の写しが残っている。docker rm -f / docker volume rm で消す）" >&2
+    [ "$rc" -ne 0 ] || rc=1
+  fi
+  exit "$rc"
 }
 trap cleanup EXIT
+# 強制終了（KILL）は trap が走らない。次の実行の最初に、持ち主のプロセスが居ない残りを消して知らせる（review/code.md R15）
+sweep_leftovers() {
+  local name pid left=0
+  while IFS= read -r name; do
+    [ -n "$name" ] || continue
+    pid=${name#"$prefix"}
+    [[ "$pid" =~ ^[0-9]+$ ]] || continue
+    [ "$pid" != "$$" ] || continue
+    ! kill -0 "$pid" 2>/dev/null || continue
+    echo "前の実行の残りを消す: $name" >&2
+    docker rm -f "$name" >/dev/null 2>&1 || true
+    docker volume rm "$name" >/dev/null 2>&1 || true
+    if docker ps -a --format '{{.Names}}' | grep -Fxq "$name" \
+      || docker volume ls --format '{{.Name}}' | grep -Fxq "$name"; then
+      echo "前の実行の残りを消せない: $name" >&2; left=1
+    fi
+  done < <({ docker ps -a --format '{{.Names}}'; docker volume ls --format '{{.Name}}'; } 2>/dev/null \
+    | grep "^$prefix" | sort -u)
+  [ "$left" -eq 0 ] || exit 1
+}
 
 die_usage() {
   echo "使い方: $script_path <写しの置き場> | --self-test | --check-volumes <ファイル>" >&2
   exit 2
 }
 
+# psql の VERBOSITY=sqlstate は `ERROR:  42883`（標準入力なら `psql:<stdin>:N: ERROR:  42883`）の形で書く。
+# 裸の 5 文字の行は古い形の保険（review/code.md R18）
 sqlstate() {
   local file=$1
-  grep -E '^[0-9A-Z]{5}$' "$file" | head -n 1 || true
+  { grep -oE '(ERROR|FATAL|PANIC): +[0-9A-Z]{5}( |$)' "$file" | sed -E 's/^[A-Z]+: +([0-9A-Z]{5}).*$/\1/' | head -n 1
+    grep -E '^[0-9A-Z]{5}$' "$file"; } 2>/dev/null | head -n 1 || true
 }
 
 fail_stage() {
@@ -47,7 +85,9 @@ fail_stage() {
 wait_for_db() {
   local i
   for i in $(seq 1 120); do
-    if docker exec "$container" pg_isready -q -U postgres -d postgres; then
+    # TCP で待つ。postgres の image は初期化の一時サーバを unix socket だけで起こして止めるので、
+    # socket で待つと一時サーバに「準備ができた」と答えられ、止まる間に問い合わせが落ちる（review/code.md R3）
+    if docker exec "$container" pg_isready -q -h 127.0.0.1 -U postgres -d postgres; then
       return 0
     fi
     [ "$i" -lt 120 ] || return 1
@@ -67,11 +107,12 @@ SQL
 }
 
 start_database() {
-  db_password="stats-password-$$"
-  container="ashiato-runtime-stats-$$"
-  volume="ashiato-runtime-stats-$$"
+  # 合言葉は推測できない値にし、コンテナは網に載せない（docker exec と docker cp だけで使う。review/code.md R14）
+  db_password="$(od -An -v -tx1 -N24 /dev/urandom | tr -d ' \n')"
+  container="$prefix$$"
+  volume="$prefix$$"
   docker volume create "$volume" >/dev/null
-  docker run -d --name "$container" -e POSTGRES_PASSWORD="$db_password" \
+  docker run -d --network none --name "$container" -e POSTGRES_PASSWORD="$db_password" \
     -v "$volume:/var/lib/postgresql/data" "$image" >/dev/null
   wait_for_db || { : >"$stderr_file"; echo "DB が応えない" >&2; exit 1; }
 }
@@ -97,8 +138,8 @@ restore_dump() {
     docker rm -f "$container" >/dev/null 2>&1 || true
     docker volume rm "$volume" >/dev/null 2>&1 || true
     docker volume create "$volume" >/dev/null
-    container="ashiato-runtime-stats-$$"
-    docker run -d --name "$container" -v "$volume:/var/lib/postgresql/data" \
+    container="$prefix$$"
+    docker run -d --network none --name "$container" -v "$volume:/var/lib/postgresql/data" \
       --entrypoint sleep "$image" infinity >/dev/null 2>"$stderr_file" || fail_stage "戻し" "$stderr_file"
     local dir
     for dir in "${dirs[@]}"; do
@@ -112,7 +153,7 @@ restore_dump() {
     docker exec "$container" sh -c 'chown -R postgres:postgres /var/lib/postgresql/data && chmod 700 /var/lib/postgresql/data' \
       >"$stdout_file" 2>"$stderr_file" || fail_stage "戻し" "$stderr_file"
     docker rm -f "$container" >/dev/null 2>&1 || true
-    docker run -d --name "$container" -v "$volume:/var/lib/postgresql/data" "$image" >/dev/null \
+    docker run -d --network none --name "$container" -v "$volume:/var/lib/postgresql/data" "$image" >/dev/null \
       2>"$stderr_file" || fail_stage "戻し" "$stderr_file"
     wait_for_db || fail_stage "戻し" "$stderr_file"
     return 0
@@ -176,6 +217,7 @@ SELECT jsonb_build_object(
 run_stats() {
   local copy=$1 json state_dir state_file
   [ -e "$copy" ] || { echo "戻し: 写しが無い" >&2; exit 2; }
+  sweep_leftovers
   work="$(mktemp -d "${TMPDIR:-/tmp}/ashiato-stats.XXXXXX")"
   stderr_file="$work/stderr"
   stdout_file="$work/stdout"
@@ -189,10 +231,17 @@ run_stats() {
   printf '%s\n' "$json"
 }
 
+# 量の 6 つの名前と統計の日付（design D8・D19）。どれも 1 回ずつ要り、ほかの名前は置かない（review/code.md R10）
+volume_keys='PC_BACKLOG_ROWS PC_BODY_P50_BYTES PC_BODY_P95_BYTES PC_BODY_MAX_BYTES PC_DAY_BYTES PHONE_UNSENT_ROWS STATS_DATE'
+
 check_volumes() {
-  local file=$1 line key value
+  local file=$1 line key value seen=' ' want
   [ -f "$file" ] || { echo "volumes.env が無い: $file" >&2; exit 1; }
   while IFS= read -r line || [ -n "$line" ]; do
+    key=${line%%=*}
+    if [[ " $volume_keys " != *" $key "* ]]; then echo "volumes.env に知らない名前: $key" >&2; exit 1; fi
+    if [[ "$seen" == *" $key "* ]]; then echo "volumes.env に同じ名前が 2 回: $key" >&2; exit 1; fi
+    seen="$seen$key "
     [ -n "$line" ] || { echo "volumes.env の空行" >&2; exit 1; }
     if [[ "$line" == STATS_DATE=* ]]; then
       value=${line#STATS_DATE=}
@@ -206,6 +255,9 @@ check_volumes() {
       exit 1
     fi
   done <"$file"
+  for want in $volume_keys; do
+    [[ "$seen" == *" $want "* ]] || { echo "volumes.env に $want が無い" >&2; exit 1; }
+  done
 }
 
 assert_numbers_only() {
@@ -227,6 +279,8 @@ self_test() {
   stderr_file="$work/self-stderr"
   stdout_file="$work/self-stdout"
   start_database
+  [ "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$container")" = none ] \
+    || { echo "自己試験: 使い捨ての DB が網に載っている" >&2; exit 1; }
   run_psql "CREATE SCHEMA core;
 CREATE TABLE core.event (logical_source text NOT NULL, event_time timestamptz NOT NULL, raw jsonb NOT NULL);
 INSERT INTO core.event VALUES
@@ -305,7 +359,9 @@ PY
   if HOME="$self_work/home" XDG_STATE_HOME='' "$script_path" "$broken" >"$out" 2>"$err"; then
     echo "自己試験: 壊れた集計が通った" >&2; exit 1
   fi
-  grep -Eq '^集計: [0-9A-Z]{5}$' "$err" || { echo "自己試験: SQLSTATE が無い" >&2; exit 1; }
+  grep -Eq '^集計: [0-9A-Z]{5}$' "$err" || { echo "自己試験: SQLSTATE が無い" >&2; cat "$err" >&2; exit 1; }
+  # 代わりの XX000 ではなく、本当のエラーの種類（text に AT TIME ZONE は 42883）を出す（review/code.md R18）
+  grep -qx '集計: 42883' "$err" || { echo "自己試験: 本当の SQLSTATE を出さない" >&2; cat "$err" >&2; exit 1; }
   ! grep -Eq "$secret|not-a-number-row-value" "$out" "$err" || { echo "自己試験: エラーの値が漏れた" >&2; exit 1; }
 
   out="$work/chain.out"; err="$work/chain.err"
@@ -313,15 +369,43 @@ PY
     || { cat "$err" >&2; exit 1; }
   grep -q '"stats_date"' "$out" || { echo "自己試験: 鎖の復元結果に日付が無い" >&2; exit 1; }
 
+  # 強制終了（KILL）で残った写しを、次の実行が消して知らせる。動いている間、DB は網に載らない（design D23・D24（仮）。review/code.md R14・R15）
+  local killed_pid killed_name i
+  HOME="$self_work/home-kill" XDG_STATE_HOME='' "$script_path" "$dump" >"$work/kill.out" 2>"$work/kill.err" &
+  killed_pid=$!
+  killed_name="$prefix$killed_pid"
+  for i in $(seq 1 120); do
+    [ "$(docker inspect -f '{{.State.Running}}' "$killed_name" 2>/dev/null)" != true ] || break
+    sleep 0.5
+  done
+  [ "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$killed_name" 2>/dev/null)" = none ] \
+    || { echo "自己試験: 統計の DB が網に載っている（$killed_name）" >&2; kill -KILL "$killed_pid" 2>/dev/null; exit 1; }
+  kill -KILL "$killed_pid"; wait "$killed_pid" 2>/dev/null || true
+  docker ps -a --format '{{.Names}}' | grep -Fxq "$killed_name" \
+    || { echo "自己試験: 強制終了で残る形を作れない" >&2; exit 1; }
+  out="$work/sweep.out"; err="$work/sweep.err"
+  (HOME="$self_work/home" XDG_STATE_HOME='' "$script_path" "$dump" >"$out" 2>"$err") || { cat "$err" >&2; exit 1; }
+  grep -Fxq "前の実行の残りを消す: $killed_name" "$err" \
+    || { echo "自己試験: 前の実行の残りを知らせない" >&2; cat "$err" >&2; exit 1; }
+  if docker ps -a --format '{{.Names}}' | grep -Fxq "$killed_name" \
+    || docker volume ls --format '{{.Name}}' | grep -Fxq "$killed_name"; then
+    echo "自己試験: 前の実行の残りを消さない" >&2; exit 1
+  fi
+
   valid_vol="$work/volumes.valid"
   cp tools/runtime-tests/volumes.env "$valid_vol"
   check_volumes "$valid_vol"
   for invalid_vol in \
-    "$work/volumes-too-many-digits" "$work/volumes-bad-date" "$work/volumes-source-row"; do
+    "$work/volumes-too-many-digits" "$work/volumes-bad-date" "$work/volumes-source-row" \
+    "$work/volumes-empty" "$work/volumes-no-date" "$work/volumes-only-rows" "$work/volumes-twice"; do
     case "$invalid_vol" in
-      *too-many*) printf 'PC_BACKLOG_ROWS=14500\n' >"$invalid_vol" ;;
-      *bad-date*) printf 'STATS_DATE=2026-2-5\n' >"$invalid_vol" ;;
-      *) printf 'source-a=12\n' >"$invalid_vol" ;;
+      *too-many*) sed 's/^PC_BACKLOG_ROWS=.*/PC_BACKLOG_ROWS=14500/' "$valid_vol" >"$invalid_vol" ;;
+      *bad-date*) sed 's/^STATS_DATE=.*/STATS_DATE=2026-2-5/' "$valid_vol" >"$invalid_vol" ;;
+      *source-row*) { cat "$valid_vol"; printf 'source-a=12\n'; } >"$invalid_vol" ;;
+      *empty) : >"$invalid_vol" ;;
+      *no-date) grep -v '^STATS_DATE=' "$valid_vol" >"$invalid_vol" ;;
+      *only-rows) printf 'PC_BACKLOG_ROWS=10\n' >"$invalid_vol" ;;
+      *twice) { cat "$valid_vol"; grep '^PHONE_UNSENT_ROWS=' "$valid_vol"; } >"$invalid_vol" ;;
     esac
     if (check_volumes "$invalid_vol" >/dev/null 2>&1); then
       echo "自己試験: 不正な volumes.env を通した: $invalid_vol" >&2

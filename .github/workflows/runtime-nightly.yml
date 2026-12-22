@@ -40,6 +40,7 @@ jobs:
           rc=$?
           set -e
           printf '%s\n' "$rc" >"$RUNNER_TEMP/runtime-volume-pc/rc"
+          tools/runtime-tests/report.sh stage "$RUNNER_TEMP/runtime-volume-pc/log" >"$RUNNER_TEMP/runtime-volume-pc/stage"
           echo "| volume-pc | $rc |" >>"$GITHUB_STEP_SUMMARY"
           echo >>"$GITHUB_STEP_SUMMARY"
           tools/runtime-tests/xfail.sh list >>"$GITHUB_STEP_SUMMARY"
@@ -52,7 +53,62 @@ jobs:
         shell: bash
         run: exit "$(cat "$RUNNER_TEMP/runtime-volume-pc/rc" 2>/dev/null || echo 2)"
 
+  # 本物の量（PHONE_UNSENT_ROWS）。送り切る待ちは 1 件 30 ミリ秒（290,000 件で 145 分。Ch46VolumeInstrumentedTest の
+  # deliveryWaitMs）で、組み立てとエミュレータの起動を足して上限を 180 分にする（design D20（仮）・review/code.md R2）
   volume-android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with: { persist-credentials: false }
+      - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+          cache-dependency-path: |
+            collector-android/**/*.gradle.kts
+            collector-android/**/*.lockfile
+            collector-android/gradle/wrapper/gradle-wrapper.properties
+      - name: KVM を使えるようにする
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@c9c93e6ba9c4194322e114c40970d5983d9a07cc # v2.38.0
+        continue-on-error: true
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          disable-animations: true
+          disk-size: 6000M
+          working-directory: collector-android
+          script: >-
+            bash -c 'mkdir -p "$RUNNER_TEMP/runtime-volume-android"; set +e; ../tools/runtime-tests/volume-android.sh >"$RUNNER_TEMP/runtime-volume-android/log" 2>&1; rc=$?; set -e; printf "%s\n" "$rc" >"$RUNNER_TEMP/runtime-volume-android/rc"; ../tools/runtime-tests/report.sh stage "$RUNNER_TEMP/runtime-volume-android/log" >"$RUNNER_TEMP/runtime-volume-android/stage"; echo "| volume-android | $rc |" >>"$GITHUB_STEP_SUMMARY"; echo >>"$GITHUB_STEP_SUMMARY"; ../tools/runtime-tests/xfail.sh list >>"$GITHUB_STEP_SUMMARY"'
+      - id: test
+        if: always()
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/runtime-volume-android"
+          if [[ ! -f "$RUNNER_TEMP/runtime-volume-android/rc" ]]; then
+            printf '2\n' >"$RUNNER_TEMP/runtime-volume-android/rc"
+          fi
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: runtime-volume-android
+          path: ${{ runner.temp }}/runtime-volume-android
+      - if: always()
+        shell: bash
+        run: exit "$(cat "$RUNNER_TEMP/runtime-volume-android/rc" 2>/dev/null || echo 2)"
+
+  # 判定まで届く件数（2,000 件）の携帯の試験。本物の量が起動の不具合（#553）で判定に届かない間も、CH33 の型
+  # （期限を過ぎた未送信を捨てる）を毎晩見る。2,000 件は今の版で MainActivity 経由の起動が通り、戻した版で落ちた件数
+  # （evidence/reverted.md の CH33）。送り切る待ちは 10 分（deliveryWaitMs の下限）（design D20（仮）・review/code.md R2）
+  volume-android-reach:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -84,23 +140,23 @@ jobs:
           disk-size: 6000M
           working-directory: collector-android
           script: >-
-            bash -c 'mkdir -p "$RUNNER_TEMP/runtime-volume-android"; set +e; ../tools/runtime-tests/volume-android.sh >"$RUNNER_TEMP/runtime-volume-android/log" 2>&1; rc=$?; set -e; printf "%s\n" "$rc" >"$RUNNER_TEMP/runtime-volume-android/rc"; echo "| volume-android | $rc |" >>"$GITHUB_STEP_SUMMARY"; echo >>"$GITHUB_STEP_SUMMARY"; ../tools/runtime-tests/xfail.sh list >>"$GITHUB_STEP_SUMMARY"'
+            bash -c 'mkdir -p "$RUNNER_TEMP/runtime-volume-android-reach"; set +e; ../tools/runtime-tests/volume-android.sh --rows 2000 >"$RUNNER_TEMP/runtime-volume-android-reach/log" 2>&1; rc=$?; set -e; printf "%s\n" "$rc" >"$RUNNER_TEMP/runtime-volume-android-reach/rc"; ../tools/runtime-tests/report.sh stage "$RUNNER_TEMP/runtime-volume-android-reach/log" >"$RUNNER_TEMP/runtime-volume-android-reach/stage"; echo "| volume-android-reach | $rc |" >>"$GITHUB_STEP_SUMMARY"; echo >>"$GITHUB_STEP_SUMMARY"; ../tools/runtime-tests/xfail.sh list >>"$GITHUB_STEP_SUMMARY"'
       - id: test
         if: always()
         shell: bash
         run: |
-          mkdir -p "$RUNNER_TEMP/runtime-volume-android"
-          if [[ ! -f "$RUNNER_TEMP/runtime-volume-android/rc" ]]; then
-            printf '2\n' >"$RUNNER_TEMP/runtime-volume-android/rc"
+          mkdir -p "$RUNNER_TEMP/runtime-volume-android-reach"
+          if [[ ! -f "$RUNNER_TEMP/runtime-volume-android-reach/rc" ]]; then
+            printf '2\n' >"$RUNNER_TEMP/runtime-volume-android-reach/rc"
           fi
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: runtime-volume-android
-          path: ${{ runner.temp }}/runtime-volume-android
+          name: runtime-volume-android-reach
+          path: ${{ runner.temp }}/runtime-volume-android-reach
       - if: always()
         shell: bash
-        run: exit "$(cat "$RUNNER_TEMP/runtime-volume-android/rc" 2>/dev/null || echo 2)"
+        run: exit "$(cat "$RUNNER_TEMP/runtime-volume-android-reach/rc" 2>/dev/null || echo 2)"
 
   crash-restart:
     runs-on: windows-latest
@@ -175,10 +231,12 @@ jobs:
           set +e
           server_zip=$(find "$RUNNER_TEMP/runtime-package" -maxdepth 1 -name 'ashiato-server-*.zip' -print -quit)
           collector_zip=$(find "$RUNNER_TEMP/runtime-package" -maxdepth 1 -name 'ashiato-collector-windows-*.zip' -print -quit)
-          tools/runtime-tests/crash-restart.sh "$server_zip" "$collector_zip"
-          rc=$?
+          # ログは artifact に入れない（job のログの伏せ字は artifact には効かない）。段の名前の 1 行だけを渡す
+          tools/runtime-tests/crash-restart.sh "$server_zip" "$collector_zip" 2>&1 | tee "$RUNNER_TEMP/crash-restart.log"
+          rc=${PIPESTATUS[0]}
           set -e
           printf '%s\n' "$rc" >"$RUNNER_TEMP/runtime-crash-restart/rc"
+          tools/runtime-tests/report.sh stage "$RUNNER_TEMP/crash-restart.log" >"$RUNNER_TEMP/runtime-crash-restart/stage"
           echo "| crash-restart | $rc |" >>"$GITHUB_STEP_SUMMARY"
           echo >>"$GITHUB_STEP_SUMMARY"
           tools/runtime-tests/xfail.sh list >>"$GITHUB_STEP_SUMMARY"
@@ -192,7 +250,7 @@ jobs:
         run: exit "$(cat "$RUNNER_TEMP/runtime-crash-restart/rc" 2>/dev/null || echo 2)"
 
   issues:
-    needs: [volume-pc, volume-android, crash-restart]
+    needs: [volume-pc, volume-android, volume-android-reach, crash-restart]
     if: always() && github.event_name == 'schedule'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -216,6 +274,13 @@ jobs:
         with:
           name: runtime-volume-android
           path: ${{ runner.temp }}/runtime-results/volume-android
+      - name: volume-android-reach の結果を取得
+        if: always()
+        continue-on-error: true
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: runtime-volume-android-reach
+          path: ${{ runner.temp }}/runtime-results/volume-android-reach
       - name: crash-restart の結果を取得
         if: always()
         continue-on-error: true
@@ -229,6 +294,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VOLUME_PC_RESULT: ${{ needs.volume-pc.result }}
           VOLUME_ANDROID_RESULT: ${{ needs.volume-android.result }}
+          VOLUME_ANDROID_REACH_RESULT: ${{ needs.volume-android-reach.result }}
           CRASH_RESTART_RESULT: ${{ needs.crash-restart.result }}
         run: |
           set -Eeuo pipefail
@@ -236,13 +302,18 @@ jobs:
           for spec in \
             "volume-pc|$VOLUME_PC_RESULT|$RUNNER_TEMP/runtime-results/volume-pc/rc" \
             "volume-android|$VOLUME_ANDROID_RESULT|$RUNNER_TEMP/runtime-results/volume-android/rc" \
+            "volume-android-reach|$VOLUME_ANDROID_REACH_RESULT|$RUNNER_TEMP/runtime-results/volume-android-reach/rc" \
             "crash-restart|$CRASH_RESTART_RESULT|$RUNNER_TEMP/runtime-results/crash-restart/rc"; do
             IFS='|' read -r name job_result rc_file <<<"$spec"
             rc=2
             [[ -f "$rc_file" ]] && rc=$(tr -d '[:space:]' <"$rc_file")
+            # 段の名前は各試験の job が artifact に書いた 1 行（review/code.md R6）。job が結果を残せなければその旨
+            stage="job が結果を残さなかった（$job_result）"
+            stage_file="${rc_file%/rc}/stage"
+            [[ -s "$stage_file" ]] && stage=$(head -n 1 "$stage_file")
             if [[ "$rc" == 1 ]]; then
-              tools/runtime-tests/report.sh "$name" failed nightly "$url"
+              tools/runtime-tests/report.sh "$name" failed "$stage" "$url"
             elif [[ "$rc" == 2 || "$job_result" != success ]]; then
-              tools/runtime-tests/report.sh "$name" not-run nightly "$url"
+              tools/runtime-tests/report.sh "$name" not-run "$stage" "$url"
             fi
           done

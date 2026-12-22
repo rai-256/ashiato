@@ -5,6 +5,7 @@ root=$(cd "$(dirname "$0")/../.." && pwd)
 test_name=volume-android
 xfail="$root/tools/runtime-tests/xfail.sh"
 work=
+fail_stage=''
 
 cleanup() {
   emu_stop_own 2>/dev/null || true
@@ -23,10 +24,17 @@ rows_ok() {
 }
 
 # 印を当てる前の rc を 1 行出してから印を当てる（10.2 の証跡はこの行の rc を写す。design D17）。
+# 落ちた段を印に渡す。印が受けるのは表に書いた落ち方（Input dispatching timed out）だけで、件数や捨てた数の
+# 違いは印があっても落ちる（design D20（仮）・review/code.md R2）
 finish() {
   local rc=$1
   echo "試験の rc=$rc"
-  "$xfail" apply "$test_name" "$rc"
+  "$xfail" apply "$test_name" "$rc" "$fail_stage"
+}
+
+failed() {
+  fail_stage=$1
+  echo "落ちた（$1）" >&2
 }
 
 self_test() {
@@ -55,6 +63,31 @@ self_test() {
     echo "self-test: 印のある表で試験の rc=0 の行と印の判定が出ない（rc=$rc）" >&2
     return 1
   }
+  # 印は Input dispatching timed out の落ちだけを受け、件数の違い・捨てた件数の落ちは印があっても rc=1（review/code.md R2）
+  table=$(mktemp "${TMPDIR:-/tmp}/ashiato-volume-android-xfail.XXXXXX")
+  printf 'volume-android\t#1\tflaky\tInput dispatching timed out\n' >"$table"
+  rc=0
+  out=$(RUNTIME_TESTS_XFAIL_FILE="$table"; export RUNTIME_TESTS_XFAIL_FILE
+    failed '携帯の未送信の件数または捨てた件数が期待と違う' 2>/dev/null; finish 1 2>&1) || rc=$?
+  [[ "$rc" == 1 ]] && grep -q '印の受けない落ち方' <<<"$out" || {
+    rm -f "$table"; echo "self-test: 件数の違いを印が受けた（rc=$rc）" >&2; return 1
+  }
+  rc=0
+  out=$(RUNTIME_TESTS_XFAIL_FILE="$table"; export RUNTIME_TESTS_XFAIL_FILE
+    failed 'MainActivity が Input dispatching timed out で応答しない' 2>/dev/null; finish 1 2>&1) || rc=$?
+  rm -f "$table"
+  [[ "$rc" == 0 ]] && grep -q '既知の失敗 #1' <<<"$out" || {
+    echo "self-test: 起動が応えない落ちを印が受けない（rc=$rc）" >&2; return 1
+  }
+  # 本物の表の印も、起動が応えない落ちだけを受ける
+  grep -qP '^volume-android\t#[0-9]+\tflaky\tInput dispatching timed out$' "$root/tools/runtime-tests/xfail.txt" || {
+    echo 'self-test: xfail.txt の volume-android の印が受ける落ち方を限っていない' >&2; return 1
+  }
+
+  echo '== Scenario: 携帯の量の試験は、利用者と同じ起動の画面を開いて起こし、送信のサービスを直に起こさない'
+  local kt=$root/collector-android/app/src/androidTest/kotlin/dev/ashiato/collector/Ch46VolumeInstrumentedTest.kt
+  grep -q 'launchMainSkippingSetup()' "$kt" || { echo 'self-test: MainActivity を開いて起こしていない' >&2; return 1; }
+  if grep -nE 'start(Foreground)?Service\(' "$kt"; then echo 'self-test: 送信のサービスを直に起こしている' >&2; return 1; fi
   echo 'OK: volume-android self-test'
 }
 
@@ -114,17 +147,17 @@ run_volume() {
     -e class dev.ashiato.collector.Ch46VolumeInstrumentedTest \
     -e ashiatoVolumeRows "$expected" \
     dev.ashiato.collector.test/androidx.test.runner.AndroidJUnitRunner) || {
-    echo '落ちた（計測テストを起こせない）' >&2
+    failed '計測テストを起こせない'
     printf '%s\n' "$output" >&2
     return 1
   }
   printf '%s\n' "$output"
   if grep -q 'Input dispatching timed out' <<<"$output"; then
-    echo '落ちた（MainActivity が Input dispatching timed out で応答しない）' >&2
+    failed 'MainActivity が Input dispatching timed out で応答しない'
     return 1
   fi
   if ! grep -q '^OK (1 test)' <<<"$output"; then
-    echo '落ちた（携帯の未送信の件数または捨てた件数が期待と違う）' >&2
+    failed '携帯の未送信の件数または捨てた件数が期待と違う'
     return 1
   fi
 }

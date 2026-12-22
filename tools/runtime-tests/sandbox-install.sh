@@ -13,7 +13,7 @@ work=
 trap '[ -z "$work" ] || { [ -z "${RUNTIME_TESTS_KEEP:-}" ] || cp -r "$work" "$RUNTIME_TESTS_KEEP"/ 2>/dev/null || true; rm -rf "$work"; }' EXIT
 gh_bin() { local v; v=$(printenv RUNTIME_TESTS_GH || true); [ -n "$v" ] || v=gh; printf '%s' "$v"; }
 
-usage() { echo "使い方: $0 [<commit>] [--zips <置き場>] [--path fresh|upgrade|both] [--prev-zips <置き場>] [--commit <sha>] [--no-report] | --self-test" >&2; exit 2; }
+usage() { echo "使い方: $0 [<commit>] [--zips <置き場>] [--upgrade-zips <置き場>] [--path fresh|upgrade|both] [--prev-zips <置き場>] [--commit <sha>] [--no-report] | --self-test" >&2; exit 2; }
 manifest_ok() { grep -Fqx 'pgsql/bin/vcruntime140_1.dll' "$1" || grep -Fqx 'vcruntime140_1.dll' "$1"; }
 server_zip() { compgen -G "$1/ashiato-server-*-windows-x86_64.zip" | head -n 1; }
 manifest_ok_zip() { local zip=$1 manifest=$2; zipinfo -1 "$zip" >"$manifest" 2>/dev/null && manifest_ok "$manifest"; }
@@ -98,13 +98,41 @@ previous_release() {
   [ -n "$best" ] && printf '%s\n' "$best"
 }
 
+# その commit の ci の workflow の成功した run（ほかの workflow の run は配る zip を持たない。review/code.md R8・R17）
+ci_run_for() {
+  local commit=$1 g; g=$(gh_bin)
+  "$g" run list --commit "$commit" --workflow ci.yml --json databaseId,conclusion \
+    --jq '.[] | select(.conclusion == "success") | .databaseId' | head -n 1
+}
+# 配る zip を <dest> に、更新の経路に使う試験の組み立て（zip・署名ファイル・試験の公開鍵）を <upgrade_dest> に落とす
 download_commit_zips() {
-  local commit=$1 dest=$2 g run; g=$(gh_bin)
-  run=$("$g" run list --commit "$commit" --json databaseId,conclusion --jq '.[] | select(.conclusion == "success") | .databaseId' | head -n 1) || return 1
+  local commit=$1 dest=$2 upgrade_dest=${3:-} g run; g=$(gh_bin)
+  run=$(ci_run_for "$commit") || return 1
   [ -n "$run" ] || return 1; mkdir -p "$dest"
   "$g" run download "$run" --name package-windows-release --dir "$dest" >/dev/null
+  if [ -n "$upgrade_dest" ]; then
+    mkdir -p "$upgrade_dest"
+    "$g" run download "$run" --name package-windows-test-new --dir "$upgrade_dest" >/dev/null || true
+    "$g" run download "$run" --name package-windows-test-label-keys --dir "$upgrade_dest" >/dev/null || true
+  fi
   compgen -G "$dest/ashiato-server-*-windows-x86_64.zip" >/dev/null &&
     compgen -G "$dest/ashiato-collector-windows-*.zip" >/dev/null
+}
+
+# 更新の経路に使う試験の組み立ての署名ファイルと試験の公開鍵を、Sandbox に渡す置き場 <out> へ並べる（design D22（仮）・
+# review/code.md R1）。正式版の系統（前の版）が入った Windows には、ラベルの署名の無い組み立ては入らない（ST64 の守り）。
+# 配る zip は署名ファイルを持たず、本物の鍵はここに無いので、CI の試験の組み立て（package.sh windows … --test-build。
+# 使い捨ての鍵で署名する）で更新する。公開鍵は 32 バイトの 16 進（test-label-env.sh と同じ形）で out/label-test-pubkey.hex に書く
+upgrade_label_inputs() {
+  local dir=$1 out=$2 sig key hex
+  sig=$(compgen -G "$dir/ashiato-label-*-build.sig" | head -n 1 || true)
+  [ -n "$sig" ] || { echo '更新に使う試験の組み立ての署名ファイルが無い'; return 1; }
+  key=$(compgen -G "$dir/*.label-test-key.pub" | head -n 1 || true)
+  [ -n "$key" ] || [ ! -f "$dir.label-test-key.pub" ] || key=$dir.label-test-key.pub
+  [ -n "$key" ] || { echo '更新に使う試験の組み立ての公開鍵が無い'; return 1; }
+  hex=$(openssl pkey -pubin -in "$key" -outform DER 2>/dev/null | tail -c 32 | od -An -v -tx1 | tr -d ' \n') || hex=
+  [[ "$hex" =~ ^[0-9a-f]{64}$ ]] || { echo '更新に使う試験の組み立ての公開鍵を読めない'; return 1; }
+  mkdir -p "$out" && cp -f "$sig" "$out/" && printf '%s\n' "$hex" >"$out/label-test-pubkey.hex"
 }
 download_release_zips() {
   local tag=$1 dest=$2 g; g=$(gh_bin)
@@ -201,7 +229,7 @@ run_sandbox() {
   if [ ! -f "$state/ready" ]; then
     "$hook" down "$root" "$state" pc >/dev/null 2>&1 || true
     kill "$up_pid" 2>/dev/null || true; wait "$up_pid" 2>/dev/null || true
-    echo "$name: 走らなかった（Sandbox を起こせない）"; return 2
+    result "$name: 走らなかった（Sandbox を起こせない）"; return 2
   fi
   if grep -q '^UNAVAILABLE=' "$state/ready"; then
     reason=$(sed -n 's/^UNAVAILABLE=//p' "$state/ready" | head -n 1)
@@ -211,9 +239,9 @@ run_sandbox() {
     if [ "$name" = fresh ] && [[ "$reason" == サーバを入れられない* ]]; then
       stage='サーバを入れる'
       manifest_ok_zip "$(server_zip "$zips" || true)" "$state/server.manifest" || stage='DB の初期化'
-      echo "$name: 落ちた（$stage）"; return 1
+      result "$name: 落ちた（$stage）"; return 1
     fi
-    echo "$name: 走らなかった（$reason）"; return 2
+    result "$name: 走らなかった（$reason）"; return 2
   fi
   server=$(server_zip "$zips" || true)
   if ! manifest_ok_zip "$server" "$state/server.manifest"; then rc=1; stage='DB の初期化'; fi
@@ -235,7 +263,7 @@ run_sandbox() {
     stage='Sandbox を畳めない'
   fi
   [ -n "$stage" ] || stage='結果を回収できない'
-  [ "$rc" -eq 0 ] && echo "$name: 通った" || { [ "$rc" -eq 1 ] && echo "$name: 落ちた（$stage）" || echo "$name: 走らなかった（$stage）"; }; return "$rc"
+  [ "$rc" -eq 0 ] && result "$name: 通った" || { [ "$rc" -eq 1 ] && result "$name: 落ちた（$stage）" || result "$name: 走らなかった（$stage）"; }; return "$rc"
 }
 
 run_upgrade() {
@@ -246,16 +274,16 @@ run_upgrade() {
   for _ in $(seq 1 1500); do [ -f "$state/ready" ] && break; kill -0 "$up_pid" 2>/dev/null || break; sleep 1; done
   if [ ! -f "$state/ready" ] || grep -q '^UNAVAILABLE=' "$state/ready"; then
     kill "$up_pid" 2>/dev/null || true; wait "$up_pid" 2>/dev/null || true
-    "$hook" down "$root" "$state" pc >/dev/null 2>&1 || true; echo 'upgrade: 走らなかった（前の版を入れられない）'; return 2
+    "$hook" down "$root" "$state" pc >/dev/null 2>&1 || true; result 'upgrade: 走らなかった（前の版を入れられない）'; return 2
   fi
   # 前の版を入れる段は、記録が DB に入るまで（入らなければ前の版の問題で、今の版の不具合ではない）
   if ! wait_ids "$state" >/dev/null; then
-    "$hook" down "$root" "$state" pc >/dev/null 2>&1 || true; wait "$up_pid" 2>/dev/null || true; echo 'upgrade: 走らなかった（前の版の記録が DB に入らない）'; return 2
+    "$hook" down "$root" "$state" pc >/dev/null 2>&1 || true; wait "$up_pid" 2>/dev/null || true; result 'upgrade: 走らなかった（前の版の記録が DB に入らない）'; return 2
   fi
   TSUKAU_STATE=$state "$pc" exec 'Get-Process -Name ashiato-collector-windows -ErrorAction SilentlyContinue | ForEach-Object { taskkill.exe /T /F /PID $_.Id }' >/dev/null 2>&1 || true
   wait_rows_settled "$state" || true
   if ! before=$(db_ids "$state"); then
-    "$hook" down "$root" "$state" pc >/dev/null 2>&1 || true; wait "$up_pid" 2>/dev/null || true; echo 'upgrade: 走らなかった（前の版の記録を控えられない）'; return 2
+    "$hook" down "$root" "$state" pc >/dev/null 2>&1 || true; wait "$up_pid" 2>/dev/null || true; result 'upgrade: 走らなかった（前の版の記録を控えられない）'; return 2
   fi
   printf '%s\n' "$before" >"$state/before.ids"
   # 起動時に割り当てた前版の zip 置き場（C:\tsukau\zips）は読み取り専用で、中から差し替えられない
@@ -266,6 +294,8 @@ run_upgrade() {
   update_zips="$share/in/update-zips"
   mkdir -p "$update_zips"
   cp "$current"/ashiato-server-*.zip "$current"/ashiato-collector-windows-*.zip "$update_zips/" || { rc=1; stage='更新する段'; }
+  # 署名ファイルと試験の公開鍵（install-server.ps1 がインストーラの横に置き、環境に渡す。review/code.md R1）
+  if [ "$rc" -eq 0 ] && ! upgrade_label_inputs "$current" "$update_zips" >"$state/label-inputs.out"; then rc=2; stage=$(cat "$state/label-inputs.out"); fi
   if [ "$rc" -eq 0 ] && ! manifest_ok_zip "$(server_zip "$current" || true)" "$state/current.manifest"; then rc=1; stage='DB の初期化'; fi
   pw=$(openssl rand -hex 24); printf '%s\n%s\n' "$pw" "$pw" >"$(cat "$state/share-dir")/in/pw.txt"
   [ "$rc" -ne 0 ] || TSUKAU_STATE=$state "$pc" run System install-server.ps1 'C:\tsukau\share\in\update-zips' >"$state/upgrade-install.out" 2>&1 || { rc=1; stage='更新する段'; }
@@ -314,15 +344,20 @@ run_upgrade() {
     stage='Sandbox を畳めない'
   fi
   [ -n "$stage" ] || stage='更新する段'
-  [ "$rc" -eq 0 ] && echo 'upgrade: 通った' || { [ "$rc" -eq 1 ] && echo "upgrade: 落ちた（$stage）" || echo "upgrade: 走らなかった（$stage）"; }
+  [ "$rc" -eq 0 ] && result 'upgrade: 通った' || { [ "$rc" -eq 1 ] && result "upgrade: 落ちた（$stage）" || result "upgrade: 走らなかった（$stage）"; }
   return "$rc"
 }
+
+# 結果の行（fresh: / upgrade:）は画面と控え（$work/results）の両方へ出す（受け皿の段の名前に使う。review/code.md R6）
+result() { printf '%s\n' "$1"; [ -z "$work" ] || printf '%s\n' "$1" >>"$work/results"; }
 
 # set -e は `!` を付けた失敗で止まらないので、落ちるはずの確かめはこれで書く。
 must_fail() { if "$@" >/dev/null 2>&1; then echo "NG: 落ちるはずが通った: $*" >&2; exit 1; fi; }
 
 self_test() {
   local t m fake_gh fake_hook fake_pc output rc; t=$(mktemp -d "$tmp/ashiato-sandbox-self.XXXXXX"); trap 'rm -rf "$t"' RETURN
+  # 自己試験の中で落とした回のログは、本物の状態の置き場でなく一時の置き場へ写す
+  export XDG_STATE_HOME="$t/state-home"
   mkdir -p "$t/zips" "$t/server/pgsql/bin" "$t/collector"
   touch "$t/server/pgsql/bin/vcruntime140_1.dll" "$t/collector/collector.exe"
   (cd "$t/server" && zip -q "$t/zips/ashiato-server-test-windows-x86_64.zip" pgsql/bin/vcruntime140_1.dll)
@@ -391,7 +426,7 @@ EOF
   chmod +x "$fake_report"
   rc=0; output=$(RUNTIME_TESTS_HOOK="$t/fail-hook" RUNTIME_TESTS_PC="$fake_pc" RUNTIME_TESTS_REPORT="$fake_report" FAIL_HOOK_MARKER="$t/down-called" REPORT_MARKER="$t/fail-report-called" "$0" --path fresh --zips "$t/zips" 2>&1) || rc=$?
   [ "$rc" = 2 ]; grep -Fxq 'fresh: 走らなかった（Sandbox を起こせない）' <<<"$output"; [ "$(grep -c '^fresh:' <<<"$output")" = 1 ]
-  [ -f "$t/down-called" ]; grep -Fq 'sandbox-install not-run Windows Sandbox' "$t/fail-report-called"
+  [ -f "$t/down-called" ]; grep -Fq 'sandbox-install not-run fresh: Sandbox を起こせない ' "$t/fail-report-called"
   # CH44 の型: 状態の置き場の ACL に更新係（名前か SID）が載る・icacls の答えが空なら、fresh も落ちる
   cat >"$t/acl-pc" <<'EOF2'
 #!/usr/bin/env bash
@@ -424,7 +459,7 @@ printf '%s\n' "$*" >"${REPORT_MARKER:?}"
 EOF
   chmod +x "$fake_report"
   rc=0; RUNTIME_TESTS_XFAIL_FILE="$t/no-xfail" RUNTIME_TESTS_REPORT="$fake_report" REPORT_MARKER="$t/report-called" "$0" --path fresh --zips "$t/missing-zips" >/dev/null 2>&1 || rc=$?
-  [ "$rc" = 2 ]; grep -Fq 'sandbox-install not-run Windows Sandbox' "$t/report-called"
+  [ "$rc" = 2 ]; grep -Fq 'sandbox-install not-run fresh: 配布物が無い ' "$t/report-called"
   mkdir "$t/repo"; git -C "$t/repo" init -q; git -C "$t/repo" config user.email test@example.invalid; git -C "$t/repo" config user.name test
   touch "$t/repo/a"; git -C "$t/repo" add a; git -C "$t/repo" commit -qm old; old=$(git -C "$t/repo" rev-parse HEAD)
   touch "$t/repo/b"; git -C "$t/repo" add b; git -C "$t/repo" commit -qm now; now=$(git -C "$t/repo" rev-parse HEAD)
@@ -434,13 +469,54 @@ EOF
   ids_ok $'0b9e2a4c-1f3d-4c5e-8a7b-6d5c4b3a2f10\n7c1d2e3f-4a5b-4c6d-9e8f-0a1b2c3d4e5f'
   must_fail ids_ok $'Get-Content : Access is denied\nAt C:\\tsukau\\share\\in\\cmd-4.ps1:2 char:10'
   must_fail ids_ok ''
+  # CI の zip は ci の workflow の run から取り、更新の経路の試験の組み立て（zip・署名・公開鍵）も落とす（review/code.md R1・R8・R17）
+  cat >"$fake_gh" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"${GH_LOG:?}"
+if [ "$1 $2" = 'run list' ]; then echo 42; exit 0; fi
+if [ "$1 $2" = 'run download' ]; then
+  dir=.; name=; while [ "$#" -gt 0 ]; do case "$1" in --dir) dir=$2 ;; --name) name=$3 ;; esac; [ "$1" = --name ] && name=$2; shift; done
+  mkdir -p "$dir"
+  case "$name" in
+    package-windows-release) touch "$dir/ashiato-server-0.0.1-windows-x86_64.zip" "$dir/ashiato-collector-windows-0.0.1-x86_64.zip" ;;
+    package-windows-test-new) touch "$dir/ashiato-server-0.0.3-windows-x86_64.zip" "$dir/ashiato-collector-windows-0.0.3-x86_64.zip" "$dir/ashiato-label-0.0.3-build.sig" ;;
+    package-windows-test-label-keys) touch "$dir/package-windows-test-new.label-test-key.pub" ;;
+  esac
+fi
+EOF
+  chmod +x "$fake_gh"
+  : >"$t/gh.log"
+  GH_LOG="$t/gh.log" RUNTIME_TESTS_GH="$fake_gh" download_commit_zips abc "$t/dl/release" "$t/dl/test"
+  grep -Fxq 'run list --commit abc --workflow ci.yml --json databaseId,conclusion --jq .[] | select(.conclusion == "success") | .databaseId' "$t/gh.log"
+  grep -Fq 'run download 42 --name package-windows-test-new' "$t/gh.log"
+  grep -Fq 'run download 42 --name package-windows-test-label-keys' "$t/gh.log"
+  zip_dir_ok "$t/dl/release"; zip_dir_ok "$t/dl/test"
+  # 署名ファイルと試験の公開鍵（16 進）を Sandbox に渡す置き場へ並べる。どちらかが無ければ更新の経路は走らない
+  "$root/tools/release/label-key.sh" test "$t/key" >/dev/null
+  mkdir -p "$t/up"; cp "$t/key/label-test-key.pub" "$t/up/package-windows-test-new.label-test-key.pub"; touch "$t/up/ashiato-label-0.0.3-build.sig"
+  upgrade_label_inputs "$t/up" "$t/up-out" >/dev/null
+  [ -f "$t/up-out/ashiato-label-0.0.3-build.sig" ]; grep -Eq '^[0-9a-f]{64}$' "$t/up-out/label-test-pubkey.hex"
+  rm "$t/up/ashiato-label-0.0.3-build.sig"; must_fail upgrade_label_inputs "$t/up" "$t/up-out2"
+  touch "$t/up/ashiato-label-0.0.3-build.sig"; rm "$t/up/package-windows-test-new.label-test-key.pub"; must_fail upgrade_label_inputs "$t/up" "$t/up-out3"
+  output=; rc=0; output=$(ORIGINAL_MARKER="$original_marker" RUNTIME_TESTS_HOOK="$fake_hook" RUNTIME_TESTS_PC="$fake_pc" "$0" --no-report --path both --zips "$t/zips" --prev-zips "$t/zips" --commit deadbeef 2>&1) || rc=$?
+  [ "$rc" = 2 ]; grep -Fxq 'upgrade: 走らなかった（更新に使う試験の組み立てが無い）' <<<"$output"
+  # 受け皿の段の名前は通らなかった経路の結果の行で、ログは消えない置き場に写したパス（review/code.md R6）
+  rc=0; RUNTIME_TESTS_XFAIL_FILE="$t/no-xfail" RUNTIME_TESTS_REPORT="$fake_report" REPORT_MARKER="$t/report-stage" RUNTIME_TESTS_REPORT_CONTEXT='#7 ' \
+    XDG_STATE_HOME="$t/state-home" ORIGINAL_MARKER="$original_marker" RUNTIME_TESTS_HOOK="$bad_hook" RUNTIME_TESTS_PC="$fake_pc" \
+    "$0" --path fresh --zips "$t/zips" >/dev/null 2>&1 || rc=$?
+  [ "$rc" = 1 ]
+  report_args=$(cat "$t/report-stage")
+  [[ "$report_args" == "sandbox-install failed #7 fresh: DB の初期化 $t/state-home/ashiato2/runtime-tests/logs/sandbox-install-"* ]] \
+    || { echo "NG: 受け皿への段の名前とログ: $report_args" >&2; exit 1; }
+  logs=${report_args##* }
+  [ -d "$logs" ] && [ -f "$logs/fresh/up.log" ] || { echo "NG: 消えない置き場にログが無い: $logs" >&2; exit 1; }
   echo 'OK: sandbox-install self-test'
 }
 
 [ "$#" -gt 0 ] && [ "$1" = --self-test ] && { [ "$#" = 1 ] || usage; self_test; exit 0; }
-path=both; zips=; prev_zips=; commit=; no_report=0
+path=both; zips=; upgrade_zips=; prev_zips=; commit=; no_report=0
 while [ "$#" -gt 0 ]; do
-  case "$1" in --path) path=$2; shift 2 ;; --zips) zips=$2; shift 2 ;; --prev-zips) prev_zips=$2; shift 2 ;; --commit) commit=$2; shift 2 ;; --no-report) no_report=1; shift ;; -*) usage ;; *) [ -z "$commit" ] || usage; commit=$1; shift ;; esac
+  case "$1" in --path) path=$2; shift 2 ;; --zips) zips=$2; shift 2 ;; --upgrade-zips) upgrade_zips=$2; shift 2 ;; --prev-zips) prev_zips=$2; shift 2 ;; --commit) commit=$2; shift 2 ;; --no-report) no_report=1; shift ;; -*) usage ;; *) [ -z "$commit" ] || usage; commit=$1; shift ;; esac
 done
 [[ "$path" == fresh || "$path" == upgrade || "$path" == both ]] || usage
 work=$(mktemp -d "$tmp/ashiato-sandbox-install.XXXXXX")
@@ -449,27 +525,39 @@ current_reason=
 if [ -z "$zips" ]; then
   [ -n "$commit" ] || commit=$(git -C "$root" rev-parse HEAD)
   zips=$work/current
-  download_commit_zips "$commit" "$zips" || current_reason='今の版の配布物を取れない'
+  [ -n "$upgrade_zips" ] || upgrade_zips=$work/current-test
+  download_commit_zips "$commit" "$zips" "$upgrade_zips" || current_reason='今の版の配布物を取れない'
 fi
 zip_dir_ok "$zips" || [ -n "$current_reason" ] || current_reason='配布物が無い'
 if [ -n "$current_reason" ]; then
-  [ "$path" = upgrade ] || echo "fresh: 走らなかった（$current_reason）"
-  [ "$path" = fresh ] || echo "upgrade: 走らなかった（$current_reason）"
+  [ "$path" = upgrade ] || result "fresh: 走らなかった（$current_reason）"
+  [ "$path" = fresh ] || result "upgrade: 走らなかった（$current_reason）"
   overall=2
 elif [ "$path" = fresh ] || [ "$path" = both ]; then
   run_sandbox fresh "$zips" || overall=$?
 fi
 if [ "$path" = upgrade ] || [ "$path" = both ]; then
   if [ "$overall" -eq 2 ] && ! zip_dir_ok "$zips"; then :
-  elif [ -z "$commit" ]; then echo 'upgrade: 走らなかった（今の版の commit が分からない）'; [ "$overall" -eq 0 ] && overall=2
+  elif [ -z "$commit" ]; then result 'upgrade: 走らなかった（今の版の commit が分からない）'; [ "$overall" -eq 0 ] && overall=2
   else
     if [ -z "$prev_zips" ]; then tag=$(previous_release "$commit" || true); prev_zips=$work/previous; [ -n "$tag" ] && download_release_zips "$tag" "$prev_zips" || true; fi
-    if ! zip_dir_ok "$prev_zips"; then echo 'upgrade: 走らなかった（前の版を取れない）'; [ "$overall" -eq 0 ] && overall=2
-    else run_upgrade "$zips" "$prev_zips" || { rc=$?; [ "$overall" -eq 1 ] || overall=$rc; }; fi
+    if ! zip_dir_ok "$prev_zips"; then result 'upgrade: 走らなかった（前の版を取れない）'; [ "$overall" -eq 0 ] && overall=2
+    elif [ -z "$upgrade_zips" ] || ! zip_dir_ok "$upgrade_zips"; then result 'upgrade: 走らなかった（更新に使う試験の組み立てが無い）'; [ "$overall" -eq 0 ] && overall=2
+    else run_upgrade "$upgrade_zips" "$prev_zips" || { rc=$?; [ "$overall" -eq 1 ] || overall=$rc; }; fi
   fi
 fi
 xfail_rc=0
 "$xfail" apply sandbox-install "$overall" || xfail_rc=$?
 final_rc=$xfail_rc
-if [ "$final_rc" -ne 0 ] && [ "$no_report" -eq 0 ]; then kind=not-run; [ "$final_rc" -eq 1 ] && kind=failed; "$report" sandbox-install "$kind" 'Windows Sandbox' "$work/fresh/up.log" || true; fi
+if [ "$final_rc" -ne 0 ] && [ "$no_report" -eq 0 ]; then
+  kind=not-run; [ "$final_rc" -eq 1 ] && kind=failed
+  # 段の名前は通らなかった経路の結果の行（review/code.md R6）。確認バッチの準備は PR の番号を前に付けて渡す
+  stage=$(grep -E '^(fresh|upgrade): (落ちた|走らなかった)（' "$work/results" 2>/dev/null | sed -E 's/^([a-z]+): (落ちた|走らなかった)（(.*)）$/\1: \3/' | paste -sd '/' - | sed 's|/| / |g')
+  [ -n "$stage" ] || stage='結果を回収できない'
+  stage="${RUNTIME_TESTS_REPORT_CONTEXT:-}$stage"
+  # ログは作業場所ごと、消えない置き場（この PC の状態の置き場）へ写して、そのパスを渡す（作業場所は終わると消える）
+  logs="${XDG_STATE_HOME:-$HOME/.local/state}/ashiato2/runtime-tests/logs/sandbox-install-$(date +%Y%m%d-%H%M%S)-$$"
+  mkdir -p "$logs" && cp -r "$work"/. "$logs"/ 2>/dev/null || logs="$work（写せなかった）"
+  "$report" sandbox-install "$kind" "$stage" "$logs" || true
+fi
 exit "$final_rc"

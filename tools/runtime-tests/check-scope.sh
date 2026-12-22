@@ -12,6 +12,19 @@ check_scope() {
   diff=$(git -C "$repo" diff --name-only "$base" -- crates collector-android/app/src/main web/src migrations) || return 2
   out=$(grep -vE '^crates/[^/]+/(examples|tests)/|_tests\.rs$|^$' <<<"$diff" || true)
   [ -z "$out" ] || { echo "製品のコードに差分: $out"; return 1; }
+  check_guard_lines "$repo" "$base"
+}
+
+# 既にある試験のスクリプト（install-check.sh・soak-install.sh）は、本番の守りを読み込む行のほかに差分が無い
+# （tasks 2.1 の 3 つ目の検証と同じ比べ方。review/code.md R4）
+check_guard_lines() {
+  local repo=$1 base=$2 d
+  d=$(git -C "$repo" diff -U0 "$base" -- tools/release/install-check.sh tools/release/soak-install.sh | grep -E '^[-+][^-+]' || true)
+  if grep -qE '^-' <<<"$d"; then echo "既にある試験のスクリプトから消した行: $(grep -E '^-' <<<"$d" | head -n 3)"; return 1; fi
+  if [ -n "$(grep -vE 'runtime-tests/guard\.sh|runtime_guard' <<<"$d" | sed '/^$/d')" ]; then
+    echo "既にある試験のスクリプトに、守りのほかの行: $(grep -vE 'runtime-tests/guard\.sh|runtime_guard' <<<"$d" | head -n 3)"
+    return 1
+  fi
 }
 
 self_test() (
@@ -36,6 +49,22 @@ self_test() (
   for path in crates/server/src/a_tests.rs crates/collector-windows/examples/a.rs docs/testing.md; do
     expect 0 "$path"
   done
+
+  echo '== Scenario: 既にある試験のスクリプトは、本番の守りを読み込む行のほかに差分が無い'
+  g reset -q --hard origin/main
+  mkdir -p "$t/tools/release"; printf 'set -e\necho check\n' >"$t/tools/release/install-check.sh"
+  g add tools/release/install-check.sh; g commit -qm script; g update-ref refs/remotes/origin/main HEAD
+  guard_case() {
+    local want=$1 text=$2 rc=0
+    g reset -q --hard origin/main
+    printf '%b' "$text" >"$t/tools/release/install-check.sh"; g add tools/release/install-check.sh; g commit -qm change
+    check_scope "$t" >/dev/null 2>&1 || rc=$?
+    [ "$rc" = "$want" ] || { echo "自己試験に失敗: 守りの行の比べ方（$text）は rc=$want のはずが rc=$rc" >&2; exit 1; }
+  }
+  guard_case 0 'set -e\n. tools/runtime-tests/guard.sh\nruntime_guard || exit $?\necho check\n'
+  guard_case 1 'set -e\n. tools/runtime-tests/guard.sh\nruntime_guard || exit $?\necho changed\n'
+  guard_case 1 'set -e\n'
+  guard_case 1 'set -e\necho check\necho extra\n'
   g update-ref -d refs/remotes/origin/main
   rc=0; check_scope "$t" >/dev/null 2>&1 || rc=$?
   [ "$rc" = 2 ] || { echo "自己試験に失敗: 比べる先が無いのに rc=$rc" >&2; exit 1; }
