@@ -37,6 +37,7 @@
 - 判定: ADDRESSED（re-review 1 @5a2e041a0c0499a145474b7123285d5182f07048）
 - 判定: ADDRESSED（re-review 4 @73c285e6d0edc4a8b00b3dd49db24bbb1ce80491）
 - 判定: ADDRESSED（re-review 6 @30c1ca6e62ecc0f69c61e51ce103af86bbd22568）
+- 判定: ADDRESSED（re-review 7 @34ec4307f43b6121491dedd546fa60777b28bc28）
 
 ## R3. 統計の自己試験が揺れ、CI の `chain` が呼ぶ一括の自己試験もときどき落ちる
 - 成果物: tools/runtime-tests/stats.sh（`wait_for_db`）/ .github/workflows/ci.yml
@@ -113,6 +114,7 @@
 - 判定: ADDRESSED（re-review 1 @5a2e041a0c0499a145474b7123285d5182f07048）
 - 判定: ADDRESSED（re-review 4 @73c285e6d0edc4a8b00b3dd49db24bbb1ce80491）
 - 判定: ADDRESSED（re-review 6 @30c1ca6e62ecc0f69c61e51ce103af86bbd22568）
+- 判定: ADDRESSED（re-review 7 @34ec4307f43b6121491dedd546fa60777b28bc28）
 
 ## R11. 場面 1 と 5 分後の場面は、「送信の最中」に止めたことを確かめていない
 - 成果物: tools/runtime-tests/crash-restart.sh / .github/workflows/runtime-nightly.yml
@@ -123,6 +125,7 @@
 - 判定: ADDRESSED（re-review 1 @5a2e041a0c0499a145474b7123285d5182f07048）
 - 判定: ADDRESSED（re-review 4 @73c285e6d0edc4a8b00b3dd49db24bbb1ce80491）
 - 判定: ADDRESSED（re-review 6 @30c1ca6e62ecc0f69c61e51ce103af86bbd22568）
+- 判定: ADDRESSED（re-review 7 @34ec4307f43b6121491dedd546fa60777b28bc28）
 
 ## R12. 「記録が届いていない」の行を見る Scenario は、字面のとおりには確かめられていない
 - 成果物: openspec/changes/ch46-production-like-runtime-tests/specs/runtime-tests/spec.md / openspec/changes/ch46-production-like-runtime-tests/tasks.md（8.1）/ tools/runtime-tests/crash-restart.sh
@@ -134,6 +137,7 @@
 - 判定: ADDRESSED（re-review 2 @5278a4b387360307ad6c9a9d63525115202e118b）
 - 判定: ADDRESSED（re-review 4 @73c285e6d0edc4a8b00b3dd49db24bbb1ce80491）
 - 判定: ADDRESSED（re-review 6 @30c1ca6e62ecc0f69c61e51ce103af86bbd22568）
+- 判定: ADDRESSED（re-review 7 @34ec4307f43b6121491dedd546fa60777b28bc28）
 
 ## R13. 携帯の量の試験は、置く記録の半分以上が未来の時刻になる
 - 成果物: collector-android/app/src/androidTest/kotlin/dev/ashiato/collector/Ch46VolumeInstrumentedTest.kt / collector-android/app/src/androidTest/kotlin/dev/ashiato/collector/OutboxTestSupport.kt（`placeBacklogRecords`）
@@ -142,6 +146,7 @@
 - 処置: fixed D21
 - 提案: 91 日前から今までに収まる間隔で置く。大きさは D8 の混ぜ方に合わせるか、合わせない理由を D8 に書く
 - 判定: ADDRESSED（re-review 1 @5a2e041a0c0499a145474b7123285d5182f07048）
+- 判定: ADDRESSED（re-review 7 @34ec4307f43b6121491dedd546fa60777b28bc28）
 
 ## 手ごとの結果
 
@@ -205,6 +210,7 @@
 - 判定: ADDRESSED（re-review 1 @5a2e041a0c0499a145474b7123285d5182f07048）
 - 判定: ADDRESSED（re-review 4 @73c285e6d0edc4a8b00b3dd49db24bbb1ce80491）
 - 判定: ADDRESSED（re-review 6 @30c1ca6e62ecc0f69c61e51ce103af86bbd22568）
+- 判定: ADDRESSED（re-review 7 @34ec4307f43b6121491dedd546fa60777b28bc28）
 
 ## R17. Downloading the PR's zips can fail even though CI built them. `gh run list --commit` lists successful runs from every workflow and the script takes the first one. That can be runtime-nightly (newly triggered on pull_request), vulns, or label, and none of them upload `package-windows-release`. `sandbox-install.sh` `download_commit_zips` (line 103) has the same bug. Fix: add `--workflow ci.yml`, or filter by `workflowName == "ci"` in the jq.
 - 成果物: tools/runtime-tests/sandbox-prs.sh:34
@@ -349,6 +355,7 @@
 - 影響: crash-restart の夜間の issue が台本の誤検知で開き、本当の欠けと見分けられない（settle で `loss:` から書き換えた。loss の語（uncaptured / discarded / exported / rewrite-all）に当たらない、夜間の誤検知の説明なので）
 - 処置: fixed 8.1 —— 再現: `content_key` の `print` は Windows の Python で CRLF になり、`:312` の `md5(raw) = '$m'` の `m` に CR が残る（同じ台本の `db_query` と `outbox_ids` だけが `tr -d '\r'` で落としていた）。ブランチの外の直し 82774825b を取り込み（0c79a8594。`content_key` と `external_key` が `\n` で書く。外部識別子を持つ記録は、同じ外部識別子の同じか新しい版が DB にあれば欠けに数えない）、その上で be05c44bc で、読んだ後にも `m` と版の末尾の CR を落とし、CRLF の鍵を返す偽の場面を自己試験に足した（CR を落とす行を消すと `NG: CRLF の鍵で照合が外れる` で落ちる）。`crash-restart.sh --self-test`・`self-test-all.sh` は rc=0。実走: 82774825b の run 50997532329 は crash-restart を含む 4 つの job が緑（場面 1〜5 がすべて通り、「新しい版に置き換わった」の行は出なかった）。be05c44bc を `evidence-run.sh ch46-settle-r32` で走らせた run 51000111771（https://github.com/rai-256/ashiato/actions/runs/51000111771。一時の枝は消えた）は volume-pc・volume-android・volume-android-reach が緑で、**crash-restart は落ちた**。落ち方はこの指摘の形と違う: 場面 1 で `控え=814 識別子で DB に無い=14 内容でも無い=14 重複=0 置き場に残る=21`（無いのは強制終了の前後 07:42:24〜52 に収集アプリ自身が作った前景の記録と、07:25 の idle の 1 件）、場面 2 で `downtime=0`。場面 1 は 82774825b の run の 6 分に対して 9 分かかった。欠けた記録が置き場に残る 21 件に入っているか（待ちの 420 秒のうちに送り切っていないだけか、失われたのか）は、ログに出していないので今の試験では決められない。台本の数え違いではないので、この指摘の直しはここまでとする。14.1（PR の CI の crash-restart が緑）は満たしていない。2 回の run で結果が分かれたことは report に書いた
 - 判定: ADDRESSED（re-review 6 @30c1ca6e62ecc0f69c61e51ce103af86bbd22568）
+- 判定: ADDRESSED（re-review 7 @34ec4307f43b6121491dedd546fa60777b28bc28）
 
 ## R33. volume-pc の重複の数え直しも、構造上 0 にしかならない（Minor）
 - 成果物: tools/runtime-tests/volume-pc.sh
