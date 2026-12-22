@@ -170,12 +170,13 @@ run_volume() {
   . "${RUNTIME_TESTS_VOLUMES:-$root/tools/runtime-tests/volumes.env}"
   expected=${PC_BACKLOG_ROWS:?PC_BACKLOG_ROWS が無い}
   export PC_BACKLOG_ROWS PC_BODY_P50_BYTES PC_BODY_P95_BYTES PC_BODY_MAX_BYTES
-  if ! cargo build -q -p ashiato-collector-windows --example volume_backlog >"$work/build.log" 2>&1; then
+  # release で組む。debug では本物の量の直列化と置き場の書き直しが夜間の job の時間に収まらない
+  if ! cargo build -q --release -p ashiato-collector-windows --example volume_backlog >"$work/build.log" 2>&1; then
     echo '落ちた（volume_backlog の build）' >&2
     sed -n '1,60p' "$work/build.log" >&2
     return 1
   fi
-  if ! "$root/target/debug/examples/volume_backlog" "http://$BIND" "$API_TOKEN" >"$work/example.out" 2>"$work/example.err"; then
+  if ! "$root/target/release/examples/volume_backlog" "http://$BIND" "$API_TOKEN" >"$work/example.out" 2>"$work/example.err"; then
     echo '落ちた（PC の送信部品）' >&2
     sed -n '1,80p' "$work/example.err" >&2
     return 1

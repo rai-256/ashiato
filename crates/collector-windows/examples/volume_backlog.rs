@@ -76,11 +76,7 @@ fn main() -> anyhow::Result<()> {
         let mut last = 0;
         loop {
             let len = serde_json::to_string(&IngestRequest::of(
-                &payload,
-                user_id,
-                &device_id,
-                at,
-                &zone,
+                &payload, user_id, &device_id, at, &zone,
             )?)?
             .len();
             if len >= target_bytes {
@@ -108,8 +104,10 @@ fn main() -> anyhow::Result<()> {
     let mut rounds = 0;
     // 413 が 1 つでも返ったら、その時点で止めて結果の行を出す（判定は 413 が 0 であること。
     // 流しきるまで待つと、束が上限を超える版では 1 時間を超えても終わらない。CH46 10.2）。
-    // 200 回で流しきれないときも、残りを left に出して止める（呼び手が left > 0 で落とす）
-    while !outbox.is_empty() && rounds < 200 {
+    // 件数の分の回数（1 回 200 件）に余り 200 回を足しても流しきれないときは、残りを left に出して止める
+    // （呼び手が left > 0 で落とす。回数を固定にすると、本物の量では流しきる前に止まる）
+    let max_rounds = total.div_ceil(200) + 200;
+    while !outbox.is_empty() && rounds < max_rounds {
         rounds += 1;
         sender.flush(&mut outbox, &transport, Some(version), &mut |_| {})?;
         if transport.statuses.borrow().get(&413).copied().unwrap_or(0) > 0 {
@@ -119,6 +117,10 @@ fn main() -> anyhow::Result<()> {
     let statuses = transport.statuses.borrow();
     let refused = statuses.get(&413).copied().unwrap_or(0);
     let sent = total - outbox.len();
-    writeln!(std::io::stdout(), "device={device_id} sent={sent} 413={refused} left={}", outbox.len())?;
+    writeln!(
+        std::io::stdout(),
+        "device={device_id} sent={sent} 413={refused} left={}",
+        outbox.len()
+    )?;
     Ok(())
 }
