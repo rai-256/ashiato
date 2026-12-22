@@ -2,7 +2,8 @@ use std::path::Path;
 use tower::ServiceExt as _;
 
 use super::backup::place::{
-    classify_contents, format_drive, is_drive_value, retained_after_prune, same_acl,
+    classify_contents, format_drive, is_drive_value, place_sddl, retained_after_prune, same_acl,
+    select_place,
 };
 
 #[tokio::test]
@@ -111,7 +112,8 @@ async fn ch45_place_http_scenarios_use_drive_and_acl_hooks() {
     };
     let response = put("E:").await;
     assert_eq!(response.status(), axum::http::StatusCode::BAD_REQUEST);
-    assert!(!root.join("ashiato-backups/sets").exists());
+    // 断ったら、この回に作った親のフォルダも残さない
+    assert!(!root.join("ashiato-backups").exists());
 
     std::env::set_var(
         "ASHIATO_BACKUP_TEST_ACL",
@@ -321,4 +323,50 @@ fn ch45_place_folder_path_is_not_a_drive_value() {
 #[test]
 fn ch45_place_same_acl_strips_inherited_marker_before_comparing() {
     assert!(same_acl("D:P(A;ID;0x1;;;S-1-1)", "D:P(A;;0x1;;;S-1-1)"));
+}
+
+/// 既定の置き場は、環境の `ASHIATO_BACKUP_DIR` でなく組み上がった設定（`BackupConfig::sets_dir`）から渡す。
+/// インストーラはその鍵を `server.json` に書かないので、Windows の本物では環境に無い。
+#[test]
+#[allow(clippy::unwrap_used)]
+fn ch45_place_uses_default_sets_without_the_environment_key() {
+    let _env_lock = super::st55_tests::env_lock();
+    let _env = super::st55_tests::EnvRestore::save(&[
+        "ASHIATO_BACKUP_DIR",
+        "ASHIATO_BACKUP_TEST_DRIVES",
+        "ASHIATO_BACKUP_TEST_ACL",
+    ]);
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().join("E");
+    std::fs::create_dir_all(&root).unwrap();
+    std::env::remove_var("ASHIATO_BACKUP_DIR");
+    std::env::set_var(
+        "ASHIATO_BACKUP_TEST_DRIVES",
+        serde_json::json!([{"name":"E:","filesystem":"NTFS","root":root}]).to_string(),
+    );
+    std::env::set_var(
+        "ASHIATO_BACKUP_TEST_ACL",
+        r#"{"default":"D:P(A;;0x1;;;S-1-1)","chosen":"D:P(A;;0x1;;;S-1-1)"}"#,
+    );
+    let chosen = select_place("E:", Path::new("/state/backups/sets-dev")).unwrap();
+    assert_eq!(chosen.sets, root.join("ashiato-backups/sets-dev"));
+    assert!(chosen.sets.join("place.json").is_file());
+    chosen.rollback();
+    assert!(!root.join("ashiato-backups").exists());
+    assert!(root.exists());
+}
+
+#[test]
+fn ch45_place_sddl_copies_the_default_entries() {
+    // Windows の本物で読んだ既定の置き場の形: 項目は状態の置き場から受け継ぎ（`ID`）、本人は組み込みの
+    // 管理者（RID 500）の別名 `LA` で返る。主体は読んだ字面のまま写す
+    let default = "O:BAD:AI(A;OICIID;0x1200a9;;;LA)(A;OICIID;0x1301bf;;;S-1-5-80-1-2)";
+    assert_eq!(
+        place_sddl(default).as_deref(),
+        Some(
+            "O:S-1-5-80-1-2G:S-1-5-80-1-2D:P(A;OICI;0x1301bf;;;S-1-5-80-1-2)(A;OICI;0x1200a9;;;LA)"
+        )
+    );
+    assert!(same_acl(default, &place_sddl(default).unwrap_or_default()));
+    assert_eq!(place_sddl("O:BAD:AI(A;OICI;0x1200a9;;;LA)"), None);
 }

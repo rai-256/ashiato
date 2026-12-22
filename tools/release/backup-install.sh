@@ -79,6 +79,8 @@ CONF_MARKER='# ashiato backup settings'
 SERVICE_ENVIRONMENT_KEY='HKLM\SYSTEM\CurrentControlSet\Services\ashiato-server'
 SCREEN_PASSWORD='backup-install-screen-password-0123'
 RECORD_SOURCE='backup-install'
+# 試験だけの鍵（Crockford の字だけ。install-check.sh と同じ形）
+TEST_OFFSITE_KEY="$(printf '0123456789%s' 'ABCDEFGHJKMNPQRSTVWXYZ')"
 CHOSEN_DIR_KEY='ASHIATO_BACKUP_CHOSEN_DIR'
 CHOSEN_ID_KEY='ASHIATO_BACKUP_CHOSEN_ID'
 SAME_DRIVE_FOLDER='C:/keep'
@@ -380,6 +382,15 @@ wait_healthz() {
   while [[ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "$URL/healthz" || true)" != 200 ]]; do
     [[ "$SECONDS" -lt "$deadline" ]] || die 'サーバが 180 秒で答えない'
     sleep 1
+  done
+}
+# uninstall はプログラムの置き場を遅れて消す（commands.rs の delayed_removal_script）。消え切る前に入れ直すと、
+# 写した後の中身を消されて DB のサービスが起きない（label-guard-install.sh と同じ待ち）
+wait_program_removed() {
+  local deadline=$((SECONDS + 60))
+  while [[ -e "$PROGRAM" ]]; do
+    [[ "$SECONDS" -lt "$deadline" ]] || die 'uninstall の後にプログラムの置き場が 60 秒で消えない'
+    sleep 2
   done
 }
 wait_database() {
@@ -836,7 +847,11 @@ check_service_takes_a_set() {
 owner_of() {
   powershell.exe -NoProfile -NonInteractive -Command "(Get-Acl -LiteralPath '$(win "$1")').GetOwner([System.Security.Principal.SecurityIdentifier]).Value" | tr -d '\r'
 }
-acl_of() { acl_lines "$(cd "$1" && icacls.exe . 2>/dev/null)" .; }
+acl_of() { # フォルダかファイル
+  local directory="$1" name=.
+  [[ ! -f "$1" ]] || { directory="$(dirname "$1")"; name="$(basename "$1")"; }
+  acl_lines "$(cd "$directory" && icacls.exe "$name" 2>/dev/null)" "$name"
+}
 
 # ---------------------------------------------------------------------------
 # 置き場を選ぶ（backup-dir）
@@ -911,6 +926,17 @@ must_choose() { # 出力のファイル 引数
   (( rc == 0 )) || { ng_report "backup-dir $2 が失敗（rc=$rc）" '' 2 "$1"; exit 1; } # ng-observations: 直前の ng_report が理由と出力を出す
   wait_healthz
 }
+# 拠点内の暗号化の鍵を試験の差し込みで作る（打ち直しも差し込みの鍵。値は試験だけの字）
+make_offsite_key() { # 出力のファイル
+  timeout -k 10 600 env "ASHIATO_SETUP_TEST_KEY=$TEST_OFFSITE_KEY" "$SETUP" offsite-key new >"$1" 2>&1 </dev/null ||
+    { ng_report 'offsite-key new が失敗' '' 2 "$1"; exit 1; } # ng-observations: 直前の ng_report が理由と出力を出す
+  wait_healthz
+}
+backup_encrypt() { # 出力のファイル on|off
+  timeout -k 10 600 "$SETUP" backup-encrypt "$2" >"$1" 2>&1 </dev/null ||
+    { ng_report "backup-encrypt $2 が失敗" '' 2 "$1"; exit 1; } # ng-observations: 直前の ng_report が理由と出力を出す
+  wait_healthz
+}
 # 断る回。$1 = 理由の字面、$2 = 引数、残り = 差し込み。設定は走らせる前と同じ
 refuse_choose() {
   local reason="$1" target="$2" output="$WORK/refused.out" before rc=0
@@ -947,6 +973,9 @@ web_put() { # 口 本文 出力
     --data "$body" -w '%{http_code}' "$URL$path"
 }
 
+# 断られた応答の理由（本文の `error`）。合言葉は応答に入らない
+web_error() { json_path_get "$1" error 2>/dev/null | tr -d '\r' || echo '読めない'; }
+
 # 画面の置き場・設定の通し（Task 10）。実際の NTFS / exFAT VHD を作るのは make_drives、
 # ここではそれをサーバの画面 API から選ぶ。Linux の自己試験では下の判定 helper だけを偽値で通す。
 check_ch45_backup_web() {
@@ -979,7 +1008,7 @@ PY
 
   before="$(set_manifests "$e")"
   code="$(web_put /backup/settings/local "{\"place\":\"$DRIVE_E:\",\"password\":\"$SCREEN_PASSWORD\"}" "$body")"
-  [[ "$code" == 200 ]] || die 'NTFS の置き場を画面で保存できない'
+  [[ "$code" == 200 ]] || die "NTFS の置き場を画面で保存できない（HTTP $code・error: $(web_error "$body")）"
   echo '== Scenario: NTFS のドライブを選ぶと、置き場と印ができ、次の組はそこに取る'
   [[ -f "$e/place.json" ]] || die '画面で選んだ NTFS の置き場に印が無い'
   chosen_dir="$(printf '%s:\\' "$DRIVE_E")"
@@ -991,7 +1020,7 @@ PY
   code="$(web_post /backup/take-now '{}' "$body")"
   [[ "$code" == 202 ]] || die '画面の今すぐ取るが受理されない'
   wait_for_a_set "$e" "$before"
-  code="$(curl -sS -o "$status" -w '%{http_code}' "$URL/backup-status")"
+  code="$(web_get /backup-status "$status")"
   assert_http_status "$code" 200 '画面で選んだ後のバックアップ状態'
   assert_equal "$(json_path_get "$status" last_success.place)" chosen '画面で選んだ後の最後の組の置き場'
 
@@ -1027,7 +1056,7 @@ PY
   old_mark="$(mark_of "$e")"
   must_choose "$out" default
   code="$(web_put /backup/settings/local "{\"place\":\"$DRIVE_E:\",\"password\":\"$SCREEN_PASSWORD\"}" "$body")"
-  [[ "$code" == 200 ]] || die 'インストーラが作った置き場を画面で選び直せない'
+  [[ "$code" == 200 ]] || die "インストーラが作った置き場を画面で選び直せない（HTTP $code・error: $(web_error "$body")）"
   new_mark="$(mark_of "$e")"
   [[ "$new_mark" != "$old_mark" ]] || die '画面で置き場を選び直しても印が新しくならない'
   assert_equal "$(json_get "$SETTINGS" "$CHOSEN_DIR_KEY")" "$chosen_dir" '画面で選び直した置き場'
@@ -1047,18 +1076,21 @@ PY
   [[ "$code" == 200 ]] || die '画面の予定を保存できない'
   code="$(web_put /backup/settings/offsite "{\"url\":\"rest:http://127.0.0.1:8001/repo\",\"login_password\":\"$SCREEN_PASSWORD\"}" "$body")"
   [[ "$code" == 200 ]] || die '画面の送り先を保存できない'
-  run_setup "$out" backup-encrypt on || die 'backup-encrypt が失敗'
-  wait_healthz
+  make_offsite_key "$out"
+  backup_encrypt "$out" on
   code="$(web_get /backup/settings "$body")"
   [[ "$code" == 200 ]] || die 'backup-encrypt 後に画面設定を読めない'
   [[ "$(json_path_get "$body" local.hour)" == 4 && "$(json_path_get "$body" offsite.url)" == 'rest:http://127.0.0.1:8001/repo' ]] ||
     die 'backup-encrypt が画面の予定または送り先を消した'
+  assert_equal "$(json_path_get "$body" local.encrypt)" True 'backup-encrypt 後の暗号化の印'
   assert_equal "$(json_get "$SETTINGS" "$CHOSEN_ID_KEY")" "$chosen_id" 'backup-encrypt 後の置き場の印'
   echo '== Scenario: 画面で予定と送り先を変えた後に backup-encrypt を走らせても、画面の値は消えない'
 
   digest="$(json_path_get "$body" local.place)"
+  # 入ったままでは画面の保存が「変えない」になるので、切ってから画面で入れる
+  backup_encrypt "$out" off
   code="$(web_put /backup/settings/local "{\"encrypt\":true,\"password\":\"$SCREEN_PASSWORD\"}" "$body")"
-  [[ "$code" == 200 ]] || die 'backup-dir 後の画面の暗号化保存が失敗'
+  [[ "$code" == 200 ]] || die "backup-dir 後の画面の暗号化保存が失敗（HTTP $code・error: $(web_error "$body")）"
   code="$(web_get /backup/settings "$body")"
   [[ "$(json_path_get "$body" local.place)" == "$digest" ]] || die '画面の暗号化保存で置き場が変わった'
   assert_equal "$(json_get "$SETTINGS" "$CHOSEN_DIR_KEY")" "$chosen_dir" '暗号化後の置き場'
@@ -1257,7 +1289,6 @@ check_backup_dir_lifecycle() {
   offsite_off_since_before="$(json_path_get "$WORK/lifecycle-settings.json" offsite.off_since)"
   [[ -n "$off_since_before" && "$off_since_before" != None && -n "$offsite_off_since_before" && "$offsite_off_since_before" != None ]] ||
     die '切った時刻が画面の設定に無い'
-  controls_before="$(sha256sum "$STATE/backups/controls.json")"
 
   echo '== Scenario: 予定と入切のファイルは、サーバだけが書ける'
   assert_only_services_write "$(acl_of "$STATE/backups/controls.json")" '予定と入切のファイル'
@@ -1289,6 +1320,8 @@ check_backup_dir_lifecycle() {
     die '更新後に画面の予定が変わった'
   echo '== Scenario: 画面で変えた値は、更新と走らせ直しで変わらない'
 
+  # 画面の設定を読むと、選んだ置き場の控えが書き足される。比べる元は repair の直前に取る
+  controls_before="$(sha256sum "$STATE/backups/controls.json")"
   with_settings_write mv "$SETTINGS" "$WORK/server.json.chosen"
   must_setup '置き場を選んだ後の repair' "$out" repair
   wait_healthz
@@ -1317,15 +1350,24 @@ check_backup_dir_lifecycle() {
 
   must_choose "$out" "$DRIVE_E:\\keep"
   manifests="$(set_manifests "$e")"
+  # 拠点内を切ったままでは組を取らない。組を取る間だけ入れ、切り直した時刻を控え直す
+  code="$(web_put /backup/settings/local '{"enabled":true}' "$WORK/lifecycle-settings.json")"
+  [[ "$code" == 200 ]] || die '組を取る前に拠点内を入れられない'
   take_a_set "$e" "$manifests"
   set_dir="${TAKEN%/manifest.json}"
   before="$(sets_fingerprint "$set_dir")"
+  code="$(web_put /backup/settings/local '{"enabled":false,"password":"'"$SCREEN_PASSWORD"'"}' "$WORK/lifecycle-settings.json")"
+  [[ "$code" == 200 ]] || die '組を取った後に拠点内を切り直せない'
+  code="$(web_get /backup/settings "$WORK/lifecycle-settings.json")"
+  [[ "$code" == 200 ]] || die '拠点内を切り直した設定を読み返せない'
+  off_since_before="$(json_path_get "$WORK/lifecycle-settings.json" local.off_since)"
   must_setup '置き場を選んだ後の消す口' "$out" uninstall
 
   echo '== Scenario: 消すと、選んだバックアップの置き場の場所も示し、その組は残る'
   assert_contains "$(tr -d '\r' <"$out")" "$(win "$e")" '消す口の出力'
   assert_equal "$(sets_fingerprint "$set_dir")" "$before" '消した後の選んだ置き場の組'
 
+  wait_program_removed
   must_setup '記録を残した消去の後の入れ直し' "$out" install
   wait_healthz
   web_login

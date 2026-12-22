@@ -274,90 +274,134 @@ pub fn selected_sets(value: &str, sets_name: &str) -> Result<PathBuf, &'static s
 pub struct PlaceSelection {
     pub sets: PathBuf,
     pub id: String,
-    pub created: bool,
+    made: Made,
     old_mark: Option<Vec<u8>>,
 }
 
 impl PlaceSelection {
     pub fn rollback(self) {
-        if self.created {
-            let _ = fs::remove_dir_all(&self.sets);
+        if self.made.sets {
+            self.made.remove(&self.sets);
         } else if let Some(mark) = self.old_mark {
             let _ = fs::write(self.sets.join(MARK), mark);
+        } else {
+            let _ = fs::remove_file(self.sets.join(MARK));
         }
     }
 }
 
-pub fn select_place(value: &str, sets_name: &str) -> Result<PlaceSelection, &'static str> {
-    let sets = selected_sets(value, sets_name)?;
-    let existed = sets.exists();
-    if !existed {
-        create_place_dir(&sets).map_err(|_| "permissions")?;
+/// この回に作ったフォルダ。断ったときに消すのはこれだけ（前からあったフォルダと組は消さない）。
+#[derive(Debug, Clone, Copy)]
+struct Made {
+    sets: bool,
+    parent: bool,
+}
+
+impl Made {
+    fn remove(self, sets: &Path) {
+        if self.sets {
+            let _ = fs::remove_dir_all(sets);
+        }
+        if let (true, Some(parent)) = (self.parent, sets.parent()) {
+            // 空のときだけ消える
+            let _ = fs::remove_dir(parent);
+        }
     }
-    let entries = fs::read_dir(&sets)
+}
+
+/// `default_sets` は既定の置き場（`BackupConfig::sets_dir`）。権限の手本と、組の置き場の名前に使う。
+/// 環境の `ASHIATO_BACKUP_DIR` は読まない —— インストーラはそれを設定に書かない。
+pub fn select_place(value: &str, default_sets: &Path) -> Result<PlaceSelection, &'static str> {
+    let sets_name = default_sets
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("sets");
+    let sets = selected_sets(value, sets_name)?;
+    let missing = |path: &Path| {
+        path.try_exists()
+            .map(|exists| !exists)
+            .map_err(|_| "permissions")
+    };
+    let made = Made {
+        sets: missing(&sets)?,
+        parent: sets.parent().map_or(Ok(false), missing)?,
+    };
+    match prepare_place(&sets, default_sets, made.sets) {
+        Ok((id, old_mark)) => Ok(PlaceSelection {
+            sets,
+            id,
+            made,
+            old_mark,
+        }),
+        Err(reason) => {
+            made.remove(&sets);
+            Err(reason)
+        }
+    }
+}
+
+/// 置き場を（無ければ）作り、中身と権限を確かめて新しい印を書く。返すのは新しい印と前の印。
+fn prepare_place(
+    sets: &Path,
+    default_sets: &Path,
+    create: bool,
+) -> Result<(String, Option<Vec<u8>>), &'static str> {
+    if create {
+        create_place_dir(sets, default_sets).map_err(|_| "permissions")?;
+    }
+    let empty = fs::read_dir(sets)
         .map_err(|_| "permissions")?
-        .filter_map(Result::ok)
-        .collect::<Vec<_>>();
-    let has_mark = sets.join(MARK).is_file();
-    classify_contents(entries.is_empty(), has_mark).inspect_err(|_| {
-        if !existed {
-            let _ = fs::remove_dir_all(&sets);
-        }
-    })?;
-    let (default_acl, chosen_acl) = acl_values(&sets)?;
+        .next()
+        .is_none();
+    classify_contents(empty, sets.join(MARK).is_file())?;
+    let (default_acl, chosen_acl) = acl_values(sets, default_sets)?;
     if !same_acl(&default_acl, &chosen_acl) {
-        if !existed {
-            let _ = fs::remove_dir_all(&sets);
-        }
         return Err("permissions");
     }
     let id = uuid::Uuid::new_v4().simple().to_string();
     let old_mark = fs::read(sets.join(MARK)).ok();
     fs::write(sets.join(MARK), serde_json::json!({"id": id}).to_string())
         .map_err(|_| "permissions")?;
-    Ok(PlaceSelection {
-        sets,
-        id,
-        created: !existed,
-        old_mark,
-    })
+    Ok((id, old_mark))
 }
 
-fn create_place_dir(path: &Path) -> io::Result<()> {
+fn create_place_dir(path: &Path, default_sets: &Path) -> io::Result<()> {
     #[cfg(windows)]
     {
-        let default = std::env::var_os("ASHIATO_BACKUP_DIR").ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::NotFound,
-                "default backup directory is not configured",
-            )
-        })?;
-        let (default_acl, _) = ashiato_winsvc::read_directory_security(Path::new(&default))
-            .map_err(io::Error::other)?;
-        let service_sid = acl_subject(&default_acl, 0x0013_01BF).ok_or_else(|| {
+        let (default_acl, _) =
+            ashiato_winsvc::read_directory_security(default_sets).map_err(io::Error::other)?;
+        let sddl = place_sddl(&default_acl).ok_or_else(|| {
             io::Error::new(
                 io::ErrorKind::PermissionDenied,
-                "service SID is not in default ACL",
+                "service or owner SID is not in default ACL",
             )
         })?;
-        let owner_sid = acl_subject(&default_acl, 0x0012_00A9).ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::PermissionDenied,
-                "owner SID is not in default ACL",
-            )
-        })?;
-        let sddl = format!(
-            "O:{service_sid}G:{service_sid}D:P(A;OICI;0x1301bf;;;{service_sid})(A;OICI;0x1200a9;;;{owner_sid})"
-        );
         ashiato_winsvc::create_secure_directory_tree(path, &sddl).map_err(io::Error::other)
     }
     #[cfg(not(windows))]
     {
+        let _ = default_sets;
         fs::create_dir_all(path)
     }
 }
 
-fn acl_values(chosen: &Path) -> Result<(String, String), &'static str> {
+/// 既定の置き場の権限（SDDL）から、新しい置き場に付ける権限を組む。持ち主はサービスで、受け継ぎを切る。
+#[cfg(any(windows, test))]
+pub(crate) fn place_sddl(default_sddl: &str) -> Option<String> {
+    let service = acl_subject(default_sddl, SERVICE_MASK)?;
+    let owner = acl_subject(default_sddl, OWNER_MASK)?;
+    Some(format!(
+        "O:{service}G:{service}D:P(A;OICI;0x{SERVICE_MASK:x};;;{service})(A;OICI;0x{OWNER_MASK:x};;;{owner})"
+    ))
+}
+
+/// サービスの書き（MODIFY）と、本人の読み（READ_EXECUTE）。インストーラの `sets_entries` と同じ値。
+#[cfg(any(windows, test))]
+const SERVICE_MASK: u32 = 0x0013_01BF;
+#[cfg(any(windows, test))]
+const OWNER_MASK: u32 = 0x0012_00A9;
+
+fn acl_values(chosen: &Path, default_sets: &Path) -> Result<(String, String), &'static str> {
     #[cfg(ashiato_test_build)]
     {
         if let Some(value) = test_acl_values() {
@@ -366,21 +410,19 @@ fn acl_values(chosen: &Path) -> Result<(String, String), &'static str> {
     }
 
     #[cfg(windows)]
-    return real_acl_values(chosen);
+    return real_acl_values(chosen, default_sets);
 
     #[cfg(not(windows))]
     {
-        let _ = chosen;
+        let _ = (chosen, default_sets);
         Err("permissions")
     }
 }
 
 #[cfg(windows)]
-fn real_acl_values(chosen: &Path) -> Result<(String, String), &'static str> {
-    let default = std::env::var_os("ASHIATO_BACKUP_DIR").ok_or("permissions")?;
-    let default = Path::new(&default);
+fn real_acl_values(chosen: &Path, default_sets: &Path) -> Result<(String, String), &'static str> {
     let (default_sddl, _) =
-        ashiato_winsvc::read_directory_security(default).map_err(|_| "permissions")?;
+        ashiato_winsvc::read_directory_security(default_sets).map_err(|_| "permissions")?;
     let (chosen_sddl, owner) =
         ashiato_winsvc::read_directory_security(chosen).map_err(|_| "permissions")?;
     if allowed_owner(&default_sddl, &owner) {
@@ -408,7 +450,7 @@ fn test_acl_values() -> Option<Result<(String, String), &'static str>> {
     (value == "mismatch").then(|| Ok(("D:P(A;;0x1;;;S-1-1)".into(), "D:P(A;;0x2;;;S-1-1)".into())))
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, test))]
 fn acl_subject(sddl: &str, wanted_mask: u32) -> Option<&str> {
     sddl.split('(').skip(1).find_map(|entry| {
         let fields: Vec<_> = entry.trim_end_matches(')').split(';').collect();
@@ -421,7 +463,7 @@ fn acl_subject(sddl: &str, wanted_mask: u32) -> Option<&str> {
 #[cfg(windows)]
 fn allowed_owner(default_sddl: &str, owner: &str) -> bool {
     matches!(owner, "S-1-5-32-544" | "S-1-5-18")
-        || acl_subject(default_sddl, 0x0013_01BF) == Some(owner)
+        || acl_subject(default_sddl, SERVICE_MASK) == Some(owner)
 }
 
 pub fn retained_after_prune(

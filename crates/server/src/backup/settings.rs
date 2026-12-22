@@ -749,14 +749,7 @@ fn save_local(
         return error(StatusCode::BAD_REQUEST, "invalid_schedule");
     }
     let chosen = if let Some(place) = chosen_place {
-        match super::place::select_place(
-            place,
-            config
-                .sets_dir
-                .file_name()
-                .and_then(|name| name.to_str())
-                .unwrap_or("sets"),
-        ) {
+        match super::place::select_place(place, &config.sets_dir) {
             Ok(selection) => Some(selection),
             Err(reason) => return error(StatusCode::BAD_REQUEST, reason),
         }
