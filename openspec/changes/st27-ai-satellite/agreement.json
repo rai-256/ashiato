@@ -1,6 +1,6 @@
 {
   "status": "accepted",
-  "digest": "ea9ed1090bf4c26ec2569c827a6a87f25a515f43911db0b5164e6ef8626e9869",
+  "digest": "f36a83a54c1b3274ffc2b9a6c28e8247cbc41a0ab4691f45e1fdd2777261d6d7",
   "head": "6bbdf8abcb68ef52440f6b28f3bcf3aa91e74986",
   "answers": "deep-answers-1.txt",
   "picked": "合意する",
@@ -41,6 +41,16 @@
       "id": "IMP-07",
       "severity": "low",
       "title": "QS-2・QS-6・QS-9 は、この Story の後も「不足」と出る"
+    }
+  ],
+  "carried": [
+    {
+      "from": "ea9ed1090bf4c26ec2569c827a6a87f25a515f43911db0b5164e6ef8626e9869",
+      "because": [
+        "D3",
+        "Q4"
+      ],
+      "at": "2026-12-22T04:01:56Z"
     }
   ]
 }
