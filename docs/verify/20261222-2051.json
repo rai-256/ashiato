@@ -1,0 +1,85 @@
+{
+  "title": "確認バッチ 20261222-2051",
+  "subtitle": "CH46 本番相当の実行時試験（まっさらな Windows・本物の量・異常終了と再起動）",
+  "note": [
+    "選んだら一番下の「回答をコピー」を押して、セッションに貼り戻してください。通らなかったものは補足に「何が違ったか」を 1 行。",
+    "569: fresh: 通った / upgrade: 通った",
+    "起動: `./dist/verify-20261222-2051/run.sh` —— DB → サーバ（release、ビルド済み）→ 画面（build 済み）→ 偽データ（SEED=normal|max|empty）。Ctrl-C で全部止まる。",
+    "画面 `http://127.0.0.1:5180`（`WEB_PORT` で変えられる）/ API は `.env` の BIND（既定 `127.0.0.1:18787`）。port が使用中なら run.sh がその場で止まる。どの画面がどの URL かは `docs/screens.md`。",
+    "画面を開くと合言葉のログインが出る（`.env` の `WEB_PASSWORD`。`API_TOKEN` とは別の値）。読む・作り直すのは画面の合言葉でログインして（`tools/web-login.sh`）。API の合言葉は送るだけ。",
+    "スマホ・端末から届かせるなら `https://<手元の網のホスト名>:<port>`（`tailscale serve` の HTTPS。手順は `docs/network.md`）（`.env` の `ALLOWED_HOSTS`） ——  **IP ではなくホスト名**（`tailscale serve` はホスト名で振り分けるので、IP 宛は tailscale 自身が 404 を返す。実測 2026-09-16: 収集アプリが `error=server_404` を出し続けた）。",
+    "確認に使う 1 行（手順書の問いが「手順書の…を叩く」と書いているもの）—— 作り直し: `cookie=\"$(tools/web-login.sh http://127.0.0.1:18787)\"; curl -sS -H \"$cookie\" -H 'content-type: application/json' -X POST http://127.0.0.1:18787/stays/rebuild -d '{\"radius_m\":30}'`（戻すときは `100`。範囲外の値は 400 で、基準も滞在も変わらない）。 位置が変わっていないこと: `COMPOSE_PROJECT_NAME=ashiato-verify-20261222-2051 docker compose exec -T db psql -U ashiato -d ashiato -tAc \"select count(*), md5(string_agg(content_hash, ',' order by content_hash)) from core.event where logical_source='c01-location'\"`（作り直しの前後で同じ値）。",
+    "Android: `dist/verify-20261222-2051/app-debug.apk` を作った。エミュレータが無いので入れていない（手で入れる: `adb -s エミュレータ install -r dist/verify-20261222-2051/app-debug.apk`）。接続先は `~/.gradle/gradle.properties` の `ashiato.baseUrl`（`collector-android/README.md`）。",
+    "時計のずれの測り直し（`c01-clock`）: DB 1 個（ashiato2-verify）の直近 7 日の合計は `retry` = 0 件 / `hourly` = 0 件。hourly が 0 件なので比は出ない（数えた DB に本物の端末の測定が届いていない。偽データの DB では判定できない）",
+    "この回の DB（project `ashiato-verify-20261222-2051`）は、確認を終えても消えずに残る（次の回は別の DB に立つ。本体で消した記録も、この DB からは消えない）。消すなら: `COMPOSE_PROJECT_NAME=ashiato-verify-20261222-2051 docker compose down -v`（この回に電話が送った記録も消える）。design D13・deep.md Q6。",
+    "成果物: `dist/verify-20261222-2051/`（ashiato-server / web / app-debug.apk / run.sh）。ソースは verify ブランチの head。",
+    "使ってみる席: 回さなかった（確認バッチから席を呼ぶスイッチが切ってある）",
+    "デプロイ後に AI が確かめる（人間には聞かない）: CH46 14.3 merge の後、配る物を変えた PR が入った最初の確認バッチで、`dist/verify-<tag>/manifest.md` の冒頭にまっさらな Windows の試験の PR ごとの結果の行（新しく入れる経路と前の版から更新する経路",
+    "録画: 撮っていない —— このバッチの Story（CH46）に録画のシナリオが無い"
+  ],
+  "questions": [
+    {
+      "id": "CH46-T14.1",
+      "topic": "CH46 14.1",
+      "kind": "check",
+      "question": "この change の PR の CI で、`ci`（`chain` の自己試験を含む）と、`pull_request` で起きた `runtime-nightly.yml` の `volume-pc`・`volume-android`・`crash-restart` が緑になり、`issues` の job は走らない（skipped）。AI が CI の記録で確かめる。済みの条件:",
+      "why": "CH46 の tasks.md「人間の確認待ち」。機械で代われない",
+      "context": "",
+      "options": [
+        {
+          "label": "通った",
+          "detail": "手順どおりに確かめて、成り立った"
+        },
+        {
+          "label": "通らなかった",
+          "detail": "成り立たなかった。補足に何が違ったかを書く"
+        },
+        {
+          "label": "確認できない（まだ）",
+          "detail": "実データや期日が要る。持ち越しの一覧に残る（見られるようになったら操作盤で「次の確認に入れる」）"
+        }
+      ]
+    },
+    {
+      "id": "CH46-T14.2",
+      "topic": "CH46 14.2",
+      "kind": "check",
+      "question": "merge の後の最初の夜に、`runtime-nightly.yml` が予定で走り、3 つの試験が緑か、落ちたなら受け皿に `実行時試験` の issue が開いている。AI が CI の記録で確かめる。済みの条件:",
+      "why": "CH46 の tasks.md「人間の確認待ち」。機械で代われない",
+      "context": "",
+      "options": [
+        {
+          "label": "通った",
+          "detail": "手順どおりに確かめて、成り立った"
+        },
+        {
+          "label": "通らなかった",
+          "detail": "成り立たなかった。補足に何が違ったかを書く"
+        },
+        {
+          "label": "確認できない（まだ）",
+          "detail": "実データや期日が要る。持ち越しの一覧に残る（見られるようになったら操作盤で「次の確認に入れる」）"
+        }
+      ]
+    },
+    {
+      "id": "CH46-F",
+      "topic": "CH46 違和感",
+      "kind": "check",
+      "question": "CH46「本番相当の実行時試験（まっさらな Windows・本物の量・異常終了と再起動）」の説明（下）と、触った画面と動きは合っていたか。違和感は無かったか（あれば補足に「何が・どこで」）",
+      "why": "正しさは機械のテストが持つ。人間にしか分からないのは「使ってみてどうか」と、作られた製品の振る舞いが分かるかだけ",
+      "context": "合意したときから変わった仕様: design.md / go.json / proposal.md / specs/runtime-tests/spec.md / tasks.md\n合意を引き継いだ: D12, D15, D5, D6, Q13（本人の答えと仮の決定を写した）\n仕様書の要点がいまの仕様とずれている（8 件。例: GO の要点が決定を落としている —— 本人の答え（Q）・聞かずに決めた既定（C）・仮の決定（D（仮））は全部どこかの点（機能・未解決・AI に任せた細部）の refs に出す: Q14 Q15 D17 D20 D22 D23 D24）\n記録だけ —— AI が決めたこと・答えで直したこと（10 件。本人の承認ではない。答えは要らない。この問いに「通った」と答えても、この一覧を承認したことにはならない。変えたいものがあれば、この問いを「通らなかった」にして補足に「D<n> を〜に」と書く）:\n- D17（仮）CH33 の戻した版の証跡を、本物の量で起動が応えない今の版でどう取るか →「今の版で MainActivity 経由の起動が通る件数で、戻した版と今の版を走らせ、件数を証跡に書く」（失わない理由: 本物の量の試験は件数を減らさず xfail の印のまま夜間に走り、製品が直れば CH33 の証跡を本物の量で取り直す（反転条件）・乗っている決定: D16, Q14）\n- D20（仮）携帯の本物の量の試験が起動の不具合（#553）で判定に届かず、揺れる印が件数の落ちまで受けている。CH33 の型をどう毎晩見るか →「印が受けるのを Input dispatching timed out の落ちだけに限り、判定まで届く 2,000 件の試験を夜間に足し、送り切る待ちを件数から決める（1 件 30 ミリ秒、本物の量の job は 180 分）」（失わない理由: 本物の量の試験は件数を減らさず残り、起動の不具合の印と issue も残る。件数・捨てた件数の落ちは印があっても落ちる・乗っている決定: D13, D16, D17, Q10, Q14）\n- D22（仮）ST64 の守りで、正式版の系統の前の版の上に署名の無い配る zip で更新できない。更新の経路の今の版を何で入れるか →「同じ commit の試験の組み立て（package.sh --test-build。使い捨ての鍵で署名）の zip・署名ファイル・試験の公開鍵で更新する（CI の package-windows-test-new と package-windows-test-label-keys）」（失わない理由: 前の版から更新する経路は残り、製品のコードは同じ commit。新しく入れる経路は配る zip のまま・乗っている決定: D15, Q13）\n- D23（仮）統計の使い捨ての DB（本番の写し）が既定の網に載り、合言葉が推測できる →「docker run に --network none を付け、合言葉を 24 バイトの乱数にする」（失わない理由: 統計の DB は同じ PC のほかのコンテナやプロセスから読めず、出るのは数と日付だけ・乗っている決定: Q5）\n- D24（仮）統計を強制終了すると、本番の写しを戻した DB が残り、次の実行も知らせない →「後始末で消えたことを確かめて残れば rc を 0 以外にし、次の実行の最初に持ち主の居ない残りを消して名前を出す」（失わない理由: 消すのは使い捨ての複製だけで、写しの元は残る。残りは次の実行までに必ず消える・乗っている決定: Q5）\n- D12 設計の決定「戻した版の証跡の形【Q8】」を深掘りの答えに合わせて直した（足した）（GO 資料を読んだ後に直した。出所: ch46-production-like-runtime-tests/design.md）\n- D15 設計の決定「前の版から更新する経路の前の版と、更新の仕方【Q13】」を深掘りの答えに合わせて直した（足した）（GO 資料を読んだ後に直した。出所: ch46-production-like-runtime-tests/design.md）\n- D5 設計の決定「Sandbox は網を切って起こし、CH21 の部品で入れる【Q3】」を深掘りの答えに合わせて直した（足した）（GO 資料を読んだ後に直した。出所: ch46-production-like-runtime-tests/design.md）\n- D6 設計の決定「確認バッチでは、配る物を変えた PR ごとに、その PR の CI の zip で準備の中で走らせる【Q2】」を深掘りの答えに合わせて直した（足した）（GO 資料を読んだ後に直した。出所: ch46-production-like-runtime-tests/design.md）\n- Q13 「前の版から上げる道」を推奨と違う答えにし、仕様をそれに合わせて直した（GO 資料は推奨の答えで書いた形で読んだ。出所: ch46-production-like-runtime-tests/deep.md）\n録画 ▶ 動画なし（この Story の録画のシナリオが無い）。起動して触って確かめる",
+      "options": [
+        {
+          "label": "通った",
+          "detail": "違和感なし"
+        },
+        {
+          "label": "通らなかった",
+          "detail": "違和感あり。補足に何が・どこで"
+        }
+      ],
+      "doc": "docs/briefs/verify-20261222-2051/CH46-spec.html"
+    }
+  ]
+}
