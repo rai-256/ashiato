@@ -36,6 +36,7 @@
 - 提案: 印が受けるのは `Input dispatching timed out` で落ちたときだけにし、件数の違いと捨てた件数は印があっても rc=1 にする（spec の xfail の Requirement を直す）。あわせて、判定まで届く件数の試験を夜間に別に 1 本置き、待ちと job の上限を実測の速さから決め直す
 - 判定: ADDRESSED（re-review 1 @5a2e041a0c0499a145474b7123285d5182f07048）
 - 判定: ADDRESSED（re-review 4 @73c285e6d0edc4a8b00b3dd49db24bbb1ce80491）
+- 判定: ADDRESSED（re-review 6 @30c1ca6e62ecc0f69c61e51ce103af86bbd22568）
 
 ## R3. 統計の自己試験が揺れ、CI の `chain` が呼ぶ一括の自己試験もときどき落ちる
 - 成果物: tools/runtime-tests/stats.sh（`wait_for_db`）/ .github/workflows/ci.yml
@@ -111,6 +112,7 @@
 - 提案: 自己試験で 25 秒・5 分・7 時間の値、本体に `/IM` が無いこと、入口で守りを呼ぶことを確かめ、守りは 4 つのサービスを 1 つずつ試す。workflow は YAML として読んで権限・`if`・`needs` を見る。`--check-volumes` は 6 つの名前と日付が揃うことを求める
 - 判定: ADDRESSED（re-review 1 @5a2e041a0c0499a145474b7123285d5182f07048）
 - 判定: ADDRESSED（re-review 4 @73c285e6d0edc4a8b00b3dd49db24bbb1ce80491）
+- 判定: ADDRESSED（re-review 6 @30c1ca6e62ecc0f69c61e51ce103af86bbd22568）
 
 ## R11. 場面 1 と 5 分後の場面は、「送信の最中」に止めたことを確かめていない
 - 成果物: tools/runtime-tests/crash-restart.sh / .github/workflows/runtime-nightly.yml
@@ -120,6 +122,7 @@
 - 提案: 場面 2 と同じ 3 つの直しを場面 1 と 5 分後の場面に入れ、期間の記録はちょうど 1 件を求める
 - 判定: ADDRESSED（re-review 1 @5a2e041a0c0499a145474b7123285d5182f07048）
 - 判定: ADDRESSED（re-review 4 @73c285e6d0edc4a8b00b3dd49db24bbb1ce80491）
+- 判定: ADDRESSED（re-review 6 @30c1ca6e62ecc0f69c61e51ce103af86bbd22568）
 
 ## R12. 「記録が届いていない」の行を見る Scenario は、字面のとおりには確かめられていない
 - 成果物: openspec/changes/ch46-production-like-runtime-tests/specs/runtime-tests/spec.md / openspec/changes/ch46-production-like-runtime-tests/tasks.md（8.1）/ tools/runtime-tests/crash-restart.sh
@@ -130,6 +133,7 @@
 - 判定: ADDRESSED（re-review 1 @5a2e041a0c0499a145474b7123285d5182f07048）
 - 判定: ADDRESSED（re-review 2 @5278a4b387360307ad6c9a9d63525115202e118b）
 - 判定: ADDRESSED（re-review 4 @73c285e6d0edc4a8b00b3dd49db24bbb1ce80491）
+- 判定: ADDRESSED（re-review 6 @30c1ca6e62ecc0f69c61e51ce103af86bbd22568）
 
 ## R13. 携帯の量の試験は、置く記録の半分以上が未来の時刻になる
 - 成果物: collector-android/app/src/androidTest/kotlin/dev/ashiato/collector/Ch46VolumeInstrumentedTest.kt / collector-android/app/src/androidTest/kotlin/dev/ashiato/collector/OutboxTestSupport.kt（`placeBacklogRecords`）
@@ -200,6 +204,7 @@
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 判定: ADDRESSED（re-review 1 @5a2e041a0c0499a145474b7123285d5182f07048）
 - 判定: ADDRESSED（re-review 4 @73c285e6d0edc4a8b00b3dd49db24bbb1ce80491）
+- 判定: ADDRESSED（re-review 6 @30c1ca6e62ecc0f69c61e51ce103af86bbd22568）
 
 ## R17. Downloading the PR's zips can fail even though CI built them. `gh run list --commit` lists successful runs from every workflow and the script takes the first one. That can be runtime-nightly (newly triggered on pull_request), vulns, or label, and none of them upload `package-windows-release`. `sandbox-install.sh` `download_commit_zips` (line 103) has the same bug. Fix: add `--workflow ci.yml`, or filter by `workflowName == "ci"` in the jq.
 - 成果物: tools/runtime-tests/sandbox-prs.sh:34
@@ -286,6 +291,7 @@
 - 処置: fixed 6.1 —— crates/collector-windows/examples/volume_backlog.rs: 本文の大きさを送る 1 件の直列化の長さではなく `raw`（`serde_json::to_string(&payload)`。`core.event.raw` は text なので統計の `octet_length(raw::text)` と同じ長さ）に当てて埋める（`fill_title`）。単体試験で 450・980・15,000・170,000 バイトの raw がちょうどその長さになることを固定した。tools/runtime-tests/volume-pc.sh: DB の本文の合計（`sum(octet_length(raw::text))`）を出し、`PC_DAY_BYTES × 22` の 0.8〜1.25 倍から外れたら「走らなかった」（rc=2）にする（PC_DAY_BYTES の無い量のファイルは見ない）。design D19 に「1 件の本文」が raw の長さを指すことを 1 行書いた。CI（run 50983065783）の本物の量で `sent=160000 db_rows=160000 … body=79969040`（81,400,000 の 0.98 倍）
 - 判定: ADDRESSED（re-review 4 @73c285e6d0edc4a8b00b3dd49db24bbb1ce80491）
 - 判定: ADDRESSED（re-review 5 @c4b12b7b63833d49fe768ea2bfed5f54d933108c）
+- 判定: ADDRESSED（re-review 6 @30c1ca6e62ecc0f69c61e51ce103af86bbd22568）
 
 ## R27. 仕上がった夜間の workflow（本物の量・reach の job・180 分）が CI で一度も走っていない
 - 成果物: .github/workflows/runtime-nightly.yml / openspec/changes/ch46-production-like-runtime-tests/evidence.jsonl
@@ -319,6 +325,7 @@
 - 処置: fixed 4.2 —— guard.sh: 偽の sc.exe の pattern に `*` を足し、複数の登録の場面を足した（外すと落ちる）。片付けを subshell の EXIT に移し、落ちても一時の置き場を残さない。volume-android.sh: 計測テストの grep に失敗の返しを足した。sandbox-install.sh: merge-base を `git -C "${RUNTIME_TESTS_REPO:-$root}"` にし、自己試験は repo の外（`/`）から前の版を選ぶ。網を切った Sandbox は ready の写しに加えて、中で `GetIsNetworkAvailable()` が False であることを見る（自己試験に網の残る場面。本物の Sandbox で `net=False`）。env-hook.sh の「網は切らず」の注記を直した。verify-prep-note.sh: sandbox-prs.sh の標準エラーを手順書に混ぜない（自己試験の偽物が標準エラーに書く）。evidence-run.sh: 消す印を push が通った後に置き、push が断られたら rc=2 で枝を消さない（自己試験に場面）。report.sh: `issue list` に `--limit 1000`。runtime-nightly の issues の job は試験ごとに報告の失敗を受けて続け、最後に落とす。volume-pc.sh: build の失敗は「走らなかった」（rc=2）、重複は記録ごとの題名で数える。crash-restart.sh の重複の数は索引で構造上 0 になることを注記した
 - 判定: ADDRESSED（re-review 4 @73c285e6d0edc4a8b00b3dd49db24bbb1ce80491）
 - 判定: ADDRESSED（re-review 5 @c4b12b7b63833d49fe768ea2bfed5f54d933108c）
+- 判定: ADDRESSED（re-review 6 @30c1ca6e62ecc0f69c61e51ce103af86bbd22568）
 
 ## settle_review（re-review 4 @73c285e）: 処置の直しが新しく壊したもの
 
@@ -328,6 +335,7 @@
 - kind: technical
 - 処置: fixed 6.1 —— tools/runtime-tests/volume-pc.sh: 判定の行を `verdict` に分け、観測が外れた回は「落ちた（送信の観測）」を段の行に出し、本文の合計の外れは「外れ:」の行に留める（rc=1）。観測が通って本文だけが外れた回だけ「走らなかった（作った本文の合計 …）」（rc=2）。self-test が 3 つの場合を `report.sh stage` に通して段の名前を確かめる
 - 判定: ADDRESSED（re-review 5 @c4b12b7b63833d49fe768ea2bfed5f54d933108c）
+- 判定: ADDRESSED（re-review 6 @30c1ca6e62ecc0f69c61e51ce103af86bbd22568）
 
 ## final review（2273dfd..b76d06b）
 
@@ -340,6 +348,7 @@
 - 提案: `content_key` の出力の CR を落とす（`| tr -d '\r'` か read の後で `m=${m%$'\r'}`）。偽の試験に CRLF の行を返す場面を足す。外部識別子を持つ記録は同じか新しい版で照合する（82774825b の直しを取り込むか、同じことをする）。その HEAD で `tools/runtime-tests/evidence-run.sh` を 1 回走らせ、crash-restart が緑の run を evidence.jsonl に残す。直しの後も 2 件が欠けとして残るなら製品の不具合として受け皿へ送る
 - 影響: crash-restart の夜間の issue が台本の誤検知で開き、本当の欠けと見分けられない（settle で `loss:` から書き換えた。loss の語（uncaptured / discarded / exported / rewrite-all）に当たらない、夜間の誤検知の説明なので）
 - 処置: fixed 8.1 —— 再現: `content_key` の `print` は Windows の Python で CRLF になり、`:312` の `md5(raw) = '$m'` の `m` に CR が残る（同じ台本の `db_query` と `outbox_ids` だけが `tr -d '\r'` で落としていた）。ブランチの外の直し 82774825b を取り込み（0c79a8594。`content_key` と `external_key` が `\n` で書く。外部識別子を持つ記録は、同じ外部識別子の同じか新しい版が DB にあれば欠けに数えない）、その上で be05c44bc で、読んだ後にも `m` と版の末尾の CR を落とし、CRLF の鍵を返す偽の場面を自己試験に足した（CR を落とす行を消すと `NG: CRLF の鍵で照合が外れる` で落ちる）。`crash-restart.sh --self-test`・`self-test-all.sh` は rc=0。実走: 82774825b の run 50997532329 は crash-restart を含む 4 つの job が緑（場面 1〜5 がすべて通り、「新しい版に置き換わった」の行は出なかった）。be05c44bc を `evidence-run.sh ch46-settle-r32` で走らせた run 51000111771（https://github.com/rai-256/ashiato/actions/runs/51000111771。一時の枝は消えた）は volume-pc・volume-android・volume-android-reach が緑で、**crash-restart は落ちた**。落ち方はこの指摘の形と違う: 場面 1 で `控え=814 識別子で DB に無い=14 内容でも無い=14 重複=0 置き場に残る=21`（無いのは強制終了の前後 07:42:24〜52 に収集アプリ自身が作った前景の記録と、07:25 の idle の 1 件）、場面 2 で `downtime=0`。場面 1 は 82774825b の run の 6 分に対して 9 分かかった。欠けた記録が置き場に残る 21 件に入っているか（待ちの 420 秒のうちに送り切っていないだけか、失われたのか）は、ログに出していないので今の試験では決められない。台本の数え違いではないので、この指摘の直しはここまでとする。14.1（PR の CI の crash-restart が緑）は満たしていない。2 回の run で結果が分かれたことは report に書いた
+- 判定: ADDRESSED（re-review 6 @30c1ca6e62ecc0f69c61e51ce103af86bbd22568）
 
 ## R33. volume-pc の重複の数え直しも、構造上 0 にしかならない（Minor）
 - 成果物: tools/runtime-tests/volume-pc.sh
@@ -347,6 +356,7 @@
 - kind: technical
 - 提案: crash-restart と同じく「索引が外れたときの見張り。構造上 0」と注記を正すか、検査を外す
 - 処置: fixed 6.1 —— 再現: `ingest.rs:258-266` の content_hash は logical_source・event_time・raw から作り、題名（`row-<n>`）は raw の中にあるので、同じ記録の再送は event_dedup_hash に畳まれ、題名で数えても 0 にしかならないことを確かめた。`volume-pc.sh` の注記を「索引が外れたときの見張り。構造上 0。欠けと二重は行数が担う」に正した（検査は索引の見張りとして残す）。`volume-pc.sh --self-test` と `self-test-all.sh` は rc=0
+- 判定: ADDRESSED（re-review 6 @30c1ca6e62ecc0f69c61e51ce103af86bbd22568）
 
 ## R34. 本文の合計の帯域は統計どうしの整合も見ており、統計を取り直すと送信に不具合が無くても夜間が「走らなかった」になり続けうる（Minor）
 - 成果物: tools/runtime-tests/volume-pc.sh / openspec/changes/ch46-production-like-runtime-tests/design.md
@@ -354,6 +364,7 @@
 - kind: technical
 - 提案: design D19 の反転条件か `docs/testing.md` §5.5 に「統計を取り直したら、まず帯域の外れを疑う」と 1 行書く
 - 処置: fixed D19 —— `volume-pc.sh:41-47` の帯域が `PC_DAY_BYTES × 22` と分布から作った本文の比を見ることを確かめ、design D19 に「統計を取り直したときの注意」（夜間の volume-pc が『走らなかった（作った本文の合計 …）』を続けたら、送信より先に分布と 1 日の合計の関係の変化を疑い、埋め方か帯域を見直す）を 1 行足した。判定は変えない
+- 判定: ADDRESSED（re-review 6 @30c1ca6e62ecc0f69c61e51ce103af86bbd22568）
 
 ## R35. evidence-run.sh は、同じ名前の枝が先にあっても push が早送りで通ればその枝を消す（Minor）
 - 成果物: tools/runtime-tests/evidence-run.sh
@@ -361,6 +372,7 @@
 - kind: technical
 - 提案: push の前に `git ls-remote --exit-code origin "refs/heads/$branch"` で枝があるかを見て、あれば rc=2 で止める。自己試験に場面を足す
 - 処置: fixed 10.1 —— push の前に `git ls-remote --exit-code origin refs/heads/<枝>` を見て、あれば（rc=0）「同じ名前の枝が先にある」、確かめられなければ（2 以外）その旨で rc=2 にし、push も削除もしない。自己試験に「先に枝があれば、push が早送りで通る場合でも push せず消さない」場面を足した（偽の git は push を通す）。判定の行を外すと自己試験が `NG: 先に枝があるときの rc が 1（2 のはず）` で落ちることを確かめた
+- 判定: ADDRESSED（re-review 6 @30c1ca6e62ecc0f69c61e51ce103af86bbd22568）
 
 ## R36. xfail の「受ける落ち方」の欄に `|` が入ると job summary の表が崩れる（Minor）
 - 成果物: tools/runtime-tests/xfail.sh
@@ -368,3 +380,4 @@
 - kind: technical
 - 提案: 欄に書く前に `|` を `\|` に置き換える
 - 処置: fixed 3.3 —— `xfail.sh list` が試験の名前と受ける落ち方の欄の `|` を `\|` に置き換える。自己試験に `a|b` を受ける印の行が `| 縦棒の試験 | #322 | 揺れる | a\|b |` になる場面を足し、置き換えを外すと自己試験が落ちる（rc=1）ことを確かめた
+- 判定: ADDRESSED（re-review 6 @30c1ca6e62ecc0f69c61e51ce103af86bbd22568）
