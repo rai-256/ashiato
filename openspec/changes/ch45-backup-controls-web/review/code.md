@@ -43,6 +43,7 @@
 - 判定: ADDRESSED（re-review 1 @2a422cba62857f0c988660a010f139af3f482681）
 - 判定: ADDRESSED（re-review 5 @52552d6342495578d584a669fe048ac913d5d4fb）
 - 判定: ADDRESSED（re-review 6 @9202e345b22fd27b76cdf43e155d9d827c8d21c8）
+- 判定: ADDRESSED（re-review 13 @7168e959dfa2ecb94310d307955e61c0e26ae542）
 
 ## R2. 画面の e2e が、印を置いた Scenario の主張の一部しか観ていない（3 か所を消しても、その 3 か所を観る試験は落ちない）
 - 処置: fixed 11.2
@@ -61,6 +62,7 @@
 - 判定: NOT ADDRESSED（re-review 7 @f49739d7163f7ce10d18c3bc94070954b7cf1610）: web/e2e/ch45-backup-controls.spec.ts:91 の Scenario「保存した rest-server のパスワードは、入力に戻らず、保存済みと出る」の試験は、URL とパスワードを入れて保存する操作が無いまま（指摘の 1 項目め。spec.md:606-609 の WHEN / THEN）。toHaveValue("") は開いた直後の空を見るだけで、web/src/BackupPanel.tsx:73 の setOffsitePassword("") を消しても落ちる試験が無い（コードから読んだもの）。:95 の落ちる試験は直り（20 passed）、指摘の 3 か所の削除は検出される。
 - 判定: ADDRESSED（re-review 8 @9c641b2f779fed04843842890aa26fdbc0b519ad）
 - 判定: ADDRESSED（re-review 9 @7d8fceb816908f213d89fcf5dcd703611a2ceda3）
+- 判定: ADDRESSED（re-review 13 @7168e959dfa2ecb94310d307955e61c0e26ae542）
 
 ## R3. `controls.json` が壊れると、画面から直す道が無く、バックアップは止まったままになる（D18 の「画面で保存し直せば読める形に書き直す」が無い）
 - 処置: fixed 5.1
@@ -85,6 +87,7 @@
 - 判定: ADDRESSED（re-review 10 @9ea443e23cf3c13c62edd398cd64d1c5fe12fb26）
 - 判定: ADDRESSED（re-review 11 @c2d8449e5560520ad105ccf5180a22ae39d41e16）
 - 判定: ADDRESSED（re-review 12 @e230f654098a2094aac3ee63db52e27b27392587）
+- 判定: ADDRESSED（re-review 13 @7168e959dfa2ecb94310d307955e61c0e26ae542）
 
 ## R4. 拠点外の保持の試験が、何も壊さなくても 4 回に 1 回落ちた（3.1 の検証の一部）
 - 処置: fixed 3.1
@@ -171,6 +174,7 @@ R3（壊れた `controls.json` から戻る道が無い。退避しないと残�
 - 判定: ADDRESSED（re-review 6 @9202e345b22fd27b76cdf43e155d9d827c8d21c8）
 - 判定: ADDRESSED（re-review 9 @7d8fceb816908f213d89fcf5dcd703611a2ceda3）
 - 判定: ADDRESSED（re-review 10 @9ea443e23cf3c13c62edd398cd64d1c5fe12fb26）
+- 判定: ADDRESSED（re-review 13 @7168e959dfa2ecb94310d307955e61c0e26ae542）
 
 ## /code-review（fa0529f..9f29199）
 
@@ -187,6 +191,7 @@ R3（壊れた `controls.json` から戻る道が無い。退避しないと残�
 - 判定: ADDRESSED（re-review 6 @9202e345b22fd27b76cdf43e155d9d827c8d21c8）
 - 判定: ADDRESSED（re-review 7 @f49739d7163f7ce10d18c3bc94070954b7cf1610）
 - 判定: ADDRESSED（re-review 9 @7d8fceb816908f213d89fcf5dcd703611a2ceda3）
+- 判定: ADDRESSED（re-review 13 @7168e959dfa2ecb94310d307955e61c0e26ae542）
 
 ## R8. After the user changes the backup place in the UI, take-now and send-now still write to the old place. `begin` clones `app.backup`, the config fixed at startup. The scheduler reloads its config from server.json (`reload_settings`), but `run_now`, `planned_kind` and the send-now `set_dir` keep the stale `chosen` sets_dir. Fix: rebuild the config with `reload_config_from_settings` (or `refreshed_config`) before calling `run_now`, as the scheduler does.
 - 処置: fixed D13
@@ -238,6 +243,7 @@ R3（壊れた `controls.json` から戻る道が無い。退避しないと残�
 - 判定: ADDRESSED（re-review 6 @9202e345b22fd27b76cdf43e155d9d827c8d21c8）
 - 判定: ADDRESSED（re-review 9 @7d8fceb816908f213d89fcf5dcd703611a2ceda3）
 - 判定: ADDRESSED（re-review 10 @9ea443e23cf3c13c62edd398cd64d1c5fe12fb26）
+- 判定: ADDRESSED（re-review 13 @7168e959dfa2ecb94310d307955e61c0e26ae542）
 
 ## R12. `delete_leftover_repo` removes `controls.retained[index]` by position and does not check that the entry is a repository entry (place empty). Each GET can reorder or shrink the list (it drops empty places and appends snapshots), so an index the UI took from an earlier GET can point at a different entry, including a local place. It also asks for no password, unlike other destructive changes. Fix: identify the entry by its content (place and repository), reject entries whose place is not empty, and reconsider the password gate.
 - 処置: fixed D11
@@ -253,6 +259,7 @@ R3（壊れた `controls.json` から戻る道が無い。退避しないと残�
 - 判定: ADDRESSED（re-review 6 @9202e345b22fd27b76cdf43e155d9d827c8d21c8）
 - 判定: ADDRESSED（re-review 9 @7d8fceb816908f213d89fcf5dcd703611a2ceda3）
 - 判定: ADDRESSED（re-review 10 @9ea443e23cf3c13c62edd398cd64d1c5fe12fb26）
+- 判定: ADDRESSED（re-review 13 @7168e959dfa2ecb94310d307955e61c0e26ae542）
 
 ## R13. Once a drive has been chosen, no place radio button is checked. The server reports `local.place` as a full path (`<root>\ashiato-backups\<name>`, from `place_from_values`), while the radio values are drive names such as `E:`. `checked={local.place === drive.name}` is never true, so the UI looks as if neither default nor the chosen drive is selected. Fix: mark the drive checked using `drive.place` or a match on the drive root, or have the API return the drive name.
 - 処置: fixed D13
@@ -265,6 +272,7 @@ R3（壊れた `controls.json` から戻る道が無い。退避しないと残�
 - 判定: ADDRESSED（re-review 6 @9202e345b22fd27b76cdf43e155d9d827c8d21c8）
 - 判定: ADDRESSED（re-review 7 @f49739d7163f7ce10d18c3bc94070954b7cf1610）
 - 判定: ADDRESSED（re-review 9 @7d8fceb816908f213d89fcf5dcd703611a2ceda3）
+- 判定: ADDRESSED（re-review 13 @7168e959dfa2ecb94310d307955e61c0e26ae542）
 
 ## R14. On Windows, the place the user just chose is listed as a leftover copy on every page load. `SETS = "ashiato-backups/sets"` is joined in one piece, so `selection.sets.display()` is `E:\ashiato-backups/sets` with a forward slash. `put_local` stores that string in `chosen_place_snapshot` and compares it in `retain(copy.place != now_place)`. `response_settings` compares it as a string against `config.chosen.sets_dir`, which is `E:\ashiato-backups\sets`. The strings never match, so each GET pushes the current place into `retained`, and because it holds sets it is never pruned. Fix: build the path with `.join("ashiato-backups").join(sets_name)`, or compare `Path`s instead of display strings.
 - 処置: fixed D13
@@ -275,6 +283,7 @@ R3（壊れた `controls.json` から戻る道が無い。退避しないと残�
 - 判定: ADDRESSED（re-review 1 @2a422cba62857f0c988660a010f139af3f482681）
 - 判定: ADDRESSED（re-review 5 @52552d6342495578d584a669fe048ac913d5d4fb）
 - 判定: ADDRESSED（re-review 6 @9202e345b22fd27b76cdf43e155d9d827c8d21c8）
+- 判定: ADDRESSED（re-review 13 @7168e959dfa2ecb94310d307955e61c0e26ae542）
 
 ## R15. Dev-channel builds write the place mark into the wrong folder. `selected_sets` always returns `<drive>\ashiato-backups\sets`, but `BackupConfig::from_values` uses `sets-dev` for Channel::Dev (`root/ashiato-backups/sets-dev`). The dev server therefore writes `place.json` and the ID into `sets` while it probes `sets-dev` for the mark. The chosen place is treated as unavailable or mismatched, and the snapshot comparison also flags the current place as a leftover. Fix: pass the channel's sets name into `selected_sets`/`select_place` (and into `drives()`'s place match).
 - 処置: fixed D13
@@ -285,6 +294,7 @@ R3（壊れた `controls.json` から戻る道が無い。退避しないと残�
 - 判定: ADDRESSED（re-review 1 @2a422cba62857f0c988660a010f139af3f482681）
 - 判定: ADDRESSED（re-review 5 @52552d6342495578d584a669fe048ac913d5d4fb）
 - 判定: ADDRESSED（re-review 6 @9202e345b22fd27b76cdf43e155d9d827c8d21c8）
+- 判定: ADDRESSED（re-review 13 @7168e959dfa2ecb94310d307955e61c0e26ae542）
 
 ## R16. `get_drives`, `put_local` (through `select_place` → `selected_sets` → `drives(None)`) and `response_settings` (through `count_retained` on every retained place) make blocking filesystem and Win32 calls directly on the async runtime. `GetVolumeInformationW` on a disconnected network or removable drive, or `read_dir` on an unplugged USB place, can stall for seconds or longer and block a tokio worker. Elsewhere the codebase moves such calls off the runtime on purpose (code.md R47). Fix: wrap the drive enumeration, place selection and retained counting in `spawn_blocking`.
 - 処置: fixed 5.1
@@ -300,6 +310,7 @@ R3（壊れた `controls.json` から戻る道が無い。退避しないと残�
 - 判定: ADDRESSED（re-review 6 @9202e345b22fd27b76cdf43e155d9d827c8d21c8）
 - 判定: ADDRESSED（re-review 9 @7d8fceb816908f213d89fcf5dcd703611a2ceda3）
 - 判定: ADDRESSED（re-review 10 @9ea443e23cf3c13c62edd398cd64d1c5fe12fb26）
+- 判定: ADDRESSED（re-review 13 @7168e959dfa2ecb94310d307955e61c0e26ae542）
 
 ## R17. The CH45 Windows release check asserts values the server never produces, so the real run always fails. `assert_ch45_drive_view` expects an exFAT drive to have reason `no_permissions`, but `place::drives` reports `filesystem`. The PUT check reads `json["reason"] == "permissions"`, but the handler returns `{"error": ...}`, and the reason for an exFAT drive is `filesystem` (from `selected_sets`). The Linux self-test only feeds fabricated `no_permissions` data, so it passes. Fix: assert `reason == "filesystem"` in the drive view and read `["error"] == "filesystem"` from the PUT response.
 - 処置: fixed 10.1
@@ -308,6 +319,7 @@ R3（壊れた `controls.json` から戻る道が無い。退避しないと残�
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 判定: ADDRESSED（re-review 1 @2a422cba62857f0c988660a010f139af3f482681）
+- 判定: ADDRESSED（re-review 13 @7168e959dfa2ecb94310d307955e61c0e26ae542）
 
 ## R18. `put_offsite` drops the login-check permit as soon as `password_gate` returns (`if let Err(r) = ...`), while `put_local` keeps it as `_permit` until the write is done. web_session says the permit must be held until the replacement finishes, so a concurrent secret or password change can now interleave with the offsite settings write after the check. Fix: bind the permit (`let _permit = ...`) and hold it through `write_controls_and_settings`, as put_local does.
 - 処置: fixed D9
@@ -323,6 +335,7 @@ R3（壊れた `controls.json` から戻る道が無い。退避しないと残�
 - 判定: ADDRESSED（re-review 6 @9202e345b22fd27b76cdf43e155d9d827c8d21c8）
 - 判定: ADDRESSED（re-review 9 @7d8fceb816908f213d89fcf5dcd703611a2ceda3）
 - 判定: ADDRESSED（re-review 10 @9ea443e23cf3c13c62edd398cd64d1c5fe12fb26）
+- 判定: ADDRESSED（re-review 13 @7168e959dfa2ecb94310d307955e61c0e26ae542）
 
 ## settle_review（re-review 1 @2a422cb）: 処置の直しが新しく壊したもの
 
@@ -338,6 +351,7 @@ R3（壊れた `controls.json` から戻る道が無い。退避しないと残�
 - 判定: ADDRESSED（re-review 6 @9202e345b22fd27b76cdf43e155d9d827c8d21c8）
 - 判定: ADDRESSED（re-review 9 @7d8fceb816908f213d89fcf5dcd703611a2ceda3）
 - 判定: ADDRESSED（re-review 10 @9ea443e23cf3c13c62edd398cd64d1c5fe12fb26）
+- 判定: ADDRESSED（re-review 13 @7168e959dfa2ecb94310d307955e61c0e26ae542）
 
 ## settle_review（re-review 2 @0343c26）: 処置の直しが新しく壊したもの
 
@@ -359,6 +373,7 @@ R3（壊れた `controls.json` から戻る道が無い。退避しないと残�
 - 判定: ADDRESSED（re-review 6 @9202e345b22fd27b76cdf43e155d9d827c8d21c8）
 - 判定: ADDRESSED（re-review 9 @7d8fceb816908f213d89fcf5dcd703611a2ceda3）
 - 判定: ADDRESSED（re-review 10 @9ea443e23cf3c13c62edd398cd64d1c5fe12fb26）
+- 判定: ADDRESSED（re-review 13 @7168e959dfa2ecb94310d307955e61c0e26ae542）
 
 ## final review（fa0529f..2dc738a）
 
@@ -399,6 +414,7 @@ reviewer の判定: Ready to merge = No（直してから）。R22 と R23 は�
 - 判定: ADDRESSED（re-review 7 @f49739d7163f7ce10d18c3bc94070954b7cf1610）
 - 判定: ADDRESSED（re-review 9 @7d8fceb816908f213d89fcf5dcd703611a2ceda3）
 - 判定: ADDRESSED（re-review 10 @9ea443e23cf3c13c62edd398cd64d1c5fe12fb26）
+- 判定: ADDRESSED（re-review 13 @7168e959dfa2ecb94310d307955e61c0e26ae542）
 
 ## R25. インストーラで置き場・送り先を変えたことの検出が、画面の PUT が書いた控えにしか依らない。足した後に控えを揃えないので、片付けた行が次の GET で戻る
 - 処置: fixed D11
@@ -411,6 +427,7 @@ reviewer の判定: Ready to merge = No（直してから）。R22 と R23 は�
 - 判定: ADDRESSED（re-review 6 @9202e345b22fd27b76cdf43e155d9d827c8d21c8）
 - 判定: ADDRESSED（re-review 9 @7d8fceb816908f213d89fcf5dcd703611a2ceda3）
 - 判定: ADDRESSED（re-review 10 @9ea443e23cf3c13c62edd398cd64d1c5fe12fb26）
+- 判定: ADDRESSED（re-review 13 @7168e959dfa2ecb94310d307955e61c0e26ae542）
 
 ## R26. 今すぐ取るの途中で画面に「・取っています」が出ない（`run_now` が `progress.begin_run` を呼ばない）
 - 処置: fixed D17
@@ -423,6 +440,7 @@ reviewer の判定: Ready to merge = No（直してから）。R22 と R23 は�
 - 判定: ADDRESSED（re-review 6 @9202e345b22fd27b76cdf43e155d9d827c8d21c8）
 - 判定: ADDRESSED（re-review 7 @f49739d7163f7ce10d18c3bc94070954b7cf1610）
 - 判定: ADDRESSED（re-review 9 @7d8fceb816908f213d89fcf5dcd703611a2ceda3）
+- 判定: ADDRESSED（re-review 13 @7168e959dfa2ecb94310d307955e61c0e26ae542）
 
 ## R27. R8 と同じ型の残り: 状態と異常の判定が、起動したときの設定を使い続ける
 - 処置: fixed D8
@@ -436,6 +454,7 @@ reviewer の判定: Ready to merge = No（直してから）。R22 と R23 は�
 - 判定: ADDRESSED（re-review 9 @7d8fceb816908f213d89fcf5dcd703611a2ceda3）
 - 判定: ADDRESSED（re-review 10 @9ea443e23cf3c13c62edd398cd64d1c5fe12fb26）
 - 判定: ADDRESSED（re-review 11 @c2d8449e5560520ad105ccf5180a22ae39d41e16）
+- 判定: ADDRESSED（re-review 13 @7168e959dfa2ecb94310d307955e61c0e26ae542）
 
 ## R28. now.rs の Scenario の印が、Scenario の全部を観ない試験に付いている（Global Constraints の「印は全部を観る試験にだけ」）
 - 処置: fixed 12.2
@@ -484,6 +503,7 @@ reviewer の判定: Ready to merge = No（直してから）。R22 と R23 は�
 - 判定: ADDRESSED（re-review 9 @7d8fceb816908f213d89fcf5dcd703611a2ceda3）
 - 判定: ADDRESSED（re-review 10 @9ea443e23cf3c13c62edd398cd64d1c5fe12fb26）
 - 判定: ADDRESSED（re-review 11 @c2d8449e5560520ad105ccf5180a22ae39d41e16）
+- 判定: ADDRESSED（re-review 13 @7168e959dfa2ecb94310d307955e61c0e26ae542）
 
 ## final review の付記（指摘ではない）
 - HEAD での workspace の試験の緑は未確認。evidence.jsonl の最後の PASS は d03bc309c（settle の直し a5addade1 より前）。reviewer の別の worktree では DB が起動しておらず、`ch45_` の 60 本が基盤の理由で落ち、DB を使わない 100 本は通った
@@ -507,6 +527,7 @@ reviewer の判定: Ready to merge = No（直してから）。R22 と R23 は�
 - 判定: ADDRESSED（re-review 6 @9202e345b22fd27b76cdf43e155d9d827c8d21c8）
 - 判定: ADDRESSED（re-review 9 @7d8fceb816908f213d89fcf5dcd703611a2ceda3）
 - 判定: ADDRESSED（re-review 10 @9ea443e23cf3c13c62edd398cd64d1c5fe12fb26）
+- 判定: ADDRESSED（re-review 13 @7168e959dfa2ecb94310d307955e61c0e26ae542）
 
 ## R33. `current_config` は ASHIATO_SETTINGS_PATH があると設定を作り直し、`sizes` が毎回空になる（run.rs:359）。本番では /backup-status のたびに全部の組の大きさを数え直す。`app.backup` の `sizes` を引き継ぐ。
 - 処置: fixed D8
@@ -552,6 +573,7 @@ reviewer の判定: Ready to merge = No（直してから）。R22 と R23 は�
 - 判定: ADDRESSED（re-review 6 @9202e345b22fd27b76cdf43e155d9d827c8d21c8）
 - 判定: ADDRESSED（re-review 9 @7d8fceb816908f213d89fcf5dcd703611a2ceda3）
 - 判定: ADDRESSED（re-review 10 @9ea443e23cf3c13c62edd398cd64d1c5fe12fb26）
+- 判定: ADDRESSED（re-review 13 @7168e959dfa2ecb94310d307955e61c0e26ae542）
 
 ## settle_review（re-review 5 @52552d6）: 処置の直しが新しく壊したもの
 
@@ -561,6 +583,7 @@ reviewer の判定: Ready to merge = No（直してから）。R22 と R23 は�
 - 根拠: crates/server/src/ch45_place_tests.rs:150（re-review 5 の New Breakage。Important）
 - kind: technical
 - 判定: ADDRESSED（re-review 6 @9202e345b22fd27b76cdf43e155d9d827c8d21c8）
+- 判定: ADDRESSED（re-review 13 @7168e959dfa2ecb94310d307955e61c0e26ae542）
 
 ## R39. take-now と send-now の注釈を変えた後に作り直していない（401・415 の欠落、403 の説明の違い）。tools/check-openapi.sh（ci.yml:234）が落ちる。
 - 処置: fixed 4.1
@@ -586,6 +609,7 @@ reviewer の判定: Ready to merge = No（直してから）。R22 と R23 は�
 - 判定: ADDRESSED（re-review 6 @9202e345b22fd27b76cdf43e155d9d827c8d21c8）
 - 判定: ADDRESSED（re-review 9 @7d8fceb816908f213d89fcf5dcd703611a2ceda3）
 - 判定: ADDRESSED（re-review 10 @9ea443e23cf3c13c62edd398cd64d1c5fe12fb26）
+- 判定: ADDRESSED（re-review 13 @7168e959dfa2ecb94310d307955e61c0e26ae542）
 
 ## settle_review（re-review 6 @9202e34）: 処置の直しが新しく壊したもの
 
@@ -596,6 +620,7 @@ reviewer の判定: Ready to merge = No（直してから）。R22 と R23 は�
 - kind: technical
 - 判定: ADDRESSED（re-review 7 @f49739d7163f7ce10d18c3bc94070954b7cf1610）
 - 判定: ADDRESSED（re-review 9 @7d8fceb816908f213d89fcf5dcd703611a2ceda3）
+- 判定: ADDRESSED（re-review 13 @7168e959dfa2ecb94310d307955e61c0e26ae542）
 
 ## final review（fa0529f..265e92f）
 
@@ -627,6 +652,7 @@ reviewer の判定: Ready to merge = With fixes。R22〜R42 は実質直って�
 - kind: technical
 - 提案: 文言は `web/src/messages.ts` へ移す。配列は `T[]` の形で書き、`any` で受けている所には型を付ける
 - 判定: ADDRESSED（re-review 9 @7d8fceb816908f213d89fcf5dcd703611a2ceda3）
+- 判定: ADDRESSED（re-review 13 @7168e959dfa2ecb94310d307955e61c0e26ae542）
 
 ## R46. `current_config()` が非同期の worker の上で同期の I/O をする。よく呼ばれる口に入ったので、呼ぶたびに拠点外の鍵を資格情報ストアから読み出す（Important。R16 / T7 F12 と同じ型）
 - 処置: fixed 5.1
@@ -637,6 +663,7 @@ reviewer の判定: Ready to merge = With fixes。R22〜R42 は実質直って�
 - 判定: ADDRESSED（re-review 9 @7d8fceb816908f213d89fcf5dcd703611a2ceda3）
 - 判定: ADDRESSED（re-review 10 @9ea443e23cf3c13c62edd398cd64d1c5fe12fb26）
 - 判定: ADDRESSED（re-review 11 @c2d8449e5560520ad105ccf5180a22ae39d41e16）
+- 判定: ADDRESSED（re-review 13 @7168e959dfa2ecb94310d307955e61c0e26ae542）
 
 ## R47. 今すぐの回は、更新の印を待つ間に上限なく黙って止まりうる。この待ちを観る試験も無い（Important。R35 の後半「この待ちを観る試験も無い」が今も成り立つ）
 - 処置: fixed D6
@@ -679,6 +706,7 @@ reviewer の判定: Ready to merge = With fixes。R22〜R42 は実質直って�
 - 提案: `response_settings` も `current_config` を通す
 - 判定: NOT ADDRESSED（re-review 9 @7d8fceb816908f213d89fcf5dcd703611a2ceda3）: 返る設定は守られたが、response_settings は別の置き場の values を今も使う（settings.rs:235 で読み、:346,351 で表示、:295/:318 でこの App の controls.json に書く）。並走する試験の揺れが残る（本番では起きない）。足した試験は refreshed_config の戻り値だけを観る
 - 判定: ADDRESSED（re-review 10 @9ea443e23cf3c13c62edd398cd64d1c5fe12fb26）
+- 判定: ADDRESSED（re-review 13 @7168e959dfa2ecb94310d307955e61c0e26ae542）
 
 ## R52. `progress.finish_run()` は `run_to_with_origin` が戻った後にしか呼ばれないので、途中で panic すると `RUNNING_LIMIT` までの間「取っています」が残る（Minor。予定の回も同じ形）
 - 処置: fixed 4.1
