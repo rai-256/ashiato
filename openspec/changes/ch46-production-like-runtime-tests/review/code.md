@@ -24,6 +24,7 @@
 - kind: conflict
 - 処置: fixed D22 仮
 - 提案: 更新経路だけ、試験の組み立ての zip と試験の署名（`package.sh windows … --test-build` と `test-label-env.sh` の部品。CI の `update-apply-install.sh` が使う形）で通す。spec の「CI が組んだ配る zip で更新する」はそれに合わせて直す。直した後に、更新経路と CH44 の証跡（戻した版・今の版）を今の木で取り直し、ほかの節の「今の版」には測った commit を書く
+- 判定: ADDRESSED（re-review 1 @5a2e041a0c0499a145474b7123285d5182f07048）
 
 ## R2. 携帯の本物の量の試験は、今の量では判定まで届かず既知の失敗になり、CH33 の型を夜間に見つけられない
 - 成果物: tools/runtime-tests/volumes.env / tools/runtime-tests/xfail.txt / tools/runtime-tests/xfail.sh / collector-android/app/src/androidTest/kotlin/dev/ashiato/collector/Ch46VolumeInstrumentedTest.kt / .github/workflows/runtime-nightly.yml
@@ -31,6 +32,7 @@
 - kind: conflict
 - 処置: fixed D20 仮
 - 提案: 印が受けるのは `Input dispatching timed out` で落ちたときだけにし、件数の違いと捨てた件数は印があっても rc=1 にする（spec の xfail の Requirement を直す）。あわせて、判定まで届く件数の試験を夜間に別に 1 本置き、待ちと job の上限を実測の速さから決め直す
+- 判定: ADDRESSED（re-review 1 @5a2e041a0c0499a145474b7123285d5182f07048）
 
 ## R3. 統計の自己試験が揺れ、CI の `chain` が呼ぶ一括の自己試験もときどき落ちる
 - 成果物: tools/runtime-tests/stats.sh（`wait_for_db`）/ .github/workflows/ci.yml
@@ -38,6 +40,7 @@
 - kind: technical
 - 処置: fixed 1.1
 - 提案: `wait_for_db` を `-h 127.0.0.1` で待つ形に替え、続けて 10 回ほど走らせて確かめる
+- 判定: ADDRESSED（re-review 1 @5a2e041a0c0499a145474b7123285d5182f07048）
 
 ## R4. 担保の無い Scenario が 2 件あり、Scenario の検査が落ちる
 - 成果物: openspec/changes/ch46-production-like-runtime-tests/tasks.md（2.1・7.1）/ tools/runtime-tests/check-scope.sh / tools/runtime-tests/volume-android.sh
@@ -45,6 +48,7 @@
 - kind: technical
 - 処置: fixed 7.1
 - 提案: 11.1 と同じく台本に移す。携帯の方は `volume-android.sh --self-test`、差分の方は `check-scope.sh` に検査と印を置く
+- 判定: ADDRESSED（re-review 1 @5a2e041a0c0499a145474b7123285d5182f07048）
 
 ## R5. 確認バッチの準備で試験が落ちても走らなくても、受け皿に issue が開かない
 - 成果物: tools/runtime-tests/sandbox-prs.sh / tools/verify-prep.sh / docs/testing.md
@@ -52,6 +56,7 @@
 - kind: technical
 - 処置: fixed 5.1
 - 提案: `sandbox-prs.sh` から `--no-report` を外し、落ちた・走らなかったときに `report.sh` が呼ばれることを自己試験で確かめ、`docs/testing.md` の文を直す。CI の zip を取れずに `sandbox-install.sh` まで進まない道でも置く
+- 判定: ADDRESSED（re-review 1 @5a2e041a0c0499a145474b7123285d5182f07048）
 
 ## R6. issue に載る段の名前が固定の語で、Sandbox のログの行き先は消えた後のパスになる
 - 成果物: tools/runtime-tests/sandbox-install.sh / .github/workflows/runtime-nightly.yml
@@ -59,6 +64,7 @@
 - kind: technical
 - 処置: fixed 4.2
 - 提案: Sandbox は結果の行の段の名前を渡し、落ちた回のログを消えない置き場に写してそのパスを渡す。夜間は各台本が落ちた段を artifact に 1 行書き、`issues` の job がそれを読む
+- 判定: ADDRESSED（re-review 1 @5a2e041a0c0499a145474b7123285d5182f07048）
 
 ## R7. 同じ試験でも「落ちた」と「走らなかった」で別の issue が開く
 - 成果物: tools/runtime-tests/report.sh
@@ -66,6 +72,7 @@
 - kind: technical
 - 処置: fixed 3.1
 - 提案: 照合を試験の名前（表題の `実行時試験: <名前> が` まで）にして spec に合わせ、design と `docs/testing.md` の「同じ表題」を直す
+- 判定: ADDRESSED（re-review 1 @5a2e041a0c0499a145474b7123285d5182f07048）
 
 ## R8. PR の配布物を取る run を workflow で絞らず、別の workflow の run を選ぶことがある
 - 成果物: tools/runtime-tests/sandbox-prs.sh（`download_zips`）/ tools/runtime-tests/sandbox-install.sh（`download_commit_zips`）
@@ -73,6 +80,7 @@
 - kind: technical
 - 処置: fixed 5.1
 - 提案: ci の workflow の run だけに絞る
+- 判定: ADDRESSED（re-review 1 @5a2e041a0c0499a145474b7123285d5182f07048）
 
 ## R9. 確認バッチに入る PR の番号を読めなくても「配る物を変える PR が無い」と書かれる
 - 成果物: tools/verify-prep.sh / tools/runtime-tests/sandbox-prs.sh
@@ -80,6 +88,7 @@
 - kind: technical
 - 処置: fixed 5.1
 - 提案: 番号が 0 件なら「走らなかった（確認バッチの PR の番号を読めない）」と分けて書き、受け皿にも置く。`verify-prep.sh` の冒頭の書き込みを通す自己試験を足す
+- 判定: ADDRESSED（re-review 1 @5a2e041a0c0499a145474b7123285d5182f07048）
 
 ## R10. 本人が決めた値・本番の守り・夜間の workflow の形を壊しても、検査が全部通る
 - 成果物: tools/runtime-tests/crash-restart.sh / tools/runtime-tests/check-workflow.sh / tools/runtime-tests/guard.sh / tools/runtime-tests/stats.sh / crates/collector-windows/examples/volume_backlog.rs
@@ -87,6 +96,7 @@
 - kind: technical
 - 処置: fixed 8.1
 - 提案: 自己試験で 25 秒・5 分・7 時間の値、本体に `/IM` が無いこと、入口で守りを呼ぶことを確かめ、守りは 4 つのサービスを 1 つずつ試す。workflow は YAML として読んで権限・`if`・`needs` を見る。`--check-volumes` は 6 つの名前と日付が揃うことを求める
+- 判定: ADDRESSED（re-review 1 @5a2e041a0c0499a145474b7123285d5182f07048）
 
 ## R11. 場面 1 と 5 分後の場面は、「送信の最中」に止めたことを確かめていない
 - 成果物: tools/runtime-tests/crash-restart.sh / .github/workflows/runtime-nightly.yml
@@ -94,6 +104,7 @@
 - kind: technical
 - 処置: fixed 8.1
 - 提案: 場面 2 と同じ 3 つの直しを場面 1 と 5 分後の場面に入れ、期間の記録はちょうど 1 件を求める
+- 判定: ADDRESSED（re-review 1 @5a2e041a0c0499a145474b7123285d5182f07048）
 
 ## R12. 「記録が届いていない」の行を見る Scenario は、字面のとおりには確かめられていない
 - 成果物: openspec/changes/ch46-production-like-runtime-tests/specs/runtime-tests/spec.md / openspec/changes/ch46-production-like-runtime-tests/tasks.md（8.1）/ tools/runtime-tests/crash-restart.sh
@@ -101,6 +112,7 @@
 - kind: technical
 - 処置: fixed D18
 - 提案: spec の Requirement (3) と Scenario の THEN、tasks 8.1 を「送れない通知を出した時刻が控えに残る」に直す
+- 判定: ADDRESSED（re-review 1 @5a2e041a0c0499a145474b7123285d5182f07048）
 
 ## R13. 携帯の量の試験は、置く記録の半分以上が未来の時刻になる
 - 成果物: collector-android/app/src/androidTest/kotlin/dev/ashiato/collector/Ch46VolumeInstrumentedTest.kt / collector-android/app/src/androidTest/kotlin/dev/ashiato/collector/OutboxTestSupport.kt（`placeBacklogRecords`）
@@ -108,6 +120,7 @@
 - kind: technical
 - 処置: fixed D21
 - 提案: 91 日前から今までに収まる間隔で置く。大きさは D8 の混ぜ方に合わせるか、合わせない理由を D8 に書く
+- 判定: ADDRESSED（re-review 1 @5a2e041a0c0499a145474b7123285d5182f07048）
 
 ## 手ごとの結果
 
@@ -145,6 +158,7 @@
 - loss: exported
 - 処置: fixed D23 仮
 - 提案: `docker run` の 3 か所に `--network none` を付ける（台本は `docker exec` と `docker cp` しか使わない。`--network none` の `postgres:17` で `docker exec … psql` が通ることは確かめた）。合言葉は `openssl rand -hex 24` にする。自己試験で、コンテナの網が `none` であることを見る
+- 判定: ADDRESSED（re-review 1 @5a2e041a0c0499a145474b7123285d5182f07048）
 
 ## R15. 統計を強制終了すると、本番の写しを戻した DB が動いたまま残り、次の実行も片付けず知らせない
 - 成果物: tools/runtime-tests/stats.sh（`cleanup`・`run_stats`）
@@ -155,6 +169,7 @@
 - 提案: `run_stats` の最初に、前の実行の残り（同じ接頭辞で、番号のプロセスが生きていないもの）を消す。終わりに消えたことを確かめ、残れば名前を出して rc を 0 以外にする。自己試験に `kill -KILL` の後の実行を足す
 
 範囲外: なし
+- 判定: ADDRESSED（re-review 1 @5a2e041a0c0499a145474b7123285d5182f07048）
 
 ## /code-review（2273dfd..64df81e）
 
@@ -166,6 +181,7 @@
 - kind: technical
 - 処置: fixed 8.1
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 判定: ADDRESSED（re-review 1 @5a2e041a0c0499a145474b7123285d5182f07048）
 
 ## R17. Downloading the PR's zips can fail even though CI built them. `gh run list --commit` lists successful runs from every workflow and the script takes the first one. That can be runtime-nightly (newly triggered on pull_request), vulns, or label, and none of them upload `package-windows-release`. `sandbox-install.sh` `download_commit_zips` (line 103) has the same bug. Fix: add `--workflow ci.yml`, or filter by `workflowName == "ci"` in the jq.
 - 成果物: tools/runtime-tests/sandbox-prs.sh:34
@@ -173,6 +189,7 @@
 - kind: technical
 - 処置: fixed 5.1
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 判定: ADDRESSED（re-review 1 @5a2e041a0c0499a145474b7123285d5182f07048）
 
 ## R18. A failed aggregation never reports the real error class; it always prints `集計: XX000`. `sqlstate()` greps for a bare `^[0-9A-Z]{5}$` line, but psql with `VERBOSITY=sqlstate` writes `ERROR: 42883`, or `psql:<stdin>:N: ERROR: 42883` for stdin input. The fallback then always fires. The self-test accepts this because XX000 also matches `[0-9A-Z]{5}`. Fix: extract the code with something like `grep -oE 'ERROR: +[0-9A-Z]{5}' | grep -oE '[0-9A-Z]{5}$'`, and make the self-test reject XX000 for the broken-aggregate case.
 - 成果物: tools/runtime-tests/stats.sh:32
@@ -180,3 +197,31 @@
 - kind: technical
 - 処置: fixed 1.1
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 判定: ADDRESSED（re-review 1 @5a2e041a0c0499a145474b7123285d5182f07048）
+
+## settle_review（re-review 1 @5a2e041）: 処置の直しが新しく壊したもの
+
+## R19. tasks 4.3 の検証コマンドが --upgrade-zips を渡さないままで、直しの後は upgrade: 走らなかった（更新に使う試験の組み立てが無い）rc=2 になる（sandbox-install.sh:551,568）。[x] の Task の検証は rc=0 と書いてあり、再実行すると通らない。
+- 成果物: openspec/changes/ch46-production-like-runtime-tests/tasks.md
+- 根拠: openspec/changes/ch46-production-like-runtime-tests/tasks.md:112（re-review 1 の New Breakage。Important）
+- kind: technical
+
+## R20. 結果の控えに「落ちた／走らなかった」の行が無いと（通ったのに xfail の印が残っていて final_rc=1 のとき）、grep の rc=1 が pipefail と set -e で台本を止め、report.sh が呼ばれない。今は sandbox-install の印が無いので起きない。
+- 成果物: tools/runtime-tests/sandbox-install.sh
+- 根拠: tools/runtime-tests/sandbox-install.sh:578（re-review 1 の New Breakage。Minor）
+- kind: technical
+
+## R21. cut -c1-200 は GNU coreutils（ubuntu の runner、Git Bash）ではバイトで数えるので、日本語の長い段の名前が UTF-8 の途中で切れる（gnucut で再現）。
+- 成果物: tools/runtime-tests/report.sh
+- 根拠: tools/runtime-tests/report.sh:25（re-review 1 の New Breakage。Minor）
+- kind: technical
+
+## R22. 段の行は最後の 1 行を取るので、crash-restart で先の場面が落ち後の場面が「走らなかった」になると、「落ちた」の issue の段に飛ばした場面が載る。
+- 成果物: tools/runtime-tests/report.sh
+- 根拠: tools/runtime-tests/report.sh:19（re-review 1 の New Breakage。Minor）
+- kind: technical
+
+## R23. $work を丸ごと状態の置き場へ写すので、落ちるたびに取ってきた配布物の zip（current・current-test・previous）も溜まり、消す仕組みが無い。
+- 成果物: tools/runtime-tests/sandbox-install.sh
+- 根拠: tools/runtime-tests/sandbox-install.sh:583（re-review 1 の New Breakage。Minor）
+- kind: technical
