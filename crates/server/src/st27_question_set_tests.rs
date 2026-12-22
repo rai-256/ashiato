@@ -18,6 +18,42 @@ use crate::{
 
 const API_TOKEN: &str = "test-token-0123456789abcdef";
 
+fn assert_allowed_question_set_values(value: &Value) {
+    match value {
+        Value::Array(values) => values.iter().for_each(assert_allowed_question_set_values),
+        Value::Object(object) => object.values().for_each(assert_allowed_question_set_values),
+        Value::Bool(_) => {}
+        Value::Number(number) => assert_eq!(number.as_i64(), Some(365)),
+        Value::String(string) => assert!(
+            matches!(
+                string.as_str(),
+                "stay"
+                    | "place"
+                    | "subjective"
+                    | "app-usage"
+                    | "person"
+                    | "photo"
+                    | "window"
+                    | "browser-history"
+                    | "location"
+                    | "health"
+                    | "QS-1"
+                    | "QS-2"
+                    | "QS-3"
+                    | "QS-4"
+                    | "QS-5"
+                    | "QS-6"
+                    | "QS-7"
+                    | "QS-8"
+                    | "QS-9"
+                    | "QS-10"
+            ),
+            "unexpected question-set value: {string}"
+        ),
+        Value::Null => panic!("question-set must not contain null"),
+    }
+}
+
 struct Ctx {
     _db: testdb::TestDb,
     pool: sqlx::PgPool,
@@ -92,7 +128,10 @@ async fn st27_question_set_collected_kinds_are_reported() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["window_days"], 365);
     assert_eq!(body["questions"][0]["complete"], true);
+    assert_eq!(body["questions"][2]["complete"], true);
     assert_eq!(body["questions"][3]["complete"], false);
+    assert_eq!(body["questions"][5]["complete"], false);
+    assert_eq!(body["questions"][8]["complete"], false);
     assert_eq!(body["questions"][3]["kinds"][3]["collected"], false);
 }
 
@@ -118,12 +157,6 @@ async fn st27_question_set_ignores_old_and_deleted_events() {
 #[tokio::test]
 async fn st27_question_set_reports_external_and_local_approval() {
     let c = Ctx::new().await;
-    let (satellite, identifier) = seed_satellite(&c.pool).await;
-    let (credential, _) = seed_credential(&c.pool, satellite, &identifier, Utc::now()).await;
-    for (kind, sat) in [("stay", satellite), ("subjective", satellite)] {
-        sqlx::query("INSERT INTO core.satellite_approval (id,user_id,satellite_id,kind_id,direction,granted_at,initial) SELECT $1,$2,$3,id,'read',now(),false FROM core.data_kind WHERE name=$4")
-            .bind(Uuid::new_v4()).bind(Uuid::nil()).bind(sat).bind(kind).execute(&c.pool).await.unwrap();
-    }
     let (_, body) = c.get(&[]).await;
     assert_eq!(body["questions"][0]["kinds"][0]["kind"], "stay");
     assert_eq!(
@@ -143,7 +176,14 @@ async fn st27_question_set_reports_external_and_local_approval() {
         body["questions"][0]["kinds"][2]["approved"]["local_ai"],
         true
     );
-    let _ = credential;
+    assert_eq!(
+        body["questions"][5]["kinds"][0]["approved"]["external_ai"],
+        false
+    );
+    assert_eq!(
+        body["questions"][5]["kinds"][0]["approved"]["local_ai"],
+        false
+    );
 }
 
 // Scenario: 本文に件数と時刻を持たない
@@ -155,8 +195,7 @@ async fn st27_question_set_body_has_no_counts_or_timestamps() {
         c.event(&source, Utc::now()).await;
     }
     let (_, body) = c.get(&[]).await;
-    let text = body.to_string();
-    assert!(!text.contains("2026-") && !text.contains("\"7\""));
+    assert_allowed_question_set_values(&body);
 }
 
 // Scenario: 衛星の資格情報では、揃っているかのエンドポイントは通らない
@@ -230,6 +269,65 @@ async fn st27_question_set_uses_spec_question_ids() {
         .map(|q| q["id"].as_str().unwrap())
         .collect();
     assert_eq!(ids, (1..=10).map(|i| format!("QS-{i}")).collect::<Vec<_>>());
+}
+
+#[tokio::test]
+async fn st27_question_set_uses_spec_question_kinds() {
+    let c = Ctx::new().await;
+    let (_, body) = c.get(&[]).await;
+    let expected = [
+        ("QS-1", &["stay", "place", "subjective"][..]),
+        ("QS-2", &["subjective", "stay", "app-usage", "person"][..]),
+        ("QS-3", &["stay", "place", "subjective"][..]),
+        ("QS-4", &["stay", "place", "subjective", "photo"][..]),
+        ("QS-5", &["subjective", "stay"][..]),
+        ("QS-6", &["person", "subjective"][..]),
+        (
+            "QS-7",
+            &["app-usage", "window", "browser-history", "subjective"][..],
+        ),
+        (
+            "QS-8",
+            &[
+                "location",
+                "stay",
+                "app-usage",
+                "window",
+                "browser-history",
+                "subjective",
+            ][..],
+        ),
+        ("QS-9", &["health", "subjective"][..]),
+        (
+            "QS-10",
+            &["app-usage", "browser-history", "stay", "subjective"][..],
+        ),
+    ];
+
+    let actual: Vec<_> = body["questions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|question| {
+            (
+                question["id"].as_str().unwrap(),
+                question["kinds"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|kind| kind["kind"].as_str().unwrap())
+                    .collect::<Vec<_>>(),
+            )
+        })
+        .collect();
+
+    assert_eq!(actual.len(), expected.len());
+    for ((actual_id, actual_kinds), (expected_id, expected_kinds)) in
+        actual.iter().zip(expected.iter())
+    {
+        assert_eq!(actual_id, expected_id);
+        assert_eq!(actual_kinds, expected_kinds);
+    }
 }
 
 #[tokio::test]
