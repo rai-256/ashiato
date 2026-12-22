@@ -168,6 +168,9 @@ impl SatelliteSession {
 
     /// MCP の一つの要求を、役を含む応答へ変換する。
     pub fn dispatch(&mut self, request: Value) -> Value {
+        if request.get("id").is_none() {
+            return Value::Null;
+        }
         let id = request.get("id").cloned().unwrap_or(Value::Null);
         let method = request
             .get("method")

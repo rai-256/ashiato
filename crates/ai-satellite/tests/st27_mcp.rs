@@ -314,3 +314,66 @@ fn st27_mcp_revocation_blocks_the_current_and_future_tools() {
         .iter()
         .all(|request| request.path == "/satellite/v1/me"));
 }
+
+#[test]
+// Scenario: 動いている途中で資格情報が取り消されると、以後のツールはエラーになる
+fn st27_mcp_serve_keeps_revocation_error_without_calling_the_server_again() {
+    let me = serde_json::json!({
+        "satellite": {"id": "ashiato.ai-external", "name": "外部 AI"},
+        "api_versions": []
+    });
+    let test_server = server_responses(vec![
+        (me, 200),
+        (serde_json::json!({"error":"unauthorized"}), 401),
+    ]);
+    let dir = config();
+    ashiato_ai_satellite::credential_set(Some(dir.path()), "default", "sat_TESTVALUE_0010")
+        .expect("credential");
+    let output = run_serve(
+        dir.path(),
+        dir.path(),
+        &test_server.url,
+        concat!(
+            "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"whoami\"}}\n",
+            "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"whoami\"}}\n"
+        ),
+    );
+    let requests = test_server.requests.join().expect("request thread");
+    assert!(output.status.success());
+    let responses: Vec<_> = String::from_utf8(output.stdout)
+        .expect("stdout")
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).expect("response"))
+        .collect();
+    assert_eq!(responses.len(), 2);
+    for response in responses {
+        assert_eq!(response["result"]["isError"], true);
+        assert!(response["result"]["content"][0]["text"]
+            .as_str()
+            .expect("text")
+            .contains("資格情報が認められない"));
+    }
+    assert_eq!(requests.len(), 2);
+    assert!(requests
+        .iter()
+        .all(|request| request.path == "/satellite/v1/me"));
+}
+
+#[test]
+fn st27_mcp_session_does_not_respond_to_tool_notification() {
+    let me = serde_json::json!({
+        "satellite": {"id": "ashiato.ai-external", "name": "外部 AI"},
+        "api_versions": []
+    });
+    let test_server = server(me, 200);
+    let mut session =
+        ashiato_ai_satellite::connect(&test_server.url, "sat_TESTVALUE_0011").expect("connect");
+    let response = session.dispatch(serde_json::json!({
+        "jsonrpc": "2.0",
+        "method": "tools/call",
+        "params": {"name": "nope"}
+    }));
+    assert!(response.is_null());
+    let requests = test_server.requests.join().expect("request thread");
+    assert_eq!(requests.len(), 1);
+}
