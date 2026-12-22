@@ -28,7 +28,8 @@ sandbox_prs_note() {
     echo "まっさらな Windows の試験: 起こせなかった（sandbox-prs.sh が無い）"
     return 0
   fi
-  note=$("$script" "$tag" "${prs[@]}" 2>&1) || rc=$?
+  # 標準エラー（gh などの進み具合）は手順書に混ぜず、呼んだ側の標準エラーへ流す（review/code.md R30）
+  note=$("$script" "$tag" "${prs[@]}") || rc=$?
   if [ "$rc" -ne 0 ] || [ -z "$note" ]; then
     note="まっさらな Windows の試験: 起こせなかった（sandbox-prs.sh rc=$rc）"
   fi
@@ -45,6 +46,7 @@ verify_prep_note_self_test() (
   cat >"$fake" <<'EOF'
 #!/usr/bin/env bash
 printf 'args:%s\n' "$*"
+echo 'gh の進み具合' >&2
 exit "${FAKE_RC:-0}"
 EOF
   chmod +x "$fake"
@@ -57,7 +59,7 @@ EOF
   g commit -q --allow-empty -m 'verify: #523 feat: ひとつめ'
   g commit -q --allow-empty -m 'chore: 関係ない'
   g commit -q --allow-empty -m 'verify: #528 fix: ふたつめ'
-  out=$(cd "$t/repo" && RUNTIME_TESTS_SANDBOX_PRS="$fake" sandbox_prs_note tag-1)
+  out=$(cd "$t/repo" && RUNTIME_TESTS_SANDBOX_PRS="$fake" sandbox_prs_note tag-1 2>/dev/null)
   [ "$out" = 'args:tag-1 528 523' ] || { echo "NG: 件名の PR の番号を渡さない: $out" >&2; exit 1; }
   out=$(cd "$t/repo" && VERIFY_BATCH_PRS='7 8' RUNTIME_TESTS_SANDBOX_PRS="$fake" sandbox_prs_note tag-1)
   [ "$out" = 'args:tag-1 7 8' ] || { echo "NG: VERIFY_BATCH_PRS を渡さない: $out" >&2; exit 1; }

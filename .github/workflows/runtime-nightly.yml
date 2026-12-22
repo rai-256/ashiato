@@ -41,7 +41,8 @@ jobs:
           set -e
           printf '%s\n' "$rc" >"$RUNNER_TEMP/runtime-volume-pc/rc"
           tools/runtime-tests/report.sh stage "$RUNNER_TEMP/runtime-volume-pc/log" >"$RUNNER_TEMP/runtime-volume-pc/stage"
-          echo "| volume-pc | $rc |" >>"$GITHUB_STEP_SUMMARY"
+          # 見出しと区切りの行が無いと表として描かれない（review/code.md R29）
+          { echo '| 試験 | rc |'; echo '| --- | --- |'; echo "| volume-pc | $rc |"; } >>"$GITHUB_STEP_SUMMARY"
           echo >>"$GITHUB_STEP_SUMMARY"
           tools/runtime-tests/xfail.sh list >>"$GITHUB_STEP_SUMMARY"
       - if: always()
@@ -87,7 +88,7 @@ jobs:
           disk-size: 6000M
           working-directory: collector-android
           script: >-
-            bash -c 'mkdir -p "$RUNNER_TEMP/runtime-volume-android"; set +e; ../tools/runtime-tests/volume-android.sh >"$RUNNER_TEMP/runtime-volume-android/log" 2>&1; rc=$?; set -e; printf "%s\n" "$rc" >"$RUNNER_TEMP/runtime-volume-android/rc"; ../tools/runtime-tests/report.sh stage "$RUNNER_TEMP/runtime-volume-android/log" >"$RUNNER_TEMP/runtime-volume-android/stage"; echo "| volume-android | $rc |" >>"$GITHUB_STEP_SUMMARY"; echo >>"$GITHUB_STEP_SUMMARY"; ../tools/runtime-tests/xfail.sh list >>"$GITHUB_STEP_SUMMARY"'
+            bash -c 'mkdir -p "$RUNNER_TEMP/runtime-volume-android"; set +e; ../tools/runtime-tests/volume-android.sh >"$RUNNER_TEMP/runtime-volume-android/log" 2>&1; rc=$?; set -e; printf "%s\n" "$rc" >"$RUNNER_TEMP/runtime-volume-android/rc"; ../tools/runtime-tests/report.sh stage "$RUNNER_TEMP/runtime-volume-android/log" >"$RUNNER_TEMP/runtime-volume-android/stage"; { echo "| 試験 | rc |"; echo "| --- | --- |"; echo "| volume-android | $rc |"; } >>"$GITHUB_STEP_SUMMARY"; echo >>"$GITHUB_STEP_SUMMARY"; ../tools/runtime-tests/xfail.sh list >>"$GITHUB_STEP_SUMMARY"'
       - id: test
         if: always()
         shell: bash
@@ -140,7 +141,7 @@ jobs:
           disk-size: 6000M
           working-directory: collector-android
           script: >-
-            bash -c 'mkdir -p "$RUNNER_TEMP/runtime-volume-android-reach"; set +e; ../tools/runtime-tests/volume-android.sh --rows 2000 >"$RUNNER_TEMP/runtime-volume-android-reach/log" 2>&1; rc=$?; set -e; printf "%s\n" "$rc" >"$RUNNER_TEMP/runtime-volume-android-reach/rc"; ../tools/runtime-tests/report.sh stage "$RUNNER_TEMP/runtime-volume-android-reach/log" >"$RUNNER_TEMP/runtime-volume-android-reach/stage"; echo "| volume-android-reach | $rc |" >>"$GITHUB_STEP_SUMMARY"; echo >>"$GITHUB_STEP_SUMMARY"; ../tools/runtime-tests/xfail.sh list >>"$GITHUB_STEP_SUMMARY"'
+            bash -c 'mkdir -p "$RUNNER_TEMP/runtime-volume-android-reach"; set +e; ../tools/runtime-tests/volume-android.sh --rows 2000 >"$RUNNER_TEMP/runtime-volume-android-reach/log" 2>&1; rc=$?; set -e; printf "%s\n" "$rc" >"$RUNNER_TEMP/runtime-volume-android-reach/rc"; ../tools/runtime-tests/report.sh stage "$RUNNER_TEMP/runtime-volume-android-reach/log" >"$RUNNER_TEMP/runtime-volume-android-reach/stage"; { echo "| 試験 | rc |"; echo "| --- | --- |"; echo "| volume-android-reach | $rc |"; } >>"$GITHUB_STEP_SUMMARY"; echo >>"$GITHUB_STEP_SUMMARY"; ../tools/runtime-tests/xfail.sh list >>"$GITHUB_STEP_SUMMARY"'
       - id: test
         if: always()
         shell: bash
@@ -237,7 +238,8 @@ jobs:
           set -e
           printf '%s\n' "$rc" >"$RUNNER_TEMP/runtime-crash-restart/rc"
           tools/runtime-tests/report.sh stage "$RUNNER_TEMP/crash-restart.log" >"$RUNNER_TEMP/runtime-crash-restart/stage"
-          echo "| crash-restart | $rc |" >>"$GITHUB_STEP_SUMMARY"
+          # 見出しと区切りの行が無いと表として描かれない（review/code.md R29）
+          { echo '| 試験 | rc |'; echo '| --- | --- |'; echo "| crash-restart | $rc |"; } >>"$GITHUB_STEP_SUMMARY"
           echo >>"$GITHUB_STEP_SUMMARY"
           tools/runtime-tests/xfail.sh list >>"$GITHUB_STEP_SUMMARY"
       - if: always()
@@ -299,6 +301,8 @@ jobs:
         run: |
           set -Eeuo pipefail
           url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          # 1 つの試験の報告が落ちても残りの試験を報告し、最後に落とす（review/code.md R30）
+          report_rc=0
           for spec in \
             "volume-pc|$VOLUME_PC_RESULT|$RUNNER_TEMP/runtime-results/volume-pc/rc" \
             "volume-android|$VOLUME_ANDROID_RESULT|$RUNNER_TEMP/runtime-results/volume-android/rc" \
@@ -312,8 +316,9 @@ jobs:
             stage_file="${rc_file%/rc}/stage"
             [[ -s "$stage_file" ]] && stage=$(head -n 1 "$stage_file")
             if [[ "$rc" == 1 ]]; then
-              tools/runtime-tests/report.sh "$name" failed "$stage" "$url"
+              tools/runtime-tests/report.sh "$name" failed "$stage" "$url" || { echo "::error::$name の報告に失敗"; report_rc=1; }
             elif [[ "$rc" == 2 || "$job_result" != success ]]; then
-              tools/runtime-tests/report.sh "$name" not-run "$stage" "$url"
+              tools/runtime-tests/report.sh "$name" not-run "$stage" "$url" || { echo "::error::$name の報告に失敗"; report_rc=1; }
             fi
           done
+          exit "$report_rc"

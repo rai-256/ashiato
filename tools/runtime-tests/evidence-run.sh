@@ -30,10 +30,14 @@ run_evidence() {
   branch="$(branch_for "$1")" || { echo '枝の名前が不正' >&2; return 2; }
   [[ "$branch" != */ && "$branch" != */.* ]] || { echo '枝の名前が不正' >&2; return 2; }
   sha="$($git_command rev-parse HEAD)"
+
+  # 消す印は push が通った後に置く（同じ名前の枝が先にあって push が断られたとき、その枝を消さない。review/code.md R30）
+  "$git_command" push origin "HEAD:$branch" >/dev/null || {
+    echo "枝を push できない（$branch。同じ名前の枝が先にあれば別の名前で）" >&2
+    return 2
+  }
   evidence_branch="$branch"
   trap cleanup_branch EXIT
-
-  "$git_command" push origin "HEAD:$branch" >/dev/null
   run_id=''
   for _ in $(seq 1 60); do
     # --workflow は既定の枝にある workflow しか引けない（main に無い間は 404）。workflow の name で絞る
@@ -82,6 +86,7 @@ self_test() {
 #!/usr/bin/env bash
 echo "git $*" >>"$FAKE_LOG"
 [[ "$1" == rev-parse ]] && echo abc123
+[[ "$1 ${3:-}" == "push HEAD:runtime-check/taken" ]] && exit 1
 exit 0
 FAKE
   cat >"$work/gh" <<'FAKE'
@@ -105,6 +110,14 @@ FAKE
   grep -qx 'failed-scene: 落ちた場面: 場面B（欠けか重複）' <<<"$out" || { echo "NG: 落ちた場面が出ない: $out" >&2; return 1; }
   grep -q 'push origin --delete runtime-check/smoke' "$work/log" || { echo 'NG: 一時枝を消していない' >&2; return 1; }
   ! grep -q -- '--workflow' "$work/log" || { echo 'NG: --workflow で引いている' >&2; return 1; }
+  echo '同じ名前の枝が先にあって push が断られたら、走らなかったにしてその枝を消さない'
+  : >"$work/log"
+  set +e
+  out="$(FAKE_LOG="$work/log" RUNTIME_TESTS_GIT="$work/git" RUNTIME_TESTS_GH="$work/gh" "$0" taken 2>&1)"
+  rc=$?
+  set -e
+  [[ "$rc" == 2 ]] || { echo "NG: push が断られたときの rc が $rc（2 のはず）: $out" >&2; return 1; }
+  ! grep -q -- '--delete' "$work/log" || { echo 'NG: 先にあった枝を消した' >&2; return 1; }
   echo 'OK: evidence-run self-test'
 }
 

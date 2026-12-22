@@ -55,8 +55,8 @@ apply_xfail() {
 }
 
 list_xfails() {
-  echo '| 試験の名前 | issue | 種類 |'
-  echo '| --- | --- | --- |'
+  echo '| 試験の名前 | issue | 種類 | 受ける落ち方 |'
+  echo '| --- | --- | --- | --- |'
   local name issue kind type accepts
   while IFS=$'\t' read -r name issue kind accepts || [[ -n "$name" ]]; do
     [[ -n "$name" ]] || continue
@@ -66,7 +66,8 @@ list_xfails() {
     else
       type='ふつう'
     fi
-    printf '| %s | %s | %s |\n' "$name" "$issue" "$type"
+    # 受ける落ち方の無い印は、どの段の落ちも受ける（review/code.md R29）
+    printf '| %s | %s | %s | %s |\n' "$name" "$issue" "$type" "${accepts:-（どの段でも）}"
   done <"$xfail_file"
 }
 
@@ -93,7 +94,7 @@ xfail_self_test() {
   echo '== Scenario: 印の付いた試験が落ちても、全体は通り、印の一覧が出る'
   output="$work/list"
   RUNTIME_TESTS_XFAIL_FILE="$work/xfail.txt" "$0" list >"$output"
-  grep -Fq '| 落ちる試験 | #123 |' "$output"
+  grep -Fq '| 落ちる試験 | #123 | ふつう | （どの段でも） |' "$output"
   rc=0; RUNTIME_TESTS_XFAIL_FILE="$work/xfail.txt" "$0" apply '落ちる試験' 1 || rc=$?
   [[ "$rc" == 0 ]]
 
@@ -142,6 +143,8 @@ xfail_self_test() {
   printf '段の決まった試験\t#321\tflaky\tInput dispatching timed out\n' >"$work/accepts.txt"
   rc=0; RUNTIME_TESTS_XFAIL_FILE="$work/accepts.txt" "$0" --check >/dev/null || rc=$?
   [[ "$rc" == 0 ]]
+  RUNTIME_TESTS_XFAIL_FILE="$work/accepts.txt" "$0" list >"$work/accepts-list"
+  grep -Fq '| 段の決まった試験 | #321 | 揺れる | Input dispatching timed out |' "$work/accepts-list"
   rc=0; RUNTIME_TESTS_XFAIL_FILE="$work/accepts.txt" "$0" apply '段の決まった試験' 1 \
     'MainActivity が Input dispatching timed out で応答しない' >"$work/accepts-ok" || rc=$?
   [[ "$rc" == 0 ]]

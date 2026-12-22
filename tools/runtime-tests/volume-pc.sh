@@ -36,6 +36,15 @@ observation_ok() {
   [[ "$rows" == "$expected" && "$duplicates" == 0 && "$left" == 0 && "$refused" == 0 ]]
 }
 
+# 作った本文の合計（DB の octet_length(raw::text) の和。統計と同じ物差し）が、統計の 1 日の本文の最大 × 22 日の
+# 0.8〜1.25 倍にあるか（design D8・D19、review/code.md R26）。PC_DAY_BYTES の無い量のファイル（10.2 の CH34 の証跡）は見ない
+body_total_ok() {
+  local total=$1 day_bytes=$2 want
+  [[ -n "$day_bytes" ]] || return 0
+  want=$((day_bytes * 22))
+  (( total * 100 >= want * 80 && total * 100 <= want * 125 ))
+}
+
 self_test() {
   local port=$((20000 + ($$ % 10000))) server_pid= work_self line sent refused left
   work_self=$(mktemp -d "${TMPDIR:-/tmp}/ashiato-volume-pc-self.XXXXXX")
@@ -101,6 +110,14 @@ PY
   if observation_ok 4 4 1 0 0; then return 1; fi
   if observation_ok 4 4 0 1 0; then return 1; fi
   if observation_ok 4 4 0 0 1; then return 1; fi
+  if ! body_total_ok 81400000 3700000 || ! body_total_ok 123 ''; then
+    echo 'self-test: 統計に合う本文の合計を通せない' >&2
+    return 1
+  fi
+  if body_total_ok 40000000 3700000 || body_total_ok 110000000 3700000; then
+    echo 'self-test: 統計の半分（または 1.35 倍）の本文の合計を通した' >&2
+    return 1
+  fi
   if [[ ! -x "$root/target/debug/examples/volume_backlog" ]]; then
     echo 'self-test: volume_backlog の build が無い' >&2
     return 1
@@ -142,7 +159,7 @@ PY
 }
 
 run_volume() {
-  local expected device total sent refused left db_rows db_duplicates rc=0 line
+  local expected device total sent refused left db_rows db_duplicates db_body rc=0 line
   work=$(mktemp -d "${TMPDIR:-/tmp}/ashiato-volume-pc.XXXXXX")
   if [[ -f "$root/.env" ]]; then set -a; . "$root/.env"; set +a; fi
   # shellcheck source=/dev/null
@@ -172,16 +189,19 @@ run_volume() {
     sed -n '1,40p' "$work/stack.log" >&2
     return 2
   }
+  # 前の環境に残った値を量のファイルの値と取り違えない
+  unset PC_DAY_BYTES
   # 量は volumes.env。10.2 の CH34 の証跡だけが、同じ形の別の量のファイルを RUNTIME_TESTS_VOLUMES で渡す（design D2）
   # shellcheck source=/dev/null
   . "${RUNTIME_TESTS_VOLUMES:-$root/tools/runtime-tests/volumes.env}"
   expected=${PC_BACKLOG_ROWS:?PC_BACKLOG_ROWS が無い}
   export PC_BACKLOG_ROWS PC_BODY_P50_BYTES PC_BODY_P95_BYTES PC_BODY_MAX_BYTES
   # release で組む。debug では本物の量の直列化と置き場の書き直しが夜間の job の時間に収まらない
+  # 組み立ての失敗は試験の前提が崩れたもので、送信の不具合ではない（走らなかった。review/code.md R30）
   if ! cargo build -q --release -p ashiato-collector-windows --example volume_backlog >"$work/build.log" 2>&1; then
-    echo '落ちた（volume_backlog の build）' >&2
+    echo '走らなかった（volume_backlog の build）' >&2
     sed -n '1,60p' "$work/build.log" >&2
-    return 1
+    return 2
   fi
   if ! "$root/target/release/examples/volume_backlog" "http://$BIND" "$API_TOKEN" >"$work/example.out" 2>"$work/example.err"; then
     echo '落ちた（PC の送信部品）' >&2
@@ -195,9 +215,16 @@ run_volume() {
   }
   device=${BASH_REMATCH[1]}; sent=${BASH_REMATCH[2]}; refused=${BASH_REMATCH[3]}; left=${BASH_REMATCH[4]}
   db_rows=$(cd "$root" && docker compose exec -T db psql -X -Atqc "SELECT count(*) FROM core.event WHERE logical_source = 'c02-window' AND device_id = '$device'" -U ashiato -d ashiato)
-  db_duplicates=$(cd "$root" && docker compose exec -T db psql -X -Atqc "SELECT count(*) - count(DISTINCT content_hash) FROM core.event WHERE logical_source = 'c02-window' AND device_id = '$device'" -U ashiato -d ashiato)
+  # 重複は記録ごとに違う題名（row-<n>）で数える。content_hash は一意の索引 event_dedup_hash が畳むので
+  # 構造上 0 にしかならない（review/code.md R30）
+  db_duplicates=$(cd "$root" && docker compose exec -T db psql -X -Atqc "SELECT count(*) - count(DISTINCT payload->>'title') FROM core.event WHERE logical_source = 'c02-window' AND device_id = '$device'" -U ashiato -d ashiato)
+  db_body=$(cd "$root" && docker compose exec -T db psql -X -Atqc "SELECT coalesce(sum(octet_length(raw::text)), 0) FROM core.event WHERE logical_source = 'c02-window' AND device_id = '$device'" -U ashiato -d ashiato)
   observation_ok "$expected" "$db_rows" "$db_duplicates" "$left" "$refused" || rc=1
-  printf 'sent=%s db_rows=%s duplicate=%s 413=%s left=%s\n' "$sent" "$db_rows" "$db_duplicates" "$refused" "$left"
+  printf 'sent=%s db_rows=%s duplicate=%s 413=%s left=%s body=%s\n' "$sent" "$db_rows" "$db_duplicates" "$refused" "$left" "$db_body"
+  if ! body_total_ok "$db_body" "${PC_DAY_BYTES:-}"; then
+    echo "走らなかった（作った本文の合計 $db_body が、統計の 1 日の最大 ${PC_DAY_BYTES} × 22 日と合わない）"
+    [[ "$rc" != 0 ]] || rc=2
+  fi
   if [[ "$rc" != 0 ]]; then
     [[ "$db_rows" == "$expected" ]] || echo "外れ: DB の行数（期待 $expected、実際 $db_rows）"
     [[ "$db_duplicates" == 0 ]] || echo "外れ: 識別子の重複（$db_duplicates）"

@@ -186,6 +186,8 @@ db_ids() {
   db_query "SELECT id::text FROM core.event WHERE device_id = '$device' ORDER BY event_time, id"
 }
 
+# 内容の重複の数。PC の記録（external_id が無い）は一意の索引 event_dedup_hash が内容の鍵で畳むので、索引がある限り
+# 構造上 0 にしかならない（索引が外れたときの見張り）。欠けと二重の判定は行数と識別子（missing_summary）が担う（review/code.md R30）
 db_duplicates() {
   local device=${ASHIATO_CRASH_RESTART_DEVICE_ID:-}
   [[ -n "$device" ]] || return 2

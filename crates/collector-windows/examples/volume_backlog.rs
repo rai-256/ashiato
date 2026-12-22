@@ -53,6 +53,34 @@ fn body_bytes(n: usize, rows: usize, p50: usize, p95: usize, max: usize) -> usiz
     }
 }
 
+/// 記録の本文（`raw`）の長さ。統計（`stats.sh`）の 1 件の大きさは `octet_length(raw::text)` で、`core.event.raw` は
+/// text（移行 202609092315_raw_text）なので、送った原文の直列化そのままの長さになる。封筒（id・時刻など）と
+/// `payload` の写しは数えない（review/code.md R26）。
+fn raw_text_len(payload: &WindowPayload) -> anyhow::Result<usize> {
+    Ok(serde_json::to_string(payload)?.len())
+}
+
+/// 題名を埋めて、本文（`raw`。封筒や `payload` の写しは数えない）の長さを `target` にする。
+/// 埋める前から `target` を超えるときはそのままにする。返り値は埋めた後の本文の長さ。
+fn fill_title(payload: &mut WindowPayload, head: &str, target: usize) -> anyhow::Result<usize> {
+    // 1 文字ずつ足して直列化し直すと、件数 × 大きさの回数だけ直列化し、15 KB × 14,000 件では
+    // 流し始める前に何十分もかかった（2026-12-21 の 10.2 の診断）。足りない分を一度に足す
+    // （'x' は JSON で 1 バイトのまま。足した後に測り直し、足りなければもう一度足す）
+    let mut title = head.to_string();
+    payload.title = Some(title.clone());
+    let mut last = 0;
+    loop {
+        let len = raw_text_len(payload)?;
+        if len >= target {
+            return Ok(len);
+        }
+        anyhow::ensure!(len > last, "本文が {len} バイトから大きくならない");
+        last = len;
+        title.push_str(&"x".repeat(target - len));
+        payload.title = Some(title.clone());
+    }
+}
+
 fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     anyhow::ensure!(args.len() == 2, "引数は <送り先の URL> <合言葉>");
@@ -76,25 +104,7 @@ fn main() -> anyhow::Result<()> {
         let mut payload = WindowPayload::new(RecordKind::Foreground, at);
         payload.app_name = Some("volume-backlog".into());
         let target_bytes = body_bytes(n, rows, p50_bytes, p95_bytes, max_bytes);
-        // 1 文字ずつ足して直列化し直すと、件数 × 大きさの回数だけ直列化し、15 KB × 14,000 件では
-        // 流し始める前に何十分もかかった（2026-12-21 の 10.2 の診断）。足りない分を一度に足す
-        // （'x' は JSON で 1 バイトのまま。足した後に測り直し、足りなければもう一度足す）
-        let mut title = format!("row-{n:05} ");
-        payload.title = Some(title.clone());
-        let mut last = 0;
-        loop {
-            let len = serde_json::to_string(&IngestRequest::of(
-                &payload, user_id, &device_id, at, &zone,
-            )?)?
-            .len();
-            if len >= target_bytes {
-                break;
-            }
-            anyhow::ensure!(len > last, "本文が {len} バイトから大きくならない");
-            last = len;
-            title.push_str(&"x".repeat(target_bytes - len));
-            payload.title = Some(title.clone());
-        }
+        fill_title(&mut payload, &format!("row-{n:05} "), target_bytes)?;
         records.push(IngestRequest::of(&payload, user_id, &device_id, at, &zone)?);
     }
     let total = records.len();
@@ -146,6 +156,33 @@ mod tests {
                 .filter(|&n| body_bytes(n, rows, 1, 2, 3) == 3)
                 .count();
             assert_eq!(max, 22, "rows={rows}");
+        }
+    }
+
+    #[test]
+    fn body_size_is_the_raw_text_the_stats_count() {
+        // 統計の物差し（octet_length(raw::text)）で、封筒や payload の写しを数えない（review/code.md R26）
+        let at = chrono::Utc::now();
+        for target in [450, 980, 15_000, 170_000] {
+            let mut payload = WindowPayload::new(RecordKind::Foreground, at);
+            payload.app_name = Some("volume-backlog".into());
+            let len = fill_title(&mut payload, "row-00001 ", target).unwrap();
+            assert_eq!(len, target, "target={target}");
+            let request = IngestRequest::of(
+                &payload,
+                uuid::Uuid::nil(),
+                "d",
+                at,
+                &Zone {
+                    id: "Asia/Tokyo".into(),
+                    offset_min: 540,
+                },
+            )
+            .unwrap();
+            assert_eq!(request.raw.len(), target, "送る raw が本文の大きさ");
+            // 送る 1 件は raw と payload の 2 回と封筒を持つので本文より大きい（前の物差しはこちらを当てていた）
+            let sent = serde_json::to_string(&request).unwrap().len();
+            assert!(sent > 2 * target, "target={target} sent={sent}");
         }
     }
 }

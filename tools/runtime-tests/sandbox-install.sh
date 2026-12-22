@@ -90,7 +90,8 @@ previous_release() {
     sha=$("$g" release view "$tag" --json targetCommitish --jq '.targetCommitish') || continue
     [[ "$tag" =~ ^(build-)?v?[0-9]+\.[0-9]+\.[0-9]+$ ]] || continue
     [ "$sha" != "$current" ] || continue
-    git merge-base --is-ancestor "$sha" "$current" 2>/dev/null || continue
+    # repo の外から呼ばれても、この repo の履歴で祖先を見る（review/code.md R30）
+    git -C "${RUNTIME_TESTS_REPO:-$root}" merge-base --is-ancestor "$sha" "$current" 2>/dev/null || continue
     key=$(version_key "$tag")
     if [ -n "$bestkey" ] && [ "$(printf '%s\n%s\n' "$bestkey" "$key" | sort -V | tail -n 1)" != "$key" ]; then continue; fi
     best=$tag; bestkey=$key
@@ -255,7 +256,9 @@ run_sandbox() {
   if [ "$rc" -eq 0 ] && ! grep -q 'server=ok' "$state/install.out"; then rc=1; stage='DB の初期化'; fi
   if [ "$rc" -eq 0 ] && ! grep -q 'collector=running' "$state/collector.out"; then rc=1; stage='収集アプリの起動'; fi
   if [ "$name" = fresh ]; then
-    if [ "$rc" -eq 0 ] && ! grep -q 'INFO_NET=網を切った' "$state/ready"; then rc=1; stage='網を切った Sandbox'; fi
+    # ready の INFO_NET は env-hook が TSUKAU_PC_NETWORKING から書く（この台本が渡した値の写し）。網が本当に無いことは
+    # Sandbox の中で見る（review/code.md R30）
+    if [ "$rc" -eq 0 ] && { ! grep -q 'INFO_NET=網を切った' "$state/ready" || ! network_off "$state"; }; then rc=1; stage='網を切った Sandbox'; fi
     if [ "$rc" -eq 0 ]; then rows=$(wait_ids "$state" | sed '/^$/d' | wc -l) || rows=0; [ "$rows" -ge 1 ] || { rc=1; stage='記録が DB に入る'; }; fi
     if [ "$rc" -eq 0 ]; then status=$(original_status "$state"); [[ "$status" =~ ^2[0-9][0-9]$ ]] || { rc=1; stage="原本の受け口（HTTP $status）"; }; fi
     if [ "$rc" -eq 0 ] && ! stage=$(updater_acl_stage "$state"); then rc=1; fi
@@ -273,8 +276,49 @@ run_sandbox() {
   [ "$rc" -eq 0 ] && result "$name: 通った" || { [ "$rc" -eq 1 ] && result "$name: 落ちた（$stage）" || result "$name: 走らなかった（$stage）"; }; return "$rc"
 }
 
+# Sandbox の中に使える網が無いか（.wsb の <Networking>Disable</Networking> が効いたか）。
+# GetIsNetworkAvailable は loopback とトンネルを除いた網の口が 1 つでも上がっていれば True
+network_off() {
+  local state=$1 share out
+  share=$(cat "$state/share-dir")
+  { printf '\xEF\xBB\xBF'; printf '%s\r\n' '"net=" + [System.Net.NetworkInformation.NetworkInterface]::GetIsNetworkAvailable()'; } >"$share/pc/ch46-net.ps1"
+  out=$(TSUKAU_STATE="$state" "$pc" run System ch46-net.ps1 2>/dev/null | tr -d '\r') || out=
+  printf '%s\n' "$out" >"$state/net.out"
+  grep -qx 'net=False' <<<"$out"
+}
+
+# 入っているサーバの版（`ashiato-server.exe --version`）。読めなければ空（ST57 より前の版は --version を断る）
+installed_version() {
+  local state=$1 share out
+  share=$(cat "$state/share-dir")
+  { printf '\xEF\xBB\xBF'; cat <<'PS1'; } >"$share/pc/ch46-version.ps1"
+$p = 'C:\Program Files\ashiato\ashiato-server.exe'
+if (-not (Test-Path -LiteralPath $p)) { 'version='; exit 0 }
+$v = & $p --version 2>$null
+"version=$v"
+PS1
+  out=$(TSUKAU_STATE="$state" "$pc" run System ch46-version.ps1 2>/dev/null | tr -d '\r') || out=
+  sed -n 's/^version=\([0-9][0-9A-Za-z.+-]*\)[[:space:]]*$/\1/p' <<<"$out" | tail -n 1
+}
+
+# 配る zip の名前の版（ashiato-server-<版>-windows-x86_64.zip）
+zip_version() {
+  local zip
+  zip=$(server_zip "$1" || true)
+  [ -n "$zip" ] || return 1
+  zip=${zip##*/}; zip=${zip#ashiato-server-}; zip=${zip%-windows-x86_64.zip}
+  [[ "$zip" =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]] && printf '%s\n' "$zip"
+}
+
+# 更新の後に入った版が今の版に替わったか（review/code.md R28）。前の版を入れ直したまま「通った」にしない
+upgrade_version_ok() {
+  local before=$1 after=$2 want=$3
+  [ "$after" = "$want" ] || { echo "入った版（${after:-読めない}。期待は $want）"; return 1; }
+  [ "$before" != "$after" ] || { echo "入った版が更新の前と同じ（$after）"; return 1; }
+}
+
 run_upgrade() {
-  local current=$1 previous=$2 state before after rc=0 zipdir ids pw stage= status down_rc=0
+  local current=$1 previous=$2 state before after rc=0 zipdir ids pw stage= status down_rc=0 want before_version after_version
   state=$work/upgrade; mkdir -p "$state"
   export ASHIATO_TSUKAU_PC_ZIPS=$previous TSUKAU_PC_NETWORKING=Disable TSUKAU_STATE=$state
   "$hook" up "$root" "$state" pc >"$state/up.log" 2>&1 & local up_pid=$!
@@ -293,6 +337,12 @@ run_upgrade() {
     "$hook" down "$root" "$state" pc >/dev/null 2>&1 || true; wait "$up_pid" 2>/dev/null || true; result 'upgrade: 走らなかった（前の版の記録を控えられない）'; return 2
   fi
   printf '%s\n' "$before" >"$state/before.ids"
+  # 更新の前の版（読めなくても続ける。判定は「後の版が今の版で、前と違う」）
+  before_version=$(installed_version "$state" || true)
+  printf 'before=%s\n' "$before_version" >"$state/version.out"
+  want=$(zip_version "$current" || true)
+  if [ -z "$want" ]; then rc=2; stage='今の版の番号を読めない'
+  elif [ "$before_version" = "$want" ]; then rc=2; stage="前の版と今の版が同じ版（$want）"; fi
   # 起動時に割り当てた前版の zip 置き場（C:\tsukau\zips）は読み取り専用で、中から差し替えられない
   # （2026-12-22 の実測: Access is denied のまま前の版を入れ直して「通った」になっていた）。
   # 今の版の zip は書ける共有の下に置き、入れる台本にその置き場を渡す。
@@ -307,6 +357,11 @@ run_upgrade() {
   pw=$(openssl rand -hex 24); printf '%s\n%s\n' "$pw" "$pw" >"$(cat "$state/share-dir")/in/pw.txt"
   [ "$rc" -ne 0 ] || TSUKAU_STATE=$state "$pc" run System install-server.ps1 'C:\tsukau\share\in\update-zips' >"$state/upgrade-install.out" 2>&1 || { rc=1; stage='更新する段'; }
   if [ "$rc" -eq 0 ] && { ! grep -q 'server=ok' "$state/upgrade-install.out" || grep -q '^wrap-error:' "$state/upgrade-install.out"; }; then rc=1; stage='更新する段'; fi
+  if [ "$rc" -eq 0 ]; then
+    after_version=$(installed_version "$state" || true)
+    printf 'after=%s\nwant=%s\n' "$after_version" "$want" >>"$state/version.out"
+    stage=$(upgrade_version_ok "$before_version" "$after_version" "$want") || rc=1
+  fi
   rm -f "$(cat "$state/share-dir")/in/pw.txt"
   if [ "$rc" -eq 0 ]; then
     # install-server.ps1 はサーバだけを更新するため、今の版の collector zip を
@@ -393,6 +448,13 @@ EOF
 #!/usr/bin/env bash
 set -Eeuo pipefail
 if [ "$1" = run ] && [ "$3" = ch46-db-ids.ps1 ]; then echo 00000000-0000-4000-8000-000000000001
+  if [ -n "${UPGRADED_MARKER:-}" ] && [ -f "$UPGRADED_MARKER" ]; then echo 00000000-0000-4000-8000-000000000002; fi
+elif [ "$1" = run ] && [ "$3" = ch46-net.ps1 ]; then echo "net=${FAKE_NET:-False}"
+elif [ "$1" = run ] && [ "$3" = ch46-version.ps1 ]; then
+  if [ -n "${UPGRADED_MARKER:-}" ] && [ -f "$UPGRADED_MARKER" ]; then echo "version=${FAKE_NEW_VERSION:-0.0.3}"; else echo 'version=0.0.1'; fi
+elif [ "$1" = run ] && [ "$3" = install-server.ps1 ]; then
+  echo server=ok; [ -z "${UPGRADED_MARKER:-}" ] || : >"$UPGRADED_MARKER"
+  [ -z "${FAKE_INSTALL_ERROR:-}" ] || echo "wrap-error: $FAKE_INSTALL_ERROR"
 elif [ "$1" = run ] && [ "$3" = ch46-original.ps1 ]; then : >"${ORIGINAL_MARKER:?}"; echo 201
 elif [ "$1" = run ] && [ "$3" = ch46-acl.ps1 ]; then echo 'C:\ProgramData\ashiato\update BUILTIN\Administrators:(F)'
 elif [ "$1" = exec ]; then echo 'BUILTIN\Administrators:(F)'
@@ -404,6 +466,9 @@ EOF
   original_marker=$t/original-called
   output=; rc=0; ORIGINAL_MARKER="$original_marker" RUNTIME_TESTS_HOOK="$fake_hook" RUNTIME_TESTS_PC="$fake_pc" "$0" --no-report --path fresh --zips "$t/zips" >"$t/fresh.out" 2>&1 || rc=$?
   [ "$rc" = 0 ]; grep -Fxq 'fresh: 通った' "$t/fresh.out"; [ -f "$original_marker" ]
+  # 中に網が残っていれば（Networking の指定が効かない）、網を切った Sandbox として落とす（review/code.md R30）
+  rc=0; FAKE_NET=True ORIGINAL_MARKER="$original_marker" RUNTIME_TESTS_HOOK="$fake_hook" RUNTIME_TESTS_PC="$fake_pc" "$0" --no-report --path fresh --zips "$t/zips" >"$t/net.out" 2>&1 || rc=$?
+  [ "$rc" = 1 ] && grep -Fxq 'fresh: 落ちた（網を切った Sandbox）' "$t/net.out" || { echo "NG: 網の残る Sandbox を通した（rc=$rc）: $(cat "$t/net.out")" >&2; exit 1; }
   bad_hook=$t/bad-hook; sed '/echo server=ok/d' "$fake_hook" >"$bad_hook"; chmod +x "$bad_hook"
   output=; rc=0; RUNTIME_TESTS_HOOK="$bad_hook" RUNTIME_TESTS_PC="$fake_pc" ORIGINAL_MARKER="$original_marker" "$0" --no-report --path fresh --zips "$t/zips" >"$t/bad.out" 2>&1 || rc=$?
   [ "$rc" = 1 ]; grep -Fxq 'fresh: 落ちた（DB の初期化）' "$t/bad.out"; [ "$(grep -c '^fresh:' "$t/bad.out")" = 1 ]
@@ -445,6 +510,13 @@ EOF
   cat >"$t/acl-pc" <<'EOF2'
 #!/usr/bin/env bash
 if [ "$1" = run ] && [ "$3" = ch46-db-ids.ps1 ]; then echo 00000000-0000-4000-8000-000000000001
+  if [ -n "${UPGRADED_MARKER:-}" ] && [ -f "$UPGRADED_MARKER" ]; then echo 00000000-0000-4000-8000-000000000002; fi
+elif [ "$1" = run ] && [ "$3" = ch46-net.ps1 ]; then echo "net=${FAKE_NET:-False}"
+elif [ "$1" = run ] && [ "$3" = ch46-version.ps1 ]; then
+  if [ -n "${UPGRADED_MARKER:-}" ] && [ -f "$UPGRADED_MARKER" ]; then echo "version=${FAKE_NEW_VERSION:-0.0.3}"; else echo 'version=0.0.1'; fi
+elif [ "$1" = run ] && [ "$3" = install-server.ps1 ]; then
+  echo server=ok; [ -z "${UPGRADED_MARKER:-}" ] || : >"$UPGRADED_MARKER"
+  [ -z "${FAKE_INSTALL_ERROR:-}" ] || echo "wrap-error: $FAKE_INSTALL_ERROR"
 elif [ "$1" = run ] && [ "$3" = ch46-original.ps1 ]; then : >"${ORIGINAL_MARKER:?}"; echo 201
 elif [ "$1" = run ] && [ "$3" = ch46-acl.ps1 ]; then printf '%s' "${FAKE_ACL-}"
 fi
@@ -478,7 +550,7 @@ EOF
   touch "$t/repo/a"; git -C "$t/repo" add a; git -C "$t/repo" commit -qm old; old=$(git -C "$t/repo" rev-parse HEAD)
   touch "$t/repo/b"; git -C "$t/repo" add b; git -C "$t/repo" commit -qm now; now=$(git -C "$t/repo" rev-parse HEAD)
   printf '#!/usr/bin/env bash\nold=%s\nnow=%s\nif [ "$2" = list ]; then printf "build-0.9.0\\nbuild-0.10.0\\nbuild-9.0.0\\nbuild-1.0.0\\n"; else case "$3" in build-0.9.0|build-0.10.0) printf "%%s\\n" "$old" ;; build-1.0.0) printf "%%s\\n" "$now" ;; *) printf "deadbeef\\n" ;; esac; fi\n' "$old" "$now" >"$fake_gh"; chmod +x "$fake_gh"
-  chosen=$(cd "$t/repo" && RUNTIME_TESTS_GH="$fake_gh" previous_release "$now"); [ "$chosen" = build-0.10.0 ]
+  chosen=$(cd / && RUNTIME_TESTS_REPO="$t/repo" RUNTIME_TESTS_GH="$fake_gh" previous_release "$now"); [ "$chosen" = build-0.10.0 ]
   # DB の読み取りが断られた文面を記録の行と数えない（2026-12-20: 利用者の権限の Access is denied を行数で数えていた）
   ids_ok $'0b9e2a4c-1f3d-4c5e-8a7b-6d5c4b3a2f10\n7c1d2e3f-4a5b-4c6d-9e8f-0a1b2c3d4e5f'
   must_fail ids_ok $'Get-Content : Access is denied\nAt C:\\tsukau\\share\\in\\cmd-4.ps1:2 char:10'
@@ -528,6 +600,31 @@ EOF
   : "$other"
   mv "$t/up/ashiato-label-0.0.3-build.sig" "$t/sig.bak"; must_fail upgrade_label_inputs "$t/up" "$t/up-out2"
   mv "$t/sig.bak" "$t/up/ashiato-label-0.0.3-build.sig"; rm "$t/up/package-windows-test-new.label-test-key.pub"; must_fail upgrade_label_inputs "$t/up" "$t/up-out3"
+  # 更新の経路を偽の Sandbox で通す: 入った版が今の版に替わったときだけ通り、前の版のまま・wrap-error: は落ちる（review/code.md R28）
+  mkdir -p "$t/upv" "$t/signed-server/pgsql/bin"
+  : >"$t/signed-server/pgsql/bin/vcruntime140_1.dll"
+  (cd "$t/signed-server" && zip -q "$t/upv/ashiato-server-0.0.3-windows-x86_64.zip" ashiato-setup.exe ashiato-server.exe ashiato-updater.exe pgsql/bin/vcruntime140_1.dll)
+  cp "$t/up/ashiato-collector-windows-0.0.3-x86_64.zip" "$t/upv/"
+  (cd "$t/upv" && "$root/tools/release/label-key.sh" sign "$private" 0.0.3 0123456789abcdef0123456789abcdef01234567 \
+    "$t/upv/ashiato-server-0.0.3-windows-x86_64.zip" "$t/upv/ashiato-collector-windows-0.0.3-x86_64.zip" >/dev/null)
+  cp "$t/key/label-test-key.pub" "$t/upv/package-windows-test-new.label-test-key.pub"
+  [ "$(zip_version "$t/upv")" = 0.0.3 ]
+  upgrade_version_ok 0.0.1 0.0.3 0.0.3
+  [ "$(upgrade_version_ok 0.0.1 0.0.1 0.0.3)" = '入った版（0.0.1。期待は 0.0.3）' ]
+  must_fail upgrade_version_ok '' '' 0.0.3
+  must_fail upgrade_version_ok 0.0.3 0.0.3 0.0.3
+  echo '== 場面: 更新の後に入った版が今の版なら、更新の経路は通る'
+  rc=0; UPGRADED_MARKER="$t/upgraded-ok" ORIGINAL_MARKER="$original_marker" RUNTIME_TESTS_HOOK="$fake_hook" RUNTIME_TESTS_PC="$fake_pc" \
+    "$0" --no-report --path upgrade --zips "$t/zips" --upgrade-zips "$t/upv" --prev-zips "$t/zips" --commit deadbeef >"$t/upgrade-ok.out" 2>&1 || rc=$?
+  [ "$rc" = 0 ] && grep -Fxq 'upgrade: 通った' "$t/upgrade-ok.out" || { echo "NG: 更新の経路が通らない（rc=$rc）: $(cat "$t/upgrade-ok.out")" >&2; exit 1; }
+  echo '== 場面: 更新しても前の版のままなら、更新の経路は落ちる'
+  rc=0; FAKE_NEW_VERSION=0.0.1 UPGRADED_MARKER="$t/upgraded-same" ORIGINAL_MARKER="$original_marker" RUNTIME_TESTS_HOOK="$fake_hook" RUNTIME_TESTS_PC="$fake_pc" \
+    "$0" --no-report --path upgrade --zips "$t/zips" --upgrade-zips "$t/upv" --prev-zips "$t/zips" --commit deadbeef >"$t/upgrade-same.out" 2>&1 || rc=$?
+  [ "$rc" = 1 ] && grep -Fxq 'upgrade: 落ちた（入った版（0.0.1。期待は 0.0.3））' "$t/upgrade-same.out" || { echo "NG: 前の版のままを通した（rc=$rc）: $(cat "$t/upgrade-same.out")" >&2; exit 1; }
+  echo '== 場面: 更新の台本が wrap-error: を返せば、更新の経路は落ちる'
+  rc=0; FAKE_INSTALL_ERROR='Access is denied' UPGRADED_MARKER="$t/upgraded-err" ORIGINAL_MARKER="$original_marker" RUNTIME_TESTS_HOOK="$fake_hook" RUNTIME_TESTS_PC="$fake_pc" \
+    "$0" --no-report --path upgrade --zips "$t/zips" --upgrade-zips "$t/upv" --prev-zips "$t/zips" --commit deadbeef >"$t/upgrade-err.out" 2>&1 || rc=$?
+  [ "$rc" = 1 ] && grep -Fxq 'upgrade: 落ちた（更新する段）' "$t/upgrade-err.out" || { echo "NG: wrap-error: を通した（rc=$rc）: $(cat "$t/upgrade-err.out")" >&2; exit 1; }
   output=; rc=0; output=$(ORIGINAL_MARKER="$original_marker" RUNTIME_TESTS_HOOK="$fake_hook" RUNTIME_TESTS_PC="$fake_pc" "$0" --no-report --path both --zips "$t/zips" --prev-zips "$t/zips" --commit deadbeef 2>&1) || rc=$?
   [ "$rc" = 2 ]; grep -Fxq 'upgrade: 走らなかった（更新に使う試験の組み立てが無い）' <<<"$output"
   # 受け皿の段の名前は通らなかった経路の結果の行で、ログは消えない置き場に写したパス（review/code.md R6）

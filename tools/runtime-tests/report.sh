@@ -61,7 +61,8 @@ EOF
   fi
 
   # 同じ試験の名前の開いた issue に追記する。「落ちた」と「走らなかった」は同じ試験の issue に集める（spec。review/code.md R7）
-  existing="$($gh_command issue list --state open --label '実行時試験' --json number,title | jq -r --arg name "$test_name" \
+  # 既定の 30 件では、開いた issue が多いとき同じ試験の issue を見落として二重に開く（review/code.md R30）
+  existing="$($gh_command issue list --state open --label '実行時試験' --limit 1000 --json number,title | jq -r --arg name "$test_name" \
     '.[] | select(.title == ("実行時試験: " + $name + " が落ちた") or .title == ("実行時試験: " + $name + " が走らなかった")) | .number')"
   issue_number="$(printf '%s\n' "$existing" | sed -n '1p')"
   if [[ -n "$issue_number" ]]; then
@@ -147,7 +148,7 @@ EOF
   (PATH="$fake_bin:$PATH" REPORT_FAKE_CALLS="$calls" REPORT_FAKE_STATE="$state" \
     RUNTIME_TESTS_GH=gh report_issue '夜間の試験' failed 'Windows' 'https://logs.example/two')
   [[ "$(grep -c '^issue create' "$calls")" == 1 ]]
-  grep -Fxq 'issue list --state open --label 実行時試験 --json number,title' "$calls"
+  grep -Fxq 'issue list --state open --label 実行時試験 --limit 1000 --json number,title' "$calls"
   grep -q '^issue comment 42 ' "$calls"
 
   echo '== Scenario: 受け皿の issue の本文に、記録の値を書かない'

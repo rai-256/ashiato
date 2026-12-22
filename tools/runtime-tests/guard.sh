@@ -16,11 +16,12 @@ runtime_guard() {
   return 0
 }
 
-guard_self_test() {
+# 本体は subshell にし、片付けを EXIT に張る（RETURN の trap は set -e で落ちたときに走らず、一時の置き場が残る。review/code.md R30）
+guard_self_test() (
   local work bin calls output rc guard_root
   guard_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
   work="$(mktemp -d "${TMPDIR:-/tmp}/ashiato-runtime-guard.XXXXXX")"
-  trap 'rm -rf "$work"' RETURN
+  trap 'rm -rf "$work"' EXIT
   bin="$work/bin"
   calls="$work/calls"
   mkdir -p "$bin"
@@ -31,7 +32,7 @@ guard_self_test() {
 printf 'sc.exe %s\n' "$*" >>"${GUARD_CALLS:?}"
 service="${2:-}"
 case " ${RUNTIME_GUARD_REGISTERED:-} " in
-  *" $service ") exit 0 ;;
+  *" $service "*) exit 0 ;;
 esac
 exit 1060
 EOF
@@ -64,6 +65,8 @@ EOF
   run_guard ashiato-server true test-user 0
 
   run_guard '' '' test-user 0
+  # 登録が複数あっても、どれも見つける（偽の sc.exe が並びの途中の名前を見落とさない。review/code.md R30）
+  run_guard 'ashiato-db ashiato-updater' '' test-user 3
 
   cat >"$bin/msiexec.exe" <<'EOF'
 #!/usr/bin/env bash
@@ -95,7 +98,7 @@ EOF
     return 1
   fi
   echo 'OK: runtime guard self-test'
-}
+)
 
 if [[ "${BASH_SOURCE[0]}" == "$0" && "${1:-}" == --self-test && $# == 1 ]]; then
   set -euo pipefail

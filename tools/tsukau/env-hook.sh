@@ -474,7 +474,7 @@ up_pc() {
     ranges=(); why="GitHub の番地の表を取れなかったので、外向きを全部塞いだ。"
   fi
 
-  # 網は切らず（.wsb に網の要素を書かない）、起こしてから塞ぐ
+  # 既定は網を切らず（.wsb に網の要素を書かない）、起こしてから塞ぐ。TSUKAU_PC_NETWORKING=Disable のときだけ網の要素を書いて切る（CH46 の Sandbox の試験）
   cfg="<Configuration>
   <MemoryInMB>$PC_MEMORY_MB</MemoryInMB>
   ${TSUKAU_PC_NETWORKING:+<Networking>$TSUKAU_PC_NETWORKING</Networking>}

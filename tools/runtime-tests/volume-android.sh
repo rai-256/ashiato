@@ -45,7 +45,11 @@ self_test() {
     echo 'self-test: PHONE_UNSENT_ROWS が正の整数でない' >&2
     return 1
   }
-  grep -q 'ashiatoVolumeRows' "$root/collector-android/app/src/androidTest/kotlin/dev/ashiato/collector/Ch46VolumeInstrumentedTest.kt"
+  # self_test は `|| rc=$?` の下で呼ばれ set -e が効かないので、落ちたら自分で返す（review/code.md R30）
+  grep -q 'ashiatoVolumeRows' "$root/collector-android/app/src/androidTest/kotlin/dev/ashiato/collector/Ch46VolumeInstrumentedTest.kt" || {
+    echo 'self-test: 計測テストが量の引数 ashiatoVolumeRows を読まない' >&2
+    return 1
+  }
   local out rc table
   # --rows が正の整数でなければ、エミュレータに触れずに走らなかった（rc=2）にする
   for bad in 0 -1 abc ''; do
