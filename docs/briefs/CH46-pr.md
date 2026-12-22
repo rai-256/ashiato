@@ -1,60 +1,96 @@
-# CH46 上流 — 本番相当の実行時試験（まっさらな Windows・本物の量・異常終了と再起動）
+# CH46 —— 本番相当の実行時試験（まっさらな Windows・本物の量・異常終了と再起動）
 
-本番で見つかった不具合 7 件（CH28・CH29・CH33・CH34・CH35・CH37・CH44）は、どれも差分を読むレビューと偽データの確認バッチを通っていた。
-この change は、まっさらな Windows・実運用の量・異常終了の後、という 3 つの環境を実際に作って製品を動かす試験を足し、同じ型が本番より前に落ちるようにする。
-製品のコードと利用者から見た振る舞いは変えない。
+change: `openspec/changes/ch46-production-like-runtime-tests/`
 
-## 深掘りで本人が決めたこと
+## deep.md に積んだ未決（A）
 
-第 1 回の Q1〜Q13 は 2026-12-19 に答えを受けた。仕様は推奨の答え（全問 A）で先に書き、推奨と違った Q13 だけを `spec --answers Q13` で写した。ほかの 12 問は推奨のまま。仕様への合意は「合意する」。
+なし
 
-- Q11（推奨のまま）: 入れる・止める試験は Sandbox と CI の中だけ。本番のサービスが登録された PC では何もせずに拒否する（rc=3）
-- Q4（推奨のまま）: 統計は手元だけ。repo には試験に使う丸めた量と統計の日付だけ
-- Q5（推奨のまま）: 本番の写しを使い捨ての DB に戻し、レビューを通ったスクリプトを AI が走らせ、終わったら消す
-- Q1（推奨のまま）: CH33 は本物の量（携帯のエミュレータ）に当てる
-- Q2（推奨のまま）: まっさらな Windows の試験は、確認バッチの準備で、配る物を変えた PR があるときだけ走らせる（手で呼ぶ口も置く）
-- Q3（推奨のまま）: Sandbox の部品は CH21 のものを使い、下流は CH21 を取り込めるまで待つ
-- Q6（推奨のまま）: 流す量は本番で起きた最大の途切れ（11 日）の溜まりの 2 倍
-- Q7（推奨のまま）: 時間のかかる場面は、起こす前に状態の控えを古くして置く（製品のコードを変えない）
-- Q12（推奨のまま）: 異常終了は 3 つの場面（収集アプリ・サーバ・サーバが止まったままの知らせ）
-- **Q13（本人の選択 B。推奨と違う）**: まっさらな Windows では、新しく入れる経路に加えて、前の版を入れてから今の版に更新する経路も別の Sandbox で通す。更新する前の記録が欠けずに残り、更新の後の記録も届くことを見る（D15）
-- Q8（推奨のまま）: 戻した版で落ちることは一度だけ示して証跡に残し、作り出した型は自己試験で毎回確かめる
-- Q9（推奨のまま）: 走らなかったときも、落ちたときと同じに受け皿に置く
-- Q10（推奨のまま）: 新しい不具合を見つけた試験は、xfail の印（受け皿の issue の番号）を付けて入れる
+## 仮決め（B）と Ruling
 
-## 仮決め（design の（仮））
+design の（仮）:
+- D4（仮）. 本番の守りの見分け方
+- D5（仮）. Sandbox は網を切って起こし、CH21 の部品で入れる【Q3】
+- D6（仮）. 確認バッチでは、配る物を変えた PR ごとに、その PR の CI の zip で準備の中で走らせる【Q2】
+- D7（仮）. 量の統計の取り方と置き場【Q4・Q5】
+- D8（仮）. 量の決め方【Q6】
+- D9（仮）. 時間のかかる場面は控えを古くして置く【Q7】
+- D10（仮）. 異常終了の場面と、どこで走らせるか【Q12】
+- D11（仮）. 夜間の workflow と、受け皿への置き方【Q9】
+- D12（仮）. 戻した版の証跡の形【Q8】
+- D13（仮）. xfail の印【Q10】
+- D15（仮）. 前の版から更新する経路の前の版と、更新の仕方【Q13】
+- D17（仮）. CH33 の戻した版の証跡は、今の版で起動が通る件数で取る【Q14 に伴う】
+- D20（仮）. 携帯の本物の量の印は起動の不具合だけを受け、判定まで届く件数の試験を夜間に足す（2026-12-22。review/code.md R2）
+- D22（仮）. 前の版から更新する経路の今の版は、試験の組み立てと試験の署名で入れる（2026-12-22。review/code.md R1）
+- D23（仮）. 統計の使い捨ての DB は網に載せず、合言葉を推測できない値にする（2026-12-22。review/code.md R14）
+- D24（仮）. 統計を強制終了した残りは、次の実行が消して知らせる（2026-12-22。review/code.md R15）
 
-- D4（仮）: 本番の見分け方は、正式版と開発版の 4 つのサービスの登録。Sandbox は利用者名、CI は `GITHUB_ACTIONS` で見分ける
-- D5（仮）: Sandbox は網を切って起こし、CH21 の部品で入れる（中で loopback が通るかは下流の最初に確かめる）
-- D6（仮）: 確認バッチの準備は統合した木の CI より前に走るので、配る物を変えた PR ごとに、その PR の head の CI が組んだ zip で、準備の中で CH21 の試用より前に 1 つずつ走らせる
-- D7（仮）: 統計のスクリプトの出力は数と統計の日付だけ、エラーは SQLSTATE だけ。本番の写しに当てるのは、スクリプトのレビューが通った後の最後の Task だけ
-- D8（仮）: 量の式と本文の大きさの混ぜ方。統計を取るまでは公開済みの CH34 の実測から決めた仮の量
-- D9（仮）: 6 時間・90 日は控えを古くして置き、PC の溜まりの流しきりは送信の部品を直に回す
-- D10（仮）: 異常終了は Windows の CI の runner で、試験の組み立ての zip を入れて通す（1 場面 400 件まで、job の上限 90 分）
-- D11（仮）: 新しい workflow `runtime-nightly.yml`（予定・実行時試験の PR・一時の枝 `runtime-check/**`）。受け皿の issue は予定の起動のときだけ開く
-- D12（仮）: 戻した版の証跡は `evidence/reverted.md`。Windows の runner が要るものは一時の枝で走らせ、終わったら消す
-- D13（仮）: xfail の印の表
-- D15（仮）: 前の版は、今の版の commit の祖先で組んだ番号の下書きのうち番号が最も大きいもの（番号は数で比べる）。今の版のインストーラで更新し、更新する直前に記録の行の識別子を控えて突き合わせる。前の版を取れない・入らないときは「走らなかった」（rc=2）。更新の窓そのものは通さない（網を切った Sandbox では配布元に届かない）
-- Q13 の答えに伴って D5（前の版から更新する経路も CH21 の部品で入れる）・D6（1 PR で Sandbox を 2 回起こす。反転条件 30 分 → 60 分）・D12（戻した版の 3 件は新しく入れる経路だけで示す）も直した
+全 Task の ledger の `Ruling:`（逐語）:
+- Ruling: 11.1 の Scenario の印は tools/runtime-tests/check-scope.sh に置いた（Global Constraints の名前の一覧に無い台本を 1 つ足した）。check_scenarios.py は .md を読まず、tasks.md の echo は数えないため。11.1 の検証コマンドは今も通るので変えていない（plan_fix.py は旧コマンドの FAIL が要る）。実際の比較は CH46 のブランチ専用で、CI は --self-test だけを走らせる — review 1 F1
+- Ruling: 量は PC=c02-*、携帯=c01-* で数え s01-stay は除く。p50/p95 は日の件数の最大で重み付き平均、最大は最大、有効数字 2 桁 — D8 が複数ソースのまとめ方を決めていない — design D19 / D8
+- Ruling: volume_backlog の送信の打ち切りを固定 200 回から「件数/200 + 200」にし、volume-pc.sh は例を release で組む — 固定の上限では本物の量の 4 万件で止まり、debug では夜間の job の時間に収まらない。合否の条件は変えていない — design D8・tasks 6.1
 
-## requires
+## Task
 
-CH21（Sandbox の部品）と CH44（直しが無いと、まっさらな Windows の試験が今の版で通らない）。どちらも下流の着手の条件で、上流は待たない。
+13 Task のうち、埋めた Task は 13 本。
 
-## capability
+残した項目:
+- 14.1（人間の確認待ち（確認バッチが持つ））: 14.1 この change の PR の CI で、`ci`（`chain` の自己試験を含む）と、`pull_request` で起きた `runtime-nightly.yml` の `volume-pc`・`volume-android`・`crash-restart` が緑になり、`issues` の job は走らない（skipped）。AI が CI の記録で確かめる。済みの条件:
+- 14.2（人間の確認待ち（確認バッチが持つ））: 14.2 merge の後の最初の夜に、`runtime-nightly.yml` が予定で走り、3 つの試験が緑か、落ちたなら受け皿に `実行時試験` の issue が開いている。AI が CI の記録で確かめる。済みの条件:
+- 14.3（人間の確認待ち（確認バッチが持つ））: 14.3 merge の後、配る物を変えた PR が入った最初の確認バッチで、`dist/verify-<tag>/manifest.md` の冒頭にまっさらな Windows の試験の PR ごとの結果の行（新しく入れる経路と前の版から更新する経路の 2 つの結果）があり、落ちた・走らなかったなら受け皿に issue がある。AI が置き場と issue で確かめる。
 
-新しい capability `runtime-tests` を作る（開発の道具の約束。`test-hygiene`・`test-timing`・`install-check-diagnostics` と同じく change が作る）。前倒しなし。
+## 通した検証（`evidence.jsonl` の項目とコマンドごとの最新）
 
-## tasks
+- 1.1 `scripts/quiet-run stats -- tools/runtime-tests/stats.sh --self-test` → rc=0（PASS・head 0cc8a41）
+- 1.2 `tools/runtime-tests/stats.sh --check-volumes tools/runtime-tests/volumes.env` → rc=0（PASS・head 0cc8a41）
+- 2.1 `tools/runtime-tests/guard.sh --self-test` → rc=0（PASS・head 60c7a99）
+- 2.1 `tools/release/install-check.sh --self-test` → rc=0（PASS・head 60c7a99）
+- 2.1 `bash -c 'echo "== Scenario: 既にある試験のスクリプトは、本番の守りを読み込む行のほかに差分が無い"; b=$(git merge-base origin/main HEAD) || exit 1; d=$(git diff -U0 "$b" -- tools/release/install-check.sh tools/release/soak-install.sh | grep -E "^[-+][^-+]") || exit 1; ! printf "%s\n" "$d" | grep -E "^-" && ! printf "%s\n" "$d" | grep -vE "runtime-tests/guard\.sh|runtime_guard"'` → rc=0（PASS・head 60c7a99）
+- 2.1 `tools/release/soak-install.sh --self-test` → rc=0（PASS・head 60c7a99）
+- 3.1 `tools/runtime-tests/report.sh --self-test` → rc=0（PASS・head 60c7a99）
+- 3.2 `tools/runtime-tests/xfail.sh --self-test` → rc=0（PASS・head 60c7a99）
+- 3.2 `tools/runtime-tests/xfail.sh --check` → rc=0（PASS・head 60c7a99）
+- 3.3 `tools/runtime-tests/xfail.sh --self-test` → rc=0（PASS・head 60c7a99）
+- 3.3 `tools/runtime-tests/xfail.sh --check` → rc=0（PASS・head 60c7a99）
+- 4.1 `bash -c 'python3 -c "import json,sys; d=json.load(open(\"tools/workbox.json\")); sys.exit(0 if any(\"runtime-tests/(sandbox-install\" in x for x in d[\"host_only\"]) else 1)"'` → rc=0（PASS・head a7f8b3f）
+- 4.1 `bash -c 'grep -n "網を切った Sandbox" openspec/changes/ch46-production-like-runtime-tests/premises.md | grep -q "| 5 |"'` → rc=0（PASS・head a7f8b3f）
+- 4.2 `tools/runtime-tests/sandbox-install.sh --self-test` → rc=0（PASS・head 56bf588）
+- 4.2 `bash -c 'z="$TMPDIR/ch46-zips"; scripts/quiet-run buildpc -- tools/tsukau/build-pc.sh "$z" && scripts/quiet-run sandbox -- tools/runtime-tests/sandbox-install.sh --no-report --path fresh --zips "$z"'` → rc=0（PASS・head a7f8b3f）
+- 4.3 `tools/runtime-tests/sandbox-install.sh --self-test` → rc=0（PASS・head 56bf588）
+- 4.3 `bash -c 'z="$TMPDIR/ch46-zips"; scripts/quiet-run buildpc -- tools/tsukau/build-pc.sh "$z" && scripts/quiet-run sandbox -- tools/runtime-tests/sandbox-install.sh --no-report --path upgrade --zips "$z" --commit "$(git rev-parse HEAD)"'` → rc=2（FAIL・head fb28f62）
+- 4.3 `tools/runtime-tests/sandbox-upgrade-local.sh` → rc=0（PASS・head fb28f62）
+- 5.1 `tools/runtime-tests/sandbox-prs.sh --self-test` → rc=0（PASS・head 1ed965b）
+- 6.1 `tools/runtime-tests/volume-pc.sh --self-test` → rc=0（PASS・head 60c7a99）
+- 6.1 `scripts/quiet-run volume -- tools/runtime-tests/volume-pc.sh` → rc=0（PASS・head 60c7a99）
+- 7.1 `scripts/quiet-run emu -- tools/runtime-tests/volume-android.sh` → rc=0（PASS・head ae6d628）
+- 7.1 `bash -c 'grep -q "Ch46VolumeInstrumentedTest" .github/workflows/ci.yml && grep -q "Ch46VolumeInstrumentedTest" tools/android-emulator.sh'` → rc=0（PASS・head 56bf588）
+- 7.1 `tools/runtime-tests/volume-android.sh --self-test` → rc=0（PASS・head 56bf588）
+- 7.1 `bash -c 'echo "== Scenario: 携帯の量の試験は、利用者と同じ起動の画面を開いて起こし、送信のサービスを直に起こさない"; f=collector-android/app/src/androidTest/kotlin/dev/ashiato/collector/Ch46VolumeInstrumentedTest.kt; grep -q "launchMainSkippingSetup" "$f" && ! grep -nE "start(Foreground)?Service\\(" "$f"'` → rc=0（PASS・head 56bf588）
+- 7.1 `bash -c 'f="$TMPDIR/xfail.txt"; printf "volume-android\t#1\nvolume-pc\t#1\ncrash-restart\t#1\n" >"$f"; export RUNTIME_TESTS_XFAIL_FILE="$f"; tools/runtime-tests/volume-android.sh --self-test && tools/runtime-tests/volume-pc.sh --self-test && tools/runtime-tests/crash-restart.sh --self-test'` → rc=0（PASS・head 56bf588）
+- 7.2 `scripts/quiet-run emu -- tools/runtime-tests/volume-android.sh` → rc=0（PASS・head 76842db）
+- 7.2 `tools/runtime-tests/xfail.sh --check` → rc=0（PASS・head 76842db）
+- 7.2 `bash -c 'tools/runtime-tests/volume-android.sh --self-test && tools/runtime-tests/volume-pc.sh --self-test && tools/runtime-tests/crash-restart.sh --self-test'` → rc=0（PASS・head 76842db）
+- 8.1 `tools/runtime-tests/crash-restart.sh --self-test` → rc=0（PASS・head 60c7a99）
+- 9.1 `tools/runtime-tests/check-workflow.sh --self-test` → rc=0（PASS・head 60c7a99）
+- 9.1 `tools/runtime-tests/check-workflow.sh .github/workflows/runtime-nightly.yml` → rc=0（PASS・head 60c7a99）
+- 10.1 `tools/runtime-tests/check-reverted.sh --self-test` → rc=0（PASS・head 89e16d5）
+- 10.2 `tools/runtime-tests/check-reverted.sh openspec/changes/ch46-production-like-runtime-tests/evidence/reverted.md` → rc=0（PASS・head 553241a）
+- 10.2 `bash -c 'test -z "$(git ls-remote --heads origin "runtime-check/*")"'` → rc=0（PASS・head 553241a）
+- 10.3 `tools/runtime-tests/self-test-all.sh` → rc=0（PASS・head 60c7a99）
+- 11.1 `bash -c 'echo "== Scenario: この change の差分に、製品のコードが無い"; base=$(git merge-base origin/main HEAD) || exit 1; out=$(git diff --name-only "$base" -- crates collector-android/app/src/main web/src migrations | grep -vE "^crates/[^/]+/(examples|tests)/|_tests\.rs$" || true); [ -z "$out" ] || { echo "製品のコードに差分: $out"; exit 1; }'` → rc=0（PASS・head 60c7a99）
+- 11.1 `bash -c 'base=$(git merge-base origin/main HEAD) || exit 1; files=$( { git diff --name-only "$base" -- . && git ls-files -o --exclude-standard; } ) || exit 1; if printf "%s\n" "$files" | grep -vE "^(tools/runtime-tests/|tools/release/(install-check|soak-install)\.sh|tools/verify-prep\.sh|tools/workbox\.json|tools/android-emulator\.sh|tools/tsukau/|\.github/workflows/(runtime-nightly|ci)\.yml|crates/collector-windows/examples/|collector-android/app/src/androidTest/|docs/testing\.md|docs/changes/CH46\.md|openspec/changes/ch46-production-like-runtime-tests/|docs/briefs/CH46|\.superpowers/|$)"; then echo "範囲の外に触れた"; exit 1; fi'` → rc=0（PASS・head 60c7a99）
+- 12.1 `scripts/quiet-run stats -- tools/runtime-tests/stats.sh --self-test` → rc=0（PASS・head cb15e56）
+- 12.1 `bash -c 'grep -A2 "pg_restore" tools/runtime-tests/stats.sh | grep -q -- "--no-acl"'` → rc=0（PASS・head cb15e56）
+- 13.1 `tools/runtime-tests/stats.sh --check-volumes tools/runtime-tests/volumes.env` → rc=0（PASS・head 4b26b93）
+- 13.1 `bash -c 'grep -n "本番の DB の手動の写し" openspec/changes/ch46-production-like-runtime-tests/premises.md | grep -q "| 4 |"'` → rc=0（PASS・head 4b26b93）
+- 13.1 `scripts/quiet-run volume -- tools/runtime-tests/volume-pc.sh` → rc=0（PASS・head 4b26b93）
 
-12 Task（項目 18。Q13 で 4.3 を足した）と、人間の確認待ち 3（どれも `> 物理: deploy`。PR の CI・merge 後の最初の夜・配る物を変えた最初の確認バッチを、AI が記録で確かめる）。
+## レビュー（`review/code.md`）
 
-## レビュー
+- 指摘 36 件（fixed 36）
+- 処置の re-review: 6 回。最後の判定が NOT ADDRESSED のもの: なし
 
-- 深掘りの問いの検査（review/deep.md）: 17 件。fixed 15（問いと前提の表へ。R9 は `fixed D11 仮`、R11 は `fixed D5 仮`）・escalated 2（R1 → Q11、R14 → Q5）
-- 仕様の検査（review/spec.md）: 23 件。全部 fixed（仮 2: R1 → D6、R5 → D7）。
-  R1（kind premise → conflict）・R5（irreversible → conflict。この指摘に loss は無く、失う側は Q5 で本人に問うている）・R20（premise → technical）は、処置の中で kind を直した理由を書いた。
-  R1 は D6 を作り直したことで、Q2 の推奨が本人に見せた約束（窓は準備の間だけ・順に並べる・CI が組んだ zip）を満たすので、問いの文面は変えていない
-- Q13 の答えを写した後の検査（review/spec.md の第 2〜4 段・review/answers.md）: 11 件（R24〜R34）。全部 fixed（仮 7: R24・R25・R26・R29・R30・R32・R33 → D15）。Q13 は「写った」、答え以外の変更は D5・D6・D12・D15 の仮の決定だけ
+## 未処置の申し送り
 
-🤖 Generated with [Claude Code](https://claude.com/claude-code)
+なし
