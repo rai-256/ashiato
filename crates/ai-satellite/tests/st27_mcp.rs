@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-ashiato-play-services
+#![allow(clippy::unwrap_used)]
 
 mod support;
 
@@ -1508,12 +1509,9 @@ fn st27_tools_whoami_dispatch_returns_role_without_credential() {
         result["structuredContent"]["api_versions"][0]["version"],
         "1.3"
     );
-    assert!(
-        serde_json::to_string(result)
-            .unwrap()
-            .contains("sat_TESTVALUE_0031")
-            == false
-    );
+    assert!(!serde_json::to_string(result)
+        .unwrap()
+        .contains("sat_TESTVALUE_0031"));
     assert_eq!(test_server.requests.join().unwrap().len(), 2);
 }
 
