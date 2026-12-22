@@ -25,6 +25,7 @@
 - 処置: fixed D22 仮
 - 提案: 更新経路だけ、試験の組み立ての zip と試験の署名（`package.sh windows … --test-build` と `test-label-env.sh` の部品。CI の `update-apply-install.sh` が使う形）で通す。spec の「CI が組んだ配る zip で更新する」はそれに合わせて直す。直した後に、更新経路と CH44 の証跡（戻した版・今の版）を今の木で取り直し、ほかの節の「今の版」には測った commit を書く
 - 判定: ADDRESSED（re-review 1 @5a2e041a0c0499a145474b7123285d5182f07048）
+- 判定: ADDRESSED（re-review 2 @5278a4b387360307ad6c9a9d63525115202e118b）
 
 ## R2. 携帯の本物の量の試験は、今の量では判定まで届かず既知の失敗になり、CH33 の型を夜間に見つけられない
 - 成果物: tools/runtime-tests/volumes.env / tools/runtime-tests/xfail.txt / tools/runtime-tests/xfail.sh / collector-android/app/src/androidTest/kotlin/dev/ashiato/collector/Ch46VolumeInstrumentedTest.kt / .github/workflows/runtime-nightly.yml
@@ -49,6 +50,7 @@
 - 処置: fixed 7.1
 - 提案: 11.1 と同じく台本に移す。携帯の方は `volume-android.sh --self-test`、差分の方は `check-scope.sh` に検査と印を置く
 - 判定: ADDRESSED（re-review 1 @5a2e041a0c0499a145474b7123285d5182f07048）
+- 判定: ADDRESSED（re-review 2 @5278a4b387360307ad6c9a9d63525115202e118b）
 
 ## R5. 確認バッチの準備で試験が落ちても走らなくても、受け皿に issue が開かない
 - 成果物: tools/runtime-tests/sandbox-prs.sh / tools/verify-prep.sh / docs/testing.md
@@ -57,6 +59,7 @@
 - 処置: fixed 5.1
 - 提案: `sandbox-prs.sh` から `--no-report` を外し、落ちた・走らなかったときに `report.sh` が呼ばれることを自己試験で確かめ、`docs/testing.md` の文を直す。CI の zip を取れずに `sandbox-install.sh` まで進まない道でも置く
 - 判定: ADDRESSED（re-review 1 @5a2e041a0c0499a145474b7123285d5182f07048）
+- 判定: ADDRESSED（re-review 2 @5278a4b387360307ad6c9a9d63525115202e118b）
 
 ## R6. issue に載る段の名前が固定の語で、Sandbox のログの行き先は消えた後のパスになる
 - 成果物: tools/runtime-tests/sandbox-install.sh / .github/workflows/runtime-nightly.yml
@@ -65,6 +68,7 @@
 - 処置: fixed 4.2
 - 提案: Sandbox は結果の行の段の名前を渡し、落ちた回のログを消えない置き場に写してそのパスを渡す。夜間は各台本が落ちた段を artifact に 1 行書き、`issues` の job がそれを読む
 - 判定: ADDRESSED（re-review 1 @5a2e041a0c0499a145474b7123285d5182f07048）
+- 判定: ADDRESSED（re-review 2 @5278a4b387360307ad6c9a9d63525115202e118b）
 
 ## R7. 同じ試験でも「落ちた」と「走らなかった」で別の issue が開く
 - 成果物: tools/runtime-tests/report.sh
@@ -73,6 +77,7 @@
 - 処置: fixed 3.1
 - 提案: 照合を試験の名前（表題の `実行時試験: <名前> が` まで）にして spec に合わせ、design と `docs/testing.md` の「同じ表題」を直す
 - 判定: ADDRESSED（re-review 1 @5a2e041a0c0499a145474b7123285d5182f07048）
+- 判定: ADDRESSED（re-review 2 @5278a4b387360307ad6c9a9d63525115202e118b）
 
 ## R8. PR の配布物を取る run を workflow で絞らず、別の workflow の run を選ぶことがある
 - 成果物: tools/runtime-tests/sandbox-prs.sh（`download_zips`）/ tools/runtime-tests/sandbox-install.sh（`download_commit_zips`）
@@ -81,6 +86,7 @@
 - 処置: fixed 5.1
 - 提案: ci の workflow の run だけに絞る
 - 判定: ADDRESSED（re-review 1 @5a2e041a0c0499a145474b7123285d5182f07048）
+- 判定: ADDRESSED（re-review 2 @5278a4b387360307ad6c9a9d63525115202e118b）
 
 ## R9. 確認バッチに入る PR の番号を読めなくても「配る物を変える PR が無い」と書かれる
 - 成果物: tools/verify-prep.sh / tools/runtime-tests/sandbox-prs.sh
@@ -113,6 +119,7 @@
 - 処置: fixed D18
 - 提案: spec の Requirement (3) と Scenario の THEN、tasks 8.1 を「送れない通知を出した時刻が控えに残る」に直す
 - 判定: ADDRESSED（re-review 1 @5a2e041a0c0499a145474b7123285d5182f07048）
+- 判定: ADDRESSED（re-review 2 @5278a4b387360307ad6c9a9d63525115202e118b）
 
 ## R13. 携帯の量の試験は、置く記録の半分以上が未来の時刻になる
 - 成果物: collector-android/app/src/androidTest/kotlin/dev/ashiato/collector/Ch46VolumeInstrumentedTest.kt / collector-android/app/src/androidTest/kotlin/dev/ashiato/collector/OutboxTestSupport.kt（`placeBacklogRecords`）
@@ -206,27 +213,44 @@
 - 根拠: openspec/changes/ch46-production-like-runtime-tests/tasks.md:112（re-review 1 の New Breakage。Important）
 - kind: technical
 - 処置: fixed 4.3
+- 判定: ADDRESSED（re-review 2 @5278a4b387360307ad6c9a9d63525115202e118b）
 
 ## R20. 結果の控えに「落ちた／走らなかった」の行が無いと（通ったのに xfail の印が残っていて final_rc=1 のとき）、grep の rc=1 が pipefail と set -e で台本を止め、report.sh が呼ばれない。今は sandbox-install の印が無いので起きない。
 - 成果物: tools/runtime-tests/sandbox-install.sh
 - 根拠: tools/runtime-tests/sandbox-install.sh:578（re-review 1 の New Breakage。Minor）
 - kind: technical
 - 処置: fixed 4.2
+- 判定: ADDRESSED（re-review 2 @5278a4b387360307ad6c9a9d63525115202e118b）
 
 ## R21. cut -c1-200 は GNU coreutils（ubuntu の runner、Git Bash）ではバイトで数えるので、日本語の長い段の名前が UTF-8 の途中で切れる（gnucut で再現）。
 - 成果物: tools/runtime-tests/report.sh
 - 根拠: tools/runtime-tests/report.sh:25（re-review 1 の New Breakage。Minor）
 - kind: technical
 - 処置: fixed 3.1
+- 判定: ADDRESSED（re-review 2 @5278a4b387360307ad6c9a9d63525115202e118b）
 
 ## R22. 段の行は最後の 1 行を取るので、crash-restart で先の場面が落ち後の場面が「走らなかった」になると、「落ちた」の issue の段に飛ばした場面が載る。
 - 成果物: tools/runtime-tests/report.sh
 - 根拠: tools/runtime-tests/report.sh:19（re-review 1 の New Breakage。Minor）
 - kind: technical
 - 処置: fixed 3.1
+- 判定: ADDRESSED（re-review 2 @5278a4b387360307ad6c9a9d63525115202e118b）
 
 ## R23. $work を丸ごと状態の置き場へ写すので、落ちるたびに取ってきた配布物の zip（current・current-test・previous）も溜まり、消す仕組みが無い。
 - 成果物: tools/runtime-tests/sandbox-install.sh
 - 根拠: tools/runtime-tests/sandbox-install.sh:583（re-review 1 の New Breakage。Minor）
 - kind: technical
 - 処置: fixed 4.2
+- 判定: ADDRESSED（re-review 2 @5278a4b387360307ad6c9a9d63525115202e118b）
+
+## settle_review（re-review 2 @5278a4b）: 処置の直しが新しく壊したもの
+
+## R24. 引数なしで走らせると mktemp -d で作った置き場を消さず、配る zip と試験の組み立てが実行のたびに $TMPDIR に残る（4.3 の検証はこの形。evidence.jsonl の tmp_left にも出ている）。自分で作った置き場だけを EXIT の trap で消す。
+- 成果物: tools/runtime-tests/sandbox-upgrade-local.sh
+- 根拠: tools/runtime-tests/sandbox-upgrade-local.sh:76（re-review 2 の New Breakage。Minor）
+- kind: technical
+
+## R25. spec に無い名前の `== Scenario:` の印を 3 つ（:50,:57,:61）足したため、check_scenarios.py の「spec に無い Scenario を指す印」の warn が 3 件増える（判定は OK）。
+- 成果物: tools/runtime-tests/sandbox-upgrade-local.sh
+- 根拠: tools/runtime-tests/sandbox-upgrade-local.sh:50（re-review 2 の New Breakage。Minor）
+- kind: technical
