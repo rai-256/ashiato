@@ -117,7 +117,7 @@
 
 ## Task 10: CI の Windows の job で、資格情報マネージャと AI の衛星の単体を走らせる（D3（仮））
 
-- [ ] 10.1 `.github/workflows/ci.yml` の `collector-windows-runtime` の job に `cargo test -p ashiato-winsvc --lib st27_cred_` と `cargo test -p ashiato-ai-satellite`（走った本数が 1 以上であることも確かめる。既存の step の書き方に揃える）を足し、`collector-windows` の job の Windows 向けのクロスの clippy に `-p ashiato-ai-satellite` を足す。job を走らせる旗（`windows`）の対象のパスに `crates/ai-satellite/**` と `crates/winsvc/**` を入れる。
+- [x] 10.1 `.github/workflows/ci.yml` の `collector-windows-runtime` の job に `cargo test -p ashiato-winsvc --lib st27_cred_` と `cargo test -p ashiato-ai-satellite`（走った本数が 1 以上であることも確かめる。既存の step の書き方に揃える）を足し、`collector-windows` の job の Windows 向けのクロスの clippy に `-p ashiato-ai-satellite` を足す。job を走らせる旗（`windows`）の対象のパスに `crates/ai-satellite/**` と `crates/winsvc/**` を入れる。
   検証: `tools/check-st27-task-10.sh` rc=0 /
   `cargo clippy -p ashiato-ai-satellite -p ashiato-winsvc --all-targets --target x86_64-pc-windows-gnu -- -D warnings` rc=0
 
