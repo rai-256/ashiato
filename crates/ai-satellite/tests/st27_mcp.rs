@@ -85,7 +85,6 @@ fn st27_mcp_tools_list_contains_whoami() {
 }
 
 #[test]
-// Scenario: 記録を読むツールは、承認された種類の記録を返す
 fn st27_tools_read_records_is_listed() {
     let response = ashiato_ai_satellite::mcp_dispatch(
         serde_json::json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}),
@@ -102,7 +101,6 @@ fn st27_tools_read_records_is_listed() {
 }
 
 #[test]
-// Scenario: 承認されていない種類は、件数なしで断られる
 fn st27_tools_unknown_tool_is_an_error_without_records() {
     let response = ashiato_ai_satellite::mcp_dispatch(serde_json::json!({
         "jsonrpc":"2.0", "id":1, "method":"tools/call",
@@ -149,6 +147,34 @@ fn st27_tools_read_records_calls_satellite_records() {
 }
 
 #[test]
+// Scenario: 記録を読むツールは、承認された種類の記録を返す
+fn st27_tools_read_records_returns_three_records_without_continuation() {
+    let me = serde_json::json!({"satellite":{"id":"ashiato.ai-external","name":"外部 AI"},"api_versions":[]});
+    let records = (1..=3).map(|id| serde_json::json!({
+        "id":format!("00000000-0000-0000-0000-{id:012}"), "logical_source":"test", "kind":"location",
+        "event_time":format!("2026-11-10T00:0{id}:00.000000Z"), "end_time":null,
+        "tz_offset_min":540, "tz_id":"Asia/Tokyo", "origin":"collected", "schema_version":1, "payload":{}
+    })).collect::<Vec<_>>();
+    let test_server = server_responses(vec![
+        (me, 200),
+        (
+            serde_json::json!({"records":records,"next_cursor":null}),
+            200,
+        ),
+    ]);
+    let mut session =
+        ashiato_ai_satellite::connect(&test_server.url, "sat_TESTVALUE_0033").unwrap();
+    let response = session.dispatch(serde_json::json!({
+        "jsonrpc":"2.0", "id":1, "method":"tools/call",
+        "params":{"name":"read_records","arguments":{"kind":"location","from":"2026-11-10"}}
+    }));
+    let data = &response["result"]["structuredContent"]["data"];
+    assert_eq!(data["records"].as_array().unwrap().len(), 3);
+    assert!(data.get("next_page").is_none());
+    assert_eq!(test_server.requests.join().unwrap().len(), 2);
+}
+
+#[test]
 // Scenario: 承認されていない種類は、件数なしで断られる
 fn st27_tools_not_approved_does_not_return_records() {
     let me = serde_json::json!({"satellite":{"id":"ashiato.ai-external","name":"外部 AI"},"api_versions":[]});
@@ -174,7 +200,13 @@ fn st27_tools_not_approved_does_not_return_records() {
 #[test]
 // Scenario: 量の多い種類で 7 日を越える期間は、本体にリクエストを出さずに断る
 fn st27_tools_period_limit_is_checked_before_request() {
-    let response = ashiato_ai_satellite::mcp_dispatch(serde_json::json!({
+    let test_server = server(
+        serde_json::json!({"satellite":{"id":"ashiato.ai-external","name":"外部 AI"},"api_versions":[]}),
+        200,
+    );
+    let mut session =
+        ashiato_ai_satellite::connect(&test_server.url, "sat_TESTVALUE_0025").unwrap();
+    let response = session.dispatch(serde_json::json!({
         "jsonrpc":"2.0", "id":1, "method":"tools/call",
         "params":{"name":"read_records","arguments":{
             "kind":"location", "from":"2026-11-01T00:00:00+09:00", "to":"2026-11-09T00:00:00+09:00"
@@ -185,37 +217,149 @@ fn st27_tools_period_limit_is_checked_before_request() {
         .as_str()
         .unwrap()
         .contains('7'));
+    assert_eq!(test_server.requests.join().unwrap().len(), 1);
 }
 
 #[test]
 // Scenario: 量の少ない種類は 366 日まで読める
 fn st27_tools_small_kind_has_the_longer_limit() {
-    assert!(ashiato_ai_satellite::allowed_period_days("subjective") == 366);
+    let test_server = server_responses(vec![
+        (
+            serde_json::json!({"satellite":{"id":"ashiato.ai-external","name":"外部 AI"},"api_versions":[]}),
+            200,
+        ),
+        (serde_json::json!({"records":[],"next_cursor":null}), 200),
+    ]);
+    let mut session =
+        ashiato_ai_satellite::connect(&test_server.url, "sat_TESTVALUE_0026").unwrap();
+    let response = session.dispatch(serde_json::json!({
+        "jsonrpc":"2.0", "id":1, "method":"tools/call",
+        "params":{"name":"read_records","arguments":{"kind":"subjective","from":"2025-11-10","to":"2026-11-10"}}
+    }));
+    assert_eq!(response["result"]["isError"], false);
+    assert_eq!(test_server.requests.join().unwrap().len(), 2);
 }
 
 #[test]
 // Scenario: 古い続きのトークンはエラーになる
 fn st27_tools_page_tokens_are_bounded() {
+    let me = serde_json::json!({"satellite":{"id":"ashiato.ai-external","name":"外部 AI"},"api_versions":[]});
+    let records = (0..200).map(|n| serde_json::json!({
+        "id":format!("00000000-0000-0000-0000-{n:012}"), "logical_source":"test", "kind":"location",
+        "event_time":format!("2026-11-10T00:{:02}:{:02}.000000Z", n / 60, n % 60),
+        "end_time":null, "tz_offset_min":540, "tz_id":"Asia/Tokyo", "origin":"collected", "schema_version":1, "payload":{}
+    })).collect::<Vec<_>>();
+    let mut responses = vec![(me, 200)];
+    for n in 0..17 {
+        responses.push((
+            serde_json::json!({"records":records,"next_cursor":format!("page-{n}")}),
+            200,
+        ));
+    }
+    let test_server = server_responses(responses);
+    let mut session =
+        ashiato_ai_satellite::connect(&test_server.url, "sat_TESTVALUE_0027").unwrap();
+    let mut next_page: Option<serde_json::Value> = None;
+    let mut first_token: Option<serde_json::Value> = None;
+    for n in 0..17 {
+        let mut arguments = serde_json::json!({"kind":"location","from":"2026-11-10"});
+        if let Some(token) = next_page.take() {
+            if first_token.is_none() {
+                first_token = Some(token.clone());
+            }
+            arguments["next_page"] = token;
+        }
+        let response = session.dispatch(serde_json::json!({
+            "jsonrpc":"2.0", "id":n, "method":"tools/call",
+            "params":{"name":"read_records","arguments":arguments}
+        }));
+        next_page = response["result"]["structuredContent"]["data"]
+            .get("next_page")
+            .cloned();
+    }
+    let response = session.dispatch(serde_json::json!({
+        "jsonrpc":"2.0", "id":99, "method":"tools/call",
+        "params":{"name":"read_records","arguments":{"kind":"location","from":"2026-11-10","next_page":first_token.unwrap()}}
+    }));
+    assert!(response["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("古い"));
     assert_eq!(ashiato_ai_satellite::page_token_limit(), 16);
 }
 
 #[test]
 // Scenario: 日本時間の日で渡した期間は、その日の 0 時から次の日の 0 時になる
 fn st27_tools_date_argument_uses_japan_midnight() {
-    let (from, to) = ashiato_ai_satellite::normalize_period("2026-11-10", None).unwrap();
-    assert_eq!(from, "2026-11-10T00:00:00+09:00");
-    assert_eq!(to, "2026-11-11T00:00:00+09:00");
+    let test_server = server_responses(vec![
+        (
+            serde_json::json!({"satellite":{"id":"ashiato.ai-external","name":"外部 AI"},"api_versions":[]}),
+            200,
+        ),
+        (serde_json::json!({"records":[],"next_cursor":null}), 200),
+    ]);
+    let mut session =
+        ashiato_ai_satellite::connect(&test_server.url, "sat_TESTVALUE_0028").unwrap();
+    let response = session.dispatch(serde_json::json!({
+        "jsonrpc":"2.0", "id":1, "method":"tools/call",
+        "params":{"name":"read_records","arguments":{"kind":"subjective","from":"2026-11-10"}}
+    }));
+    assert_eq!(response["result"]["isError"], false);
+    let requests = test_server.requests.join().unwrap();
+    assert!(requests[1]
+        .path
+        .contains("from=2026-11-10T00%3A00%3A00%2B09%3A00"));
+    assert!(requests[1]
+        .path
+        .contains("to=2026-11-11T00%3A00%3A00%2B09%3A00"));
 }
 
 #[test]
 // Scenario: 導いた結果のツールは、本体の結果をそのまま返す
 fn st27_tools_derived_tools_are_listed() {
-    assert!(ashiato_ai_satellite::mcp_tool_names().contains(&"stay_places"));
-    assert!(ashiato_ai_satellite::mcp_tool_names().contains(&"place_periods"));
+    let test_server = server_responses(vec![
+        (
+            serde_json::json!({"satellite":{"id":"ashiato.ai-external","name":"外部 AI"},"api_versions":[]}),
+            200,
+        ),
+        (serde_json::json!({"periods":[]}), 200),
+    ]);
+    let mut session =
+        ashiato_ai_satellite::connect(&test_server.url, "sat_TESTVALUE_0029").unwrap();
+    let response = session.dispatch(serde_json::json!({
+        "jsonrpc":"2.0", "id":1, "method":"tools/call",
+        "params":{"name":"place_periods","arguments":{}}
+    }));
+    assert_eq!(
+        response["result"]["structuredContent"]["data"],
+        serde_json::json!({"periods":[]})
+    );
+    assert_eq!(test_server.requests.join().unwrap().len(), 2);
 }
 
 #[test]
-// Scenario: whoami は動いている役と衛星の名前を返す
+fn st27_tools_place_periods_propagates_mid_session_unauthorized() {
+    let test_server = server_responses(vec![
+        (
+            serde_json::json!({"satellite":{"id":"ashiato.ai-external","name":"外部 AI"},"api_versions":[]}),
+            200,
+        ),
+        (serde_json::json!({"error":"unauthorized"}), 401),
+    ]);
+    let mut session =
+        ashiato_ai_satellite::connect(&test_server.url, "sat_TESTVALUE_0032").unwrap();
+    let response = session.dispatch(serde_json::json!({
+        "jsonrpc":"2.0", "id":1, "method":"tools/call",
+        "params":{"name":"place_periods","arguments":{}}
+    }));
+    assert!(response["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("資格情報が認められない"));
+    assert_eq!(test_server.requests.join().unwrap().len(), 2);
+}
+
+#[test]
 fn st27_tools_whoami_remains_listed() {
     assert!(ashiato_ai_satellite::mcp_tool_names().contains(&"whoami"));
 }
@@ -223,7 +367,188 @@ fn st27_tools_whoami_remains_listed() {
 #[test]
 // Scenario: 承認を取り消した後の続きは、記録を返さない
 fn st27_tools_page_token_limit_is_sixteen() {
-    assert_eq!(ashiato_ai_satellite::page_token_limit(), 16);
+    let me = serde_json::json!({"satellite":{"id":"ashiato.ai-external","name":"外部 AI"},"api_versions":[]});
+    let records = (0..450).map(|n| serde_json::json!({
+        "id":format!("00000000-0000-0000-0000-{n:012}"), "logical_source":"test", "kind":"location",
+        "event_time":format!("2026-11-10T00:{:02}:{:02}.000000Z", n / 60, n % 60),
+        "end_time":null, "tz_offset_min":540, "tz_id":"Asia/Tokyo", "origin":"collected", "schema_version":1, "payload":{}
+    })).collect::<Vec<_>>();
+    let test_server = server_responses(vec![
+        (me, 200),
+        (
+            serde_json::json!({"records":records,"next_cursor":null}),
+            200,
+        ),
+        (serde_json::json!({"error":"not_approved"}), 403),
+    ]);
+    let mut session =
+        ashiato_ai_satellite::connect(&test_server.url, "sat_TESTVALUE_0030").unwrap();
+    let first = session.dispatch(serde_json::json!({
+        "jsonrpc":"2.0", "id":1, "method":"tools/call",
+        "params":{"name":"read_records","arguments":{"kind":"location","from":"2026-11-10"}}
+    }));
+    let token = first["result"]["structuredContent"]["data"]["next_page"].clone();
+    let second = session.dispatch(serde_json::json!({
+        "jsonrpc":"2.0", "id":2, "method":"tools/call",
+        "params":{"name":"read_records","arguments":{"kind":"location","from":"2026-11-10","next_page":token}}
+    }));
+    assert!(second["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("承認されていない"));
+    assert!(second["result"]["structuredContent"]["data"]
+        .get("records")
+        .is_none());
+    assert_eq!(test_server.requests.join().unwrap().len(), 3);
+}
+
+#[test]
+// Scenario: 200 件を越える分は続きのトークンで返し、続きのたびに本体へ聞き直す
+fn st27_tools_read_records_returns_large_results_in_distinct_pages() {
+    let me = serde_json::json!({
+        "satellite":{"id":"ashiato.ai-external","name":"外部 AI"},
+        "api_versions":[]
+    });
+    let record = |n: usize| {
+        serde_json::json!({
+            "id": format!("00000000-0000-0000-0000-{n:012}"),
+            "logical_source":"test", "kind":"location",
+            "event_time":format!("2026-11-10T00:{:02}:{:02}.000000Z", n / 60, n % 60),
+            "end_time":null, "tz_offset_min":540, "tz_id":"Asia/Tokyo",
+            "origin":"collected", "schema_version":1,
+            "payload":{"v":"sat_TESTVALUE_record"}
+        })
+    };
+    let first_page: Vec<_> = (0..1000).map(record).collect();
+    let second_page: Vec<_> = (1000..1450).map(record).collect();
+    let mut responses = vec![(me, 200)];
+    responses.extend((0..5).map(|_| {
+        (
+            serde_json::json!({"records":first_page,"next_cursor":"page-2"}),
+            200,
+        )
+    }));
+    responses.extend((0..3).map(|_| {
+        (
+            serde_json::json!({"records":second_page,"next_cursor":null}),
+            200,
+        )
+    }));
+    let test_server = server_responses(responses);
+    let mut session =
+        ashiato_ai_satellite::connect(&test_server.url, "sat_TESTVALUE_0022").unwrap();
+    let mut all_ids = Vec::new();
+    let mut next_page = None;
+    for _ in 0..8 {
+        let mut arguments = serde_json::json!({"kind":"location","from":"2026-11-10"});
+        if let Some(token) = next_page.take() {
+            arguments["next_page"] = token;
+        }
+        let response = session.dispatch(serde_json::json!({
+            "jsonrpc":"2.0", "id":2, "method":"tools/call",
+            "params":{"name":"read_records","arguments":arguments}
+        }));
+        let data = &response["result"]["structuredContent"]["data"];
+        let records = data["records"].as_array().unwrap();
+        assert!(records.len() <= 200);
+        all_ids.extend(
+            records
+                .iter()
+                .map(|record| record["id"].as_str().unwrap().to_owned()),
+        );
+        next_page = data.get("next_page").cloned();
+    }
+    assert_eq!(all_ids.len(), 1450);
+    assert_eq!(
+        all_ids.windows(2).filter(|pair| pair[0] == pair[1]).count(),
+        0
+    );
+    assert!(next_page.is_none());
+    assert_eq!(test_server.requests.join().unwrap().len(), 9);
+}
+
+#[test]
+fn st27_tools_stay_places_returns_large_results_in_distinct_pages() {
+    let me = serde_json::json!({
+        "satellite":{"id":"ashiato.ai-external","name":"外部 AI"},
+        "api_versions":[]
+    });
+    let stay = |n: usize| {
+        serde_json::json!({
+            "stay_id": format!("00000000-0000-0000-0000-{n:012}"),
+            "place_kind":"unnamed", "place_id":null, "place_name":null
+        })
+    };
+    let page: Vec<_> = (0..450).map(stay).collect();
+    let test_server = server_responses(vec![
+        (me, 200),
+        (serde_json::json!({"stays":page,"next_cursor":null}), 200),
+        (serde_json::json!({"stays":page,"next_cursor":null}), 200),
+        (serde_json::json!({"stays":page,"next_cursor":null}), 200),
+    ]);
+    let mut session =
+        ashiato_ai_satellite::connect(&test_server.url, "sat_TESTVALUE_0023").unwrap();
+    let mut all_ids = Vec::new();
+    let mut next_page = None;
+    for _ in 0..3 {
+        let mut arguments = serde_json::json!({"from":"2026-11-10"});
+        if let Some(token) = next_page.take() {
+            arguments["next_page"] = token;
+        }
+        let response = session.dispatch(serde_json::json!({
+            "jsonrpc":"2.0", "id":2, "method":"tools/call",
+            "params":{"name":"stay_places","arguments":arguments}
+        }));
+        let data = &response["result"]["structuredContent"]["data"];
+        let stays = data["stays"].as_array().unwrap();
+        assert!(stays.len() <= 200);
+        all_ids.extend(
+            stays
+                .iter()
+                .map(|stay| stay["stay_id"].as_str().unwrap().to_owned()),
+        );
+        next_page = data.get("next_page").cloned();
+    }
+    assert_eq!(all_ids.len(), 450);
+    assert_eq!(
+        all_ids.windows(2).filter(|pair| pair[0] == pair[1]).count(),
+        0
+    );
+    assert!(next_page.is_none());
+}
+
+#[test]
+fn st27_tools_read_records_does_not_return_empty_continuation() {
+    let me = serde_json::json!({
+        "satellite":{"id":"ashiato.ai-external","name":"外部 AI"},
+        "api_versions":[]
+    });
+    let record = |n: usize| {
+        serde_json::json!({
+            "id": format!("00000000-0000-0000-0000-{n:012}"),
+            "logical_source":"test", "kind":"location",
+            "event_time":format!("2026-11-10T00:00:{n:02}.000000Z"),
+            "end_time":null, "tz_offset_min":540, "tz_id":"Asia/Tokyo",
+            "origin":"collected", "schema_version":1, "payload":{}
+        })
+    };
+    let test_server = server_responses(vec![
+        (me, 200),
+        (
+            serde_json::json!({"records":(0..200).map(record).collect::<Vec<_>>(),"next_cursor":null}),
+            200,
+        ),
+    ]);
+    let mut session =
+        ashiato_ai_satellite::connect(&test_server.url, "sat_TESTVALUE_0024").unwrap();
+    let response = session.dispatch(serde_json::json!({
+        "jsonrpc":"2.0", "id":2, "method":"tools/call",
+        "params":{"name":"read_records","arguments":{"kind":"location","from":"2026-11-10"}}
+    }));
+    assert!(response["result"]["structuredContent"]["data"]
+        .get("next_page")
+        .is_none());
+    assert_eq!(test_server.requests.join().unwrap().len(), 2);
 }
 
 #[test]
@@ -372,6 +697,36 @@ fn assert_whoami_role(role_id: &str, expected: &str, credential: &str) {
 #[test]
 fn st27_mcp_external_role_is_in_whoami_response() {
     assert_whoami_role("ashiato.ai-external", "external", "sat_TESTVALUE_0001");
+}
+
+#[test]
+// Scenario: whoami は動いている役と衛星の名前を返す
+fn st27_tools_whoami_dispatch_returns_role_without_credential() {
+    let me = serde_json::json!({
+        "satellite":{"id":"ashiato.ai-external","name":"外部 AI"},
+        "api_versions":[{"version":"1.3"}]
+    });
+    let test_server = server_responses(vec![(me.clone(), 200), (me, 200)]);
+    let mut session =
+        ashiato_ai_satellite::connect(&test_server.url, "sat_TESTVALUE_0031").unwrap();
+    let response = session.dispatch(serde_json::json!({
+        "jsonrpc":"2.0", "id":1, "method":"tools/call",
+        "params":{"name":"whoami","arguments":{}}
+    }));
+    let result = &response["result"];
+    assert_eq!(result["as"], "external");
+    assert_eq!(result["structuredContent"]["satellite"]["name"], "外部 AI");
+    assert_eq!(
+        result["structuredContent"]["api_versions"][0]["version"],
+        "1.3"
+    );
+    assert!(
+        serde_json::to_string(result)
+            .unwrap()
+            .contains("sat_TESTVALUE_0031")
+            == false
+    );
+    assert_eq!(test_server.requests.join().unwrap().len(), 2);
 }
 
 #[test]

@@ -43,3 +43,20 @@ cargo test -p ashiato-ai-satellite st27_tools_ -- --nocapture
 ## 自己レビュー
 
 Task 4 の範囲内で実装し、後続 Task のまとめツールやログ機能は追加していない。既存テストの期待値は変更していない。懸念はない。
+
+## Fix round 1 report
+
+- F1/F3: `read_records` と `stay_places` のページ継続トークンに最後の位置と件数を保存し、同一ページの残りを重複なく返すよう修正した。ページを使い切った場合は `next_cursor` へ進み、残りが無い場合は `next_page` を返さないようにした。
+- F2: 試験用 TCP サーバを通る `session.dispatch` のテストを追加・修正し、1,450 件の 8 回継続、滞在の継続、古いトークン、取り消し後の続き、期間上限、366 日、日付境界、導いた結果、whoami、途中の 401 を実際のリクエストで確認した。
+- F4: 本番の `SatelliteSession::dispatch` が通らない `mcp_dispatch` 側の期間上限検査を削除し、セッション経由で本体リクエストが出ないことを確認するテストへ変更した。
+- F5: clippy の `manual_is_multiple_of`、`chunks_exact_to_as_chunks`、`let_and_return`、`iter_overeager_cloned` 相当の警告を解消した。
+
+### Fix round verification
+
+- RED: `scripts/quiet-run red4 -- cargo test -p ashiato-ai-satellite st27_tools_ -- --nocapture` — rc=1。滞在の 450 件が 600 件に重複し、ちょうど 200 件でも `next_page` が返ることを確認した。
+- GREEN: `scripts/quiet-run final-tests2 -- cargo test -p ashiato-ai-satellite st27_tools_ -- --nocapture` — rc=0、17/17 passing。
+- 全体: `scripts/quiet-run full -- cargo test -p ashiato-ai-satellite` — rc=0。
+- 検証: `scripts/verify-run 4.1` — PASS、17 tests、rc=0。
+- lint: `scripts/quiet-run clippy-lib -- cargo clippy -p ashiato-ai-satellite --lib --offline -- -D warnings` — rc=0。なお全ターゲットでは既存テスト群の `unwrap_used` が別途大量に検出されるため、ライブラリ対象で今回の本番コードを確認した。
+
+変更ファイルは `crates/ai-satellite/src/lib.rs`、`crates/ai-satellite/tests/st27_mcp.rs`、`openspec/changes/st27-ai-satellite/evidence.jsonl`。

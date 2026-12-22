@@ -106,25 +106,6 @@ pub fn mcp_dispatch(request: Value) -> Value {
         }),
         "tools/call" => {
             let name = request["params"]["name"].as_str().unwrap_or("");
-            if name == "read_records" {
-                let args = &request["params"]["arguments"];
-                if let (Some(kind), Some(from)) = (args["kind"].as_str(), args["from"].as_str()) {
-                    if let Ok((start, end)) = normalize_period(from, args["to"].as_str()) {
-                        if let (Ok(start), Ok(end)) = (
-                            DateTime::parse_from_rfc3339(&start),
-                            DateTime::parse_from_rfc3339(&end),
-                        ) {
-                            let max_days = allowed_period_days(kind);
-                            if end - start > chrono::Duration::days(max_days) {
-                                return tool_error(
-                                    id,
-                                    &format!("期間が上限の {max_days} 日を越えています"),
-                                );
-                            }
-                        }
-                    }
-                }
-            }
             if name == "whoami" {
                 tool_error(id, "起動時の接続がありません")
             } else {
@@ -258,11 +239,11 @@ fn hex_encode(bytes: &[u8]) -> String {
 }
 
 fn hex_decode(text: &str) -> Option<Vec<u8>> {
-    if text.len() % 2 != 0 {
+    if !text.len().is_multiple_of(2) {
         return None;
     }
     text.as_bytes()
-        .chunks_exact(2)
+        .chunks(2)
         .map(|pair| {
             let hi = (pair[0] as char).to_digit(16)?;
             let lo = (pair[1] as char).to_digit(16)?;
@@ -375,8 +356,7 @@ impl SatelliteSession {
                 Err(message) => self.tool_error(id, &message.to_string()),
             };
         }
-        let response = mcp_dispatch(request);
-        response
+        mcp_dispatch(request)
     }
 
     fn call_tool(&mut self, name: &str, args: &Value) -> anyhow::Result<Value> {
@@ -493,8 +473,29 @@ impl SatelliteSession {
             }
             if records.len() == PAGE_SIZE {
                 let last = records.last().expect("page has records");
-                token.last_time = last["event_time"].as_str().map(str::to_owned);
-                token.last_id = last["id"].as_str().map(str::to_owned);
+                let last_index = page.iter().position(|record| {
+                    record["event_time"] == last["event_time"] && record["id"] == last["id"]
+                });
+                let has_more_in_page = last_index.is_some_and(|index| {
+                    page.iter().skip(index + 1).any(|record| {
+                        record["event_time"].as_str().unwrap_or("")
+                            > last["event_time"].as_str().unwrap_or("")
+                            || (record["event_time"] == last["event_time"]
+                                && record["id"].as_str().unwrap_or("")
+                                    > last["id"].as_str().unwrap_or(""))
+                    })
+                });
+                if has_more_in_page {
+                    token.last_time = last["event_time"].as_str().map(str::to_owned);
+                    token.last_id = last["id"].as_str().map(str::to_owned);
+                    token.offset = records.len();
+                } else if let Some(cursor) = body["next_cursor"].as_str() {
+                    token.cursor = Some(cursor.to_owned());
+                    token.last_time = None;
+                    token.last_id = None;
+                } else {
+                    return Ok(json!({"records": records}));
+                }
                 let next = encode_page_token(&token)?;
                 self.remember_token(next.clone());
                 return Ok(json!({"records": records, "next_page": next}));
@@ -544,7 +545,35 @@ impl SatelliteSession {
             }
             let body = self.get_endpoint("/satellite/v1/stay-places", &params, None)?;
             let page = body["stays"].as_array().context("本体の stays が不正")?;
-            stays.extend(page.iter().cloned().take(PAGE_SIZE - stays.len()));
+            let start_index = token
+                .last_id
+                .as_deref()
+                .and_then(|last_id| {
+                    page.iter()
+                        .position(|stay| stay["stay_id"].as_str() == Some(last_id))
+                        .map(|index| index + 1)
+                })
+                .unwrap_or_else(|| token.offset.min(page.len()));
+            for (index, stay) in page.iter().enumerate().skip(start_index) {
+                stays.push(stay.clone());
+                if stays.len() == PAGE_SIZE {
+                    let has_more_in_page = page.get(index + 1).is_some();
+                    let next_cursor = body["next_cursor"].as_str();
+                    if has_more_in_page {
+                        token.last_id = stay["stay_id"].as_str().map(str::to_owned);
+                        token.offset = stays.len();
+                    } else if let Some(cursor) = next_cursor {
+                        token.cursor = Some(cursor.to_owned());
+                        token.last_id = None;
+                        token.offset = 0;
+                    } else {
+                        return Ok(json!({"stays": stays}));
+                    }
+                    let next = encode_page_token(&token)?;
+                    self.remember_token(next.clone());
+                    return Ok(json!({"stays": stays, "next_page": next}));
+                }
+            }
             if stays.len() == PAGE_SIZE {
                 let next = encode_page_token(&token)?;
                 self.remember_token(next.clone());
