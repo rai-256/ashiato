@@ -127,9 +127,16 @@ upgrade_label_inputs() {
   local dir=$1 out=$2 sig key hex
   sig=$(compgen -G "$dir/ashiato-label-*-build.sig" | head -n 1 || true)
   [ -n "$sig" ] || { echo '更新に使う試験の組み立ての署名ファイルが無い'; return 1; }
-  key=$(compgen -G "$dir/*.label-test-key.pub" | head -n 1 || true)
-  [ -n "$key" ] || [ ! -f "$dir.label-test-key.pub" ] || key=$dir.label-test-key.pub
-  [ -n "$key" ] || { echo '更新に使う試験の組み立ての公開鍵が無い'; return 1; }
+  # CI の鍵の成果物には組み立てごとの鍵が並ぶ（test-new・test-old・compat-…）。名前で選ばず、この署名を検証できる鍵を使う
+  # （2026-12-22 の実測: 名前順の最初の compat-new の鍵を渡し、インストーラが「署名ファイルの鍵を信じられない」で断った）
+  local server collector candidate
+  server=$(server_zip "$dir" || true); collector=$(compgen -G "$dir/ashiato-collector-windows-*.zip" | head -n 1 || true)
+  key=
+  for candidate in "$dir"/*.label-test-key.pub "$dir.label-test-key.pub"; do
+    [ -f "$candidate" ] || continue
+    if "$root/tools/release/label-key.sh" verify "$sig" "$candidate" "$server" "$collector" >/dev/null 2>&1; then key=$candidate; break; fi
+  done
+  [ -n "$key" ] || { echo '更新に使う試験の組み立ての署名を検証できる公開鍵が無い'; return 1; }
   hex=$(openssl pkey -pubin -in "$key" -outform DER 2>/dev/null | tail -c 32 | od -An -v -tx1 | tr -d ' \n') || hex=
   [[ "$hex" =~ ^[0-9a-f]{64}$ ]] || { echo '更新に使う試験の組み立ての公開鍵を読めない'; return 1; }
   mkdir -p "$out" && cp -f "$sig" "$out/" && printf '%s\n' "$hex" >"$out/label-test-pubkey.hex"
@@ -492,12 +499,28 @@ EOF
   grep -Fq 'run download 42 --name package-windows-test-label-keys' "$t/gh.log"
   zip_dir_ok "$t/dl/release"; zip_dir_ok "$t/dl/test"
   # 署名ファイルと試験の公開鍵（16 進）を Sandbox に渡す置き場へ並べる。どちらかが無ければ更新の経路は走らない
-  "$root/tools/release/label-key.sh" test "$t/key" >/dev/null
-  mkdir -p "$t/up"; cp "$t/key/label-test-key.pub" "$t/up/package-windows-test-new.label-test-key.pub"; touch "$t/up/ashiato-label-0.0.3-build.sig"
+  # 鍵は名前でなく署名を検証できるものを選ぶ（ほかの組み立ての鍵が名前順で先に並んでも取り違えない）
+  local private other
+  private=$("$root/tools/release/label-key.sh" test "$t/key")
+  other=$("$root/tools/release/label-key.sh" test "$t/key-other")
+  mkdir -p "$t/up"
+  mkdir -p "$t/signed-server" "$t/signed-collector"
+  for f in ashiato-setup.exe ashiato-server.exe ashiato-updater.exe; do printf '%s\n' "$f" >"$t/signed-server/$f"; done
+  printf 'collector\n' >"$t/signed-collector/ashiato-collector-windows.exe"
+  (cd "$t/signed-server" && zip -q "$t/up/ashiato-server-0.0.3-windows-x86_64.zip" ashiato-setup.exe ashiato-server.exe ashiato-updater.exe)
+  (cd "$t/signed-collector" && zip -q "$t/up/ashiato-collector-windows-0.0.3-x86_64.zip" ashiato-collector-windows.exe)
+  (cd "$t/up" && "$root/tools/release/label-key.sh" sign "$private" 0.0.3 0123456789abcdef0123456789abcdef01234567 \
+    "$t/up/ashiato-server-0.0.3-windows-x86_64.zip" "$t/up/ashiato-collector-windows-0.0.3-x86_64.zip" >/dev/null)
+  cp "$t/key-other/label-test-key.pub" "$t/up/package-windows-test-compat-new.label-test-key.pub"
+  must_fail upgrade_label_inputs "$t/up" "$t/up-out0"
+  cp "$t/key/label-test-key.pub" "$t/up/package-windows-test-new.label-test-key.pub"
   upgrade_label_inputs "$t/up" "$t/up-out" >/dev/null
-  [ -f "$t/up-out/ashiato-label-0.0.3-build.sig" ]; grep -Eq '^[0-9a-f]{64}$' "$t/up-out/label-test-pubkey.hex"
-  rm "$t/up/ashiato-label-0.0.3-build.sig"; must_fail upgrade_label_inputs "$t/up" "$t/up-out2"
-  touch "$t/up/ashiato-label-0.0.3-build.sig"; rm "$t/up/package-windows-test-new.label-test-key.pub"; must_fail upgrade_label_inputs "$t/up" "$t/up-out3"
+  [ -f "$t/up-out/ashiato-label-0.0.3-build.sig" ]
+  want=$(openssl pkey -pubin -in "$t/key/label-test-key.pub" -outform DER | tail -c 32 | od -An -v -tx1 | tr -d ' \n')
+  [ "$(cat "$t/up-out/label-test-pubkey.hex")" = "$want" ] || { echo 'NG: 署名を検証できる鍵を選んでいない' >&2; exit 1; }
+  : "$other"
+  mv "$t/up/ashiato-label-0.0.3-build.sig" "$t/sig.bak"; must_fail upgrade_label_inputs "$t/up" "$t/up-out2"
+  mv "$t/sig.bak" "$t/up/ashiato-label-0.0.3-build.sig"; rm "$t/up/package-windows-test-new.label-test-key.pub"; must_fail upgrade_label_inputs "$t/up" "$t/up-out3"
   output=; rc=0; output=$(ORIGINAL_MARKER="$original_marker" RUNTIME_TESTS_HOOK="$fake_hook" RUNTIME_TESTS_PC="$fake_pc" "$0" --no-report --path both --zips "$t/zips" --prev-zips "$t/zips" --commit deadbeef 2>&1) || rc=$?
   [ "$rc" = 2 ]; grep -Fxq 'upgrade: 走らなかった（更新に使う試験の組み立てが無い）' <<<"$output"
   # 受け皿の段の名前は通らなかった経路の結果の行で、ログは消えない置き場に写したパス（review/code.md R6）

@@ -22,78 +22,91 @@
 - 成果物: tools/runtime-tests/sandbox-install.sh / tools/tsukau/pc/install-server.ps1 / openspec/changes/ch46-production-like-runtime-tests/evidence/reverted.md
 - 根拠: tasks 4.3 の検証と同じ形で `build-pc.sh`（rc=0）→ `sandbox-install.sh --no-report --path both --zips … --commit HEAD` を本物の Sandbox で走らせた。`fresh: 通った`、`upgrade: 落ちた（更新する段）`、rc=1。前の版は build-0.12.0。中のインストーラの答えは「正式版 0.0.1 は入りませんでした。ラベルを一度も付けていない組み立ては、正式版の上に入れません。理由: 署名ファイルが無い（ashiato-label-0.0.1-build.sig）…」 / 出所は `crates/installer/src/install_guard.rs` の `should_check`（正式版の系統が入った PC では署名を求める） / `[x]` の根拠の PASS は 2026-12-19（a7f8b3fb9）、CH44 の証跡の「今の版」は 2026-12-21〜22 で、どちらも ST64 が入る前。取り込みは 34d402695（2026-12-22 08:44）で、その後は走らせていない / `reverted.md` の冒頭は「測った commit から製品のコードは変えていない」と書く。測った木（161e3d90c）までは差分 0 で正しいが、今の HEAD とは製品のコードが 48 ファイル違う（サーバ 31・インストーラ 7・PC の収集アプリ 5 ほか。携帯は 0）。「今の版で通った」は、携帯の CH33 のほかは取り込み前の木の結果になっている / 配る形の zip に署名ファイルは入らず、`tools/release/label-keys/` に公開鍵も無い。このままだと、配る物を変えた PR は確認バッチのたびに「落ちた」になる
 - kind: conflict
+- 処置: fixed D22 仮
 - 提案: 更新経路だけ、試験の組み立ての zip と試験の署名（`package.sh windows … --test-build` と `test-label-env.sh` の部品。CI の `update-apply-install.sh` が使う形）で通す。spec の「CI が組んだ配る zip で更新する」はそれに合わせて直す。直した後に、更新経路と CH44 の証跡（戻した版・今の版）を今の木で取り直し、ほかの節の「今の版」には測った commit を書く
 
 ## R2. 携帯の本物の量の試験は、今の量では判定まで届かず既知の失敗になり、CH33 の型を夜間に見つけられない
 - 成果物: tools/runtime-tests/volumes.env / tools/runtime-tests/xfail.txt / tools/runtime-tests/xfail.sh / collector-android/app/src/androidTest/kotlin/dev/ashiato/collector/Ch46VolumeInstrumentedTest.kt / .github/workflows/runtime-nightly.yml
 - 根拠: 13.1 で量を 20,000 件から 290,000 件に替えた後、この試験は一度も走っていなかった（CI の証跡 50915438119・50923321244 はどちらも `件数=20000`） / HEAD で 1 回走らせると `件数=290000` → `Input dispatching timed out` → `試験の rc=1` → `既知の失敗 #553: volume-android` → rc=0。件数と捨てた数の判定まで届かない / #553 が直っても時間が足りない計算になる。CI の 20,000 件は 340〜377 秒（4 回）で、同じ速さなら 290,000 件は約 82〜91 分。試験の待ちは 40 分、job の上限は 60 分（290,000 件の速さは測っていない） / `xfail.sh apply volume-android 1` は落ちた理由を見ずに rc=0。証跡の CH33 の節も「戻した版では台本の終了コードが 0 になった」と書いている
 - kind: conflict
+- 処置: fixed D20 仮
 - 提案: 印が受けるのは `Input dispatching timed out` で落ちたときだけにし、件数の違いと捨てた件数は印があっても rc=1 にする（spec の xfail の Requirement を直す）。あわせて、判定まで届く件数の試験を夜間に別に 1 本置き、待ちと job の上限を実測の速さから決め直す
 
 ## R3. 統計の自己試験が揺れ、CI の `chain` が呼ぶ一括の自己試験もときどき落ちる
 - 成果物: tools/runtime-tests/stats.sh（`wait_for_db`）/ .github/workflows/ci.yml
 - 根拠: 変更していない `stats.sh --self-test` は、エミュレータと Windows の組み立てが同時に走っている間は 8 回のうち 4 回、空いた状態でも 8 回のうち 2 回が rc=1（`偽データ: XX000` 5 回、`自己試験: SQLSTATE が無い` 1 回） / CI の `chain` と同じ `RUNTIME_TESTS_CI_CHAIN=1 tools/runtime-tests/self-test-all.sh` は、空いた状態で 4 回のうち 1 回が rc=1（`戻し: rc=1`）。CI の runner では測っていない / `postgres:17` のコンテナは、初期化用の一時サーバを起こしてから止める。`docker logs` で `ready to accept connections` → `received fast shutdown request` → `init process complete` の順を確かめた。`pg_isready` は一時サーバにも「準備ができた」と答える / 複製で待ちを `pg_isready -h 127.0.0.1` に替えると（一時サーバは TCP を受けない）6 回とも rc=0 / 本番の写しを戻す実行も同じ `wait_for_db` を使うので、同じ所で落ちうる
 - kind: technical
+- 処置: fixed 1.1
 - 提案: `wait_for_db` を `-h 127.0.0.1` で待つ形に替え、続けて 10 回ほど走らせて確かめる
 
 ## R4. 担保の無い Scenario が 2 件あり、Scenario の検査が落ちる
 - 成果物: openspec/changes/ch46-production-like-runtime-tests/tasks.md（2.1・7.1）/ tools/runtime-tests/check-scope.sh / tools/runtime-tests/volume-android.sh
 - 根拠: `python3 scripts/check_scenarios.py . ch46-production-like-runtime-tests` → `scenarios: FAIL (担保なし 2 件 / 名無しの確認待ち 0 件)`。落ちたのは「携帯の量の試験は、利用者と同じ起動の画面を開いて起こし、送信のサービスを直に起こさない」と「既にある試験のスクリプトは、本番の守りを読み込む行のほかに差分が無い」 / 2 件の印は tasks.md の検証の bash の `echo` にしか無く、台本と試験を `grep -rn` しても出ない。同じ形だった 11.1 の Scenario だけは `check-scope.sh` に移してある
 - kind: technical
+- 処置: fixed 7.1
 - 提案: 11.1 と同じく台本に移す。携帯の方は `volume-android.sh --self-test`、差分の方は `check-scope.sh` に検査と印を置く
 
 ## R5. 確認バッチの準備で試験が落ちても走らなくても、受け皿に issue が開かない
 - 成果物: tools/runtime-tests/sandbox-prs.sh / tools/verify-prep.sh / docs/testing.md
 - 根拠: 偽の `sandbox-install.sh` に `fresh: 落ちた（DB の初期化）` と rc=1 を返させて `sandbox-prs.sh tag 7` を走らせると、渡す引数は `--no-report --path both …`、issue を開く呼び出しは 0 回、rc=0 / `sandbox-prs.sh` と `verify-prep.sh` に `report.sh` は無い / spec の「試験が落ちたとき・走らなかったときは、受け皿に置く」は確認バッチの準備の中の試験を名指しし、`--no-report` は手で呼ぶときの口としている。Q9 の本人の答え・design D11・tasks 14.3 も issue を前提にする。`docs/testing.md` §5.5 だけが「確認バッチの準備では送らず」と逆を書いている
 - kind: technical
+- 処置: fixed 5.1
 - 提案: `sandbox-prs.sh` から `--no-report` を外し、落ちた・走らなかったときに `report.sh` が呼ばれることを自己試験で確かめ、`docs/testing.md` の文を直す。CI の zip を取れずに `sandbox-install.sh` まで進まない道でも置く
 
 ## R6. issue に載る段の名前が固定の語で、Sandbox のログの行き先は消えた後のパスになる
 - 成果物: tools/runtime-tests/sandbox-install.sh / .github/workflows/runtime-nightly.yml
 - 根拠: 偽の hook で収集アプリの起動の段を落とすと、出力は `fresh: 落ちた（収集アプリの起動）` なのに、`report.sh` への引数は `sandbox-install` `failed` `Windows Sandbox` `<一時の置き場>/fresh/up.log`。台本が終わった後、そのパスは無かった（EXIT の trap が消す） / 夜間の `issues` の job は 3 つの試験とも段の名前に `nightly` を渡す / spec は issue の本文に「落ちた（走らなかった）段の名前」と「ログへのリンク」を求める
 - kind: technical
+- 処置: fixed 4.2
 - 提案: Sandbox は結果の行の段の名前を渡し、落ちた回のログを消えない置き場に写してそのパスを渡す。夜間は各台本が落ちた段を artifact に 1 行書き、`issues` の job がそれを読む
 
 ## R7. 同じ試験でも「落ちた」と「走らなかった」で別の issue が開く
 - 成果物: tools/runtime-tests/report.sh
 - 根拠: 偽の `gh` に「実行時試験: volume-pc が落ちた」（#42）が開いていると答えさせ、`report.sh volume-pc not-run …` を呼ぶと、追記せずに `issue create --title 実行時試験: volume-pc が走らなかった` になる / spec は「同じ試験の名前の開いた issue があれば、新しく開かずに追記する」。design D11 と tasks 3.1 は「同じ表題」と書いていて、spec と食い違う
 - kind: technical
+- 処置: fixed 3.1
 - 提案: 照合を試験の名前（表題の `実行時試験: <名前> が` まで）にして spec に合わせ、design と `docs/testing.md` の「同じ表題」を直す
 
 ## R8. PR の配布物を取る run を workflow で絞らず、別の workflow の run を選ぶことがある
 - 成果物: tools/runtime-tests/sandbox-prs.sh（`download_zips`）/ tools/runtime-tests/sandbox-install.sh（`download_commit_zips`）
 - 根拠: `runtime-nightly` が走った commit 553241a90 に台本と同じ引き方（成功した run の先頭 1 つ）を当てると、runtime-nightly の run 50923321244 が選ばれる。成果物は `runtime-crash-restart,runtime-volume-pc,runtime-volume-android` だけで、`package-windows-release` が無い / `tools/runtime-tests/**` を変えた PR では ci と runtime-nightly の 2 つの run が並ぶので、並び順しだいで「CI の package-windows-release を取れない」になる。ci の run だけの PR #528・#522・#547 では正しい run が選ばれた
 - kind: technical
+- 処置: fixed 5.1
 - 提案: ci の workflow の run だけに絞る
 
 ## R9. 確認バッチに入る PR の番号を読めなくても「配る物を変える PR が無い」と書かれる
 - 成果物: tools/verify-prep.sh / tools/runtime-tests/sandbox-prs.sh
 - 根拠: `sandbox-prs.sh tag`（PR の番号なし）→ `まっさらな Windows の試験: 走らせない（配る物を変える PR が無い）` rc=0 / `verify-prep.sh` は統合の commit の件名 `verify: #<番号> …` から番号を拾う。いまの件名では拾えた（確認バッチ 20261220-0849 の履歴で 522・523・528）。harness2 が件名を変えると番号が 0 件になり、試験が毎回黙って飛ぶ / `verify-prep.sh` に足した行（番号の受け取り・冒頭への書き込み・rc を変えないこと）を通す試験は見つからなかった（`sandbox-prs.sh --self-test` は `verify-prep.sh` を呼ばない）
 - kind: technical
+- 処置: fixed 5.1
 - 提案: 番号が 0 件なら「走らなかった（確認バッチの PR の番号を読めない）」と分けて書き、受け皿にも置く。`verify-prep.sh` の冒頭の書き込みを通す自己試験を足す
 
 ## R10. 本人が決めた値・本番の守り・夜間の workflow の形を壊しても、検査が全部通る
 - 成果物: tools/runtime-tests/crash-restart.sh / tools/runtime-tests/check-workflow.sh / tools/runtime-tests/guard.sh / tools/runtime-tests/stats.sh / crates/collector-windows/examples/volume_backlog.rs
 - 根拠: 複製の上で 1 つずつ壊し、どれも rc=0 のままだった。自己試験: (a) `crash-restart.sh` の 25 秒・5 分・7 時間前を 1 秒・1 秒・1 時間前にする、(b) 本体に `taskkill.exe /F /IM` を書く、(c) `crash-restart.sh` の入口の `runtime_guard` を消す、(d) `guard.sh` が `ashiato-db`・`ashiato-db-dev` を見ない。`check-workflow.sh`: (e) `volume-pc` に `if: false`、(f) 全体の権限に `issues: write`、(g) `needs:` を複数行で `plan` にする、(h) `rc=$?` を `rc=0` にする / `--check-volumes` は、空のファイル・日付なし・`PC_BACKLOG_ROWS=10` を通す / Q6 の「11 日 × 2」は、`BACKLOG_DAYS` を自分自身と比べる試験しか無い / 効いていた検査: `install-check.sh` から守りを消す・開発版のサービスを見ない・`--no-acl` を外す、は自己試験が落とした。`soak-install.sh` は `--` で始まる引数で守りを飛ばすが、`--self-test-run` は偽の命令が PATH の先頭に無ければ先に止まる（コードを読んだだけで、走らせていない）
 - kind: technical
+- 処置: fixed 8.1
 - 提案: 自己試験で 25 秒・5 分・7 時間の値、本体に `/IM` が無いこと、入口で守りを呼ぶことを確かめ、守りは 4 つのサービスを 1 つずつ試す。workflow は YAML として読んで権限・`if`・`needs` を見る。`--check-volumes` は 6 つの名前と日付が揃うことを求める
 
 ## R11. 場面 1 と 5 分後の場面は、「送信の最中」に止めたことを確かめていない
 - 成果物: tools/runtime-tests/crash-restart.sh / .github/workflows/runtime-nightly.yml
 - 根拠: `grep` で見ると、止めた時点で DB に無い控えが残るかの確かめ（`ids_remaining`）は場面 2 の 480 行目だけにある。基準の行数も、場面 2 は起こす前に数え、場面 1 と 5 分後の場面は起こした後に数える（424・446 行目） / 89e16d5db が場面 2 だけを直した（400 件を積むことも含む）。場面 1 が積むのは雛形の 12 行（workflow の 145 行目）で、収集アプリの 1 束（200 件まで）に収まる。1 束なら、止めた時点で全部入り終わっていても区別できない。先に束が入ると「送り始めない」で落ちうる / 止まっていた期間は spec の「1 件」に対し、判定の式を走らせると 2 件でも通る（0→0、1→1、2→1）
 - kind: technical
+- 処置: fixed 8.1
 - 提案: 場面 2 と同じ 3 つの直しを場面 1 と 5 分後の場面に入れ、期間の記録はちょうど 1 件を求める
 
 ## R12. 「記録が届いていない」の行を見る Scenario は、字面のとおりには確かめられていない
 - 成果物: openspec/changes/ch46-production-like-runtime-tests/specs/runtime-tests/spec.md / openspec/changes/ch46-production-like-runtime-tests/tasks.md（8.1）/ tools/runtime-tests/crash-restart.sh
 - 根拠: spec と tasks 8.1 は「通知の書き出しに『記録が届いていない』の行が 1 つある」。台本が見るのは `unsent-notice.json` の `notified_at` が空でないことだけで、`ASHIATO_COLLECTOR_TEST_TOAST_LOG` は台本のコメントにしか無い / 製品の通知の題は `記録を送れていません`（`unsent_notice.rs:28`）で、spec の字面の通知は製品に無い / design D18 はこの差を認めたうえで spec の字面を残している。このまま archive すると、どこにも書かれない行を求める文が正典に残る
 - kind: technical
+- 処置: fixed D18
 - 提案: spec の Requirement (3) と Scenario の THEN、tasks 8.1 を「送れない通知を出した時刻が控えに残る」に直す
 
 ## R13. 携帯の量の試験は、置く記録の半分以上が未来の時刻になる
 - 成果物: collector-android/app/src/androidTest/kotlin/dev/ashiato/collector/Ch46VolumeInstrumentedTest.kt / collector-android/app/src/androidTest/kotlin/dev/ashiato/collector/OutboxTestSupport.kt（`placeBacklogRecords`）
 - 根拠: 91 日前から 1 分おきに置くので、290,000 件では 158,960 件（55%）が今より先の時刻になり、最後は約 110 日後（計算） / 1 件の本文は全部同じ形の位置の記録で、design D8 の「携帯の 1 件は PC と同じ混ぜ方」になっていない（本文の大きさの値を使うのは PC の `volume_backlog.rs` だけ）
 - kind: technical
+- 処置: fixed D21
 - 提案: 91 日前から今までに収まる間隔で置く。大きさは D8 の混ぜ方に合わせるか、合わせない理由を D8 に書く
 
 ## 手ごとの結果
@@ -130,6 +143,7 @@
 - 根拠: 合言葉は `stats-password-$$`（70 行目）、コンテナの名前も同じ番号（71 行目）で、74 行目の `docker run` は網を指定しないので既定の bridge に載る / 偽の写しで `stats.sh` を走らせ、その間に別のコンテナから `PGPASSWORD=stats-password-<番号> psql -h <コンテナの IP> -U postgres` で `select raw from core.event` を打つと、記録の本文 `{"body": "FAKE-RECORD-BODY"}` が読めた。同じ起こし方の空の DB には、ホストからも TCP の 5432 がつながった / 名前を見られなくても、番号は最大 4,194,304 通り（`pid_max`）しか無い / 届くのは同じ PC の中だけで、外の網への公開は無い（`-p` が無い）。`stats.sh` は「数と日付だけを出す」約束だが、この口からは記録の全部が読める（確かさ 4）
 - kind: technical
 - loss: exported
+- 処置: fixed D23 仮
 - 提案: `docker run` の 3 か所に `--network none` を付ける（台本は `docker exec` と `docker cp` しか使わない。`--network none` の `postgres:17` で `docker exec … psql` が通ることは確かめた）。合言葉は `openssl rand -hex 24` にする。自己試験で、コンテナの網が `none` であることを見る
 
 ## R15. 統計を強制終了すると、本番の写しを戻した DB が動いたまま残り、次の実行も片付けず知らせない
@@ -137,6 +151,7 @@
 - 根拠: 後始末は EXIT の trap だけ（16〜23 行目）。偽の写しで走らせて `kill -KILL` すると、コンテナ `ashiato-runtime-stats-<番号>` が動いたまま、同じ名前の volume と一緒に残り、`docker exec … select raw` で記録の本文が読めた。続けて `stats.sh` をもう 1 回走らせると rc=0 で終わり、前の分は残ったままだった / `kill -TERM` では rc=143 で両方消えた / 消す命令は `|| true` で、失敗しても何も出ない（17・18 行目）/ 残った写しには、後で本番から削除した記録も入ったままになる。R14 の口も開いたままになる / いまこの PC に残りは無い（`docker ps -a` と `docker volume ls` で 0 件。確かさ 4）
 - kind: technical
 - loss: exported
+- 処置: fixed D24 仮
 - 提案: `run_stats` の最初に、前の実行の残り（同じ接頭辞で、番号のプロセスが生きていないもの）を消す。終わりに消えたことを確かめ、残れば名前を出して rc を 0 以外にする。自己試験に `kill -KILL` の後の実行を足す
 
 範囲外: なし
@@ -149,16 +164,19 @@
 - 成果物: tools/runtime-tests/crash-restart.sh:424
 - 根拠: On a fast Windows runner the collector POSTs its 12 seeded rows at startup before the PowerShell `Start-Process` wrapper returns. The baseline already includes them, no further rows arrive within 60 s, `fail_scenario` sets rc=1, and the nightly job opens a false "crash-restart が落ちた" issue.（確かさ 2）
 - kind: technical
+- 処置: fixed 8.1
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 
 ## R17. Downloading the PR's zips can fail even though CI built them. `gh run list --commit` lists successful runs from every workflow and the script takes the first one. That can be runtime-nightly (newly triggered on pull_request), vulns, or label, and none of them upload `package-windows-release`. `sandbox-install.sh` `download_commit_zips` (line 103) has the same bug. Fix: add `--workflow ci.yml`, or filter by `workflowName == "ci"` in the jq.
 - 成果物: tools/runtime-tests/sandbox-prs.sh:34
 - 根拠: A PR touching tools/runtime-tests/** gets a ci run and a runtime-nightly run on the same head. If runtime-nightly is listed first, `gh run download --name package-windows-release` fails and the batch note says "#N: fresh: 走らなかった（CI の package-windows-release を取れない）". The Sandbox test silently never runs for that PR.（確かさ 2）
 - kind: technical
+- 処置: fixed 5.1
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 
 ## R18. A failed aggregation never reports the real error class; it always prints `集計: XX000`. `sqlstate()` greps for a bare `^[0-9A-Z]{5}$` line, but psql with `VERBOSITY=sqlstate` writes `ERROR: 42883`, or `psql:<stdin>:N: ERROR: 42883` for stdin input. The fallback then always fires. The self-test accepts this because XX000 also matches `[0-9A-Z]{5}`. Fix: extract the code with something like `grep -oE 'ERROR: +[0-9A-Z]{5}' | grep -oE '[0-9A-Z]{5}$'`, and make the self-test reject XX000 for the broken-aggregate case.
 - 成果物: tools/runtime-tests/stats.sh:32
 - 根拠: Running the self-test's `broken.sql` case (event_time as text, so `AT TIME ZONE` raises 42883) prints `集計: XX000` instead of `集計: 42883`. Design D7's promise of the stage plus the SQLSTATE is never met.（確かさ 2）
 - kind: technical
+- 処置: fixed 1.1
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
