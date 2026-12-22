@@ -40,6 +40,18 @@ fn make_listener() -> (TcpListener, String) {
     (listener, url)
 }
 
+fn make_non_loopback_listener() -> (TcpListener, String) {
+    let listener = TcpListener::bind(("0.0.0.0", 0)).expect("listener");
+    listener
+        .set_nonblocking(true)
+        .expect("nonblocking listener");
+    let url = format!(
+        "http://{}",
+        listener.local_addr().expect("listener address")
+    );
+    (listener, url)
+}
+
 fn assert_no_connection(listener: &TcpListener) {
     match listener.accept() {
         Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
@@ -295,13 +307,8 @@ fn st27_cli_rejects_broad_credential_permissions() {
 // Scenario: 平文の接続先では AI の衛星が起動しない
 fn st27_cli_rejects_cleartext_off_loopback_before_credential_read() {
     let dir = config();
-    let (listener, loopback_server) = make_listener();
-    let server = loopback_server.replace("127.0.0.1", "ashiato.example.test");
-    let output = run(
-        &["serve", "--server", &server],
-        None,
-        dir.path(),
-    );
+    let (listener, server) = make_non_loopback_listener();
+    let output = run(&["serve", "--server", &server], None, dir.path());
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("暗号化されていない"));
     assert!(!String::from_utf8_lossy(&output.stderr).contains("sat_TESTVALUE_"));
