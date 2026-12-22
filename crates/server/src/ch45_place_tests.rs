@@ -112,6 +112,14 @@ async fn ch45_place_http_scenarios_use_drive_and_acl_hooks() {
     };
     let response = put("E:").await;
     assert_eq!(response.status(), axum::http::StatusCode::BAD_REQUEST);
+    let refused = http_body_util::BodyExt::collect(response.into_body())
+        .await
+        .unwrap()
+        .to_bytes();
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&refused).unwrap(),
+        serde_json::json!({"error": "place_unusable", "reason": "permissions"})
+    );
     // 断ったら、この回に作った親のフォルダも残さない
     assert!(!root.join("ashiato-backups").exists());
 

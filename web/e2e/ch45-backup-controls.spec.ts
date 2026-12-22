@@ -71,7 +71,7 @@ test("タブを戻っても予定の変更を残す", async ({ page }) => { awai
 // Scenario: 置き場の一覧で、選べないドライブは理由つきで押せず、同じドライブにはそう出る
 test("置き場の一覧を表示する", async ({ page }) => { await page.route("**/api/backup/drives", (route) => route.fulfill({ json: [
   { name: "C:", filesystem: "NTFS", total_bytes: 100_000_000_000, free_bytes: 50_000_000_000, kind: "fixed", selectable: true, reason: null, place: null },
-  { name: "E:", filesystem: "FAT32", total_bytes: 64_000_000_000, free_bytes: 12_000_000_000, kind: "external", selectable: false, reason: "filesystem", place: null },
+  { name: "E:", filesystem: "FAT32", total_bytes: 64_000_000_000, free_bytes: 12_000_000_000, kind: "external", selectable: false, reason: "no_permissions", place: null },
   { name: "N:", filesystem: "NTFS", total_bytes: 80_000_000_000, free_bytes: 10_000_000_000, kind: "network", selectable: false, reason: "network", place: null },
 ] })); await open(page, settings); const place = panel(page).getByRole("group", { name: "置き場" }); await expect(place.getByText("既定の置き場")).toBeVisible(); await expect(place.getByText(/E:（FAT32・空き 12 GB \/ 64 GB・外付け）/)).toBeVisible(); await expect(place.getByText(/権限を付けられないファイルシステム/)).toBeVisible(); await expect(place.getByText(/N:（NTFS・空き 10 GB \/ 80 GB・ネットワーク）/)).toBeVisible(); await expect(place.getByText("ネットワークのドライブ")).toBeVisible(); const e = place.locator('input[value="E:"]'); const n = place.locator('input[value="N:"]'); await expect(e).toBeDisabled(); await expect(n).toBeDisabled(); await measure24(e.locator(".."), "置き場の選択"); await measure24(n.locator(".."), "置き場の選択"); });
 // D13: インストーラでフォルダまで選んだ置き場は、その場所ごと選んだ形で一番上に出る。ドライブが外れていても出る（review/code.md R24・R41）

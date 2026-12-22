@@ -143,6 +143,15 @@ pub struct OffsiteSettingsRequest {
     pub login_password: Option<String>,
 }
 
+/// 置き場を使えないときの断り（spec「400（本文 `{"error": "place_unusable", "reason": "<理由>"}`）」）。
+fn place_unusable(reason: &'static str) -> Response {
+    (
+        StatusCode::BAD_REQUEST,
+        Json(json!({"error": "place_unusable", "reason": reason})),
+    )
+        .into_response()
+}
+
 fn error(status: StatusCode, reason: &'static str) -> Response {
     (status, Json(json!({"error": reason}))).into_response()
 }
@@ -699,7 +708,7 @@ pub async fn put_local(State(app): State<crate::App>, headers: HeaderMap, body: 
     if request.place.as_deref().is_some_and(|p| p != "default") {
         let place = request.place.as_deref().unwrap_or_default();
         if !super::place::is_drive_value(place) {
-            return error(StatusCode::BAD_REQUEST, "invalid");
+            return place_unusable("invalid");
         }
     }
     if request.encrypt == Some(true)
@@ -751,7 +760,7 @@ fn save_local(
     let chosen = if let Some(place) = chosen_place {
         match super::place::select_place(place, &config.sets_dir) {
             Ok(selection) => Some(selection),
-            Err(reason) => return error(StatusCode::BAD_REQUEST, reason),
+            Err(reason) => return place_unusable(reason),
         }
     } else {
         None
@@ -789,7 +798,7 @@ fn save_local(
             if let Some(selection) = chosen {
                 selection.rollback();
             }
-            return error(StatusCode::BAD_REQUEST, "place_unusable");
+            return place_unusable("invalid");
         };
         replacements.insert(
             "ASHIATO_BACKUP_CHOSEN_DIR".into(),

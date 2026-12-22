@@ -146,6 +146,24 @@ describe("設定のバックアップの節", () => {
     expect(screen.getByTestId("backup-status-offsite").textContent).toBe("拠点外: 設定されていません");
   });
 
+  it.each([
+    [400, { error: "place_unusable", reason: "permissions" }, "このドライブは置き場に使えません（権限を付けられません）"],
+    [400, { error: "place_unusable", reason: "not_empty" }, "このドライブは置き場に使えません（ashiato のものでない中身があります）"],
+    [429, {}, "しばらく待ってから試してください"],
+    [500, { error: "not_saved" }, "保存できませんでした。設定は変わっていません"],
+  ])("保存が %i で断られたら、理由を 1 行で出す", async (code, body, text) => {
+    vi.stubGlobal("fetch", vi.fn((path: string, init?: RequestInit) => {
+      if (init?.method === "PUT") return Promise.resolve({ ok: false, status: code, json: () => Promise.resolve(body) } as Response);
+      if (path === "/api/backup/settings") return Promise.resolve(response(settings));
+      if (path === "/api/backup-status") return Promise.resolve(response(status));
+      return Promise.resolve(response([]));
+    }));
+    render(<BackupPanel />);
+    fireEvent.change(await screen.findByLabelText("始まりの時刻"), { target: { value: "5" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    expect(await screen.findByText(text)).toBeTruthy();
+  });
+
   it("初回の読み込みに失敗したら読み込み中のままにせず理由を表示する", async () => {
     vi.stubGlobal("fetch", vi.fn(() => Promise.resolve({ ok: false, status: 503, json: () => Promise.resolve({}) } as Response)));
     render(<BackupPanel />);

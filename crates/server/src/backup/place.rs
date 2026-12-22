@@ -158,7 +158,7 @@ fn test_drives() -> Option<Vec<DriveView>> {
                     } else if d.filesystem.is_empty() {
                         Some("not_ready".to_owned())
                     } else if !matches!(d.filesystem.as_str(), "NTFS" | "ReFS") {
-                        Some("filesystem".to_owned())
+                        Some("no_permissions".to_owned())
                     } else {
                         None
                     };
@@ -210,7 +210,7 @@ fn real_drives() -> Vec<DriveView> {
                     } else if not_ready {
                         Some("not_ready".to_owned())
                     } else if !selectable {
-                        Some("filesystem".to_owned())
+                        Some("no_permissions".to_owned())
                     } else {
                         None
                     },
@@ -259,7 +259,7 @@ pub fn selected_sets(value: &str, sets_name: &str) -> Result<PathBuf, &'static s
         if !drive.selectable {
             return Err(match drive.reason.as_deref() {
                 Some("network") => "network",
-                Some("filesystem") => "filesystem",
+                Some("no_permissions") => "permissions",
                 Some("not_empty") => "not_empty",
                 Some("permissions") => "permissions",
                 Some("same_drive") => "same_drive",

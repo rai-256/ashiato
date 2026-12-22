@@ -65,8 +65,8 @@ export function BackupPanel(): React.ReactElement {
     try {
       const response = await fetch(`/api/backup/settings/${tab}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
       if (!response.ok) {
-        const result = await response.json().catch(() => ({})) as { error?: string };
-        setNotice(result.error === "wrong_password" ? m.wrongPassword : result.error === "invalid_url" ? m.invalidUrl : result.error === "no_key" ? m.noKey : m.notSaved);
+        const result = await response.json().catch(() => ({})) as { error?: string; reason?: string };
+        setNotice(response.status === 429 ? m.waitAndRetry : result.error === "place_unusable" ? m.placeUnusable(result.reason ?? "") : result.error === "wrong_password" ? m.wrongPassword : result.error === "invalid_url" ? m.invalidUrl : result.error === "no_key" ? m.noKey : m.notSaved);
         // パスワードが違うときは入力を空にして聞いたままにする（spec: パスワードの入力は空になり）
         setPassword(""); setAskingPassword(result.error === "wrong_password"); setBusy(false); return;
       }
@@ -103,7 +103,7 @@ export function BackupPanel(): React.ReactElement {
   const savedDrive = savedPlace === "default" ? undefined : drives.find((drive) => placeOf(drive, savedPlace));
   const savedFolder = savedPlace !== "default" && savedDrive === undefined ? savedPlace : null;
   const driveRow = (drive: BackupDrive) => <label key={drive.name} style={{ display: "block" }}><input type="radio" name="backup-place" value={drive.name} disabled={!drive.selectable} checked={placeOf(drive, local.place)} onChange={() => updateLocal({ place: drive === savedDrive ? savedPlace : drive.name })} />{driveLabel(drive)}{drive === savedDrive && savedPlace !== drive.name ? ` ${savedPlace}` : ""} {!drive.selectable && reason(drive)}</label>;
-  const reason = (drive: BackupDrive): string => drive.reason === "filesystem" ? m.driveFilesystem : drive.reason === "network" ? m.driveNetwork : drive.reason === "not_ready" ? m.driveUnreadable : drive.reason === "same_drive" ? m.sameDrive : "";
+  const reason = (drive: BackupDrive): string => drive.reason === "no_permissions" ? m.driveFilesystem : drive.reason === "network" ? m.driveNetwork : drive.reason === "not_ready" ? m.driveUnreadable : drive.reason === "same_drive" ? m.sameDrive : "";
 
   return <section data-testid="backup-section" aria-labelledby="backup-title" style={sectionStyle(c, c.surface1)}>
     <h2 id="backup-title" style={{ font: font(TYPE.body, 600), margin: "0 0 6px" }}>{m.title}</h2>
