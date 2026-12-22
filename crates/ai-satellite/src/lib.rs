@@ -3,7 +3,7 @@
 use anyhow::{bail, Context as _};
 use chrono::{DateTime, FixedOffset, NaiveDate, TimeZone as _};
 use serde_json::{json, Value};
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::path::Path;
 #[cfg(not(windows))]
 use std::path::PathBuf;
@@ -60,7 +60,17 @@ pub fn normalize_period(from: &str, to: Option<&str>) -> anyhow::Result<(String,
 
 /// MCP で現在公開しているツール名を返す。
 pub fn mcp_tool_names() -> Vec<&'static str> {
-    vec!["whoami", "read_records", "stay_places", "place_periods"]
+    vec![
+        "whoami",
+        "read_records",
+        "stay_places",
+        "place_periods",
+        "place_time",
+        "phone_app_time",
+        "pc_app_time",
+        "site_visits",
+        "day",
+    ]
 }
 
 fn mcp_tools() -> Value {
@@ -68,7 +78,12 @@ fn mcp_tools() -> Value {
         {"name":"whoami","description":"役と衛星の名前を確かめる","inputSchema":{"type":"object","properties":{},"additionalProperties":false}},
         {"name":"read_records","description":"種類と期間を指定して記録を読む","inputSchema":{"type":"object","properties":{"kind":{"type":"string"},"from":{"type":"string"},"to":{"type":"string"},"next_page":{"type":"string"}},"required":["kind","from"],"additionalProperties":false}},
         {"name":"stay_places","description":"期間に始まる滞在ごとの場所を読む","inputSchema":{"type":"object","properties":{"from":{"type":"string"},"to":{"type":"string"},"next_page":{"type":"string"}},"required":["from"],"additionalProperties":false}},
-        {"name":"place_periods","description":"場所ごとの最初と最後の日と合計時間を読む","inputSchema":{"type":"object","properties":{},"additionalProperties":false}}
+        {"name":"place_periods","description":"場所ごとの最初と最後の日と合計時間を読む","inputSchema":{"type":"object","properties":{},"additionalProperties":false}},
+        {"name":"place_time","description":"期間の場所ごとの滞在時間をまとめる","inputSchema":{"type":"object","properties":{"from":{"type":"string"},"to":{"type":"string"}},"required":["from"],"additionalProperties":false}},
+        {"name":"phone_app_time","description":"携帯のアプリ利用時間をまとめる","inputSchema":{"type":"object","properties":{"from":{"type":"string"},"to":{"type":"string"}},"required":["from"],"additionalProperties":false}},
+        {"name":"pc_app_time","description":"PCのアプリ利用時間をまとめる","inputSchema":{"type":"object","properties":{"from":{"type":"string"},"to":{"type":"string"}},"required":["from"],"additionalProperties":false}},
+        {"name":"site_visits","description":"サイトごとの訪問をまとめる","inputSchema":{"type":"object","properties":{"from":{"type":"string"},"to":{"type":"string"}},"required":["from"],"additionalProperties":false}},
+        {"name":"day","description":"日本時間の一日の様子をまとめる","inputSchema":{"type":"object","properties":{"from":{"type":"string"}},"required":["from"],"additionalProperties":false}}
     ])
 }
 
@@ -281,6 +296,33 @@ fn endpoint_url(server: &str, endpoint: &str, params: &[(&str, String)]) -> Stri
     format!("{server}{endpoint}?{query}")
 }
 
+fn parse_time(value: Option<&str>) -> Option<DateTime<FixedOffset>> {
+    value.and_then(|text| DateTime::parse_from_rfc3339(text).ok())
+}
+
+fn sort_rows(rows: &mut [Value], amount: &str, name: &str) {
+    rows.sort_by(|a, b| {
+        b[amount]
+            .as_i64()
+            .unwrap_or_default()
+            .cmp(&a[amount].as_i64().unwrap_or_default())
+            .then_with(|| {
+                a[name]
+                    .as_str()
+                    .unwrap_or_default()
+                    .cmp(b[name].as_str().unwrap_or_default())
+            })
+    });
+}
+
+fn cap_rows(mut rows: Vec<Value>) -> (Vec<Value>, Option<Value>) {
+    if rows.len() <= PAGE_SIZE {
+        return (rows, None);
+    }
+    rows.truncate(PAGE_SIZE);
+    (rows, Some(json!({"remaining":true})))
+}
+
 fn api_error(endpoint: &str, kind: Option<&str>, body: &Value, role: AiRole) -> String {
     if body["error"] == "not_approved" {
         return match (endpoint, kind) {
@@ -367,6 +409,11 @@ impl SatelliteSession {
             "read_records" => self.read_records(args),
             "stay_places" => self.stay_places(args),
             "place_periods" => self.place_periods(),
+            "place_time" => self.place_time(args),
+            "phone_app_time" => self.phone_app_time(args),
+            "pc_app_time" => self.pc_app_time(args),
+            "site_visits" => self.site_visits(args),
+            "day" => self.day(args),
             _ => bail!("そのツールはありません"),
         }
     }
@@ -592,6 +639,201 @@ impl SatelliteSession {
 
     fn place_periods(&mut self) -> anyhow::Result<Value> {
         self.get_endpoint("/satellite/v1/place-periods", &[], None)
+    }
+
+    fn period_with_limit(&self, args: &Value, limit: i64) -> anyhow::Result<(String, String)> {
+        let from_arg = args["from"].as_str().context("from がありません")?;
+        let (from, to) = normalize_period(from_arg, args["to"].as_str())?;
+        if DateTime::parse_from_rfc3339(&to)? - DateTime::parse_from_rfc3339(&from)?
+            > chrono::Duration::days(limit)
+        {
+            bail!("期間が上限の {limit} 日を越えています");
+        }
+        Ok((from, to))
+    }
+
+    fn records(&mut self, kind: &str, from: &str, to: &str) -> anyhow::Result<Vec<Value>> {
+        let value = self.read_records(&json!({"kind":kind,"from":from,"to":to}))?;
+        Ok(value["records"].as_array().cloned().unwrap_or_default())
+    }
+
+    fn stays(&mut self, from: &str, to: &str) -> anyhow::Result<Vec<Value>> {
+        let value = self.stay_places(&json!({"from":from,"to":to}))?;
+        Ok(value["stays"].as_array().cloned().unwrap_or_default())
+    }
+
+    fn place_time(&mut self, args: &Value) -> anyhow::Result<Value> {
+        let (from, to) = self.period_with_limit(args, 366)?;
+        let from_time = DateTime::parse_from_rfc3339(&from)?;
+        let to_time = DateTime::parse_from_rfc3339(&to)?;
+        let widened = (from_time - chrono::Duration::days(7)).to_rfc3339();
+        let records = self.records("stay", &widened, &to)?;
+        let stays = self.stays(&widened, &to)?;
+        let names: std::collections::HashMap<_, _> = stays
+            .iter()
+            .filter_map(|s| Some((s["stay_id"].as_str()?.to_owned(), s["place_name"].clone())))
+            .collect();
+        let mut totals: BTreeMap<String, i64> = BTreeMap::new();
+        for record in records.iter().filter(|r| r["logical_source"] == "s01-stay") {
+            let Some(start) = parse_time(record["event_time"].as_str()) else {
+                continue;
+            };
+            let Some(end) = parse_time(record["end_time"].as_str()) else {
+                continue;
+            };
+            let begin = start.max(from_time);
+            let finish = end.min(to_time);
+            if finish <= begin {
+                continue;
+            }
+            let name = names
+                .get(record["id"].as_str().unwrap_or_default())
+                .and_then(Value::as_str)
+                .unwrap_or("名前のない場所")
+                .to_owned();
+            *totals.entry(name).or_default() += (finish - begin).num_minutes();
+        }
+        let mut rows: Vec<_> = totals
+            .into_iter()
+            .map(|(name, minutes)| json!({"place_name":name,"minutes":minutes}))
+            .collect();
+        sort_rows(&mut rows, "minutes", "place_name");
+        let (rows, next) = cap_rows(rows);
+        Ok(
+            json!({"places":rows,"next_page":next,"note":"期間の始まりより 7 日以上前から続く滞在は数えていない"}),
+        )
+    }
+
+    fn phone_app_time(&mut self, args: &Value) -> anyhow::Result<Value> {
+        let (from, to) = self.period_with_limit(args, 31)?;
+        let records = self.records("app-usage", &from, &to)?;
+        let mut totals: BTreeMap<String, i64> = BTreeMap::new();
+        for record in records
+            .iter()
+            .filter(|r| r["logical_source"] == "c01-app-usage-rollup")
+        {
+            let payload = &record["payload"];
+            let name = payload["app_label"]
+                .as_str()
+                .or_else(|| payload["package"].as_str())
+                .unwrap_or("不明なアプリ");
+            let ms = payload["total_foreground_ms"].as_i64().unwrap_or(0);
+            *totals.entry(name.to_owned()).or_default() += ms / 60_000;
+        }
+        let mut rows: Vec<_> = totals
+            .into_iter()
+            .map(|(app, minutes)| json!({"app_name":app,"minutes":minutes}))
+            .collect();
+        sort_rows(&mut rows, "minutes", "app_name");
+        let (rows, next) = cap_rows(rows);
+        Ok(json!({"apps":rows,"next_page":next}))
+    }
+
+    fn pc_app_time(&mut self, args: &Value) -> anyhow::Result<Value> {
+        let (from, to) = self.period_with_limit(args, 31)?;
+        let start = DateTime::parse_from_rfc3339(&from)?;
+        let finish = DateTime::parse_from_rfc3339(&to)?;
+        let mut records = self.records("window", &from, &to)?;
+        records.sort_by_key(|r| r["event_time"].as_str().unwrap_or_default().to_owned());
+        let mut totals: BTreeMap<String, i64> = BTreeMap::new();
+        for (index, record) in records.iter().enumerate() {
+            if record["logical_source"] != "c02-window" || record["payload"]["kind"] != "foreground"
+            {
+                continue;
+            }
+            let Some(at) = parse_time(record["event_time"].as_str()) else {
+                continue;
+            };
+            let next = records.iter().skip(index + 1).find_map(|r| {
+                let kind = r["payload"]["kind"].as_str()?;
+                (kind == "foreground"
+                    || kind == "idle"
+                    || kind == "powered-off"
+                    || kind == "excluded")
+                    .then(|| parse_time(r["event_time"].as_str()))
+                    .flatten()
+            });
+            let end = next
+                .unwrap_or(finish)
+                .min(at + chrono::Duration::minutes(60))
+                .min(finish);
+            let begin = at.max(start);
+            if end > begin {
+                let name = record["payload"]["app_name"]
+                    .as_str()
+                    .or_else(|| record["payload"]["process_name"].as_str())
+                    .unwrap_or("不明なアプリ");
+                *totals.entry(name.to_owned()).or_default() += (end - begin).num_minutes();
+            }
+        }
+        let mut rows: Vec<_> = totals
+            .into_iter()
+            .map(|(app, minutes)| json!({"app_name":app,"minutes":minutes}))
+            .collect();
+        sort_rows(&mut rows, "minutes", "app_name");
+        let (rows, next) = cap_rows(rows);
+        Ok(
+            json!({"apps":rows,"next_page":next,"note":"衛星向け API は PC を見分けないため、PC の記録を一本の並びとして数えた"}),
+        )
+    }
+
+    fn site_visits(&mut self, args: &Value) -> anyhow::Result<Value> {
+        let (from, to) = self.period_with_limit(args, 31)?;
+        let records = self.records("browser-history", &from, &to)?;
+        let mut seen = HashSet::new();
+        let mut totals: BTreeMap<String, i64> = BTreeMap::new();
+        for record in records.iter().filter(|r| {
+            r["logical_source"] == "c02-browser-history" && r["payload"]["kind"] == "visit"
+        }) {
+            let payload = &record["payload"];
+            let Some(url) = payload["url"].as_str() else {
+                continue;
+            };
+            let Some(host) = url
+                .split_once("://")
+                .and_then(|(_, rest)| rest.split(['/', '?', '#']).next())
+                .map(|authority| authority.rsplit('@').next().unwrap_or(authority))
+                .map(|authority| {
+                    authority
+                        .rsplit_once(':')
+                        .map_or(authority, |(host, _)| host)
+                })
+                .filter(|host| !host.is_empty())
+                .map(str::to_owned)
+            else {
+                continue;
+            };
+            let key = format!(
+                "{}\0{}",
+                url,
+                record["event_time"].as_str().unwrap_or_default()
+            );
+            if seen.insert(key) {
+                *totals.entry(host).or_default() += 1;
+            }
+        }
+        let mut rows: Vec<_> = totals
+            .into_iter()
+            .map(|(host, count)| json!({"host":host,"count":count}))
+            .collect();
+        sort_rows(&mut rows, "count", "host");
+        let (rows, next) = cap_rows(rows);
+        Ok(json!({"sites":rows,"next_page":next}))
+    }
+
+    fn day(&mut self, args: &Value) -> anyhow::Result<Value> {
+        let (from, to) = self.period_with_limit(args, 1)?;
+        let places = self.place_time(&json!({"from":from,"to":to}))?;
+        let phone = self.phone_app_time(&json!({"from":from,"to":to}))?;
+        let pc = self.pc_app_time(&json!({"from":from,"to":to}))?;
+        let sites = self.site_visits(&json!({"from":from,"to":to}))?;
+        let subjective = match self.records("subjective", &from, &to) {
+            Ok(records) => json!({"records":records}),
+            Err(error) => json!({"not_approved":true,"message":error.to_string()}),
+        };
+        Ok(
+            json!({"date":args["from"],"places":places["places"],"phone_apps":phone["apps"],"pc_apps":pc["apps"],"sites":sites["sites"],"subjective":subjective,"note":places["note"]}),
+        )
     }
 
     fn tool_error(&self, id: Value, message: &str) -> Value {

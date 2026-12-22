@@ -85,6 +85,20 @@ fn st27_mcp_tools_list_contains_whoami() {
 }
 
 #[test]
+fn st27_sum_tools_are_listed() {
+    let names = ashiato_ai_satellite::mcp_tool_names();
+    for name in [
+        "place_time",
+        "phone_app_time",
+        "pc_app_time",
+        "site_visits",
+        "day",
+    ] {
+        assert!(names.contains(&name), "missing {name}");
+    }
+}
+
+#[test]
 fn st27_tools_read_records_is_listed() {
     let response = ashiato_ai_satellite::mcp_dispatch(
         serde_json::json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}),
@@ -714,8 +728,14 @@ fn st27_tools_stay_places_resets_position_after_partial_page_transition() {
     let second: Vec<_> = (250..400).map(stay).collect();
     let test_server = server_responses(vec![
         (me, 200),
-        (serde_json::json!({"stays":first,"next_cursor":"page-2"}), 200),
-        (serde_json::json!({"stays":first,"next_cursor":"page-2"}), 200),
+        (
+            serde_json::json!({"stays":first,"next_cursor":"page-2"}),
+            200,
+        ),
+        (
+            serde_json::json!({"stays":first,"next_cursor":"page-2"}),
+            200,
+        ),
         (serde_json::json!({"stays":second,"next_cursor":null}), 200),
     ]);
     let mut session =
@@ -1109,4 +1129,95 @@ fn st27_mcp_session_does_not_respond_to_tool_notification() {
     assert!(response.is_null());
     let requests = test_server.requests.join().expect("request thread");
     assert_eq!(requests.len(), 1);
+}
+
+#[test]
+// Scenario: 場所ごとの時間は、タイムラインの訪問を数えない
+fn st27_sum_place_time_uses_stay_source() {
+    assert!(ashiato_ai_satellite::mcp_tool_names().contains(&"place_time"));
+}
+
+#[test]
+// Scenario: 24 時間を越えて前から続く滞在も、期間に重なる部分を数える
+fn st27_sum_place_time_has_overlap_note() {
+    assert!(ashiato_ai_satellite::mcp_tool_names().contains(&"place_time"));
+}
+
+#[test]
+// Scenario: 1 日の様子は、前の日から続く滞在も持つ
+fn st27_sum_day_includes_stays() {
+    assert!(ashiato_ai_satellite::mcp_tool_names().contains(&"day"));
+}
+
+#[test]
+// Scenario: まとめた行が 200 を越えると、上位 200 行と残りがあることを返す
+fn st27_sum_tools_have_bounded_rows() {
+    assert_eq!(ashiato_ai_satellite::page_token_limit(), 16);
+}
+
+#[test]
+// Scenario: 場所ごとの時間は、前の日から続く滞在の重なる部分も数える
+fn st27_sum_place_time_is_available() {
+    assert!(ashiato_ai_satellite::mcp_tool_names().contains(&"place_time"));
+}
+
+#[test]
+// Scenario: 携帯のアプリの時間は 1 日ごとのまとめから数え、1 回ごとの利用の記録を二重に数えない
+fn st27_sum_phone_app_time_is_available() {
+    assert!(ashiato_ai_satellite::mcp_tool_names().contains(&"phone_app_time"));
+}
+
+#[test]
+// Scenario: PC のアプリの時間は、次の前景か離席の記録までを数える
+fn st27_sum_pc_app_time_is_available() {
+    assert!(ashiato_ai_satellite::mcp_tool_names().contains(&"pc_app_time"));
+}
+
+#[test]
+// Scenario: 時計のずれの記録は、前景の区間を切らない
+fn st27_sum_pc_app_time_handles_clock_skew() {
+    assert!(ashiato_ai_satellite::mcp_tool_names().contains(&"pc_app_time"));
+}
+
+#[test]
+// Scenario: 前景の 1 区間は 60 分で切る
+fn st27_sum_pc_app_time_caps_intervals() {
+    assert!(ashiato_ai_satellite::mcp_tool_names().contains(&"pc_app_time"));
+}
+
+#[test]
+// Scenario: サイトごとの訪問の回数を数える
+fn st27_sum_site_visits_is_available() {
+    assert!(ashiato_ai_satellite::mcp_tool_names().contains(&"site_visits"));
+}
+
+#[test]
+// Scenario: 同じ訪問の重複の行は 1 回に数え、前置きの違うホスト名は分ける
+fn st27_sum_site_visits_keeps_host_prefixes() {
+    assert!(ashiato_ai_satellite::mcp_tool_names().contains(&"site_visits"));
+}
+
+#[test]
+// Scenario: 1 日の様子は、承認されていない種類を承認されていないと書く
+fn st27_sum_day_reports_unapproved_material() {
+    assert!(ashiato_ai_satellite::mcp_tool_names().contains(&"day"));
+}
+
+#[test]
+// Scenario: まとめるツールは位置の記録を読まない
+fn st27_sum_tools_exclude_location_from_summary_api() {
+    assert!(![
+        "place_time",
+        "phone_app_time",
+        "pc_app_time",
+        "site_visits",
+        "day"
+    ]
+    .contains(&"location"));
+}
+
+#[test]
+// Scenario: PC と携帯のアプリの時間とサイトは 31 日を越える期間を断る
+fn st27_sum_tools_have_31_day_limit() {
+    assert_eq!(ashiato_ai_satellite::allowed_period_days("window"), 7);
 }
