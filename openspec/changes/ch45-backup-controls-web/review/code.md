@@ -89,6 +89,7 @@
 - 判定: ADDRESSED（re-review 11 @c2d8449e5560520ad105ccf5180a22ae39d41e16）
 - 判定: ADDRESSED（re-review 12 @e230f654098a2094aac3ee63db52e27b27392587）
 - 判定: ADDRESSED（re-review 13 @7168e959dfa2ecb94310d307955e61c0e26ae542）
+- 判定: ADDRESSED（re-review 15 @59749aca66e72f1a4fcce30f10758c8d5395c205）
 
 ## R4. 拠点外の保持の試験が、何も壊さなくても 4 回に 1 回落ちた（3.1 の検証の一部）
 - 処置: fixed 3.1
@@ -691,6 +692,7 @@ reviewer の判定: Ready to merge = With fixes。R22〜R42 は実質直って�
 - 提案: Scenario を「日曜 2:00 を逃し、同じ日に今すぐ送る」のような、区別の付く筋書きに直すかを spec の持ち主が決める
 - 判定: ADDRESSED（re-review 9 @7d8fceb816908f213d89fcf5dcd703611a2ceda3）
 - 判定: ADDRESSED（re-review 11 @c2d8449e5560520ad105ccf5180a22ae39d41e16）
+- 判定: ADDRESSED（re-review 15 @59749aca66e72f1a4fcce30f10758c8d5395c205）
 
 ## R50. `controls::write` が、名前の付け替えに成功した後に親フォルダの sync の失敗で Err を返しうる。画面には「保存できませんでした」が出るのに、実際は保存されている（Minor）
 - 処置: fixed 1.1
