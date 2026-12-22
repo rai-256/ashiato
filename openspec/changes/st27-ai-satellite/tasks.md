@@ -124,7 +124,7 @@
   （訂正 2026-12-23: 検証の入口を「bash -c 'grep -q "cargo test -p ashiato-winsvc --lib st27_cred_" .github/workflows/ci.yml && grep -q "cargo test -p ashiato-ai-satellite" .github/workflows/ci.yml && grep -q "ashiato-ai-satellite.*x86_64-pc-windows-gnu\|x86_64-pc-windows-gnu.*ashiato-ai-satellite" .github/workflows/ci.yml && grep -q "crates/ai-satellite" .github/workflows/ci.yml'」から上の入口に。受け入れ条件は変えない。理由: 静的な CI 配線検査なのに、コマンド文字列中の cargo test を共通の実行本数判定が誤検出して rc=0 を FAIL にするため、同じ4条件をリポジトリ内の検査台本へ移す 実証: evidence.jsonl 2026-12-22T17:51:00+00:00 FAIL。承認: machine: evidence.jsonl 2026-12-22T17:51:15+00:00 PASS。記録: plan-corrections.md）
 ## Task 11: 全体
 
-- [ ] 11.1 `cargo fmt --all -- --check`・`cargo clippy --workspace --all-targets -- -D warnings`・`cargo test --workspace`・契約と境界と許諾と SPDX の検査・Scenario の突き合わせ・縦串
+- [x] 11.1 `cargo fmt --all -- --check`・`cargo clippy --workspace --all-targets -- -D warnings`・`cargo test --workspace`・契約と境界と許諾と SPDX の検査・Scenario の突き合わせ・縦串
   検証: `tools/check-workspace.sh` rc=0 /
   絞った検証: `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-ai-satellite st27_ && scripts/quiet-run ct -- cargo test -p ashiato-server st27_'` rc=0 /
   `bash -c 'tools/check-openapi.sh && tools/check-satellite-contract.sh && tools/check-satellite-boundary.sh && tools/check-unsafe-scope.sh && tools/check-log-private.sh && tools/check-secrets.sh && tools/check-licenses.sh && tools/check-spdx.sh && python3 scripts/check_scenarios.py . st27-ai-satellite'` rc=0 /
