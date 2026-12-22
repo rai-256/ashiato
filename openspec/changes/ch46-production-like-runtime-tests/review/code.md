@@ -26,6 +26,7 @@
 - 提案: 更新経路だけ、試験の組み立ての zip と試験の署名（`package.sh windows … --test-build` と `test-label-env.sh` の部品。CI の `update-apply-install.sh` が使う形）で通す。spec の「CI が組んだ配る zip で更新する」はそれに合わせて直す。直した後に、更新経路と CH44 の証跡（戻した版・今の版）を今の木で取り直し、ほかの節の「今の版」には測った commit を書く
 - 判定: ADDRESSED（re-review 1 @5a2e041a0c0499a145474b7123285d5182f07048）
 - 判定: ADDRESSED（re-review 2 @5278a4b387360307ad6c9a9d63525115202e118b）
+- 判定: ADDRESSED（re-review 4 @73c285e6d0edc4a8b00b3dd49db24bbb1ce80491）
 
 ## R2. 携帯の本物の量の試験は、今の量では判定まで届かず既知の失敗になり、CH33 の型を夜間に見つけられない
 - 成果物: tools/runtime-tests/volumes.env / tools/runtime-tests/xfail.txt / tools/runtime-tests/xfail.sh / collector-android/app/src/androidTest/kotlin/dev/ashiato/collector/Ch46VolumeInstrumentedTest.kt / .github/workflows/runtime-nightly.yml
@@ -34,6 +35,7 @@
 - 処置: fixed D20 仮
 - 提案: 印が受けるのは `Input dispatching timed out` で落ちたときだけにし、件数の違いと捨てた件数は印があっても rc=1 にする（spec の xfail の Requirement を直す）。あわせて、判定まで届く件数の試験を夜間に別に 1 本置き、待ちと job の上限を実測の速さから決め直す
 - 判定: ADDRESSED（re-review 1 @5a2e041a0c0499a145474b7123285d5182f07048）
+- 判定: ADDRESSED（re-review 4 @73c285e6d0edc4a8b00b3dd49db24bbb1ce80491）
 
 ## R3. 統計の自己試験が揺れ、CI の `chain` が呼ぶ一括の自己試験もときどき落ちる
 - 成果物: tools/runtime-tests/stats.sh（`wait_for_db`）/ .github/workflows/ci.yml
@@ -51,6 +53,7 @@
 - 提案: 11.1 と同じく台本に移す。携帯の方は `volume-android.sh --self-test`、差分の方は `check-scope.sh` に検査と印を置く
 - 判定: ADDRESSED（re-review 1 @5a2e041a0c0499a145474b7123285d5182f07048）
 - 判定: ADDRESSED（re-review 2 @5278a4b387360307ad6c9a9d63525115202e118b）
+- 判定: ADDRESSED（re-review 4 @73c285e6d0edc4a8b00b3dd49db24bbb1ce80491）
 
 ## R5. 確認バッチの準備で試験が落ちても走らなくても、受け皿に issue が開かない
 - 成果物: tools/runtime-tests/sandbox-prs.sh / tools/verify-prep.sh / docs/testing.md
@@ -60,6 +63,7 @@
 - 提案: `sandbox-prs.sh` から `--no-report` を外し、落ちた・走らなかったときに `report.sh` が呼ばれることを自己試験で確かめ、`docs/testing.md` の文を直す。CI の zip を取れずに `sandbox-install.sh` まで進まない道でも置く
 - 判定: ADDRESSED（re-review 1 @5a2e041a0c0499a145474b7123285d5182f07048）
 - 判定: ADDRESSED（re-review 2 @5278a4b387360307ad6c9a9d63525115202e118b）
+- 判定: ADDRESSED（re-review 4 @73c285e6d0edc4a8b00b3dd49db24bbb1ce80491）
 
 ## R6. issue に載る段の名前が固定の語で、Sandbox のログの行き先は消えた後のパスになる
 - 成果物: tools/runtime-tests/sandbox-install.sh / .github/workflows/runtime-nightly.yml
@@ -69,6 +73,7 @@
 - 提案: Sandbox は結果の行の段の名前を渡し、落ちた回のログを消えない置き場に写してそのパスを渡す。夜間は各台本が落ちた段を artifact に 1 行書き、`issues` の job がそれを読む
 - 判定: ADDRESSED（re-review 1 @5a2e041a0c0499a145474b7123285d5182f07048）
 - 判定: ADDRESSED（re-review 2 @5278a4b387360307ad6c9a9d63525115202e118b）
+- 判定: ADDRESSED（re-review 4 @73c285e6d0edc4a8b00b3dd49db24bbb1ce80491）
 
 ## R7. 同じ試験でも「落ちた」と「走らなかった」で別の issue が開く
 - 成果物: tools/runtime-tests/report.sh
@@ -78,6 +83,7 @@
 - 提案: 照合を試験の名前（表題の `実行時試験: <名前> が` まで）にして spec に合わせ、design と `docs/testing.md` の「同じ表題」を直す
 - 判定: ADDRESSED（re-review 1 @5a2e041a0c0499a145474b7123285d5182f07048）
 - 判定: ADDRESSED（re-review 2 @5278a4b387360307ad6c9a9d63525115202e118b）
+- 判定: ADDRESSED（re-review 4 @73c285e6d0edc4a8b00b3dd49db24bbb1ce80491）
 
 ## R8. PR の配布物を取る run を workflow で絞らず、別の workflow の run を選ぶことがある
 - 成果物: tools/runtime-tests/sandbox-prs.sh（`download_zips`）/ tools/runtime-tests/sandbox-install.sh（`download_commit_zips`）
@@ -87,6 +93,7 @@
 - 提案: ci の workflow の run だけに絞る
 - 判定: ADDRESSED（re-review 1 @5a2e041a0c0499a145474b7123285d5182f07048）
 - 判定: ADDRESSED（re-review 2 @5278a4b387360307ad6c9a9d63525115202e118b）
+- 判定: ADDRESSED（re-review 4 @73c285e6d0edc4a8b00b3dd49db24bbb1ce80491）
 
 ## R9. 確認バッチに入る PR の番号を読めなくても「配る物を変える PR が無い」と書かれる
 - 成果物: tools/verify-prep.sh / tools/runtime-tests/sandbox-prs.sh
@@ -103,6 +110,7 @@
 - 処置: fixed 8.1
 - 提案: 自己試験で 25 秒・5 分・7 時間の値、本体に `/IM` が無いこと、入口で守りを呼ぶことを確かめ、守りは 4 つのサービスを 1 つずつ試す。workflow は YAML として読んで権限・`if`・`needs` を見る。`--check-volumes` は 6 つの名前と日付が揃うことを求める
 - 判定: ADDRESSED（re-review 1 @5a2e041a0c0499a145474b7123285d5182f07048）
+- 判定: ADDRESSED（re-review 4 @73c285e6d0edc4a8b00b3dd49db24bbb1ce80491）
 
 ## R11. 場面 1 と 5 分後の場面は、「送信の最中」に止めたことを確かめていない
 - 成果物: tools/runtime-tests/crash-restart.sh / .github/workflows/runtime-nightly.yml
@@ -111,6 +119,7 @@
 - 処置: fixed 8.1
 - 提案: 場面 2 と同じ 3 つの直しを場面 1 と 5 分後の場面に入れ、期間の記録はちょうど 1 件を求める
 - 判定: ADDRESSED（re-review 1 @5a2e041a0c0499a145474b7123285d5182f07048）
+- 判定: ADDRESSED（re-review 4 @73c285e6d0edc4a8b00b3dd49db24bbb1ce80491）
 
 ## R12. 「記録が届いていない」の行を見る Scenario は、字面のとおりには確かめられていない
 - 成果物: openspec/changes/ch46-production-like-runtime-tests/specs/runtime-tests/spec.md / openspec/changes/ch46-production-like-runtime-tests/tasks.md（8.1）/ tools/runtime-tests/crash-restart.sh
@@ -120,6 +129,7 @@
 - 提案: spec の Requirement (3) と Scenario の THEN、tasks 8.1 を「送れない通知を出した時刻が控えに残る」に直す
 - 判定: ADDRESSED（re-review 1 @5a2e041a0c0499a145474b7123285d5182f07048）
 - 判定: ADDRESSED（re-review 2 @5278a4b387360307ad6c9a9d63525115202e118b）
+- 判定: ADDRESSED（re-review 4 @73c285e6d0edc4a8b00b3dd49db24bbb1ce80491）
 
 ## R13. 携帯の量の試験は、置く記録の半分以上が未来の時刻になる
 - 成果物: collector-android/app/src/androidTest/kotlin/dev/ashiato/collector/Ch46VolumeInstrumentedTest.kt / collector-android/app/src/androidTest/kotlin/dev/ashiato/collector/OutboxTestSupport.kt（`placeBacklogRecords`）
@@ -189,6 +199,7 @@
 - 処置: fixed 8.1
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 判定: ADDRESSED（re-review 1 @5a2e041a0c0499a145474b7123285d5182f07048）
+- 判定: ADDRESSED（re-review 4 @73c285e6d0edc4a8b00b3dd49db24bbb1ce80491）
 
 ## R17. Downloading the PR's zips can fail even though CI built them. `gh run list --commit` lists successful runs from every workflow and the script takes the first one. That can be runtime-nightly (newly triggered on pull_request), vulns, or label, and none of them upload `package-windows-release`. `sandbox-install.sh` `download_commit_zips` (line 103) has the same bug. Fix: add `--workflow ci.yml`, or filter by `workflowName == "ci"` in the jq.
 - 成果物: tools/runtime-tests/sandbox-prs.sh:34
@@ -221,6 +232,7 @@
 - kind: technical
 - 処置: fixed 4.2
 - 判定: ADDRESSED（re-review 2 @5278a4b387360307ad6c9a9d63525115202e118b）
+- 判定: ADDRESSED（re-review 4 @73c285e6d0edc4a8b00b3dd49db24bbb1ce80491）
 
 ## R21. cut -c1-200 は GNU coreutils（ubuntu の runner、Git Bash）ではバイトで数えるので、日本語の長い段の名前が UTF-8 の途中で切れる（gnucut で再現）。
 - 成果物: tools/runtime-tests/report.sh
@@ -228,6 +240,7 @@
 - kind: technical
 - 処置: fixed 3.1
 - 判定: ADDRESSED（re-review 2 @5278a4b387360307ad6c9a9d63525115202e118b）
+- 判定: ADDRESSED（re-review 4 @73c285e6d0edc4a8b00b3dd49db24bbb1ce80491）
 
 ## R22. 段の行は最後の 1 行を取るので、crash-restart で先の場面が落ち後の場面が「走らなかった」になると、「落ちた」の issue の段に飛ばした場面が載る。
 - 成果物: tools/runtime-tests/report.sh
@@ -235,6 +248,7 @@
 - kind: technical
 - 処置: fixed 3.1
 - 判定: ADDRESSED（re-review 2 @5278a4b387360307ad6c9a9d63525115202e118b）
+- 判定: ADDRESSED（re-review 4 @73c285e6d0edc4a8b00b3dd49db24bbb1ce80491）
 
 ## R23. $work を丸ごと状態の置き場へ写すので、落ちるたびに取ってきた配布物の zip（current・current-test・previous）も溜まり、消す仕組みが無い。
 - 成果物: tools/runtime-tests/sandbox-install.sh
@@ -242,6 +256,7 @@
 - kind: technical
 - 処置: fixed 4.2
 - 判定: ADDRESSED（re-review 2 @5278a4b387360307ad6c9a9d63525115202e118b）
+- 判定: ADDRESSED（re-review 4 @73c285e6d0edc4a8b00b3dd49db24bbb1ce80491）
 
 ## settle_review（re-review 2 @5278a4b）: 処置の直しが新しく壊したもの
 
@@ -269,6 +284,7 @@
 - kind: technical
 - 提案: 目標を raw の長さ（`serde_json::to_string(&payload)` の長さ）に当てて埋めるか、`volumes.env` の側を直列化の長さに換算するかのどちらかに決め、design D8 か D19 に「本文」が何を指すかを 1 行書く。作った raw の合計が `PC_DAY_BYTES × 22` の近くにあることを example か台本で確かめる
 - 処置: fixed 6.1 —— crates/collector-windows/examples/volume_backlog.rs: 本文の大きさを送る 1 件の直列化の長さではなく `raw`（`serde_json::to_string(&payload)`。`core.event.raw` は text なので統計の `octet_length(raw::text)` と同じ長さ）に当てて埋める（`fill_title`）。単体試験で 450・980・15,000・170,000 バイトの raw がちょうどその長さになることを固定した。tools/runtime-tests/volume-pc.sh: DB の本文の合計（`sum(octet_length(raw::text))`）を出し、`PC_DAY_BYTES × 22` の 0.8〜1.25 倍から外れたら「走らなかった」（rc=2）にする（PC_DAY_BYTES の無い量のファイルは見ない）。design D19 に「1 件の本文」が raw の長さを指すことを 1 行書いた。CI（run 50983065783）の本物の量で `sent=160000 db_rows=160000 … body=79969040`（81,400,000 の 0.98 倍）
+- 判定: ADDRESSED（re-review 4 @73c285e6d0edc4a8b00b3dd49db24bbb1ce80491）
 
 ## R27. 仕上がった夜間の workflow（本物の量・reach の job・180 分）が CI で一度も走っていない
 - 成果物: .github/workflows/runtime-nightly.yml / openspec/changes/ch46-production-like-runtime-tests/evidence.jsonl
@@ -276,6 +292,7 @@
 - kind: technical
 - 提案: `runtime-check/*` の push か PR の `runtime-nightly` の run を今の HEAD で 1 回通し、4 つの job の時間を証跡に残す。`volume-pc` が 60 分を超えるなら上限か組み立て（rust-cache など）を直す
 - 処置: fixed 9.1 —— 60c7a99 を `tools/runtime-tests/evidence-run.sh ch46-settle-r27` で `runtime-check/` の枝に push し、runtime-nightly の run 50983065783 を 1 回通した（一時の枝は消えた）。job の時間: volume-pc 23 分 27 秒（上限 60 分に収まるので上限と組み立ては変えない）・volume-android（290,000 件）19 分 13 秒・volume-android-reach 8 分 43 秒・crash-restart 36 分 21 秒。結果は volume-pc・volume-android・volume-android-reach が通り、**crash-restart は落ちた**（「送信の最中に PC の収集アプリを強制終了し、すぐ起こしても記録が続く」で、控え 617 件のうち `visit` と `profiles` の 2 件が DB にも置き場にも無い）。同じ場面は 553241a90・161e3d90c の run では通っており、この settle は crash-restart.sh に注記しか足していない。製品の不具合か揺れかはログが成果物に無く決められないので、ここでは直さず report に書いた（夜間なら受け皿へ issue になる落ち方）。ci.yml の chain の段（`RUNTIME_TESTS_CI_CHAIN=1 tools/runtime-tests/self-test-all.sh`）は ci.yml が PR と main でしか起きないので手元で rc=0 を確かめた。本文の検証を verify-run で走らせ直し evidence.jsonl に記録した
+- 判定: ADDRESSED（re-review 4 @73c285e6d0edc4a8b00b3dd49db24bbb1ce80491）
 
 ## R28. 更新の経路は「今の版に替わったか」を直接見ておらず、その判定を通す自己試験も無い（Task 10 F6）
 - 成果物: tools/runtime-tests/sandbox-install.sh
@@ -283,6 +300,7 @@
 - kind: technical
 - 提案: 更新の後に入った版（`C:\Program Files\ashiato` の exe の版か組み立ての印）を読み、前の版と違うことを段として見る。偽の pc で `wrap-error:` を返す自己試験を足す
 - 処置: fixed 4.3 —— tools/runtime-tests/sandbox-install.sh: 更新の前と後に Sandbox の中で `ashiato-server.exe --version` を読み（`installed_version`）、後の版が今の版（配る zip の名前の版）と同じで前と違うことを段として見る（`upgrade_version_ok`。違えば `落ちた（入った版（…。期待は …））`、前の版が今の版と同じなら走らなかった）。自己試験に、偽の Sandbox で `run_upgrade` を通して「今の版に替われば通る」「前の版のままなら落ちる」「install-server が `wrap-error:` を返せば落ちる」の 3 場面を足し、版の検査と wrap-error の検査をそれぞれ外すと自己試験が落ちることを確かめた。本物の Windows Sandbox で `--path both` が `fresh: 通った`・`upgrade: 通った`（版 0.12.0 → 0.0.3）
+- 判定: ADDRESSED（re-review 4 @73c285e6d0edc4a8b00b3dd49db24bbb1ce80491）
 
 ## R29. 夜間の job summary と §5.5 の書き方が実物とずれている（Minor。Task 9 F6・Task 11 F3・F5）
 - 成果物: .github/workflows/runtime-nightly.yml / docs/testing.md
@@ -290,6 +308,7 @@
 - kind: technical
 - 提案: summary の表に見出しと区切りの行を足す。§5.5 を今の workflow（4 つの job・成果物の中身・起動の条件）に合わせる
 - 処置: fixed 9.1 —— .github/workflows/runtime-nightly.yml: 4 つの job の summary に `| 試験 | rc |` の見出しと区切りの行を足した。tools/runtime-tests/xfail.sh: `list` の表に「受ける落ち方」の欄を足し、自己試験で欄を確かめる。docs/testing.md §5.5: 4 つの job（volume-android-reach を含む）と `issues` の job、起動の条件（定時・PR・`runtime-check/**` の push）を全体に書き、成果物の中身（`rc`・`stage`、`volume-*` は `log`、crash-restart はログを入れない理由）を実物に合わせた。summary の書き出しは、携帯の job の 1 行の bash -c を手元で走らせて 3 行の表が出ることを確かめた
+- 判定: ADDRESSED（re-review 4 @73c285e6d0edc4a8b00b3dd49db24bbb1ce80491）
 
 ## R30. 台本の端の扱いの残り（Minor。Task 2 F1・F3、Task 4 F11・F12、Task 5 F3、Task 6 F6、Task 7 F2・F4、Task 10 F7）
 - 成果物: tools/runtime-tests/guard.sh / tools/runtime-tests/volume-android.sh / tools/runtime-tests/sandbox-install.sh / tools/runtime-tests/verify-prep-note.sh / tools/runtime-tests/evidence-run.sh / tools/runtime-tests/report.sh / tools/runtime-tests/volume-pc.sh
@@ -297,3 +316,11 @@
 - kind: technical
 - 提案: 各箇所をそれぞれ直す（`-C "$root"`・`--limit` を足す・issue の job は試験ごとに `|| rc=…` で続ける・build の失敗は rc=2 など）。重複の検査は外すか、索引で 0 になることを注記する
 - 処置: fixed 4.2 —— guard.sh: 偽の sc.exe の pattern に `*` を足し、複数の登録の場面を足した（外すと落ちる）。片付けを subshell の EXIT に移し、落ちても一時の置き場を残さない。volume-android.sh: 計測テストの grep に失敗の返しを足した。sandbox-install.sh: merge-base を `git -C "${RUNTIME_TESTS_REPO:-$root}"` にし、自己試験は repo の外（`/`）から前の版を選ぶ。網を切った Sandbox は ready の写しに加えて、中で `GetIsNetworkAvailable()` が False であることを見る（自己試験に網の残る場面。本物の Sandbox で `net=False`）。env-hook.sh の「網は切らず」の注記を直した。verify-prep-note.sh: sandbox-prs.sh の標準エラーを手順書に混ぜない（自己試験の偽物が標準エラーに書く）。evidence-run.sh: 消す印を push が通った後に置き、push が断られたら rc=2 で枝を消さない（自己試験に場面）。report.sh: `issue list` に `--limit 1000`。runtime-nightly の issues の job は試験ごとに報告の失敗を受けて続け、最後に落とす。volume-pc.sh: build の失敗は「走らなかった」（rc=2）、重複は記録ごとの題名で数える。crash-restart.sh の重複の数は索引で構造上 0 になることを注記した
+- 判定: ADDRESSED（re-review 4 @73c285e6d0edc4a8b00b3dd49db24bbb1ce80491）
+
+## settle_review（re-review 4 @73c285e）: 処置の直しが新しく壊したもの
+
+## R31. 本文の合計の検査が、送信が落ちた回（rc=1）にも「走らなかった（作った本文の合計 …）」の行を出す。観測の失敗は「落ちた（」の行を出さないので、report.sh stage がこの行を段に選び、「落ちた」の issue の段の名前が本文の量の話になる。終了コードと判定は変わらない。
+- 成果物: tools/runtime-tests/volume-pc.sh
+- 根拠: tools/runtime-tests/volume-pc.sh:224（re-review 4 の New Breakage。Minor）
+- kind: technical
