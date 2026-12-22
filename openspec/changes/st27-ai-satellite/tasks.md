@@ -34,10 +34,11 @@
 
 - [ ] 1.1 `crates/winsvc/src/credential.rs` に、名前（target）を受け取る `write_generic(target, value)`・`read_generic(target) -> Result<Option<String>, String>`・`delete_generic(target)` を足し、`write_offsite_key`・`read_offsite_key` はそれを `"ashiato/offsite-key"` で呼ぶ形にする（拠点外の鍵の振る舞いは変えない）。`delete_generic` は項目が無いとき `Ok(())`。
   Windows でだけ走る試験（`#[cfg(windows)]`。名前は `st27_cred_` で始める）: 試験だけの名前（`ashiato-ai/test-<乱数>`）で書く → 読む → 消す → 読むと `None`。CI の Windows の job で走る（Task 10）。
-  検証: `bash -c 'scripts/quiet-run ct -- cargo test -p ashiato-winsvc && test "$(grep -c "fn st27_cred_" crates/winsvc/src/credential.rs)" -ge 1'` rc=0（`st27_cred_` は Linux では走らない。走るのは CI の Windows の job（Task 10））/
+  検証: `./tools/check-winsvc-credential-test.sh` rc=0（`st27_cred_` は Linux では走らない。走るのは CI の Windows の job（Task 10））/
   `cargo clippy -p ashiato-winsvc --all-targets --target x86_64-pc-windows-gnu -- -D warnings` rc=0 /
   `tools/check-unsafe-scope.sh` rc=0
 
+  （訂正 2026-12-22: 検証の入口を「bash -c 'scripts/quiet-run ct -- cargo test -p ashiato-winsvc && test "$(grep -c "fn st27_cred_" crates/winsvc/src/credential.rs)" -ge 1'」から上の入口に。受け入れ条件は変えない。理由: winsvc crate は lib.rs 全体が cfg(windows) のため Linux の本文コマンドでは Windows 限定試験が 0 本になり、verify-run が FAIL と判定する。台本は Windows では実行し、Linux では同じ Windows test binary を compile-only で確認する。 実証: evidence.jsonl 2026-12-22T10:11:08+00:00 FAIL。承認: machine: evidence.jsonl 2026-12-22T10:11:25+00:00 PASS。記録: plan-corrections.md）
 ## Task 2: AI の衛星の crate・コマンド・資格情報の置き場・接続先の検査（D2（仮）・D3（仮）・D15）
 
 - [ ] 2.1 `crates/ai-satellite` を workspace に足す（`Cargo.toml` の `members`。許諾と lint は workspace を継ぐ。ファイルの先頭に SPDX の見出し）。依存は `anyhow`・`serde`・`serde_json`・`chrono`・`ureq`（collector-windows と同じ機能の組）と、`cfg(windows)` で `ashiato-winsvc`。`ashiato-server` に依存しない（dev-dependencies も）。
