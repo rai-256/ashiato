@@ -85,6 +85,13 @@ PY
     sed -n '1,60p' "$work_self/build.out" >&2
     return 1
   fi
+  # 本文の混ぜ方（design D8 の「1 日に 1 件を最大」）は example の単体試験で見る
+  if ! (cd "$root" && cargo test -q -p ashiato-collector-windows --example volume_backlog) >"$work_self/test.out" 2>&1 ||
+    ! grep -q '^test result: ok\. [1-9]' "$work_self/test.out"; then
+    echo 'self-test: volume_backlog の単体試験が通らない' >&2
+    sed -n '1,60p' "$work_self/test.out" >&2
+    return 1
+  fi
   echo '== Scenario: 最大の溜まりの 2 倍の PC の未送信が、本物のサーバに欠けも重複も無く届く'
   if ! observation_ok 4 4 0 0 0; then
     echo 'self-test: 正常な観測を通せない' >&2

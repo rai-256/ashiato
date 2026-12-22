@@ -38,6 +38,21 @@ fn env_usize(name: &str, default: usize) -> usize {
         .unwrap_or(default)
 }
 
+/// 溜まりが表す日数（design D8 の 11 日 × 2）。
+const BACKLOG_DAYS: usize = 22;
+
+/// n 件目の本文の大きさ。D8: 大部分は中央値、5% は 95 パーセンタイル、1 日に 1 件は最大値。
+/// 1 日の件数は溜まりの件数から出す（量を置き換えても混ぜ方が変わらない）。
+fn body_bytes(n: usize, rows: usize, p50: usize, p95: usize, max: usize) -> usize {
+    if n.is_multiple_of(rows.div_ceil(BACKLOG_DAYS)) {
+        max
+    } else if n.is_multiple_of(20) {
+        p95
+    } else {
+        p50
+    }
+}
+
 fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     anyhow::ensure!(args.len() == 2, "引数は <送り先の URL> <合言葉>");
@@ -60,14 +75,7 @@ fn main() -> anyhow::Result<()> {
         let at = now - chrono::Duration::seconds(n as i64);
         let mut payload = WindowPayload::new(RecordKind::Foreground, at);
         payload.app_name = Some("volume-backlog".into());
-        // D8: 大部分は中央値、5% は 95 パーセンタイル、1 日 1 件は最大値。
-        let target_bytes = if n % 1_440 == 0 {
-            max_bytes
-        } else if n % 20 == 0 {
-            p95_bytes
-        } else {
-            p50_bytes
-        };
+        let target_bytes = body_bytes(n, rows, p50_bytes, p95_bytes, max_bytes);
         // 1 文字ずつ足して直列化し直すと、件数 × 大きさの回数だけ直列化し、15 KB × 14,000 件では
         // 流し始める前に何十分もかかった（2026-12-21 の 10.2 の診断）。足りない分を一度に足す
         // （'x' は JSON で 1 バイトのまま。足した後に測り直し、足りなければもう一度足す）
@@ -123,4 +131,19 @@ fn main() -> anyhow::Result<()> {
         outbox.len()
     )?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn max_body_appears_once_a_day_for_any_volume() {
+        for rows in [14_000, 160_000, 290_000] {
+            let max = (0..rows)
+                .filter(|&n| body_bytes(n, rows, 1, 2, 3) == 3)
+                .count();
+            assert_eq!(max, BACKLOG_DAYS, "rows={rows}");
+        }
+    }
 }
