@@ -107,7 +107,7 @@
 
 ## Task 9: 縦串 —— 本物の本体と `ashiato-ai` と `tools/question-set.sh`（D5・D6（仮）・D7・D11（仮））
 
-- [ ] 9.1 `tools/question-set.sh` を置く（ログインして `GET /question-set` を読み、表にする。パスワードは端末なら入力を出さずに、パイプなら標準入力の 1 行を読み、引数と環境変数からは読まない。ログインの本文は `jq -Rnc '{password: input}'` に標準入力で渡し、パスワードを子プロセスの引数にも環境変数にも載せない（`tools/web-login.sh` の `login` は `WEB_PASSWORD` と `jq --arg` を使うので呼ばない）。接続先は `--server`（無ければ `.env` のサーバの接続先））。要る道具は bash・curl・jq。
+- [x] 9.1 `tools/question-set.sh` を置く（ログインして `GET /question-set` を読み、表にする。パスワードは端末なら入力を出さずに、パイプなら標準入力の 1 行を読み、引数と環境変数からは読まない。ログインの本文は `jq -Rnc '{password: input}'` に標準入力で渡し、パスワードを子プロセスの引数にも環境変数にも載せない（`tools/web-login.sh` の `login` は `WEB_PASSWORD` と `jq --arg` を使うので呼ばない）。接続先は `--server`（無ければ `.env` のサーバの接続先））。要る道具は bash・curl・jq。
   `tools/smoke.d/<作成時刻>_st27-ai-satellite.sh` を新しく置く（`tools/smoke.sh` の本体に書き足さない）。`cargo build -p ashiato-ai-satellite` の `ashiato-ai` を使い、資格情報は `--config-dir`、手元のログは `--state-dir` の一時フォルダ。
   画面のログインで「外部 AI」「ローカル AI」と衛星「読書ログ」の資格情報を発行し、`ashiato-ai serve` に JSON-RPC の行を標準入力で渡して、出力と終了コードと本体の台帳を見る。
   Scenario（`#` の印）: `ローカル AI の資格情報を設定すると、ローカル AI として読む`・`外部 AI の資格情報を設定すると、外部 AI として読む`・`名前を指定すると、その名前の資格情報で読む`・`AI でない衛星の資格情報では動かない`・`取り消した資格情報では動かない`・`200 件を越える分は続きのトークンで返し、続きのたびに本体へ聞き直す`・`揃っているかを表にして出す` /
