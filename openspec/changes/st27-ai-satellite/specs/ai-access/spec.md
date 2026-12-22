@@ -52,9 +52,9 @@ THE SYSTEM SHALL AI の衛星が本体から読んだ記録を、AI に返す応
 
 ### Requirement: 資格情報は AI のアプリの設定に書かず、利用者だけが読める保管場所から読む
 
-THE SYSTEM SHALL AI の衛星の資格情報を、Windows では資格情報マネージャ（ログインしている Windows の利用者だけが読める保管場所）に、外部 AI 用とローカル AI 用の 2 つの名前で分けて持つ。
-THE SYSTEM SHALL 資格情報を入れる操作をコマンド（`ashiato-ai credential set`。ローカル AI 用は `--as local`）にし、値を標準入力から受け取り、画面・ログ・手元の記録に値を出さない。
-THE SYSTEM SHALL 入れた資格情報を、コマンド（`ashiato-ai credential clear`。ローカル AI 用は `--as local`）で保管場所から消せるようにする。
+THE SYSTEM SHALL AI の衛星の資格情報を、Windows では資格情報マネージャ（ログインしている Windows の利用者だけが読める保管場所）に、本人が付けた名前（`--credential-name <名前>`。英小文字・数字・`-` の 1〜32 文字。指定が無ければ `default`）ごとに分けて持つ。名前は置き場を分けるためだけのもので、外部 AI とローカル AI のどちらとして読むかを決めない。
+THE SYSTEM SHALL 資格情報を入れる操作をコマンド（`ashiato-ai credential set [--credential-name <名前>]`）にし、値を標準入力から受け取り、画面・ログ・手元の記録に値を出さない。
+THE SYSTEM SHALL 入れた資格情報を、コマンド（`ashiato-ai credential clear [--credential-name <名前>]`）で保管場所から消せるようにする。
 THE SYSTEM SHALL MCP のサーバとして動くとき（`ashiato-ai serve`）、資格情報をコマンドの引数・環境変数から受け取らず、保管場所からだけ読む。
 WHERE Windows でない THE SYSTEM SHALL 資格情報を、利用者の設定のフォルダの中の、持ち主だけが読み書きできる（`0600`）ファイルに置き、それより広く読めるファイルなら読まずに止まる。
 
@@ -65,18 +65,23 @@ Windows でない置き場は、開発と CI の試験のためのもの。
 #### Scenario: 資格情報を入れるコマンドは値を出さない
 
 - **WHEN** `ashiato-ai credential set` に、標準入力から資格情報の値 `sat_TESTVALUE_0001` を渡して走らせる
-- **THEN** 終了コードは 0 で、標準出力と標準エラーに `sat_TESTVALUE_0001` は無く、保管場所の外部 AI 用の名前から同じ値を読める
+- **THEN** 終了コードは 0 で、標準出力と標準エラーに `sat_TESTVALUE_0001` は無く、保管場所の名前 `default` から同じ値を読める
 
-#### Scenario: ローカル AI 用の資格情報は別の名前に入る
+#### Scenario: 名前を付ければ、別の資格情報を別の置き場に入れられる
 
-- **WHEN** `ashiato-ai credential set --as local` に値 `sat_TESTVALUE_0002` を渡し、続けて `ashiato-ai credential set` に値 `sat_TESTVALUE_0003` を渡す
-- **THEN** 保管場所のローカル AI 用の名前からは `sat_TESTVALUE_0002`、外部 AI 用の名前からは `sat_TESTVALUE_0003` を読める
+- **WHEN** `ashiato-ai credential set --credential-name local-app` に値 `sat_TESTVALUE_0002` を渡し、続けて `ashiato-ai credential set` に値 `sat_TESTVALUE_0003` を渡す
+- **THEN** 保管場所の名前 `local-app` からは `sat_TESTVALUE_0002`、名前 `default` からは `sat_TESTVALUE_0003` を読める
 
 #### Scenario: 入れた資格情報を消せる
 
-- **GIVEN** 外部 AI 用とローカル AI 用の両方に資格情報が入っている
-- **WHEN** `ashiato-ai credential clear --as local` を走らせる
-- **THEN** 終了コードは 0 で、ローカル AI 用の名前からは何も読めず、外部 AI 用の名前からは前の値を読める
+- **GIVEN** 名前 `default` と名前 `local-app` の両方に資格情報が入っている
+- **WHEN** `ashiato-ai credential clear --credential-name local-app` を走らせる
+- **THEN** 終了コードは 0 で、名前 `local-app` からは何も読めず、名前 `default` からは前の値を読める
+
+#### Scenario: 使えない名前は断る
+
+- **WHEN** `ashiato-ai credential set --credential-name ../x` に値を渡して走らせる
+- **THEN** 0 でない終了コードで止まり、保管場所に何も書かない
 
 #### Scenario: 引数や環境変数で渡した資格情報は使わない
 
@@ -86,43 +91,48 @@ Windows でない置き場は、開発と CI の試験のためのもの。
 
 #### Scenario: 持ち主のほかも読めるファイルの資格情報は読まない
 
-- **GIVEN** Windows でない機械で、外部 AI 用の資格情報のファイルの権限が `0644` になっている
+- **GIVEN** Windows でない機械で、名前 `default` の資格情報のファイルの権限が `0644` になっている
 - **WHEN** `ashiato-ai serve` を起動する
 - **THEN** 0 でない終了コードで止まり、標準エラーに権限が広すぎることを理由に出し、資格情報の値を出さず、本体にリクエストを出さない
 
-### Requirement: 外部 AI として動くのが既定で、ローカル AI として動くには明示の指定が要る
+### Requirement: 外部 AI とローカル AI のどちらとして読むかは、設定した資格情報で決まる
 
-THE SYSTEM SHALL AI の衛星を、指定が無ければ外部 AI として動かし、外部 AI 用の資格情報を読む。ローカル AI として動くのは、起動の引数に `--as local` を明示したときだけにし、そのときはローカル AI 用の資格情報を読む。
-WHEN AI の衛星が MCP のサーバとして起動する THE SYSTEM SHALL ツールを受け付ける前に、読んだ資格情報で `GET /satellite/v1/me` を呼び、返った衛星の識別子が動く役（外部 AI なら `ashiato.ai-external`、ローカル AI なら `ashiato.ai-local`）と一致するときだけツールを受け付ける。
-WHEN 識別子が一致しない（外部 AI として動くのにローカル AI かほかの衛星の資格情報だった、またはその逆）THE SYSTEM SHALL 記録を 1 件も読まずに 0 でない終了コードで止まり、標準エラーに「この資格情報は <返った衛星の名前> のもので、<動く役> として動く設定と合わない」の形で理由を出す（資格情報の値は出さない）。
+THE SYSTEM SHALL AI の衛星が MCP のサーバとして起動する（`ashiato-ai serve [--credential-name <名前>]`）とき、その名前（指定が無ければ `default`）の資格情報を読む。
+WHEN AI の衛星が MCP のサーバとして起動する THE SYSTEM SHALL ツールを受け付ける前に、読んだ資格情報で `GET /satellite/v1/me` を呼び、返った衛星の識別子が `ashiato.ai-external` なら外部 AI として、`ashiato.ai-local` ならローカル AI としてツールを受け付ける。起動の引数で役を指定させず、役と資格情報の一致も確かめない。
+WHEN 返った衛星の識別子が外部 AI でもローカル AI でもない THE SYSTEM SHALL 記録を 1 件も読まずに 0 でない終了コードで止まり、標準エラーに「この資格情報は <返った衛星の名前> のもので、AI の衛星では使えない」の形で理由を出す（資格情報の値は出さない）。
 WHEN `GET /satellite/v1/me` が 401 になるか本体に届かない THE SYSTEM SHALL 記録を読まずに 0 でない終了コードで止まり、理由（資格情報が認められない・本体に届かない）を出す。
 THE SYSTEM SHALL ツールの応答のどれにも、いま外部 AI とローカル AI のどちらとして読んでいるかを持たせる。
 WHEN 動いている途中で本体が 401 を返す（資格情報が取り消された）THE SYSTEM SHALL そのツールと、それ以後のどのツールも、資格情報が認められないことを伝えるエラーにし、本体にリクエストを出さない。
 
-導出元: PERM-14（取り違えると、ローカル AI にだけ承認した記録が外へ出る）。深掘り Q4（推奨: B. ローカル AI として動くには明示の切り替えを求める）・C2。design D3（仮）・D5。
-外部 AI の資格情報を外部の AI のアプリに設定するのが既定の使い方で、ローカル AI の資格情報を誤ってそこに入れても、`--as local` を書かない限り読まない。本人が `--as local` と資格情報の両方を外部の AI のアプリに設定した場合は止められない（AI の衛星からは、AI のアプリが使うモデルがどこで動くかを確かめられない）。
+導出元: PERM-14（MCP の向こうのモデルが手元のものか外部のものかは本体から判定できず、外部 AI とローカル AI の違いは本人がどちらの資格情報をどちらの AI に設定したかだけ）。深掘り Q4（本人の答え: A. 本人の設定に任せる）・C2。design D3（仮）・D5。
+ローカル AI の資格情報を外部の AI のアプリに設定すると、AI の衛星はローカル AI として読み、ローカル AI にだけ承認した種類（主観・写真など）がその AI のアプリの提供元へ渡る。AI の衛星はこれを止めない（AI の衛星からは、AI のアプリが使うモデルがどこで動くかを確かめられない。Q4 で本人が設定に任せると決めた）。どちらとして読んでいるかは、ツールの応答の `as` と `whoami` に出る。
 
-#### Scenario: 指定なしでローカル AI の資格情報を読むと、記録を読まずに止まる
+#### Scenario: ローカル AI の資格情報を設定すると、ローカル AI として読む
 
-- **GIVEN** 本体が動いていて、外部 AI 用の保管場所に「ローカル AI」の有効な資格情報が入っている
-- **WHEN** `ashiato-ai serve --server <本体の接続先>` を起動する
-- **THEN** 0 でない終了コードで止まり、標準エラーに「ローカル AI」と「外部 AI として動く設定と合わない」を含む理由を出し、衛星の読み出しの台帳に「ローカル AI」の記録の行は増えない
+- **GIVEN** 本体が動いていて、名前 `default` の保管場所に「ローカル AI」の有効な資格情報が入り、ある日に主観の記録が 1 件ある
+- **WHEN** `ashiato-ai serve --server <本体の接続先>` を起動し、記録を読むツールでその日の `subjective` を求める
+- **THEN** ツールの応答は主観の記録 1 件と、ローカル AI として読んでいること（`as` が `local`）を持つ
 
-#### Scenario: ローカル AI として動くと明示すれば、ローカル AI の資格情報で読める
+#### Scenario: 外部 AI の資格情報を設定すると、外部 AI として読む
 
-- **GIVEN** 本体が動いていて、ローカル AI 用の保管場所に「ローカル AI」の有効な資格情報が入り、ある日に主観の記録が 1 件ある
-- **WHEN** `ashiato-ai serve --server <本体の接続先> --as local` を起動し、記録を読むツールでその日の `subjective` を求める
-- **THEN** ツールの応答は主観の記録 1 件と、ローカル AI として読んでいることを持つ
+- **GIVEN** 本体が動いていて、名前 `default` の保管場所に「外部 AI」の有効な資格情報が入り、ある日に主観の記録が 1 件ある（外部 AI に `subjective` の読む承認は無い）
+- **WHEN** `ashiato-ai serve --server <本体の接続先>` を起動し、記録を読むツールでその日の `subjective` を求める
+- **THEN** ツールの応答は承認されていないことを伝えるエラーで、主観の記録を持たず、外部 AI として読んでいること（`as` が `external`）を持つ
 
-#### Scenario: ローカル AI と明示しても、外部 AI の資格情報なら止まる
+#### Scenario: 名前を指定すると、その名前の資格情報で読む
 
-- **GIVEN** ローカル AI 用の保管場所に「外部 AI」の有効な資格情報が入っている
+- **GIVEN** 本体が動いていて、名前 `default` に「外部 AI」、名前 `local-app` に「ローカル AI」の有効な資格情報が入っている
+- **WHEN** `ashiato-ai serve --server <本体の接続先> --credential-name local-app` を起動し、`whoami` を呼ぶ
+- **THEN** 応答はローカル AI として読んでいること（`as` が `local`）と衛星の名前「ローカル AI」を持つ
+
+#### Scenario: 役を指定する引数は受け付けない
+
 - **WHEN** `ashiato-ai serve --server <本体の接続先> --as local` を起動する
-- **THEN** 0 でない終了コードで止まり、標準エラーに「外部 AI」と「ローカル AI として動く設定と合わない」を含む理由を出す
+- **THEN** 知らない引数として 0 でない終了コードで止まり、本体にリクエストを出さない
 
 #### Scenario: AI でない衛星の資格情報では動かない
 
-- **GIVEN** 外部 AI 用の保管場所に、衛星「読書ログ」の有効な資格情報が入っている
+- **GIVEN** 名前 `default` の保管場所に、衛星「読書ログ」の有効な資格情報が入っている
 - **WHEN** `ashiato-ai serve --server <本体の接続先>` を起動する
 - **THEN** 0 でない終了コードで止まり、標準エラーに「読書ログ」を含む理由を出し、`GET /satellite/v1/me` のほかのリクエストを出さない
 
@@ -134,7 +144,7 @@ WHEN 動いている途中で本体が 401 を返す（資格情報が取り消�
 
 #### Scenario: 取り消した資格情報では動かない
 
-- **GIVEN** 外部 AI 用の保管場所に、取り消した「外部 AI」の資格情報が入っている
+- **GIVEN** 名前 `default` の保管場所に、取り消した「外部 AI」の資格情報が入っている
 - **WHEN** `ashiato-ai serve --server <本体の接続先>` を起動する
 - **THEN** 0 でない終了コードで止まり、標準エラーに資格情報が認められないことを理由に出す
 

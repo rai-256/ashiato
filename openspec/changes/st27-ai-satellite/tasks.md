@@ -10,9 +10,9 @@
 ## Global Constraints
 
 - **テストには `Scenario: <名前>` の印を置く。** Rust はコメント（`// Scenario: …`）、bash は `#` か echo。`scripts/check_scenarios.py` が spec の全 Scenario と突き合わせる。印の名前は spec の `#### Scenario:` と**一字一句合わせる**
-- **この change で新しく印を置く Scenario は 60 本**: `ai-access` の ADDED 57 本と、`satellite-platform` の MODIFIED で足した 3 本（`AI の資格情報で、自分が誰かを確かめるエンドポイントを読める`・`AI の資格情報で、導いた結果のエンドポイントを読める`・`AI の資格情報で導いた結果を読むと、台帳にエンドポイントごとの行が残る`）。全部このファイルのどこかの Task が名指しする。
+- **この change で新しく印を置く Scenario は 62 本**: `ai-access` の ADDED 59 本と、`satellite-platform` の MODIFIED で足した 3 本（`AI の資格情報で、自分が誰かを確かめるエンドポイントを読める`・`AI の資格情報で、導いた結果のエンドポイントを読める`・`AI の資格情報で導いた結果を読むと、台帳にエンドポイントごとの行が残る`）。全部このファイルのどこかの Task が名指しする。
   `satellite-platform` と `data-sensitivity` の MODIFIED で注記だけを直した要求の Scenario は、既存のテストが印を持っている。**名前を変えない・印を消さない**
-- **深掘りの答え（第 1 回は推奨で先に書いた。本人の答えで推奨と違えば仕様が先に直る）**: Q1 PC で動く MCP のプログラムを作る / Q2 Claude Desktop（本体と同じ自宅 PC）/ Q3 最初の承認のまま渡す（8 種類）/ Q4 ローカル AI として動くには明示の切り替え（`--as local`）を求める。
+- **深掘りの答え（第 1 回は推奨で先に書いた。本人の答えで推奨と違えば仕様が先に直る）**: Q1 PC で動く MCP のプログラムを作る / Q2 Claude Desktop（本体と同じ自宅 PC）/ Q3 最初の承認のまま渡す（8 種類）/ Q4 本人の設定に任せる（推奨の B と違う A。外部 AI とローカル AI のどちらとして読むかは、設定した資格情報が `me` で返す識別子だけで決まる。役を指定する引数 `--as` は作らない）。
   聞かない既定: C1〜C15（design の対応表）。仮: D2・D3・D4・D6・D7・D8・D9・D10・D11・D13（反転条件は design）
 - **本体（`crates/server`）に AI の問い合わせの API を足さない。** 足すのは内部の API `GET /question-set` だけ。衛星向けの API・契約（`docs/satellite-api/v1/openapi.json`・版 1.3）・最初の承認・移行は変えない
 - **AI の衛星（`crates/ai-satellite`）は `ashiato-server` に依存しない**（dev-dependencies も含めて。試験は衛星向けの API と同じ形で応答する試験用のサーバを crate の中で `std::net::TcpListener` で立てる）。本物の本体を要る Scenario は Task 9 の縦串のスクリプトが持つ
@@ -21,8 +21,8 @@
 - **`unsafe` を許すファイルを増やさない。** Windows の資格情報マネージャは `crates/winsvc/src/credential.rs` の境界だけを通す（`tools/check-unsafe-scope.sh`）
 - **依存を増やさない**: MCP の部品（SDK）を足さない（D4（仮））。HTTP は `ureq` 3（`crates/collector-windows` と同じ機能の組）、JSON は `serde_json`、時刻は `chrono`。npm の依存も足さない
 - **公開の配布物（`tools/release`）とインストーラ（`crates/installer`）を触らない**（D2（仮））
-- **名前は統一する**: crate `crates/ai-satellite`（パッケージ `ashiato-ai-satellite`・バイナリ `ashiato-ai`）、サブコマンド `serve`・`credential set`・`credential clear`、引数 `--server`・`--as local`・`--config-dir`・`--state-dir`、
-  資格情報の名前 `ashiato-ai/external`・`ashiato-ai/local`（Windows でないときのファイルは `external.credential`・`local.credential`）、手元のファイル `calls.jsonl`・`ratings.jsonl`、
+- **名前は統一する**: crate `crates/ai-satellite`（パッケージ `ashiato-ai-satellite`・バイナリ `ashiato-ai`）、サブコマンド `serve`・`credential set`・`credential clear`、引数 `--server`・`--credential-name`（既定 `default`）・`--config-dir`・`--state-dir`、
+  資格情報の名前 `ashiato-ai/<名前>`（Windows でないときのファイルは `<名前>.credential`）、手元のファイル `calls.jsonl`・`ratings.jsonl`、
   ツール `whoami`・`read_records`・`stay_places`・`place_periods`・`place_time`・`phone_app_time`・`pc_app_time`・`site_visits`・`day`・`record_rating`、プロンプト `QS-1`〜`QS-10`、応答の欄 `as`（`external`・`local`）・`next_page`、
   本体の内部の API `GET /question-set`（本文 `window_days`・`questions`・`id`・`kinds`・`kind`・`collected`・`approved`・`external_ai`・`local_ai`・`complete`）、モジュール `crates/server/src/question_set.rs`、スクリプト `tools/question-set.sh`、
   テストの接頭辞 `st27_`（Rust。AI の衛星は `crates/ai-satellite/src/` の `#[cfg(test)]`、本体は `crates/server/src/st27_*_tests.rs`）
@@ -41,22 +41,22 @@
 ## Task 2: AI の衛星の crate・コマンド・資格情報の置き場・接続先の検査（D2（仮）・D3（仮）・D15）
 
 - [ ] 2.1 `crates/ai-satellite` を workspace に足す（`Cargo.toml` の `members`。許諾と lint は workspace を継ぐ。ファイルの先頭に SPDX の見出し）。依存は `anyhow`・`serde`・`serde_json`・`chrono`・`ureq`（collector-windows と同じ機能の組）と、`cfg(windows)` で `ashiato-winsvc`。`ashiato-server` に依存しない（dev-dependencies も）。
-  コマンド: `ashiato-ai credential set [--as local] [--config-dir <dir>]`（標準入力の 1 行を読み、前後の空白を除いて入れる。端末なら入力を出さない）・`ashiato-ai credential clear [--as local] [--config-dir <dir>]`・`ashiato-ai serve --server <url> [--as local] [--config-dir <dir>] [--state-dir <dir>]`。知らない引数は 0 でない終了コード。
-  資格情報の置き場: Windows は Task 1 の境界（`ashiato-ai/external`・`ashiato-ai/local`）、ほかは `--config-dir`（既定 `$XDG_CONFIG_HOME` か `~/.config` の `ashiato-ai`）の `external.credential`・`local.credential` を `0600` で書き、読むときに `0600` より広ければ読まずに止まる。`serve` は環境変数と引数から資格情報を読まない。
+  コマンド: `ashiato-ai credential set [--credential-name <名前>] [--config-dir <dir>]`（標準入力の 1 行を読み、前後の空白を除いて入れる。端末なら入力を出さない）・`ashiato-ai credential clear [--credential-name <名前>] [--config-dir <dir>]`・`ashiato-ai serve --server <url> [--credential-name <名前>] [--config-dir <dir>] [--state-dir <dir>]`。`<名前>` は英小文字・数字・`-` の 1〜32 文字（既定 `default`）で、ほかは保管場所に触れずに 0 でない終了コード。知らない引数（`--as` も）は 0 でない終了コード。
+  資格情報の置き場: Windows は Task 1 の境界（`ashiato-ai/<名前>`）、ほかは `--config-dir`（既定 `$XDG_CONFIG_HOME` か `~/.config` の `ashiato-ai`）の `<名前>.credential` を `0600` で書き、読むときに `0600` より広ければ読まずに止まる。`serve` は環境変数と引数から資格情報を読まない。
   接続先の検査（D15）: loopback（`127.0.0.1`・`::1`・`localhost`）の `http:` と `https:` だけを受ける。`serve` は検査と資格情報の読みが通るまで、どこにもリクエストを出さない。
   テスト（名前は `st27_cli_` で始める。`#[cfg(test)]` か、実行ファイルを `env!("CARGO_BIN_EXE_ashiato-ai")` で起こす `crates/ai-satellite/tests/st27_cli.rs`）:
-  Scenario `AI の衛星のプログラムは本体のサーバのコードに依存しない`（`cargo metadata --format-version 1` で `ashiato-ai-satellite` の依存を全部辿り、`ashiato-server` が無い）・`資格情報を入れるコマンドは値を出さない`・`ローカル AI 用の資格情報は別の名前に入る`・`入れた資格情報を消せる`・`引数や環境変数で渡した資格情報は使わない`・`持ち主のほかも読めるファイルの資格情報は読まない`・`平文の接続先では AI の衛星が起動しない`・`loopback への平文と https の接続先は受け付ける`（collector-windows の `base_url_cleartext_*` と同じ組の例も足す）
-  検証: `bash -c 'scripts/quiet-run ct -- cargo test -p ashiato-ai-satellite st27_cli_ && test "$(cargo test -p ashiato-ai-satellite st27_cli_ -- --list 2>/dev/null | grep -c ": test$")" -ge 8'` rc=0 /
+  Scenario `AI の衛星のプログラムは本体のサーバのコードに依存しない`（`cargo metadata --format-version 1` で `ashiato-ai-satellite` の依存を全部辿り、`ashiato-server` が無い）・`資格情報を入れるコマンドは値を出さない`・`名前を付ければ、別の資格情報を別の置き場に入れられる`・`入れた資格情報を消せる`・`使えない名前は断る`・`役を指定する引数は受け付けない`・`引数や環境変数で渡した資格情報は使わない`・`持ち主のほかも読めるファイルの資格情報は読まない`・`平文の接続先では AI の衛星が起動しない`・`loopback への平文と https の接続先は受け付ける`（collector-windows の `base_url_cleartext_*` と同じ組の例も足す）
+  検証: `bash -c 'scripts/quiet-run ct -- cargo test -p ashiato-ai-satellite st27_cli_ && test "$(cargo test -p ashiato-ai-satellite st27_cli_ -- --list 2>/dev/null | grep -c ": test$")" -ge 10'` rc=0 /
   `cargo clippy -p ashiato-ai-satellite --all-targets --target x86_64-pc-windows-gnu -- -D warnings` rc=0 /
   `tools/check-licenses.sh` rc=0 / `tools/check-spdx.sh` rc=0
 
-## Task 3: MCP のやり取りと、起動時の役の確かめ（D1・D4（仮）・D5）
+## Task 3: MCP のやり取りと、起動時に資格情報から役を読む（D1・D4（仮）・D5）
 
 - [ ] 3.1 `serve` の中身: 改行区切りの JSON-RPC 2.0 を標準入力から読み、標準出力へ返す（標準出力には JSON-RPC のほかを書かない。理由は標準エラーへ）。`initialize`（相手の `protocolVersion` が `2025-06-18` か `2025-03-26` ならそれを、ほかなら `2025-06-18` を返す。`capabilities` は `tools` と `prompts`）・`notifications/initialized`・`ping`・`tools/list`・`tools/call`・`prompts/list`・`prompts/get` を受け、知らないメソッドは JSON-RPC の `-32601`。ツールの失敗は `tools/call` の結果の `isError: true` と日本語の理由で返す。
-  起動時の確かめ（D5）: 接続先の検査 → 資格情報の読み → `GET /satellite/v1/me`。`satellite.id` が役と一致しなければ、`me` の名前を使った理由（「この資格情報は <名前> のもので、<外部 AI|ローカル AI> として動く設定と合わない」）を標準エラーに出し、終了コード 2 で止まる。401 は「資格情報が認められない」、届かないときは「本体に届かない」で、どちらも終了コード 2。動いている途中の 401 は、そのツールと以後のツールをエラーにし、本体にリクエストを出さない。
+  起動時の確かめ（D5）: 接続先の検査 → 資格情報の読み → `GET /satellite/v1/me`。`satellite.id` が `ashiato.ai-external` なら外部 AI、`ashiato.ai-local` ならローカル AI として動き、役をプロセスの中に持つ（起動の引数で役を受けない。役と資格情報の一致は確かめない）。どちらでもなければ、`me` の名前を使った理由（「この資格情報は <名前> のもので、AI の衛星では使えない」）を標準エラーに出し、終了コード 2 で止まる。401 は「資格情報が認められない」、届かないときは「本体に届かない」で、どちらも終了コード 2。動いている途中の 401 は、そのツールと以後のツールをエラーにし、本体にリクエストを出さない。
   HTTP の係は collector-windows の `tls::agent_builder` と同じ作り方（OS の根の検証）。
   試験用のサーバ（衛星向けの API と同じ形で、試験が決めた応答を返し、受けたリクエストの URL パスとヘッダーを控える）を crate の中の試験の部品として置く（`std::net::TcpListener`）。ツールの試験はこの部品を Task 4〜6 でも使う。
-  テスト（`st27_mcp_` で始める）: `initialize` → `tools/list` の往復 / 知らないメソッド / 役と `me` の識別子の 4 つの組（外部×外部は動く、外部×ローカル・ローカル×外部・外部×読書ログは止まって `me` のほかを求めない）/ 401 と届かないとき / 標準出力に JSON-RPC のほかが出ない /
+  テスト（`st27_mcp_` で始める）: `initialize` → `tools/list` の往復 / 知らないメソッド / `me` の識別子の 3 つの場合（外部 AI は `as: external` で動く、ローカル AI は `as: local` で動く、読書ログは止まって `me` のほかを求めない）/ 401 と届かないとき / 標準出力に JSON-RPC のほかが出ない /
   Scenario `AI の衛星はネットワークで待ち受けない`（Linux で `/proc/<pid>/net/tcp`・`tcp6` の待ち受け（state `0A`）のうち、そのプロセスの fd が指す socket の inode を数える）・`動いている途中で資格情報が取り消されると、以後のツールはエラーになる`（この時点ではツールは `whoami` だけなので、`me` に 2 回目から 401 を返すサーバで確かめ、Task 4 で `read_records` と `place_periods` に広げる）
   検証: `bash -c 'scripts/quiet-run ct -- cargo test -p ashiato-ai-satellite st27_mcp_ && test "$(cargo test -p ashiato-ai-satellite st27_mcp_ -- --list 2>/dev/null | grep -c ": test$")" -ge 9'` rc=0
 
@@ -109,7 +109,7 @@
 - [ ] 9.1 `tools/question-set.sh` を置く（ログインして `GET /question-set` を読み、表にする。パスワードは端末なら入力を出さずに、パイプなら標準入力の 1 行を読み、引数と環境変数からは読まない。ログインの本文は `jq -Rnc '{password: input}'` に標準入力で渡し、パスワードを子プロセスの引数にも環境変数にも載せない（`tools/web-login.sh` の `login` は `WEB_PASSWORD` と `jq --arg` を使うので呼ばない）。接続先は `--server`（無ければ `.env` のサーバの接続先））。要る道具は bash・curl・jq。
   `tools/smoke.d/<作成時刻>_st27-ai-satellite.sh` を新しく置く（`tools/smoke.sh` の本体に書き足さない）。`cargo build -p ashiato-ai-satellite` の `ashiato-ai` を使い、資格情報は `--config-dir`、手元のログは `--state-dir` の一時フォルダ。
   画面のログインで「外部 AI」「ローカル AI」と衛星「読書ログ」の資格情報を発行し、`ashiato-ai serve` に JSON-RPC の行を標準入力で渡して、出力と終了コードと本体の台帳を見る。
-  Scenario（`#` の印）: `指定なしでローカル AI の資格情報を読むと、記録を読まずに止まる`・`ローカル AI として動くと明示すれば、ローカル AI の資格情報で読める`・`ローカル AI と明示しても、外部 AI の資格情報なら止まる`・`AI でない衛星の資格情報では動かない`・`取り消した資格情報では動かない`・`200 件を越える分は続きのトークンで返し、本体から読み直さない`・`揃っているかを表にして出す` /
+  Scenario（`#` の印）: `ローカル AI の資格情報を設定すると、ローカル AI として読む`・`外部 AI の資格情報を設定すると、外部 AI として読む`・`名前を指定すると、その名前の資格情報で読む`・`AI でない衛星の資格情報では動かない`・`取り消した資格情報では動かない`・`200 件を越える分は続きのトークンで返し、本体から読み直さない`・`揃っているかを表にして出す` /
   本物の記録の形での確かめ（印なし）: 取り込みの API に収集アプリと同じ形（`c02-window` の前景と離席・`c02-browser-history`・`c01-app-usage-rollup`・主観）で記録を入れ、登録した場所と滞在を作ってから、10 個のツールを 1 回ずつ「ローカル AI」として呼び、`pc_app_time` のアプリの名前と分・`site_visits` のホスト名・`phone_app_time` のアプリの名前・`place_time` の場所の名前・`day` の主観の本文が、入れた値どおりに返ることを見る
   検証: `scripts/quiet-run smoke -- tools/smoke.sh` rc=0 /
   `tools/check-shared-appends.sh` rc=0
