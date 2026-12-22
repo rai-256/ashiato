@@ -355,6 +355,13 @@ run_upgrade() {
   return "$rc"
 }
 
+# 作業場所 <work> を消えない置き場 <logs> へ写す。取ってきた配布物の zip（current・current-test・previous の置き場）は写さない
+# （落ちるたびに数百 MB が溜まる。review/code.md R23）。ログ・観測・控えた識別子は写す
+keep_logs() {
+  local from=$1 to=$2
+  mkdir -p "$to" && tar -C "$from" --exclude='*.zip' --exclude='./current' --exclude='./current-test' --exclude='./previous' -cf - . 2>/dev/null | tar -C "$to" -xf - 2>/dev/null
+}
+
 # 結果の行（fresh: / upgrade:）は画面と控え（$work/results）の両方へ出す（受け皿の段の名前に使う。review/code.md R6）
 result() { printf '%s\n' "$1"; [ -z "$work" ] || printf '%s\n' "$1" >>"$work/results"; }
 
@@ -533,6 +540,21 @@ EOF
     || { echo "NG: 受け皿への段の名前とログ: $report_args" >&2; exit 1; }
   logs=${report_args##* }
   [ -d "$logs" ] && [ -f "$logs/fresh/up.log" ] || { echo "NG: 消えない置き場にログが無い: $logs" >&2; exit 1; }
+  # 写すのはログだけで、取ってきた配布物の zip は写さない（review/code.md R23）
+  mkdir -p "$t/kw/current" "$t/kw/current-test" "$t/kw/previous" "$t/kw/upgrade"
+  : >"$t/kw/current/ashiato-server-1-windows-x86_64.zip"; : >"$t/kw/current-test/a.label-test-key.pub"; : >"$t/kw/previous/p.zip"
+  echo log >"$t/kw/upgrade/up.log"; : >"$t/kw/upgrade/stray.zip"; echo 'upgrade: 落ちた（x）' >"$t/kw/results"
+  keep_logs "$t/kw" "$t/kl"
+  [ -f "$t/kl/upgrade/up.log" ] && [ -f "$t/kl/results" ] || { echo 'NG: ログを写していない' >&2; exit 1; }
+  [ -z "$(find "$t/kl" -name '*.zip' -o -name 'current*' -o -name previous)" ] || { echo "NG: 配布物まで写した: $(find "$t/kl")" >&2; exit 1; }
+  # 控えに通らなかった行が無くても（通ったのに xfail の印で rc=1）、受け皿へ渡してから終わる（review/code.md R20）
+  printf 'sandbox-install\t#1\n' >"$t/xfail-pass"
+  rm -f "$t/report-stage"; rc=0
+  RUNTIME_TESTS_XFAIL_FILE="$t/xfail-pass" RUNTIME_TESTS_REPORT="$fake_report" REPORT_MARKER="$t/report-stage" \
+    XDG_STATE_HOME="$t/state-home2" ORIGINAL_MARKER="$original_marker" RUNTIME_TESTS_HOOK="$fake_hook" RUNTIME_TESTS_PC="$fake_pc" \
+    "$0" --path fresh --zips "$t/zips" >/dev/null 2>&1 || rc=$?
+  [ "$rc" = 1 ] || { echo "NG: 通ったのに印が残るときの rc=$rc" >&2; exit 1; }
+  grep -q '^sandbox-install failed 結果を回収できない ' "$t/report-stage" || { echo "NG: 受け皿へ渡していない: $(cat "$t/report-stage" 2>/dev/null)" >&2; exit 1; }
   echo 'OK: sandbox-install self-test'
 }
 
@@ -575,12 +597,13 @@ final_rc=$xfail_rc
 if [ "$final_rc" -ne 0 ] && [ "$no_report" -eq 0 ]; then
   kind=not-run; [ "$final_rc" -eq 1 ] && kind=failed
   # 段の名前は通らなかった経路の結果の行（review/code.md R6）。確認バッチの準備は PR の番号を前に付けて渡す
-  stage=$(grep -E '^(fresh|upgrade): (落ちた|走らなかった)（' "$work/results" 2>/dev/null | sed -E 's/^([a-z]+): (落ちた|走らなかった)（(.*)）$/\1: \3/' | paste -sd '/' - | sed 's|/| / |g')
+  # 控えに通らなかった行が無くても（通ったのに xfail の印が残って rc=1 のとき）grep の rc=1 で台本を止めない（review/code.md R20）
+  stage=$({ grep -E '^(fresh|upgrade): (落ちた|走らなかった)（' "$work/results" 2>/dev/null || true; } | sed -E 's/^([a-z]+): (落ちた|走らなかった)（(.*)）$/\1: \3/' | paste -sd '/' - | sed 's|/| / |g')
   [ -n "$stage" ] || stage='結果を回収できない'
   stage="${RUNTIME_TESTS_REPORT_CONTEXT:-}$stage"
   # ログは作業場所ごと、消えない置き場（この PC の状態の置き場）へ写して、そのパスを渡す（作業場所は終わると消える）
   logs="${XDG_STATE_HOME:-$HOME/.local/state}/ashiato2/runtime-tests/logs/sandbox-install-$(date +%Y%m%d-%H%M%S)-$$"
-  mkdir -p "$logs" && cp -r "$work"/. "$logs"/ 2>/dev/null || logs="$work（写せなかった）"
+  keep_logs "$work" "$logs" || logs="$work（写せなかった）"
   "$report" sandbox-install "$kind" "$stage" "$logs" || true
 fi
 exit "$final_rc"

@@ -11,18 +11,29 @@ usage() {
 
 # 試験のログから、落ちた（走らなかった）段の名前を 1 行で出す（夜間の job が issue の段の名前に渡す。review/code.md R6）。
 # 段の行は試験の台本が出す「落ちた（<段>）」「落ちた場面: <段>」「走らなかった（<段>）」「<経路>: 落ちた（<段>）」。
-# 最後の 1 行を使い、無ければ「段の名前を回収できない」
+# 「落ちた」の行があればその最後の 1 行を、無ければ「走らなかった」の最後の 1 行を使う（先の場面が落ち、後の場面が
+# 走らなかったとき、「落ちた」の issue に飛ばした場面を載せない。review/code.md R22）。どちらも無ければ「段の名前を回収できない」。
+# 長さは文字で 200 まで（cut -c は GNU coreutils ではバイトで数え、日本語を UTF-8 の途中で切る。review/code.md R21）
 stage_from_log() {
-  local log=$1 line
+  local log=$1 line text
   [[ -r "$log" ]] || { echo '段の名前を回収できない'; return 0; }
-  line=$(tr -d '\r' <"$log" \
-    | grep -E '(落ちた（.*）|落ちた場面: |走らなかった（.*）)' | tail -n 1 || true)
+  text=$(tr -d '\r' <"$log")
+  line=$(grep -E '(落ちた（.*）|落ちた場面: )' <<<"$text" | tail -n 1 || true)
+  [[ -n "$line" ]] || line=$(grep -E '走らなかった（.*）' <<<"$text" | tail -n 1 || true)
   if [[ -z "$line" ]]; then
     echo '段の名前を回収できない'
     return 0
   fi
   line=${line#*落ちた場面: }
-  printf '%s\n' "$line" | sed -E 's/^(.*: )?(落ちた|走らなかった)（(.*)）$/\1\3/' | cut -c1-200
+  line=$(printf '%s\n' "$line" | sed -E 's/^(.*: )?(落ちた|走らなかった)（(.*)）$/\1\3/')
+  truncate_chars "$line" 200
+}
+
+# 文字（UTF-8）で数えて先頭の <n> 文字を出す。bash の部分文字列は LC_ALL が UTF-8 のときだけ文字で数える
+truncate_chars() {
+  local LC_ALL=C.UTF-8
+  local text=$1 n=$2
+  printf '%s\n' "${text:0:n}"
 }
 
 report_issue() {
@@ -63,7 +74,7 @@ EOF
 refute() { if "$@"; then echo "NG: 起きてはいけないことが起きた: $*" >&2; exit 1; fi; }
 
 report_self_test() {
-  local work fake_bin calls state output body_lines rc log_file
+  local work fake_bin calls state output body_lines rc log_file long got
   work="$(mktemp -d "${TMPDIR:-/tmp}/ashiato-runtime-report-self.XXXXXX")"
   trap 'rm -rf "$work"' RETURN
   fake_bin="$work/bin"
@@ -163,6 +174,20 @@ EOF
   [[ "$(stage_from_log "$work/log2")" == '数分おいて起こしても記録が続き（送り始めない）' ]]
   printf 'fresh: 通った\r\nupgrade: 落ちた（更新する段）\r\n' >"$work/log3"
   [[ "$(stage_from_log "$work/log3")" == 'upgrade: 更新する段' ]]
+  # 先の場面が落ち、後の場面が走らなかったときは、落ちた場面を載せる（review/code.md R22）
+  printf '落ちた場面: 先の場面\n走らなかった（後の場面の型を作れない）\n' >"$work/log5"
+  [[ "$(stage_from_log "$work/log5")" == '先の場面' ]]
+  printf 'fresh: 走らなかった（前の版を取れない）\nupgrade: 落ちた（更新する段）\nfresh: 走らなかった（後）\n' >"$work/log6"
+  [[ "$(stage_from_log "$work/log6")" == 'upgrade: 更新する段' ]]
+  # 落ちた行が無ければ走らなかったの行
+  printf 'x\n走らなかった（Windows の sc.exe が無い）\n' >"$work/log7"
+  [[ "$(stage_from_log "$work/log7")" == 'Windows の sc.exe が無い' ]]
+  # 長い段の名前は文字で 200 まで切り、UTF-8 の途中で切らない（review/code.md R21）
+  long=$(printf 'あ%.0s' {1..300})
+  printf '落ちた（%s）\n' "$long" >"$work/log8"
+  got=$(stage_from_log "$work/log8")
+  [[ "$got" == "$(printf 'あ%.0s' {1..200})" ]] || { echo "NG: 長い段の名前を文字で切っていない（${#got}）" >&2; exit 1; }
+  printf '%s' "$got" | iconv -f UTF-8 -t UTF-8 >/dev/null || { echo 'NG: 段の名前が UTF-8 として壊れている' >&2; exit 1; }
   printf 'ok\n' >"$work/log4"
   [[ "$(stage_from_log "$work/log4")" == '段の名前を回収できない' ]]
   [[ "$(stage_from_log "$work/absent")" == '段の名前を回収できない' ]]
