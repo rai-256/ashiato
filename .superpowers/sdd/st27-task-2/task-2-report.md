@@ -18,7 +18,7 @@
 - `cargo test -p ashiato-ai-satellite`: 10 passed。
 - `scripts/verify-run 2.1`: Scenario テスト PASS、Windows target Clippy PASS、SPDX PASS。
 - `cargo clippy -p ashiato-ai-satellite --all-targets --target x86_64-pc-windows-gnu -- -D warnings`: PASS。
-- `tools/check-licenses.sh`: FAIL。既存環境に `web/node_modules` が無く、`NG node_modules が無い: web/node_modules` で終了した。Rust の依存は 454 件、不許可 0 件。
+- 初回の `tools/check-licenses.sh` は `web/node_modules` 不在で FAIL したが、既存の `web/package-lock.json` に対して `npm --prefix web ci --ignore-scripts` を実行して依存を復元した。その後の `scripts/verify-run 2.1` では `check-licenses.sh` も PASS（Node 255 件、不許可 0 件）になった。
 
 ## 変更ファイル
 
@@ -31,4 +31,4 @@
 
 ## 自己レビュー
 
-Task 3 以降の MCP 通信や衛星向け API 呼び出しは実装していない。資格情報値は成功時の出力に出さず、serve は資格情報の読込前に接続を開始しない。残る懸念は、指定検証のライセンス検査がリポジトリ外の依存欠如で FAIL している点のみ。
+Task 3 以降の MCP 通信や衛星向け API 呼び出しは実装していない。資格情報値は成功時の出力に出さず、serve は資格情報の読込前に接続を開始しない。最新の `scripts/verify-run 2.1` は 4 検証すべて PASS。
