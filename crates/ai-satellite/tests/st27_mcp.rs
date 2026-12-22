@@ -1218,6 +1218,13 @@ fn st27_sum_day_includes_stays() {
         (empty("subjective"), 200),
         (empty("search"), 200),
         (empty("operation"), 200),
+        (empty("health"), 200),
+        (empty("photo"), 200),
+        (empty("video"), 200),
+        (empty("screenshot"), 200),
+        (empty("attribute"), 200),
+        (empty("person"), 200),
+        (empty("unclassified"), 200),
     ]);
     let mut session =
         ashiato_ai_satellite::connect(&test_server.url, "sat_TESTVALUE_sum_3").unwrap();
@@ -1261,14 +1268,21 @@ fn st27_sum_tools_have_bounded_rows() {
 fn st27_sum_place_time_is_available() {
     let me = serde_json::json!({"satellite":{"id":"ashiato.ai-external","name":"外部 AI"},"api_versions":[]});
     let stay_id = "00000000-0000-0000-0000-000000000012";
+    let cafe_id = "00000000-0000-0000-0000-000000000013";
     let test_server = server_responses(vec![
         (me, 200),
         (
-            serde_json::json!({"records":[{"id":stay_id,"logical_source":"s01-stay","event_time":"2026-11-09T13:00:00Z","end_time":"2026-11-09T22:00:00Z"}],"next_cursor":null}),
+            serde_json::json!({"records":[
+                {"id":stay_id,"logical_source":"s01-stay","event_time":"2026-11-09T13:00:00Z","end_time":"2026-11-09T22:00:00Z"},
+                {"id":cafe_id,"logical_source":"s01-stay","event_time":"2026-11-10T01:00:00Z","end_time":"2026-11-10T02:00:00Z"}
+            ],"next_cursor":null}),
             200,
         ),
         (
-            serde_json::json!({"stays":[{"stay_id":stay_id,"place_id":"home","place_name":"自宅"}],"next_cursor":null}),
+            serde_json::json!({"stays":[
+                {"stay_id":stay_id,"place_id":"home","place_name":"自宅"},
+                {"stay_id":cafe_id,"place_id":"cafe","place_name":"カフェ"}
+            ],"next_cursor":null}),
             200,
         ),
     ]);
@@ -1279,8 +1293,11 @@ fn st27_sum_place_time_is_available() {
         "params":{"name":"place_time","arguments":{"from":"2026-11-10"}}
     }));
     assert_eq!(
-        result["result"]["structuredContent"]["data"]["places"][0]["minutes"],
-        420
+        result["result"]["structuredContent"]["data"]["places"],
+        serde_json::json!([
+            {"place_name":"自宅","minutes":420,"days":1},
+            {"place_name":"カフェ","minutes":60,"days":1}
+        ])
     );
     let requests = test_server.requests.join().unwrap();
     assert!(requests[1]
@@ -1477,7 +1494,7 @@ fn st27_sum_day_reports_unapproved_material() {
         (serde_json::json!({"stays":[],"next_cursor":null}), 200),
         (empty.clone(), 200),
         (empty.clone(), 200),
-        (empty, 200),
+        (empty.clone(), 200),
         (serde_json::json!({"error":"not_approved"}), 403),
         (
             serde_json::json!({"records":[{"id":"q"}],"next_cursor":null}),
@@ -1487,6 +1504,14 @@ fn st27_sum_day_reports_unapproved_material() {
             serde_json::json!({"records":[{"id":"op"}],"next_cursor":null}),
             200,
         ),
+        (empty.clone(), 200),
+        (empty.clone(), 200),
+        (empty.clone(), 200),
+        (empty.clone(), 200),
+        (empty.clone(), 200),
+        (empty.clone(), 200),
+        (empty.clone(), 200),
+        (empty.clone(), 200),
     ]);
     let mut session =
         ashiato_ai_satellite::connect(&test_server.url, "sat_TESTVALUE_sum_9").unwrap();
@@ -1507,6 +1532,54 @@ fn st27_sum_day_reports_unapproved_material() {
 }
 
 #[test]
+fn st27_sum_day_counts_all_other_approved_material_kinds() {
+    let me = serde_json::json!({"satellite":{"id":"ashiato.ai-external","name":"外部 AI"},"api_versions":[]});
+    let empty = serde_json::json!({"records":[],"next_cursor":null});
+    let one = |id| serde_json::json!({"records":[{"id":id}],"next_cursor":null});
+    let mut responses = vec![
+        (me, 200),
+        (empty.clone(), 200),
+        (serde_json::json!({"stays":[],"next_cursor":null}), 200),
+        (empty.clone(), 200),
+        (empty.clone(), 200),
+        (empty.clone(), 200),
+        (empty.clone(), 200),
+        (empty.clone(), 200),
+        (empty.clone(), 200),
+    ];
+    for kind in [
+        "health",
+        "photo",
+        "video",
+        "screenshot",
+        "attribute",
+        "person",
+        "unclassified",
+    ] {
+        responses.push((one(kind), 200));
+    }
+    let test_server = server_responses(responses);
+    let mut session =
+        ashiato_ai_satellite::connect(&test_server.url, "sat_TESTVALUE_sum_other_kinds").unwrap();
+    let result = session.dispatch(serde_json::json!({
+        "jsonrpc":"2.0","id":1,"method":"tools/call",
+        "params":{"name":"day","arguments":{"from":"2026-11-10"}}
+    }));
+    let counts = &result["result"]["structuredContent"]["data"]["material_counts"];
+    for kind in [
+        "health",
+        "photo",
+        "video",
+        "screenshot",
+        "attribute",
+        "person",
+        "unclassified",
+    ] {
+        assert_eq!(counts[kind], 1, "{kind} の承認済み件数");
+    }
+}
+
+#[test]
 fn st27_sum_day_propagates_subjective_transport_failures() {
     let me = serde_json::json!({"satellite":{"id":"ashiato.ai-external","name":"外部 AI"},"api_versions":[]});
     let empty = serde_json::json!({"records":[],"next_cursor":null});
@@ -1514,6 +1587,7 @@ fn st27_sum_day_propagates_subjective_transport_failures() {
         (me, 200),
         (empty.clone(), 200),
         (serde_json::json!({"stays":[],"next_cursor":null}), 200),
+        (empty.clone(), 200),
         (empty.clone(), 200),
         (empty.clone(), 200),
         (empty, 401),
@@ -1544,6 +1618,13 @@ fn st27_sum_day_reports_stay_places_as_the_unapproved_kind() {
         (serde_json::json!({"records":[],"next_cursor":null}), 200),
         (serde_json::json!({"records":[],"next_cursor":null}), 200),
         (serde_json::json!({"records":[],"next_cursor":null}), 200),
+        (serde_json::json!({"records":[],"next_cursor":null}), 200),
+        (serde_json::json!({"records":[],"next_cursor":null}), 200),
+        (serde_json::json!({"records":[],"next_cursor":null}), 200),
+        (serde_json::json!({"records":[],"next_cursor":null}), 200),
+        (serde_json::json!({"records":[],"next_cursor":null}), 200),
+        (serde_json::json!({"records":[],"next_cursor":null}), 200),
+        (serde_json::json!({"records":[],"next_cursor":null}), 200),
     ]);
     let mut session =
         ashiato_ai_satellite::connect(&test_server.url, "sat_TESTVALUE_sum_stays").unwrap();
@@ -1553,7 +1634,7 @@ fn st27_sum_day_reports_stay_places_as_the_unapproved_kind() {
     }));
     assert_eq!(
         result["result"]["structuredContent"]["data"]["not_approved"],
-        serde_json::json!(["stay-places"])
+        serde_json::json!(["place"])
     );
 }
 
@@ -1562,7 +1643,7 @@ fn st27_sum_day_reports_stay_places_as_the_unapproved_kind() {
 fn st27_sum_tools_exclude_location_from_summary_api() {
     let me = serde_json::json!({"satellite":{"id":"ashiato.ai-external","name":"外部 AI"},"api_versions":[]});
     let mut responses = vec![(me, 200)];
-    for index in 0..12 {
+    for index in 0..20 {
         responses.push(if index == 1 || index == 6 {
             (serde_json::json!({"stays":[],"next_cursor":null}), 200)
         } else {

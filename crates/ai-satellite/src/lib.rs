@@ -13,6 +13,15 @@ const MCP_PROTOCOL_VERSION: &str = "2025-06-18";
 const MCP_OLD_PROTOCOL_VERSION: &str = "2025-03-26";
 const PAGE_TOKEN_LIMIT: usize = 16;
 const PAGE_SIZE: usize = 200;
+const DAY_OTHER_MATERIAL_KINDS: [&str; 7] = [
+    "health",
+    "photo",
+    "video",
+    "screenshot",
+    "attribute",
+    "person",
+    "unclassified",
+];
 
 /// 記録の種類ごとの期間上限（日）。
 pub fn allowed_period_days(kind: &str) -> i64 {
@@ -616,7 +625,7 @@ impl SatelliteSession {
             if let Some(cursor) = &token.cursor {
                 params.push(("cursor", cursor.clone()));
             }
-            let body = self.get_endpoint("/satellite/v1/stay-places", &params, None)?;
+            let body = self.get_endpoint("/satellite/v1/stay-places", &params, Some("place"))?;
             let page = body["stays"].as_array().context("本体の stays が不正")?;
             let start_index = token
                 .last_id
@@ -713,7 +722,7 @@ impl SatelliteSession {
             if let Some(cursor) = &cursor {
                 params.push(("cursor", cursor.clone()));
             }
-            let body = self.get_endpoint("/satellite/v1/stay-places", &params, None)?;
+            let body = self.get_endpoint("/satellite/v1/stay-places", &params, Some("place"))?;
             stays.extend(
                 body["stays"]
                     .as_array()
@@ -973,7 +982,10 @@ impl SatelliteSession {
             Err(error) => return Err(error),
         };
         let mut material_counts = serde_json::Map::new();
-        for kind in ["search-watch", "operation"] {
+        for kind in ["search-watch", "operation"]
+            .into_iter()
+            .chain(DAY_OTHER_MATERIAL_KINDS)
+        {
             match self.records(kind, &from, &to) {
                 Ok(records) => {
                     material_counts.insert(kind.to_owned(), json!(records.len()));
