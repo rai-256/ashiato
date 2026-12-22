@@ -7,7 +7,8 @@ use std::path::PathBuf;
 fn main() {
     if let Err(error) = run(std::env::args().skip(1).collect()) {
         eprintln!("{error:#}");
-        std::process::exit(1);
+        let is_serve = std::env::args().nth(1).as_deref() == Some("serve");
+        std::process::exit(if is_serve { 2 } else { 1 });
     }
 }
 
@@ -29,8 +30,10 @@ fn run(args: Vec<String>) -> anyhow::Result<()> {
         "credential clear" => ashiato_ai_satellite::credential_clear(config_dir, name)?,
         "serve" => {
             let server = options.server.context("--server が必要")?;
-            ashiato_ai_satellite::validate_server_url(&server)?;
-            ashiato_ai_satellite::credential_read(config_dir, name)?.context("資格情報が無い")?;
+            ashiato_ai_satellite::validate_server_url(&server).context("接続先を検査できない")?;
+            let credential = ashiato_ai_satellite::credential_read(config_dir, name)?
+                .context("資格情報が無い")?;
+            ashiato_ai_satellite::serve(&server, &credential)?;
             let _ = options.state_dir;
         }
         _ => bail!("未知のコマンド"),

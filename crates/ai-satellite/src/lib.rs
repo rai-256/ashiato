@@ -1,9 +1,229 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-ashiato-play-services
 
 use anyhow::{bail, Context as _};
+use serde_json::{json, Value};
 use std::path::Path;
 #[cfg(not(windows))]
 use std::path::PathBuf;
+
+const MCP_PROTOCOL_VERSION: &str = "2025-06-18";
+const MCP_OLD_PROTOCOL_VERSION: &str = "2025-03-26";
+
+/// MCP で現在公開しているツール名を返す。
+pub fn mcp_tool_names() -> Vec<&'static str> {
+    vec!["whoami"]
+}
+
+/// MCP の状態を持たない要求を JSON-RPC の応答へ変換する。
+pub fn mcp_dispatch(request: Value) -> Value {
+    let id = request.get("id").cloned().unwrap_or(Value::Null);
+    let method = request.get("method").and_then(Value::as_str).unwrap_or("");
+    match method {
+        "initialize" => {
+            let requested = request["params"]["protocolVersion"].as_str();
+            let version = match requested {
+                Some(version @ (MCP_PROTOCOL_VERSION | MCP_OLD_PROTOCOL_VERSION)) => version,
+                _ => MCP_PROTOCOL_VERSION,
+            };
+            json!({
+                "jsonrpc": "2.0", "id": id,
+                "result": {
+                    "protocolVersion": version,
+                    "capabilities": {"tools": {}, "prompts": {}},
+                    "serverInfo": {"name": "ashiato-ai", "version": env!("CARGO_PKG_VERSION")}
+                }
+            })
+        }
+        "notifications/initialized" => Value::Null,
+        "ping" => json!({"jsonrpc":"2.0", "id":id, "result":{}}),
+        "tools/list" => json!({
+            "jsonrpc":"2.0", "id":id,
+            "result":{"tools":[{"name":"whoami","description":"役と衛星の名前を確かめる","inputSchema":{"type":"object","properties":{},"additionalProperties":false}}]}
+        }),
+        "prompts/list" => json!({"jsonrpc":"2.0", "id":id, "result":{"prompts":[]}}),
+        "prompts/get" => tool_error(id, "そのプロンプトはありません"),
+        "tools/call" => {
+            let name = request["params"]["name"].as_str().unwrap_or("");
+            if name == "whoami" {
+                tool_error(id, "起動時の接続がありません")
+            } else {
+                tool_error(id, "そのツールはありません")
+            }
+        }
+        _ => json!({"jsonrpc":"2.0", "id":id, "error":{"code":-32601,"message":"Method not found"}}),
+    }
+}
+
+fn tool_error(id: Value, message: &str) -> Value {
+    json!({"jsonrpc":"2.0", "id":id, "result":{"isError":true,"content":[{"type":"text","text":message}]}})
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AiRole {
+    External,
+    Local,
+}
+
+impl AiRole {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::External => "external",
+            Self::Local => "local",
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct SatelliteSession {
+    server: String,
+    credential: String,
+    role: AiRole,
+    satellite_name: String,
+    api_versions: Value,
+    revoked: bool,
+}
+
+fn http_agent() -> ureq::Agent {
+    agent_builder()
+        .http_status_as_error(false)
+        .timeout_global(Some(std::time::Duration::from_secs(30)))
+        .build()
+        .new_agent()
+}
+
+#[allow(clippy::disallowed_methods)]
+fn agent_builder() -> ureq::config::ConfigBuilder<ureq::typestate::AgentScope> {
+    ureq::Agent::config_builder().tls_config(
+        ureq::tls::TlsConfig::builder()
+            .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+            .build(),
+    )
+}
+
+fn get_json(agent: &ureq::Agent, url: &str, credential: &str) -> anyhow::Result<(u16, Value)> {
+    let response = agent
+        .get(url)
+        .header("Authorization", &format!("Bearer {credential}"))
+        .call()
+        .with_context(|| "本体に届かない")?;
+    let status = response.status().as_u16();
+    let body = response.into_body().read_to_string().context("本体の応答を読めない")?;
+    let value = serde_json::from_str(&body).context("本体の応答が JSON ではない")?;
+    Ok((status, value))
+}
+
+/// 接続先・資格情報・`/me` を順に確かめ、MCP のセッションを作る。
+pub fn connect(server: &str, credential: &str) -> anyhow::Result<SatelliteSession> {
+    let agent = http_agent();
+    let (status, body) = get_json(
+        &agent,
+        &format!("{}/satellite/v1/me", server.trim_end_matches('/')),
+        credential,
+    )?;
+    if status == 401 {
+        bail!("資格情報が認められない");
+    }
+    if !(200..300).contains(&status) {
+        bail!("本体に届かない");
+    }
+    let satellite = &body["satellite"];
+    let identifier = satellite["id"].as_str().context("本体の応答に衛星の識別子が無い")?;
+    let role = match identifier {
+        "ashiato.ai-external" => AiRole::External,
+        "ashiato.ai-local" => AiRole::Local,
+        _ => {
+            let name = satellite["name"].as_str().unwrap_or("不明な衛星");
+            bail!("この資格情報は {name} のもので、AI の衛星では使えない");
+        }
+    };
+    Ok(SatelliteSession {
+        server: server.trim_end_matches('/').to_owned(),
+        credential: credential.to_owned(),
+        role,
+        satellite_name: satellite["name"].as_str().unwrap_or("").to_owned(),
+        api_versions: body["api_versions"].clone(),
+        revoked: false,
+    })
+}
+
+impl SatelliteSession {
+    /// MCP 応答に載せる AI の役を返す。
+    pub fn role_name(&self) -> &'static str {
+        self.role.as_str()
+    }
+
+    /// MCP の一つの要求を、役を含む応答へ変換する。
+    pub fn dispatch(&mut self, request: Value) -> Value {
+        let id = request.get("id").cloned().unwrap_or(Value::Null);
+        let method = request
+            .get("method")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned();
+        if method == "tools/call" && request["params"]["name"] == "whoami" {
+            if self.revoked {
+                return self.tool_error(id, "資格情報が認められない");
+            }
+            match get_json(
+                &http_agent(),
+                &format!("{}/satellite/v1/me", self.server),
+                &self.credential,
+            ) {
+                Ok((401, _)) => {
+                    self.revoked = true;
+                    return self.tool_error(id, "資格情報が認められない");
+                }
+                Err(_) => return self.tool_error(id, "本体に届かない"),
+                Ok((status, _)) if !(200..300).contains(&status) => {
+                    return self.tool_error(id, "本体に届かない");
+                }
+                Ok(_) => {}
+            }
+            return json!({"jsonrpc":"2.0", "id":id, "result": {
+                "isError": false,
+                "as": self.role.as_str(),
+                "content": [{"type":"text","text":format!("{} として動作中", self.satellite_name)}],
+                "structuredContent": {"as":self.role.as_str(), "satellite":{"name":self.satellite_name}, "api_versions":self.api_versions}
+            }});
+        }
+        let mut response = mcp_dispatch(request);
+        if method == "tools/call" {
+            response["result"]["structuredContent"] = json!({"as": self.role.as_str()});
+        }
+        response
+    }
+
+    fn tool_error(&self, id: Value, message: &str) -> Value {
+        let mut response = tool_error(id, message);
+        response["result"]["as"] = json!(self.role.as_str());
+        response["result"]["structuredContent"] = json!({"as": self.role.as_str()});
+        response
+    }
+}
+
+/// 標準入出力で改行区切りの JSON-RPC を処理する。
+pub fn serve(server: &str, credential: &str) -> anyhow::Result<()> {
+    let mut session = connect(server, credential)?;
+    use std::io::{BufRead as _, Write as _};
+    let stdin = std::io::stdin();
+    let mut stdout = std::io::BufWriter::new(std::io::stdout().lock());
+    for line in stdin.lock().lines() {
+        let line = line.context("標準入力を読めない")?;
+        if line.trim().is_empty() {
+            continue;
+        }
+        let response = match serde_json::from_str::<Value>(&line) {
+            Ok(request) => session.dispatch(request),
+            Err(_) => json!({"jsonrpc":"2.0", "id":Value::Null, "error":{"code":-32700,"message":"Parse error"}}),
+        };
+        if !response.is_null() {
+            serde_json::to_writer(&mut stdout, &response).context("標準出力へ返せない")?;
+            stdout.write_all(b"\n").context("標準出力へ改行を書けない")?;
+            stdout.flush().context("標準出力を flush できない")?;
+        }
+    }
+    Ok(())
+}
 
 /// 接続先が許可されたスキームと loopback 規則を満たすことを検査する。
 pub fn validate_server_url(url: &str) -> anyhow::Result<()> {
