@@ -285,6 +285,7 @@
 - 提案: 目標を raw の長さ（`serde_json::to_string(&payload)` の長さ）に当てて埋めるか、`volumes.env` の側を直列化の長さに換算するかのどちらかに決め、design D8 か D19 に「本文」が何を指すかを 1 行書く。作った raw の合計が `PC_DAY_BYTES × 22` の近くにあることを example か台本で確かめる
 - 処置: fixed 6.1 —— crates/collector-windows/examples/volume_backlog.rs: 本文の大きさを送る 1 件の直列化の長さではなく `raw`（`serde_json::to_string(&payload)`。`core.event.raw` は text なので統計の `octet_length(raw::text)` と同じ長さ）に当てて埋める（`fill_title`）。単体試験で 450・980・15,000・170,000 バイトの raw がちょうどその長さになることを固定した。tools/runtime-tests/volume-pc.sh: DB の本文の合計（`sum(octet_length(raw::text))`）を出し、`PC_DAY_BYTES × 22` の 0.8〜1.25 倍から外れたら「走らなかった」（rc=2）にする（PC_DAY_BYTES の無い量のファイルは見ない）。design D19 に「1 件の本文」が raw の長さを指すことを 1 行書いた。CI（run 50983065783）の本物の量で `sent=160000 db_rows=160000 … body=79969040`（81,400,000 の 0.98 倍）
 - 判定: ADDRESSED（re-review 4 @73c285e6d0edc4a8b00b3dd49db24bbb1ce80491）
+- 判定: ADDRESSED（re-review 5 @c4b12b7b63833d49fe768ea2bfed5f54d933108c）
 
 ## R27. 仕上がった夜間の workflow（本物の量・reach の job・180 分）が CI で一度も走っていない
 - 成果物: .github/workflows/runtime-nightly.yml / openspec/changes/ch46-production-like-runtime-tests/evidence.jsonl
@@ -317,6 +318,7 @@
 - 提案: 各箇所をそれぞれ直す（`-C "$root"`・`--limit` を足す・issue の job は試験ごとに `|| rc=…` で続ける・build の失敗は rc=2 など）。重複の検査は外すか、索引で 0 になることを注記する
 - 処置: fixed 4.2 —— guard.sh: 偽の sc.exe の pattern に `*` を足し、複数の登録の場面を足した（外すと落ちる）。片付けを subshell の EXIT に移し、落ちても一時の置き場を残さない。volume-android.sh: 計測テストの grep に失敗の返しを足した。sandbox-install.sh: merge-base を `git -C "${RUNTIME_TESTS_REPO:-$root}"` にし、自己試験は repo の外（`/`）から前の版を選ぶ。網を切った Sandbox は ready の写しに加えて、中で `GetIsNetworkAvailable()` が False であることを見る（自己試験に網の残る場面。本物の Sandbox で `net=False`）。env-hook.sh の「網は切らず」の注記を直した。verify-prep-note.sh: sandbox-prs.sh の標準エラーを手順書に混ぜない（自己試験の偽物が標準エラーに書く）。evidence-run.sh: 消す印を push が通った後に置き、push が断られたら rc=2 で枝を消さない（自己試験に場面）。report.sh: `issue list` に `--limit 1000`。runtime-nightly の issues の job は試験ごとに報告の失敗を受けて続け、最後に落とす。volume-pc.sh: build の失敗は「走らなかった」（rc=2）、重複は記録ごとの題名で数える。crash-restart.sh の重複の数は索引で構造上 0 になることを注記した
 - 判定: ADDRESSED（re-review 4 @73c285e6d0edc4a8b00b3dd49db24bbb1ce80491）
+- 判定: ADDRESSED（re-review 5 @c4b12b7b63833d49fe768ea2bfed5f54d933108c）
 
 ## settle_review（re-review 4 @73c285e）: 処置の直しが新しく壊したもの
 
@@ -325,3 +327,4 @@
 - 根拠: tools/runtime-tests/volume-pc.sh:224（re-review 4 の New Breakage。Minor）
 - kind: technical
 - 処置: fixed 6.1 —— tools/runtime-tests/volume-pc.sh: 判定の行を `verdict` に分け、観測が外れた回は「落ちた（送信の観測）」を段の行に出し、本文の合計の外れは「外れ:」の行に留める（rc=1）。観測が通って本文だけが外れた回だけ「走らなかった（作った本文の合計 …）」（rc=2）。self-test が 3 つの場合を `report.sh stage` に通して段の名前を確かめる
+- 判定: ADDRESSED（re-review 5 @c4b12b7b63833d49fe768ea2bfed5f54d933108c）
