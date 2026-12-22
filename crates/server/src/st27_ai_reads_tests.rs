@@ -5,7 +5,7 @@
 use axum::http::StatusCode;
 use serde_json::Value;
 
-use crate::ch38_stay_places_tests::{both, ok, register, stay_north, LAT, LON};
+use crate::ch38_stay_places_tests::{ok, register, stay_north, LAT, LON};
 use crate::st45_read_tests::World;
 
 const DAY: &str = "2026-11-05T00:00:00%2B09:00";
@@ -37,7 +37,7 @@ async fn st27_ai_reads_me_with_external_and_local_credentials() {
 #[tokio::test]
 async fn st27_ai_reads_derived_result_endpoints() {
     let w = World::new().await;
-    let external = both(&w).await;
+    let external = w.builtin("ashiato.ai-external").await;
     let cafe = register(&w, "カフェ", LAT, LON).await;
     stay_north(&w, "2026-11-05T09:00:00+09:00", 0.0).await;
 
@@ -53,7 +53,7 @@ async fn st27_ai_reads_derived_result_endpoints() {
 #[tokio::test]
 async fn st27_ai_reads_derived_result_endpoints_are_logged_separately() {
     let w = World::new().await;
-    let external = both(&w).await;
+    let external = w.builtin("ashiato.ai-external").await;
     register(&w, "カフェ", LAT, LON).await;
     stay_north(&w, "2026-11-05T09:00:00+09:00", 0.0).await;
 
