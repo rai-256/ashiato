@@ -465,10 +465,12 @@ impl SatelliteSession {
         }
         if !(200..300).contains(&status) {
             if body["error"] == "not_approved" {
-                let kind = kind
-                    .map(str::to_owned)
-                    .unwrap_or_else(|| "stay-places".to_owned());
-                return Err(anyhow::Error::new(NotApproved { kind }));
+                if let Some(kind) = kind {
+                    return Err(anyhow::Error::new(NotApproved {
+                        kind: kind.to_owned(),
+                    }));
+                }
+                bail!("{}", api_error(endpoint, None, &body, self.role));
             }
             bail!("{}", api_error(endpoint, kind, &body, self.role));
         }
@@ -625,7 +627,7 @@ impl SatelliteSession {
             if let Some(cursor) = &token.cursor {
                 params.push(("cursor", cursor.clone()));
             }
-            let body = self.get_endpoint("/satellite/v1/stay-places", &params, Some("place"))?;
+            let body = self.get_endpoint("/satellite/v1/stay-places", &params, None)?;
             let page = body["stays"].as_array().context("本体の stays が不正")?;
             let start_index = token
                 .last_id

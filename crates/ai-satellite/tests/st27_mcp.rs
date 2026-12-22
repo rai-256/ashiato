@@ -409,6 +409,28 @@ fn st27_tools_place_periods_propagates_mid_session_unauthorized() {
 }
 
 #[test]
+fn st27_tools_stay_places_reports_generic_unapproved_material() {
+    let test_server = server_responses(vec![
+        (
+            serde_json::json!({"satellite":{"id":"ashiato.ai-external","name":"外部 AI"},"api_versions":[]}),
+            200,
+        ),
+        (serde_json::json!({"error":"not_approved"}), 403),
+    ]);
+    let mut session =
+        ashiato_ai_satellite::connect(&test_server.url, "sat_TESTVALUE_0037").unwrap();
+    let response = session.dispatch(serde_json::json!({
+        "jsonrpc":"2.0", "id":1, "method":"tools/call",
+        "params":{"name":"stay_places","arguments":{"from":"2026-11-10"}}
+    }));
+    let message = response["result"]["content"][0]["text"].as_str().unwrap();
+    assert_eq!(
+        message,
+        "材料の種類（stay・place）のどれかが、この AI に承認されていない"
+    );
+}
+
+#[test]
 fn st27_tools_read_records_unauthorized_blocks_place_periods() {
     let test_server = server_responses(vec![
         (
@@ -1487,11 +1509,12 @@ fn st27_sum_site_visits_keeps_host_prefixes() {
 // Scenario: 1 日の様子は、承認されていない種類を承認されていないと書く
 fn st27_sum_day_reports_unapproved_material() {
     let me = serde_json::json!({"satellite":{"id":"ashiato.ai-external","name":"外部 AI"},"api_versions":[]});
+    let stay_id = "00000000-0000-0000-0000-000000000009";
     let empty = serde_json::json!({"records":[],"next_cursor":null});
     let test_server = server_responses(vec![
         (me, 200),
-        (empty.clone(), 200),
-        (serde_json::json!({"stays":[],"next_cursor":null}), 200),
+        (serde_json::json!({"records":[{"id":stay_id,"logical_source":"s01-stay","event_time":"2026-11-10T01:00:00Z","end_time":"2026-11-10T02:00:00Z"}],"next_cursor":null}), 200),
+        (serde_json::json!({"stays":[{"stay_id":stay_id,"place_id":"home","place_name":"自宅"}],"next_cursor":null}), 200),
         (empty.clone(), 200),
         (empty.clone(), 200),
         (empty.clone(), 200),
@@ -1521,6 +1544,10 @@ fn st27_sum_day_reports_unapproved_material() {
         true
     );
     assert!(result["result"]["structuredContent"]["data"]["subjective"]["records"].is_null());
+    assert_eq!(
+        result["result"]["structuredContent"]["data"]["places"],
+        serde_json::json!([{"place_name":"自宅","minutes":60,"days":1}])
+    );
     assert_eq!(
         result["result"]["structuredContent"]["data"]["material_counts"]["search-watch"],
         1
