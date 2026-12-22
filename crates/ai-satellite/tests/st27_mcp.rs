@@ -57,7 +57,7 @@ fn session_with_state(
 fn empty_tool_server() -> support::TestServer {
     let body = serde_json::json!({
         "satellite":{"id":"ashiato.ai-local","name":"ローカル AI"},
-        "api_versions":[], "records":[], "stays":[], "periods":[], "next_cursor":null
+        "api_versions":[], "records":[], "stays":[], "places":[], "next_cursor":null
     });
     server_responses((0..256).map(|_| (body.clone(), 200)).collect())
 }
@@ -381,7 +381,7 @@ fn st27_tools_derived_tools_are_listed() {
         ),
         (serde_json::json!({"stays":[stay]}), 200),
         (
-            serde_json::json!({"periods":[{"place_name":"カフェ","first_date":"2026-11-05","last_date":"2026-11-05","minutes":30}]}),
+            serde_json::json!({"since":"2026-11-05","places":[{"place_name":"カフェ","first_day":"2026-11-05","last_day":"2026-11-05","minutes":30}]}),
             200,
         ),
     ]);
@@ -401,7 +401,7 @@ fn st27_tools_derived_tools_are_listed() {
     }));
     assert_eq!(
         response["result"]["structuredContent"]["data"],
-        serde_json::json!({"periods":[{"place_name":"カフェ","first_date":"2026-11-05","last_date":"2026-11-05","minutes":30}]})
+        serde_json::json!({"since":"2026-11-05","places":[{"place_name":"カフェ","first_day":"2026-11-05","last_day":"2026-11-05","minutes":30}]})
     );
     assert_eq!(test_server.requests.join().unwrap().len(), 3);
 }
@@ -958,10 +958,9 @@ fn st27_local_tool_call_returns_no_records_when_log_fails() {
     }));
     assert_eq!(response["result"]["isError"], true);
     assert!(response["result"].get("data").is_none());
-    assert!(response["result"]["content"][0]["text"]
-        .as_str()
-        .unwrap()
-        .contains("手元のログに書けない"));
+    let response_text = serde_json::to_string(&response).unwrap();
+    assert!(response_text.contains("手元のログに書けない"));
+    assert!(!response_text.contains("r1"));
 }
 
 #[test]
@@ -970,7 +969,7 @@ fn st27_local_rating_call_log_omits_answer() {
     let server = {
         let body = serde_json::json!({
             "satellite":{"id":"ashiato.ai-local","name":"ローカル AI"},
-            "api_versions":[], "records":[], "stays":[], "periods":[], "next_cursor":null
+            "api_versions":[], "records":[], "stays":[], "places":[], "next_cursor":null
         });
         server_responses((0..25).map(|_| (body.clone(), 200)).collect())
     };
@@ -1077,7 +1076,7 @@ fn st27_local_rating_rejects_unknown_question_and_score() {
 fn st27_local_files_never_contain_read_record_contents() {
     let server = server_responses((0..256).map(|_| (serde_json::json!({
         "satellite":{"id":"ashiato.ai-local","name":"ローカル AI"},"api_versions":[],
-        "records":[{"id":"r1","payload":{"value":"ST27-PROBE-7f3a"}}],"stays":[],"periods":[],"next_cursor":null
+        "records":[{"id":"r1","payload":{"value":"ST27-PROBE-7f3a"}}],"stays":[],"places":[],"next_cursor":null
     }), 200)).collect());
     let state = tempfile::tempdir().unwrap();
     let mut session = session_with_state(&server, state.path());
@@ -1103,7 +1102,7 @@ fn st27_local_all_tools_use_only_authenticated_satellite_requests() {
     let server = {
         let body = serde_json::json!({
             "satellite":{"id":"ashiato.ai-local","name":"ローカル AI"},
-            "api_versions":[], "records":[], "stays":[], "periods":[], "next_cursor":null
+            "api_versions":[], "records":[], "stays":[], "places":[], "next_cursor":null
         });
         server_responses((0..25).map(|_| (body.clone(), 200)).collect())
     };
@@ -1187,19 +1186,21 @@ fn st27_local_continuation_log_offsets_are_cumulative() {
         })
     };
     let page = serde_json::json!({
-        "records":(0..450).map(record).collect::<Vec<_>>(),
+        "records":(0..1000).map(record).collect::<Vec<_>>(),
+        "next_cursor":"cursor-2"
+    });
+    let last_page = serde_json::json!({
+        "records":(1000..1300).map(record).collect::<Vec<_>>(),
         "next_cursor":null
     });
-    let server = server_responses(vec![
-        (me, 200),
-        (page.clone(), 200),
-        (page.clone(), 200),
-        (page, 200),
-    ]);
+    let mut responses = vec![(me, 200)];
+    responses.extend((0..6).map(|_| (page.clone(), 200)));
+    responses.push((last_page, 200));
+    let server = server_responses(responses);
     let state = tempfile::tempdir().unwrap();
     let mut session = session_with_state(&server, state.path());
     let mut next_page = None;
-    for id in 1..=3 {
+    for id in 1..=7 {
         let mut arguments = serde_json::json!({"kind":"location","from":"2026-11-10"});
         if let Some(token) = next_page.take() {
             arguments["next_page"] = token;
@@ -1217,10 +1218,138 @@ fn st27_local_continuation_log_offsets_are_cumulative() {
         .lines()
         .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
         .collect();
-    assert_eq!(logs.len(), 3);
+    assert_eq!(logs.len(), 7);
     assert!(logs[0]["args"].get("offset").is_none());
     assert_eq!(logs[1]["args"]["offset"], 200);
     assert_eq!(logs[2]["args"]["offset"], 400);
+    assert_eq!(logs[3]["args"]["offset"], 600);
+    assert_eq!(logs[4]["args"]["offset"], 800);
+    assert_eq!(logs[5]["args"]["offset"], 1000);
+    assert_eq!(logs[6]["args"]["offset"], 1200);
+}
+
+#[test]
+fn st27_local_returned_count_uses_contract_rows() {
+    let me = serde_json::json!({
+        "satellite":{"id":"ashiato.ai-local","name":"ローカル AI"},
+        "api_versions":[]
+    });
+    let place_periods = serde_json::json!({
+        "since":"2026-11-01",
+        "places":[{"place_id":"p1"},{"place_id":"p2"}]
+    });
+    let server = server_responses(vec![(me, 200), (place_periods, 200)]);
+    let state = tempfile::tempdir().unwrap();
+    let mut session = session_with_state(&server, state.path());
+    session.dispatch(serde_json::json!({
+        "jsonrpc":"2.0","id":1,"method":"tools/call",
+        "params":{"name":"place_periods","arguments":{}}
+    }));
+    let log: serde_json::Value = serde_json::from_str(
+        std::fs::read_to_string(state.path().join("calls.jsonl"))
+            .unwrap()
+            .trim(),
+    )
+    .unwrap();
+    assert_eq!(log["returned"], 2);
+}
+
+#[test]
+fn st27_local_stay_continuation_offset_is_cumulative() {
+    let me = serde_json::json!({
+        "satellite":{"id":"ashiato.ai-local","name":"ローカル AI"},
+        "api_versions":[]
+    });
+    let stay = |n: usize| {
+        serde_json::json!({
+            "stay_id": format!("stay-{n}"),
+            "place_kind": null,
+            "place_id": null,
+            "place_name": null
+        })
+    };
+    let page = serde_json::json!({
+        "stays": (0..1000).map(stay).collect::<Vec<_>>(),
+        "next_cursor":"cursor-2"
+    });
+    let last_page = serde_json::json!({
+        "stays": (1000..1300).map(stay).collect::<Vec<_>>(),
+        "next_cursor":null
+    });
+    let mut responses = vec![(me, 200)];
+    responses.extend((0..6).map(|_| (page.clone(), 200)));
+    responses.push((last_page, 200));
+    let server = server_responses(responses);
+    let state = tempfile::tempdir().unwrap();
+    let mut session = session_with_state(&server, state.path());
+    let mut next_page = None;
+    for id in 1..=7 {
+        let mut arguments = serde_json::json!({"from":"2026-11-10"});
+        if let Some(token) = next_page.take() {
+            arguments["next_page"] = token;
+        }
+        let response = session.dispatch(serde_json::json!({
+            "jsonrpc":"2.0","id":id,"method":"tools/call",
+            "params":{"name":"stay_places","arguments":arguments}
+        }));
+        assert_eq!(response["result"]["isError"], false, "{response}");
+        next_page = response["result"]["structuredContent"]["data"]
+            .get("next_page")
+            .cloned();
+    }
+    let logs: Vec<_> = std::fs::read_to_string(state.path().join("calls.jsonl"))
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .collect();
+    assert_eq!(logs.len(), 7);
+    for (index, expected) in [
+        None,
+        Some(200),
+        Some(400),
+        Some(600),
+        Some(800),
+        Some(1000),
+        Some(1200),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        match expected {
+            Some(offset) => assert_eq!(logs[index]["args"]["offset"], offset),
+            None => assert!(logs[index]["args"].get("offset").is_none()),
+        }
+    }
+}
+
+#[test]
+fn st27_local_day_returned_count_includes_returned_records() {
+    let me = serde_json::json!({
+        "satellite":{"id":"ashiato.ai-local","name":"ローカル AI"},
+        "api_versions":[]
+    });
+    let body = serde_json::json!({
+        "records":[{"id":"r1"}],
+        "stays":[],
+        "next_cursor":null
+    });
+    let mut responses = vec![(me, 200)];
+    responses.extend((0..15).map(|_| (body.clone(), 200)));
+    let server = server_responses(responses);
+    let state = tempfile::tempdir().unwrap();
+    let mut session = session_with_state(&server, state.path());
+    let response = session.dispatch(serde_json::json!({
+        "jsonrpc":"2.0","id":1,"method":"tools/call",
+        "params":{"name":"day","arguments":{"from":"2026-11-10"}}
+    }));
+    assert_eq!(response["result"]["isError"], false, "{response}");
+    let log: serde_json::Value = serde_json::from_str(
+        std::fs::read_to_string(state.path().join("calls.jsonl"))
+            .unwrap()
+            .trim(),
+    )
+    .unwrap();
+    assert_eq!(log["returned"], 10);
 }
 
 #[test]

@@ -187,12 +187,6 @@ fn tool_error(id: Value, message: &str) -> Value {
 }
 
 fn returned_count(name: &str, body: &Value) -> usize {
-    if name == "day" {
-        return ["places", "phone_apps", "pc_apps", "sites"]
-            .into_iter()
-            .map(|field| body[field].as_array().map_or(0, Vec::len))
-            .sum();
-    }
     let field = match name {
         "read_records" => "records",
         "stay_places" => "stays",
@@ -202,6 +196,17 @@ fn returned_count(name: &str, body: &Value) -> usize {
         "site_visits" => "sites",
         _ => "records",
     };
+    if name == "day" {
+        let top_level = ["places", "phone_apps", "pc_apps", "sites"]
+            .into_iter()
+            .map(|field| body[field].as_array().map_or(0, Vec::len))
+            .sum::<usize>();
+        let subjective = body["subjective"]["records"].as_array().map_or(0, Vec::len);
+        let material = body["material_counts"].as_object().map_or(0, |counts| {
+            counts.values().filter_map(Value::as_u64).sum::<u64>() as usize
+        });
+        return top_level + subjective + material;
+    }
     if name == "record_rating" {
         return 1;
     }
@@ -219,28 +224,58 @@ fn request_log_entry(endpoint: &str, params: &[(&str, String)]) -> Value {
     entry
 }
 
+#[derive(Clone, Copy, Debug)]
+enum LogErrorKind {
+    Unauthorized,
+    Unreachable,
+    PeriodLimit,
+    StalePage,
+    InvalidArguments,
+}
+
+#[derive(Debug)]
+struct ClassifiedError {
+    kind: LogErrorKind,
+    message: String,
+}
+
+impl fmt::Display for ClassifiedError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for ClassifiedError {}
+
+fn classified(kind: LogErrorKind, message: impl Into<String>) -> anyhow::Error {
+    anyhow::Error::new(ClassifiedError {
+        kind,
+        message: message.into(),
+    })
+}
+
+fn invalid_arguments(error: anyhow::Error) -> anyhow::Error {
+    anyhow::Error::new(ClassifiedError {
+        kind: LogErrorKind::InvalidArguments,
+        message: error.to_string(),
+    })
+}
+
 fn error_result_name(error: &anyhow::Error) -> &'static str {
     if not_approved_kind(error).is_some() {
         return "not_approved";
     }
-    let text = error.to_string();
-    if text.contains("資格情報が認められない") {
-        "unauthorized"
-    } else if text.contains("本体に届かない") {
-        "unreachable"
-    } else if text.contains("期間が上限") {
-        "period_limit"
-    } else if text.contains("続きのトークンが古い") {
-        "stale_page"
-    } else if text.contains("引数")
-        || text.contains("ありません")
-        || text.contains("不正")
-        || text.contains("範囲")
-        || text.contains("知らない問い")
+    match error
+        .chain()
+        .find_map(|cause| cause.downcast_ref::<ClassifiedError>())
+        .map(|error| error.kind)
     {
-        "invalid_arguments"
-    } else {
-        "error"
+        Some(LogErrorKind::Unauthorized) => "unauthorized",
+        Some(LogErrorKind::Unreachable) => "unreachable",
+        Some(LogErrorKind::PeriodLimit) => "period_limit",
+        Some(LogErrorKind::StalePage) => "stale_page",
+        Some(LogErrorKind::InvalidArguments) => "invalid_arguments",
+        None => "error",
     }
 }
 
@@ -328,12 +363,16 @@ fn connect_inner(
         &agent,
         &format!("{}/satellite/v1/me", server.trim_end_matches('/')),
         credential,
-    )?;
+    )
+    .map_err(|_| classified(LogErrorKind::Unreachable, "本体に届かない"))?;
     if status == 401 {
-        bail!("資格情報が認められない");
+        return Err(classified(
+            LogErrorKind::Unauthorized,
+            "資格情報が認められない",
+        ));
     }
     if !(200..300).contains(&status) {
-        bail!("本体に届かない");
+        return Err(classified(LogErrorKind::Unreachable, "本体に届かない"));
     }
     let satellite = &body["satellite"];
     let identifier = satellite["id"]
@@ -369,7 +408,10 @@ struct PageToken {
     cursor: Option<String>,
     last_time: Option<String>,
     last_id: Option<String>,
+    /// AI に返した累計件数。`page_offset` とは別に保持する。
     offset: usize,
+    /// 現在の本体ページ内での位置。
+    page_offset: usize,
 }
 
 fn hex_encode(bytes: &[u8]) -> String {
@@ -544,7 +586,10 @@ impl SatelliteSession {
 
     fn call_tool(&mut self, name: &str, args: &Value) -> anyhow::Result<Value> {
         if self.revoked {
-            bail!("資格情報が認められない");
+            return Err(classified(
+                LogErrorKind::Unauthorized,
+                "資格情報が認められない",
+            ));
         }
         match name {
             "whoami" => self.get_endpoint("/satellite/v1/me", &[], None),
@@ -562,14 +607,26 @@ impl SatelliteSession {
     }
 
     fn record_rating(&self, args: &Value) -> anyhow::Result<Value> {
-        let question = args["question"].as_str().context("question がありません")?;
-        let answer = args["answer"].as_str().context("answer がありません")?;
-        let score = args["score"].as_i64().context("score がありません")?;
+        let question = args["question"]
+            .as_str()
+            .ok_or_else(|| classified(LogErrorKind::InvalidArguments, "question がありません"))?;
+        let answer = args["answer"]
+            .as_str()
+            .ok_or_else(|| classified(LogErrorKind::InvalidArguments, "answer がありません"))?;
+        let score = args["score"]
+            .as_i64()
+            .ok_or_else(|| classified(LogErrorKind::InvalidArguments, "score がありません"))?;
         if question_text(question).is_none() {
-            bail!("知らない問いです");
+            return Err(classified(
+                LogErrorKind::InvalidArguments,
+                "知らない問いです",
+            ));
         }
         if !(1..=5).contains(&score) {
-            bail!("点は 1 から 5 の範囲で指定してください");
+            return Err(classified(
+                LogErrorKind::InvalidArguments,
+                "点は 1 から 5 の範囲で指定してください",
+            ));
         }
         let entry = json!({
             "at": Utc::now().to_rfc3339(),
@@ -647,10 +704,13 @@ impl SatelliteSession {
             &endpoint_url(&self.server, endpoint, params),
             &self.credential,
         )
-        .context("本体に届かない")?;
+        .map_err(|_| classified(LogErrorKind::Unreachable, "本体に届かない"))?;
         if status == 401 {
             self.revoked = true;
-            bail!("資格情報が認められない");
+            return Err(classified(
+                LogErrorKind::Unauthorized,
+                "資格情報が認められない",
+            ));
         }
         if !(200..300).contains(&status) {
             if body["error"] == "not_approved" {
@@ -674,21 +734,29 @@ impl SatelliteSession {
     }
 
     fn read_records(&mut self, args: &Value) -> anyhow::Result<Value> {
-        let kind = args["kind"].as_str().context("kind がありません")?;
-        let from_arg = args["from"].as_str().context("from がありません")?;
-        let (from, to) = normalize_period(from_arg, args["to"].as_str())?;
+        let kind = args["kind"]
+            .as_str()
+            .ok_or_else(|| classified(LogErrorKind::InvalidArguments, "kind がありません"))?;
+        let from_arg = args["from"]
+            .as_str()
+            .ok_or_else(|| classified(LogErrorKind::InvalidArguments, "from がありません"))?;
+        let (from, to) =
+            normalize_period(from_arg, args["to"].as_str()).map_err(invalid_arguments)?;
         let max_days = allowed_period_days(kind);
         if DateTime::parse_from_rfc3339(&to)? - DateTime::parse_from_rfc3339(&from)?
             > chrono::Duration::days(max_days)
         {
-            bail!("期間が上限の {max_days} 日を越えています");
+            return Err(classified(
+                LogErrorKind::PeriodLimit,
+                format!("期間が上限の {max_days} 日を越えています"),
+            ));
         }
         let supplied = args["next_page"].as_str();
         let mut token = match supplied {
             Some(text) if !self.page_tokens.iter().any(|known| known == text) => {
-                bail!("続きのトークンが古い")
+                return Err(classified(LogErrorKind::StalePage, "続きのトークンが古い"));
             }
-            Some(text) => decode_page_token(text)?,
+            Some(text) => decode_page_token(text).map_err(invalid_arguments)?,
             None => PageToken {
                 endpoint: "/satellite/v1/records".into(),
                 kind: Some(kind.into()),
@@ -698,6 +766,7 @@ impl SatelliteSession {
                 last_time: None,
                 last_id: None,
                 offset: 0,
+                page_offset: 0,
             },
         };
         if token.endpoint != "/satellite/v1/records"
@@ -705,7 +774,10 @@ impl SatelliteSession {
             || token.from != from
             || token.to != to
         {
-            bail!("続きのトークンがこの要求のものではありません");
+            return Err(classified(
+                LogErrorKind::InvalidArguments,
+                "続きのトークンがこの要求のものではありません",
+            ));
         }
         let mut records = Vec::new();
         loop {
@@ -762,8 +834,10 @@ impl SatelliteSession {
                     token.last_time = last["event_time"].as_str().map(str::to_owned);
                     token.last_id = last["id"].as_str().map(str::to_owned);
                     token.offset += records.len();
+                    token.page_offset = last_index.map_or(0, |index| index + 1);
                 } else if let Some(cursor) = body["next_cursor"].as_str() {
                     token.offset += records.len();
+                    token.page_offset = 0;
                     token.cursor = Some(cursor.to_owned());
                     token.last_time = None;
                     token.last_id = None;
@@ -784,19 +858,25 @@ impl SatelliteSession {
     }
 
     fn stay_places(&mut self, args: &Value) -> anyhow::Result<Value> {
-        let from_arg = args["from"].as_str().context("from がありません")?;
-        let (from, to) = normalize_period(from_arg, args["to"].as_str())?;
+        let from_arg = args["from"]
+            .as_str()
+            .ok_or_else(|| classified(LogErrorKind::InvalidArguments, "from がありません"))?;
+        let (from, to) =
+            normalize_period(from_arg, args["to"].as_str()).map_err(invalid_arguments)?;
         if DateTime::parse_from_rfc3339(&to)? - DateTime::parse_from_rfc3339(&from)?
             > chrono::Duration::days(366)
         {
-            bail!("期間が上限の 366 日を越えています");
+            return Err(classified(
+                LogErrorKind::PeriodLimit,
+                "期間が上限の 366 日を越えています",
+            ));
         }
         let supplied = args["next_page"].as_str();
         let mut token = match supplied {
             Some(text) if !self.page_tokens.iter().any(|known| known == text) => {
-                bail!("続きのトークンが古い")
+                return Err(classified(LogErrorKind::StalePage, "続きのトークンが古い"));
             }
-            Some(text) => decode_page_token(text)?,
+            Some(text) => decode_page_token(text).map_err(invalid_arguments)?,
             None => PageToken {
                 endpoint: "/satellite/v1/stay-places".into(),
                 kind: None,
@@ -806,10 +886,14 @@ impl SatelliteSession {
                 last_time: None,
                 last_id: None,
                 offset: 0,
+                page_offset: 0,
             },
         };
         if token.endpoint != "/satellite/v1/stay-places" || token.from != from || token.to != to {
-            bail!("続きのトークンがこの要求のものではありません");
+            return Err(classified(
+                LogErrorKind::InvalidArguments,
+                "続きのトークンがこの要求のものではありません",
+            ));
         }
         let mut stays = Vec::new();
         loop {
@@ -830,7 +914,7 @@ impl SatelliteSession {
                 })
                 .unwrap_or_else(|| {
                     if last_id.is_some() {
-                        token.offset.saturating_sub(1).min(page.len())
+                        token.page_offset.min(page.len())
                     } else {
                         0
                     }
@@ -843,10 +927,16 @@ impl SatelliteSession {
                     if has_more_in_page {
                         token.last_id = stay["stay_id"].as_str().map(str::to_owned);
                         token.offset += stays.len();
+                        // If the last id vanished between requests, begin at the
+                        // previous page position. This preserves the first
+                        // surviving row after a deletion without using the
+                        // cumulative offset as a page-local index.
+                        token.page_offset = index;
                     } else if let Some(cursor) = next_cursor {
                         token.cursor = Some(cursor.to_owned());
                         token.last_id = None;
                         token.offset += stays.len();
+                        token.page_offset = 0;
                     } else {
                         return Ok(json!({"stays": stays}));
                     }
@@ -864,6 +954,7 @@ impl SatelliteSession {
                 Some(cursor) => {
                     token.cursor = Some(cursor.to_owned());
                     token.last_id = None;
+                    token.page_offset = 0;
                 }
                 None => return Ok(json!({"stays": stays})),
             }
@@ -871,16 +962,22 @@ impl SatelliteSession {
     }
 
     fn place_periods(&mut self) -> anyhow::Result<Value> {
-        self.get_endpoint("/satellite/v1/place-periods", &[], Some("place"))
+        self.get_endpoint("/satellite/v1/place-periods", &[], Some("stay・place"))
     }
 
     fn period_with_limit(&self, args: &Value, limit: i64) -> anyhow::Result<(String, String)> {
-        let from_arg = args["from"].as_str().context("from がありません")?;
-        let (from, to) = normalize_period(from_arg, args["to"].as_str())?;
+        let from_arg = args["from"]
+            .as_str()
+            .ok_or_else(|| classified(LogErrorKind::InvalidArguments, "from がありません"))?;
+        let (from, to) =
+            normalize_period(from_arg, args["to"].as_str()).map_err(invalid_arguments)?;
         if DateTime::parse_from_rfc3339(&to)? - DateTime::parse_from_rfc3339(&from)?
             > chrono::Duration::days(limit)
         {
-            bail!("期間が上限の {limit} 日を越えています");
+            return Err(classified(
+                LogErrorKind::PeriodLimit,
+                format!("期間が上限の {limit} 日を越えています"),
+            ));
         }
         Ok((from, to))
     }
