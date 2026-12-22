@@ -37,28 +37,6 @@ decision=$(plan)
 . tools/ports.sh
 tools/env-init.sh     # `.env` が無い worktree（下流で新しく作ったもの）でも DB を起動できるように
 
-# workspace 全体の Rust 試験には ST31 の rest-server 通しも含まれる。CI は別段で起こすが、
-# `scripts/verify-run` はこの準備だけを呼ぶため、同じ環境をここで用意する。試験専用の値は
-# `$TMPDIR` の環境ファイルに置き、開発・起動用の `.env` は書き換えない。
-st31_tmp="${ASHIATO_ST31_VERIFY_TMP:-}"
-st31_tmp_created=0
-if [[ -z "$st31_tmp" ]]; then
-  st31_tmp="$(mktemp -d "${TMPDIR:-/tmp}/ashiato2-st31-${ASHIATO_REST_PORT}.XXXXXX")"
-  st31_tmp_created=1
-else
-  mkdir -p "$st31_tmp"
-fi
-st31_cleanup_on_failure() {
-  local rc=$?
-  if ((rc != 0)); then
-    TMPDIR="$st31_tmp" ASHIATO_ST31_OFFSITE_ROOT="$st31_tmp/work" tools/st31-offsite-env.sh down >/dev/null 2>&1 || true
-    ((st31_tmp_created == 0)) || rm -rf -- "$st31_tmp"
-  fi
-  return "$rc"
-}
-trap st31_cleanup_on_failure EXIT
-TMPDIR="$st31_tmp" ASHIATO_ST31_OFFSITE_ROOT="$st31_tmp/work" tools/st31-offsite-env.sh up >/dev/null
-
 # 切った接続の 1 行（design D3）。動いている DB の client backend（この問い合わせ自身を除く）を出所ごとに数える。問えなければ 0。
 # 出所（application_name）は空白やカンマを含みうるので、タブで区切る
 cut_line() {

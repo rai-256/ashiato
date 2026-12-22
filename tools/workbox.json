@@ -39,8 +39,5 @@
   "agent_memory": "4g",
   "docker_images": [
     "postgres:17-alpine"
-  ],
-  "rw": [
-    "~/.cache/ashiato2"
   ]
 }
