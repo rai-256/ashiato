@@ -1,0 +1,46 @@
+{
+  "status": "accepted",
+  "digest": "ea9ed1090bf4c26ec2569c827a6a87f25a515f43911db0b5164e6ef8626e9869",
+  "head": "6bbdf8abcb68ef52440f6b28f3bcf3aa91e74986",
+  "answers": "deep-answers-1.txt",
+  "picked": "合意する",
+  "notes": [],
+  "at": "2026-12-22T03:54:15Z",
+  "minor_accepted": [
+    {
+      "id": "IMP-01",
+      "severity": "medium",
+      "title": "期間の上限は 1 回ごとで、分けて呼ぶと台帳に積み上がる"
+    },
+    {
+      "id": "IMP-02",
+      "severity": "medium",
+      "title": "採点の記録は PC にだけあり、PC を失うと 6 か月ごとに比べる材料も失う"
+    },
+    {
+      "id": "IMP-03",
+      "severity": "medium",
+      "title": "1 年より前に登録したきりの場所は、(a) で「不足: place」になる"
+    },
+    {
+      "id": "IMP-04",
+      "severity": "low",
+      "title": "外部 AI の承認の列には、10 問のどれにも subjective が並ぶ"
+    },
+    {
+      "id": "IMP-05",
+      "severity": "medium",
+      "title": "携帯のアプリの時間が、粒度と育ち途中の箱を重ねて足し、何倍にもなる"
+    },
+    {
+      "id": "IMP-06",
+      "severity": "medium",
+      "title": "(a) の「揃っている」は、AI が実際に読める範囲より広い"
+    },
+    {
+      "id": "IMP-07",
+      "severity": "low",
+      "title": "QS-2・QS-6・QS-9 は、この Story の後も「不足」と出る"
+    }
+  ]
+}
