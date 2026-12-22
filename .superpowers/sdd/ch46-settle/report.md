@@ -279,3 +279,62 @@
 ### R25
 - 変えたもの: 自己試験の見出し 3 つ（と足した 1 つ）を `echo '== 場面: …'` にした（`Scenario:` の語を使わない）。
 - 走らせたもの: `python3 scripts/check_scenarios.py .` → `scenarios: OK`。出力のうち `sandbox-upgrade-local` を含む行は 0 件。
+
+## settle（R26〜R30。2026-12-22）
+
+コードの直しは 60c7a99。処置の記録と証跡は次の commit。
+
+### R26
+- 変えたもの: `volume_backlog.rs` は raw の長さ（`serde_json::to_string(&payload)`）を目標に埋める（`fill_title`）。`volume-pc.sh` は DB の `sum(octet_length(raw::text))` を出し、`PC_DAY_BYTES × 22` の 0.8〜1.25 倍から外れたら rc=2。前の環境の `PC_DAY_BYTES` は量のファイルを読む前に消す。design D19 に「1 件の本文」の定義を書いた。
+- 途中の訂正: はじめは raw を jsonb とみなし、`::text` の空白を足して数える formatter を書いた。手元の 220 件の実走で `body=461560`（目標 463100。1 件 7 バイト短い）になり、DB を見ると `core.event.raw` は text（移行 202609092315_raw_text）だった。そこで素の直列化の長さに直した。
+- 走らせたもの:
+  - `cargo test -p ashiato-collector-windows --example volume_backlog` → 2 passed。`cargo clippy --examples -D warnings` → rc=0。
+  - 手元の本物の DB で 220 件（P50 450・P95 980・MAX 17,000・PC_DAY_BYTES 21,050）→ `sent=220 db_rows=220 duplicate=0 413=0 left=0 body=463100`、rc=0（期待 22×17,000 + 198×450 = 463,100 と一致）。
+  - 壊して確かめた: PC_DAY_BYTES を 2 倍（42,100）にすると `走らなかった（作った本文の合計 463100 が…合わない）`、`試験の rc=2`。
+  - CI（run 50983065783）: `sent=160000 db_rows=160000 duplicate=0 413=0 left=0 body=79969040`、`試験の rc=0`（81,400,000 の 0.98 倍）。
+
+### R27
+- `tools/runtime-tests/evidence-run.sh ch46-settle-r27` を 60c7a99 で走らせた → `url=https://github.com/rai-256/ashiato/actions/runs/50983065783 conclusion=failure failed-stage=crash-restart`、rc=1。一時の枝 `runtime-check/ch46-settle-r27` は消えた（残っている `runtime-check/ch45-place2` は別の change のもの）。
+- job の時間:
+
+  | job | 時間 | 結果 |
+  |---|---|---|
+  | volume-pc | 23 分 27 秒 | 通った |
+  | volume-android（290,000 件） | 19 分 13 秒 | 通った（`OK (1 test)`。印 #553 は「再現しなかった」） |
+  | volume-android-reach（2,000 件） | 8 分 43 秒 | 通った |
+  | crash-restart | 36 分 21 秒 | 落ちた |
+
+- volume-pc は上限の 60 分に収まったので、上限と組み立ては変えていない。
+- **crash-restart の落ち（未解決）**:
+  - 場面は「送信の最中に PC の収集アプリを強制終了し、すぐ起こしても記録が続く」。出力は `控え=617 識別子で DB に無い=2 内容でも無い=2 重複=0 置き場に残る=0`。
+  - DB に無いのは `id=70514fe4-… kind=visit` と `id=ecb092d2-… kind=profiles` の 2 件。
+  - 同じ場面は 553241a90（run 50923321244）と 161e3d90c（run 50915438119）では通っている。この settle が crash-restart.sh に足したのは注記だけ。
+  - job のログは伏せ字のため成果物に入れない作りで、2 件がサーバに断られた（破棄の報告）のか、強制終了で消えたのかは決められない。製品のコードはこの change の範囲の外なので、直していない。判定の席に返す。
+- ci.yml の chain の段: ci.yml は PR と main の push でしか起きない。手元で `RUNTIME_TESTS_CI_CHAIN=1 tools/runtime-tests/self-test-all.sh` → rc=0（112 秒）。
+- verify-run で走らせ直して evidence.jsonl に記録したもの: 2.1・3.1・3.2・3.3・9.1・10.3・11.1・8.1 は PASS。4.2・4.3・6.1・7.1 は下の「verify-run」の節。
+
+### R28
+- 変えたもの: `installed_version`（Sandbox の中で `ashiato-server.exe --version`）・`zip_version`・`upgrade_version_ok` を足した。`run_upgrade` は更新の前の版を控え、前の版が今の版と同じなら rc=2 にする。更新の後に読んだ版が今の版で、前と違わなければ rc=1。
+- 自己試験に、偽の Sandbox で更新の経路を通す 3 つの場面を足した: 通る・前の版のまま落ちる・wrap-error: で落ちる。
+- 走らせたもの:
+  - `sandbox-install.sh --self-test` → `OK`（63 秒）。
+  - 壊して確かめた: 版の検査を `:` にすると `NG: 前の版のままを通した（rc=0）`、wrap-error の grep を外すと `NG: wrap-error: を通した（rc=0）`。
+  - 本物の Windows Sandbox: `build-pc.sh` で配る zip と `--test-build 0.0.3` を組み、`sandbox-install.sh --no-report --path both …` を走らせた → `fresh: 通った`・`upgrade: 通った`、rc=0。`version.out` は before=0.12.0・after=0.0.3・want=0.0.3。
+
+### R29
+- summary の 4 か所に見出しと区切りの行を足した。携帯の job の `bash -c` の 1 行は、取り出して手元で走らせ（試験は true に置き換えた）、3 行の表と xfail の 4 欄の表が出ることを確かめた。
+- 途中で引用を直した: 一度 `\"` を全体に置換し、crash-restart の Python の `"raw": "{\"runtime\":true}"` まで崩したので、その行を戻した。差分で確かめ済み。
+- `xfail.sh --self-test` → OK。`check-workflow.sh runtime-nightly.yml` → rc=0。§5.5 を書き直した。
+
+### R30
+- guard.sh: `--self-test` → OK。pattern を元に戻すと `expected rc=3, got rc=0` で落ちる。落ちた回も一時の置き場が残らないことを確かめた（残っていた `ashiato-runtime-guard.QlnQdX` は 10:45 のもので、この回より前）。
+- volume-android.sh `--self-test` → OK。verify-prep-note.sh `--self-test` → OK（前の `2>&1` なら、標準エラーの混ざった出力で 1 つ目の比べが落ちる）。
+- evidence-run.sh `--self-test` → OK（push が断られたら rc=2 で、`--delete` を呼ばない）。report.sh `--self-test` → OK（呼び方の比べに `--limit 1000` を入れた）。
+- issues の job: run を取り出し、偽の report.sh（volume-pc だけ失敗）で走らせた → 4 つとも報告し、`::error::volume-pc の報告に失敗` を出して rc=1。
+- sandbox-install.sh: 網の残る場面と、repo の外から選ぶ場面を自己試験に足した。本物の Sandbox で `net=False`。
+- volume-pc.sh `--self-test` → OK。crash-restart.sh `--self-test` → OK。`self-test-all.sh` → rc=0。`check_scenarios.py` → OK（warn はこの change の外の 1 件だけ）。
+
+### verify-run（本文の検証）
+- 6.1: `scripts/verify-run 6.1` → PASS。手元の本物の量で `sent=160000 db_rows=160000 duplicate=0 413=0 left=0 body=79969040`、`試験の rc=0`、2,317 秒。ログは `.superpowers/sdd/logs/20261222-152017-evidence-6.1-1-7740f6-v8izh7w__.log`。
+- 2.1・3.1・3.2・3.3・9.1・10.3・11.1・8.1 → PASS。
+- 4.2・4.3（`--command 'tools/runtime-tests/sandbox-install.sh --self-test'`）と 7.1: 1 回目は、絞った検証の後に code.md を書き換えて木が変わったため BLOCKED になった。処置の記録を commit した後に走らせ直す（結果は次の追記）。
