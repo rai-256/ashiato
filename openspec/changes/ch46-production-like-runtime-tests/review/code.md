@@ -110,3 +110,33 @@
 - 結論: 不一致（13 件。R1〜R13）。重いのは R1（更新経路が今の HEAD で落ちる）・R2（携帯の量の試験が判定まで届かない）・R3（CI の `chain` が揺れる）・R4（Scenario の検査が落ちる）・R5（確認バッチの失敗が受け皿に届かない）
 - 確かめた範囲: `tools/runtime-tests/` の自己試験と tasks の検証コマンド（下の「見ていない範囲」を除く）、今の HEAD の zip での本物の Windows Sandbox（2 つの経路）、290,000 件での本物のエミュレータ、CI の run 5 件の結論と artifact、量と SID の再計算、複製の上で壊した確認、偽の `gh` と偽の hook での受け皿の経路
 - 見ていない範囲: 160,000 件の `volume-pc.sh`（証跡の PASS 1,685 秒を読んだだけ。CI の runner で 60 分に収まるかも未確認）、main の取り込みの後の木での `crash-restart.sh`（Windows の runner が要る。最後の緑は取り込み前の 553241a90）、戻した版 7 件の取り直し、6.1 と 7.1 の「絞った検証」、予定の起動の夜間 run と本物の受け皿への起票、`verify-prep.sh` の通し
+
+## security review（2273dfd..ca44639）
+
+見た経路: 配る物（サーバ・画面・インストーラ・収集アプリの本体・移行・依存）→ 差分 0 ファイル。新しい API・画面・待ち受け・依存は無い（4）
+- 本番の写し → `stats.sh` → 使い捨ての DB → 画面と JSON。出るのは源の名前・数・日付だけ（3）。DB の口と後始末は R14・R15（4）
+- 統計の丸める前の数 → repo の履歴。1,000 以上の 33 個を取り込みの commit を除く全 commit の差分と照合し、0 件（4）
+- 試験の結果 → `report.sh` → 公開の issue。本文は試験名・段・種類・リンクの 4 行だけ（自己試験 rc=0。4）
+- `crash-restart` → 公開の Actions のログ。run 50923321244 のログで、DB の URL の合言葉と API の合言葉は `***`。落ちたときに出る記録は時刻と種別だけで題は出ない（後の文は 3）
+- `runtime-nightly.yml` の権限 → 全体は `contents: read`、`issues: write` は予定の起動の job だけ。secrets の参照は無い（2）
+- PR の CI の zip → `sandbox-prs.sh` → 網を切った Sandbox → 結果の行。確認手順書へは決まった形の行だけを写す（3）
+- `env-hook.sh` の網の分岐 → `Disable` のときだけ塞ぐ段を飛ばす。設定するのは `sandbox-install.sh` だけ。既定の経路の自己試験は rc=0（4）
+- 本番のサービスがある PC → `install-check.sh`・`soak-install.sh` → rc=3 で何も入れない（偽の `sc.exe` での自己試験。4）
+安全の決め手: 配る物のソース・移行・依存・組み立ての台本に差分が無いので、利用者に届く版の認可と待ち受けは変わらない —— 確かさ 4。`git diff --name-only 2273dfdd7..HEAD -- 'crates/*/src' 'crates/*/Cargo.toml' 'crates/*/build.rs' Cargo.toml Cargo.lock web migrations collector-android/app/src/main 'collector-android/**/*.kts' '*.lockfile' docker-compose.yml compose.yaml tools/release/package.sh tools/release/build.sh` → 0 行。`check-private.sh`・`check-secrets.sh`・`check-log-private.sh`・`check-db-secret.sh` は rc=0。残る危険は、この PC の上で本番の写しを開く `stats.sh` に集まる
+見ていない範囲: 本物の Windows Sandbox で網が切れているか（設定の行と自己試験だけ）、基底の写し（`db/` のある形）を戻した DB に外から届くか、過去の夜間以外の run のログ、Android のエミュレータの artifact の中身
+
+## R14. 統計の間、本番の写しを戻した DB に、同じ PC の別のコンテナやプロセスから推測できる合言葉で入れる
+- 成果物: tools/runtime-tests/stats.sh（`start_database`）
+- 根拠: 合言葉は `stats-password-$$`（70 行目）、コンテナの名前も同じ番号（71 行目）で、74 行目の `docker run` は網を指定しないので既定の bridge に載る / 偽の写しで `stats.sh` を走らせ、その間に別のコンテナから `PGPASSWORD=stats-password-<番号> psql -h <コンテナの IP> -U postgres` で `select raw from core.event` を打つと、記録の本文 `{"body": "FAKE-RECORD-BODY"}` が読めた。同じ起こし方の空の DB には、ホストからも TCP の 5432 がつながった / 名前を見られなくても、番号は最大 4,194,304 通り（`pid_max`）しか無い / 届くのは同じ PC の中だけで、外の網への公開は無い（`-p` が無い）。`stats.sh` は「数と日付だけを出す」約束だが、この口からは記録の全部が読める（確かさ 4）
+- kind: technical
+- loss: exported
+- 提案: `docker run` の 3 か所に `--network none` を付ける（台本は `docker exec` と `docker cp` しか使わない。`--network none` の `postgres:17` で `docker exec … psql` が通ることは確かめた）。合言葉は `openssl rand -hex 24` にする。自己試験で、コンテナの網が `none` であることを見る
+
+## R15. 統計を強制終了すると、本番の写しを戻した DB が動いたまま残り、次の実行も片付けず知らせない
+- 成果物: tools/runtime-tests/stats.sh（`cleanup`・`run_stats`）
+- 根拠: 後始末は EXIT の trap だけ（16〜23 行目）。偽の写しで走らせて `kill -KILL` すると、コンテナ `ashiato-runtime-stats-<番号>` が動いたまま、同じ名前の volume と一緒に残り、`docker exec … select raw` で記録の本文が読めた。続けて `stats.sh` をもう 1 回走らせると rc=0 で終わり、前の分は残ったままだった / `kill -TERM` では rc=143 で両方消えた / 消す命令は `|| true` で、失敗しても何も出ない（17・18 行目）/ 残った写しには、後で本番から削除した記録も入ったままになる。R14 の口も開いたままになる / いまこの PC に残りは無い（`docker ps -a` と `docker volume ls` で 0 件。確かさ 4）
+- kind: technical
+- loss: exported
+- 提案: `run_stats` の最初に、前の実行の残り（同じ接頭辞で、番号のプロセスが生きていないもの）を消す。終わりに消えたことを確かめ、残れば名前を出して rc を 0 以外にする。自己試験に `kill -KILL` の後の実行を足す
+
+範囲外: なし
