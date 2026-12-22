@@ -100,7 +100,7 @@
 
 ## Task 8: AI の資格情報で `GET /satellite/v1/me` と導いた結果のエンドポイントを読む試験（D14）
 
-- [ ] 8.1 `crates/server/src/st27_ai_reads_tests.rs`（名前は `st27_ai_reads_` で始める）に Scenario `AI の資格情報で、自分が誰かを確かめるエンドポイントを読める`・`AI の資格情報で、導いた結果のエンドポイントを読める`・`AI の資格情報で導いた結果を読むと、台帳にエンドポイントごとの行が残る` を置く（材料は CH38 の試験の作り方に揃える。台帳の行はエンドポイントの列で見る）。
+- [x] 8.1 `crates/server/src/st27_ai_reads_tests.rs`（名前は `st27_ai_reads_` で始める）に Scenario `AI の資格情報で、自分が誰かを確かめるエンドポイントを読める`・`AI の資格情報で、導いた結果のエンドポイントを読める`・`AI の資格情報で導いた結果を読むと、台帳にエンドポイントごとの行が残る` を置く（材料は CH38 の試験の作り方に揃える。台帳の行はエンドポイントの列で見る）。
   あわせて、AI の資格情報で `GET /question-set` が 403 になることを確かめる（印なし）。CH48 の試験（`ch48_`）が今のまま通ること
   検証: `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server st27_ai_reads_ && test "$(cargo test -p ashiato-server st27_ai_reads_ -- --list 2>/dev/null | grep -c ": test$")" -ge 4'` rc=0 /
   `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server ch48_ && test "$(cargo test -p ashiato-server ch48_ -- --list 2>/dev/null | grep -c ": test$")" -ge 5'` rc=0
