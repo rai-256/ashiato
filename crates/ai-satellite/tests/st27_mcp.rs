@@ -1317,9 +1317,11 @@ fn st27_continuation_logs_keep_each_period_offset() {
         .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
         .collect();
     assert_eq!(logs.len(), 4);
+    assert_eq!(logs[2]["args"]["kind"], "subjective");
     assert_eq!(logs[2]["args"]["from"], "2026-11-11");
     assert_eq!(logs[2]["args"]["offset"], 200);
     assert_eq!(logs[2]["returned"], 200);
+    assert_eq!(logs[3]["args"]["kind"], "subjective");
     assert_eq!(logs[3]["args"]["from"], "2026-11-10");
     assert_eq!(logs[3]["args"]["offset"], 200);
     assert_eq!(logs[3]["returned"], 200);
