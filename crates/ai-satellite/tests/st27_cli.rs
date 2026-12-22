@@ -293,7 +293,7 @@ fn st27_cli_rejects_broad_credential_permissions() {
         dir.path().join("ashiato-ai/default.credential"),
         fs::Permissions::from_mode(0o644),
     )
-    .unwrap();
+    .expect("set credential permissions");
     let (listener, server) = make_listener();
     let output = run(&["serve", "--server", &server], None, dir.path());
     assert!(!output.status.success());

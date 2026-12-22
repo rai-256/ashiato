@@ -16,6 +16,9 @@ pub fn mcp_tool_names() -> Vec<&'static str> {
 
 /// MCP の状態を持たない要求を JSON-RPC の応答へ変換する。
 pub fn mcp_dispatch(request: Value) -> Value {
+    if request.get("id").is_none() {
+        return Value::Null;
+    }
     let id = request.get("id").cloned().unwrap_or(Value::Null);
     let method = request.get("method").and_then(Value::as_str).unwrap_or("");
     match method {
@@ -41,7 +44,11 @@ pub fn mcp_dispatch(request: Value) -> Value {
             "result":{"tools":[{"name":"whoami","description":"役と衛星の名前を確かめる","inputSchema":{"type":"object","properties":{},"additionalProperties":false}}]}
         }),
         "prompts/list" => json!({"jsonrpc":"2.0", "id":id, "result":{"prompts":[]}}),
-        "prompts/get" => tool_error(id, "そのプロンプトはありません"),
+        "prompts/get" => json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "error": {"code": -32602, "message": "そのプロンプトはありません"}
+        }),
         "tools/call" => {
             let name = request["params"]["name"].as_str().unwrap_or("");
             if name == "whoami" {
@@ -50,7 +57,9 @@ pub fn mcp_dispatch(request: Value) -> Value {
                 tool_error(id, "そのツールはありません")
             }
         }
-        _ => json!({"jsonrpc":"2.0", "id":id, "error":{"code":-32601,"message":"Method not found"}}),
+        _ => {
+            json!({"jsonrpc":"2.0", "id":id, "error":{"code":-32601,"message":"Method not found"}})
+        }
     }
 }
 
@@ -107,7 +116,10 @@ fn get_json(agent: &ureq::Agent, url: &str, credential: &str) -> anyhow::Result<
         .call()
         .with_context(|| "本体に届かない")?;
     let status = response.status().as_u16();
-    let body = response.into_body().read_to_string().context("本体の応答を読めない")?;
+    let body = response
+        .into_body()
+        .read_to_string()
+        .context("本体の応答を読めない")?;
     let value = serde_json::from_str(&body).context("本体の応答が JSON ではない")?;
     Ok((status, value))
 }
@@ -127,7 +139,9 @@ pub fn connect(server: &str, credential: &str) -> anyhow::Result<SatelliteSessio
         bail!("本体に届かない");
     }
     let satellite = &body["satellite"];
-    let identifier = satellite["id"].as_str().context("本体の応答に衛星の識別子が無い")?;
+    let identifier = satellite["id"]
+        .as_str()
+        .context("本体の応答に衛星の識別子が無い")?;
     let role = match identifier {
         "ashiato.ai-external" => AiRole::External,
         "ashiato.ai-local" => AiRole::Local,
@@ -214,11 +228,15 @@ pub fn serve(server: &str, credential: &str) -> anyhow::Result<()> {
         }
         let response = match serde_json::from_str::<Value>(&line) {
             Ok(request) => session.dispatch(request),
-            Err(_) => json!({"jsonrpc":"2.0", "id":Value::Null, "error":{"code":-32700,"message":"Parse error"}}),
+            Err(_) => {
+                json!({"jsonrpc":"2.0", "id":Value::Null, "error":{"code":-32700,"message":"Parse error"}})
+            }
         };
         if !response.is_null() {
             serde_json::to_writer(&mut stdout, &response).context("標準出力へ返せない")?;
-            stdout.write_all(b"\n").context("標準出力へ改行を書けない")?;
+            stdout
+                .write_all(b"\n")
+                .context("標準出力へ改行を書けない")?;
             stdout.flush().context("標準出力を flush できない")?;
         }
     }
