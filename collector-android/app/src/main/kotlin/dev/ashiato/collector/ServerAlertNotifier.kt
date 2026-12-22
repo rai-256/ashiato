@@ -77,8 +77,10 @@ class ServerAlertNotifier(private val context: Context, private val log: (String
             zone: ZoneId = ZoneId.systemDefault(),
         ): String = when (ServerAlertKind.parse(alert.kind)) {
             ServerAlertKind.UNREADABLE, null -> "サーバのバックアップの設定か状態の記録を確かめてください"
-            ServerAlertKind.BACKUP_OFF_LONG -> "${FORMAT.withZone(zone).format(alert.since)} から取っていません。設定のバックアップで入れ直せます"
-            ServerAlertKind.OFFSITE_OFF_LONG -> "${FORMAT.withZone(zone).format(alert.since)} から送っていません。設定のバックアップで入れ直せます"
+            ServerAlertKind.BACKUP_OFF_LONG ->
+                "${FORMAT.withZone(zone).format(alert.since)} から取っていません。設定のバックアップで入れ直せます"
+            ServerAlertKind.OFFSITE_OFF_LONG ->
+                "${FORMAT.withZone(zone).format(alert.since)} から送っていません。設定のバックアップで入れ直せます"
             ServerAlertKind.STALE -> alert.lastSuccessAt?.let {
                 "最後に取れたのは ${FORMAT.withZone(zone).format(it)} です"
             }

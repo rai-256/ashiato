@@ -3,11 +3,12 @@
 # `forbid` から緩めた）で、`deny` はどのファイルの `#[allow(unsafe_code)]` も止めない。許してよいのは
 # `crates/collector-windows/src/secret.rs`（review/code.md R32）と、インストーラの窓の口
 # `crates/installer/src/console.rs`（CH14 design D4・D8。deep.md Q5 で窓へ直に `WriteConsoleW` で書くと決めた）と、
-# 拠点外の鍵を資格情報ストアに読み書きする `crates/winsvc/src/credential.rs`（ST31 design D4）だけ。
+# 拠点外の鍵を資格情報ストアに読み書きする `crates/winsvc/src/credential.rs`（ST31 design D4）と、バックアップの置き場の
+# ドライブの一覧とフォルダの権限を扱う `crates/winsvc/src/filesystem.rs`（CH45 design。`unsafe` は winsvc に閉じ込める）だけ。
 set -euo pipefail
 
 ROOT="${UNSAFE_SCOPE_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
-ALLOWED=(crates/collector-windows/src/secret.rs crates/installer/src/console.rs crates/winsvc/src/credential.rs)
+ALLOWED=(crates/collector-windows/src/secret.rs crates/installer/src/console.rs crates/winsvc/src/credential.rs crates/winsvc/src/filesystem.rs)
 
 check() {
     local root="$1" hits toml path excludes=()
@@ -43,7 +44,7 @@ if [ "${1:-}" = "--self-test" ]; then
     if check "$work" 2>/dev/null; then echo "error: self-test: インストーラの console.rs の外の allow(unsafe_code) を見逃した" >&2; exit 1; fi
     rm "$work/crates/installer/src/main.rs"
     printf '#![allow(unsafe_code)]\n' > "$work/crates/winsvc/src/lib.rs"
-    if check "$work" 2>/dev/null; then echo "error: self-test: winsvc の credential.rs の外の allow(unsafe_code) を見逃した" >&2; exit 1; fi
+    if check "$work" 2>/dev/null; then echo "error: self-test: winsvc の credential.rs・filesystem.rs の外の allow(unsafe_code) を見逃した" >&2; exit 1; fi
     rm "$work/crates/winsvc/src/lib.rs"
     check "$work" || { echo "error: self-test: 許した場所だけで落ちた" >&2; exit 1; }
     printf '#[allow(unsafe_code)]\nfn f() {}\n' >> "$work/crates/server/src/lib.rs"
