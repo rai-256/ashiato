@@ -205,23 +205,28 @@
 - 成果物: openspec/changes/ch46-production-like-runtime-tests/tasks.md
 - 根拠: openspec/changes/ch46-production-like-runtime-tests/tasks.md:112（re-review 1 の New Breakage。Important）
 - kind: technical
+- 処置: fixed 4.3
 
 ## R20. 結果の控えに「落ちた／走らなかった」の行が無いと（通ったのに xfail の印が残っていて final_rc=1 のとき）、grep の rc=1 が pipefail と set -e で台本を止め、report.sh が呼ばれない。今は sandbox-install の印が無いので起きない。
 - 成果物: tools/runtime-tests/sandbox-install.sh
 - 根拠: tools/runtime-tests/sandbox-install.sh:578（re-review 1 の New Breakage。Minor）
 - kind: technical
+- 処置: fixed 4.2
 
 ## R21. cut -c1-200 は GNU coreutils（ubuntu の runner、Git Bash）ではバイトで数えるので、日本語の長い段の名前が UTF-8 の途中で切れる（gnucut で再現）。
 - 成果物: tools/runtime-tests/report.sh
 - 根拠: tools/runtime-tests/report.sh:25（re-review 1 の New Breakage。Minor）
 - kind: technical
+- 処置: fixed 3.1
 
 ## R22. 段の行は最後の 1 行を取るので、crash-restart で先の場面が落ち後の場面が「走らなかった」になると、「落ちた」の issue の段に飛ばした場面が載る。
 - 成果物: tools/runtime-tests/report.sh
 - 根拠: tools/runtime-tests/report.sh:19（re-review 1 の New Breakage。Minor）
 - kind: technical
+- 処置: fixed 3.1
 
 ## R23. $work を丸ごと状態の置き場へ写すので、落ちるたびに取ってきた配布物の zip（current・current-test・previous）も溜まり、消す仕組みが無い。
 - 成果物: tools/runtime-tests/sandbox-install.sh
 - 根拠: tools/runtime-tests/sandbox-install.sh:583（re-review 1 の New Breakage。Minor）
 - kind: technical
+- 処置: fixed 4.2

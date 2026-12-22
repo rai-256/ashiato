@@ -109,9 +109,10 @@
   偽の `gh release list` と偽の祖先の関係から、今の版と同じ commit の番号と祖先でない番号を飛ばし、`0.9.0` と `0.10.0` が並ぶときに `0.10.0` を選ぶ。
   Scenario: `前の版を入れてから今の版に更新しても、更新する前の記録が残り、更新の後の記録も届く`・`更新する前の記録の行が 1 つでも欠けると、更新する前の記録が残るの判定が落ちる`・`更新の後に新しい記録の行が入らないと、更新の後の記録が入るの判定が落ちる`・`前の版の配布物を取れないときは、前の版から更新する経路を走らなかったとして、通ったと別の終了コードで終わる`
   検証: `tools/runtime-tests/sandbox-install.sh --self-test` rc=0
-  検証: `bash -c 'z="$TMPDIR/ch46-zips"; scripts/quiet-run buildpc -- tools/tsukau/build-pc.sh "$z" && scripts/quiet-run sandbox -- tools/runtime-tests/sandbox-install.sh --no-report --path upgrade --zips "$z" --commit "$(git rev-parse HEAD)"'` rc=0（本人の PC。host_only。前の版は `gh` で取る）
+  検証: `tools/runtime-tests/sandbox-upgrade-local.sh` rc=0（本人の PC。host_only。前の版は `gh` で取る）
   絞った検証: `tools/runtime-tests/sandbox-install.sh --self-test` rc=0
 
+  （訂正 2026-12-22: 検証の入口を「bash -c 'z="$TMPDIR/ch46-zips"; scripts/quiet-run buildpc -- tools/tsukau/build-pc.sh "$z" && scripts/quiet-run sandbox -- tools/runtime-tests/sandbox-install.sh --no-report --path upgrade --zips "$z" --commit "$(git rev-parse HEAD)"'」から上の入口に。受け入れ条件は変えない。理由: 旧コマンドは手元で組んだ配る zip だけを渡し --upgrade-zips を渡さない。R1 の直しで更新の経路は試験の組み立て（署名ファイルと公開鍵つき）を要するので、今のコードでは必ず upgrade: 走らなかった（更新に使う試験の組み立てが無い）rc=2 になる（review/code.md R19） 実証: evidence.jsonl 2026-12-22T04:10:16+00:00 FAIL。承認: machine: evidence.jsonl 2026-12-22T04:17:01+00:00 PASS。記録: plan-corrections.md）
 ## Task 5: 確認バッチの準備で、配る物を変えた PR ごとにまっさらな Windows の試験を走らせる（design D6。【Q2】）
 
 - [x] 5.1 `tools/runtime-tests/sandbox-prs.sh <tag> <PR 番号…>` を書く。PR ごとに `gh pr view` で base と head を取り、`git diff --name-only <base>...<head> | tools/release/changes.sh code` が真の PR だけについて、
