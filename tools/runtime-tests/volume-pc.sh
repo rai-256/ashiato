@@ -45,6 +45,27 @@ body_total_ok() {
   (( total * 100 >= want * 80 && total * 100 <= want * 125 ))
 }
 
+# 観測と本文の合計から判定の行を出し、rc を返す（0 通った / 1 落ちた / 2 走らなかった）。
+# 観測が外れた回は「落ちた（送信の観測）」を段の行に出し、本文の合計の外れは「外れ:」の行に留める
+# （「走らなかった（」を出すと report.sh stage が「落ちた」の issue の段に本文の量の話を選ぶ。review/code.md R31）
+verdict() {
+  local expected=$1 rows=$2 duplicates=$3 left=$4 refused=$5 body=$6 day_bytes=$7
+  if ! observation_ok "$expected" "$rows" "$duplicates" "$left" "$refused"; then
+    echo '落ちた（送信の観測）'
+    [[ "$rows" == "$expected" ]] || echo "外れ: DB の行数（期待 $expected、実際 $rows）"
+    [[ "$duplicates" == 0 ]] || echo "外れ: 識別子の重複（$duplicates）"
+    [[ "$left" == 0 ]] || echo "外れ: 置き場の残り（$left）"
+    [[ "$refused" == 0 ]] || echo "外れ: 413（$refused）"
+    body_total_ok "$body" "$day_bytes" || echo "外れ: 作った本文の合計 $body が、統計の 1 日の最大 ${day_bytes} × 22 日と合わない"
+    return 1
+  fi
+  if ! body_total_ok "$body" "$day_bytes"; then
+    echo "走らなかった（作った本文の合計 $body が、統計の 1 日の最大 ${day_bytes} × 22 日と合わない）"
+    return 2
+  fi
+  return 0
+}
+
 self_test() {
   local port=$((20000 + ($$ % 10000))) server_pid= work_self line sent refused left
   work_self=$(mktemp -d "${TMPDIR:-/tmp}/ashiato-volume-pc-self.XXXXXX")
@@ -116,6 +137,24 @@ PY
   fi
   if body_total_ok 40000000 3700000 || body_total_ok 110000000 3700000; then
     echo 'self-test: 統計の半分（または 1.35 倍）の本文の合計を通した' >&2
+    return 1
+  fi
+  # 判定の行: 観測が外れた回は本文の合計も外れていても「落ちた（送信の観測）」が段になる（review/code.md R31）
+  local v vrc
+  vrc=0; v=$(verdict 4 3 0 0 0 40000000 3700000) || vrc=$?
+  if [[ "$vrc" != 1 ]] || grep -q '走らなかった（' <<<"$v" ||
+    [[ "$(printf '%s\n' "$v" | "$root/tools/runtime-tests/report.sh" stage /dev/stdin)" != '送信の観測' ]]; then
+    echo "self-test: 観測の外れと本文の外れが重なった回の判定が違う（rc=$vrc: $v）" >&2
+    return 1
+  fi
+  vrc=0; v=$(verdict 4 4 0 0 0 40000000 3700000) || vrc=$?
+  if [[ "$vrc" != 2 ]] || [[ "$(printf '%s\n' "$v" | "$root/tools/runtime-tests/report.sh" stage /dev/stdin)" != 作った本文の合計* ]]; then
+    echo "self-test: 本文の合計だけが外れた回の判定が違う（rc=$vrc: $v）" >&2
+    return 1
+  fi
+  vrc=0; v=$(verdict 4 4 0 0 0 81400000 3700000) || vrc=$?
+  if [[ "$vrc" != 0 || -n "$v" ]]; then
+    echo "self-test: 正常な観測の判定が違う（rc=$vrc: $v）" >&2
     return 1
   fi
   if [[ ! -x "$root/target/debug/examples/volume_backlog" ]]; then
@@ -219,18 +258,8 @@ run_volume() {
   # 構造上 0 にしかならない（review/code.md R30）
   db_duplicates=$(cd "$root" && docker compose exec -T db psql -X -Atqc "SELECT count(*) - count(DISTINCT payload->>'title') FROM core.event WHERE logical_source = 'c02-window' AND device_id = '$device'" -U ashiato -d ashiato)
   db_body=$(cd "$root" && docker compose exec -T db psql -X -Atqc "SELECT coalesce(sum(octet_length(raw::text)), 0) FROM core.event WHERE logical_source = 'c02-window' AND device_id = '$device'" -U ashiato -d ashiato)
-  observation_ok "$expected" "$db_rows" "$db_duplicates" "$left" "$refused" || rc=1
   printf 'sent=%s db_rows=%s duplicate=%s 413=%s left=%s body=%s\n' "$sent" "$db_rows" "$db_duplicates" "$refused" "$left" "$db_body"
-  if ! body_total_ok "$db_body" "${PC_DAY_BYTES:-}"; then
-    echo "走らなかった（作った本文の合計 $db_body が、統計の 1 日の最大 ${PC_DAY_BYTES} × 22 日と合わない）"
-    [[ "$rc" != 0 ]] || rc=2
-  fi
-  if [[ "$rc" != 0 ]]; then
-    [[ "$db_rows" == "$expected" ]] || echo "外れ: DB の行数（期待 $expected、実際 $db_rows）"
-    [[ "$db_duplicates" == 0 ]] || echo "外れ: 識別子の重複（$db_duplicates）"
-    [[ "$left" == 0 ]] || echo "外れ: 置き場の残り（$left）"
-    [[ "$refused" == 0 ]] || echo "外れ: 413（$refused）"
-  fi
+  verdict "$expected" "$db_rows" "$db_duplicates" "$left" "$refused" "$db_body" "${PC_DAY_BYTES:-}" || rc=$?
   stop_stack
   return "$rc"
 }

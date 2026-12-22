@@ -324,3 +324,4 @@
 - 成果物: tools/runtime-tests/volume-pc.sh
 - 根拠: tools/runtime-tests/volume-pc.sh:224（re-review 4 の New Breakage。Minor）
 - kind: technical
+- 処置: fixed 6.1 —— tools/runtime-tests/volume-pc.sh: 判定の行を `verdict` に分け、観測が外れた回は「落ちた（送信の観測）」を段の行に出し、本文の合計の外れは「外れ:」の行に留める（rc=1）。観測が通って本文だけが外れた回だけ「走らなかった（作った本文の合計 …）」（rc=2）。self-test が 3 つの場合を `report.sh stage` に通して段の名前を確かめる

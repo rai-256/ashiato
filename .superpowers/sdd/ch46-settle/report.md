@@ -339,3 +339,16 @@
 - 2.1・3.1・3.2・3.3・9.1・10.3・11.1・8.1 → PASS。
 - 4.2・4.3（`--command 'tools/runtime-tests/sandbox-install.sh --self-test'`）と 7.1: 1 回目は、絞った検証の後に code.md を書き換えて木が変わったため BLOCKED になった。処置の記録を commit した後に走らせ直す（結果は次の追記）。
 - 走らせ直し（56bf588 の後）: 7.1 → PASS。4.2・4.3（`--command 'tools/runtime-tests/sandbox-install.sh --self-test'`）→ PASS（項目ごとに、絞った検証と全体の検証を続けて走らせた）。
+
+## settle（R31）
+
+- R31: `tools/runtime-tests/volume-pc.sh` に `verdict` を足し、`run_volume` の判定をそこへ移した。
+  観測（行数・重複・残り・413）が外れた回は `落ちた（送信の観測）` と各「外れ:」の行を出し、本文の合計の外れも
+  `外れ: 作った本文の合計 …` の行に留める（rc=1。「走らなかった（」は出さない）。観測が通り本文だけが外れた回は
+  従来どおり `走らなかった（作った本文の合計 …）`（rc=2）。終了コードは前と同じ。
+  - self-test に 3 件を足した: 観測と本文が両方外れた回（rc=1、`report.sh stage` の段が `送信の観測`、「走らなかった（」が無い）、
+    本文だけが外れた回（rc=2、段が `作った本文の合計…`）、正常（rc=0、出力なし）。
+  - `scripts/quiet-run vpc -- tools/runtime-tests/volume-pc.sh --self-test` → rc=0（`OK: volume-pc self-test (413 と DB の各判定を確認)`）
+  - 壊して確かめた: `落ちた（送信の観測）` を消し本文の外れを `走らなかった（作った本文の合計）` に戻すと self-test が
+    `self-test: 観測の外れと本文の外れが重なった回の判定が違う（rc=1: …）` で rc=1。戻して差分は修正だけ。
+  - 本物のサーバでの全体（夜間の量の実走）は走らせていない。
