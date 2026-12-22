@@ -1247,6 +1247,85 @@ fn st27_local_continuation_log_offsets_are_cumulative() {
 }
 
 #[test]
+// Scenario: 続きの呼び出しの行から、元の呼び出しと何件目からが引ける
+fn st27_continuation_logs_keep_each_period_offset() {
+    let me = serde_json::json!({
+        "satellite":{"id":"ashiato.ai-external","name":"外部 AI"},
+        "api_versions":[]
+    });
+    let records = |day: &str| {
+        (0..450)
+            .map(|n| {
+                serde_json::json!({
+                    "id":format!("00000000-0000-0000-0000-{n:012}"),
+                    "event_time":format!("{day}T00:{:02}:{:02}.000000Z", n / 60, n % 60),
+                    "payload":{}
+                })
+            })
+            .collect::<Vec<_>>()
+    };
+    let page = |day: &str| {
+        (
+            serde_json::json!({"records":records(day),"next_cursor":null}),
+            200,
+        )
+    };
+    let server = server_responses(vec![
+        (me, 200),
+        page("2026-11-10"),
+        page("2026-11-11"),
+        page("2026-11-11"),
+        page("2026-11-10"),
+    ]);
+    let state = tempfile::tempdir().unwrap();
+    let mut session = ashiato_ai_satellite::connect_with_state_dir(
+        &server.url,
+        "sat_TESTVALUE_EXTERNAL_0001",
+        state.path(),
+    )
+    .unwrap();
+
+    let call = |session: &mut ashiato_ai_satellite::SatelliteSession, id, from, next_page| {
+        let mut arguments = serde_json::json!({"kind":"subjective","from":from});
+        if let Some(token) = next_page {
+            arguments["next_page"] = token;
+        }
+        session.dispatch(serde_json::json!({
+            "jsonrpc":"2.0", "id":id, "method":"tools/call",
+            "params":{"name":"read_records","arguments":arguments}
+        }))
+    };
+
+    let first = call(&mut session, 1, "2026-11-10", None);
+    let second = call(&mut session, 2, "2026-11-11", None);
+    let _ = call(
+        &mut session,
+        3,
+        "2026-11-11",
+        Some(second["result"]["structuredContent"]["data"]["next_page"].clone()),
+    );
+    let _ = call(
+        &mut session,
+        4,
+        "2026-11-10",
+        Some(first["result"]["structuredContent"]["data"]["next_page"].clone()),
+    );
+
+    let logs: Vec<_> = std::fs::read_to_string(state.path().join("calls.jsonl"))
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .collect();
+    assert_eq!(logs.len(), 4);
+    assert_eq!(logs[2]["args"]["from"], "2026-11-11");
+    assert_eq!(logs[2]["args"]["offset"], 200);
+    assert_eq!(logs[2]["returned"], 200);
+    assert_eq!(logs[3]["args"]["from"], "2026-11-10");
+    assert_eq!(logs[3]["args"]["offset"], 200);
+    assert_eq!(logs[3]["returned"], 200);
+}
+
+#[test]
 fn st27_local_returned_count_uses_contract_rows() {
     let me = serde_json::json!({
         "satellite":{"id":"ashiato.ai-local","name":"ローカル AI"},
