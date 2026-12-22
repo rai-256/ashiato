@@ -295,9 +295,10 @@ fn st27_cli_rejects_broad_credential_permissions() {
 // Scenario: 平文の接続先では AI の衛星が起動しない
 fn st27_cli_rejects_cleartext_off_loopback_before_credential_read() {
     let dir = config();
-    let (listener, _) = make_listener();
+    let (listener, loopback_server) = make_listener();
+    let server = loopback_server.replace("127.0.0.1", "ashiato.example.test");
     let output = run(
-        &["serve", "--server", "http://ashiato.example.test:8080"],
+        &["serve", "--server", &server],
         None,
         dir.path(),
     );

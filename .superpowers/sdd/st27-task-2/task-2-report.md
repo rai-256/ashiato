@@ -50,3 +50,18 @@ Task 3 以降の MCP 通信や衛星向け API 呼び出しは実装していな
 
 - F1〜F5 の指摘に対応し、Task 3 以降の通信機能は追加していない。
 - Windows の実資格情報マネージャ実行と `--config-dir` の意味は、指摘どおり Task 10 / final review の確認範囲として残る。
+
+## Fix round 2
+
+- F5: 平文の loopback 外接続先を拒否するテストで、`TcpListener` の URL からポートを引き継ぎ、host だけを `ashiato.example.test` に差し替えた。これにより、接続無しの確認対象がテストの接続先と結び付いた。
+
+### Fix round 2 の検証
+
+- focused: `scripts/quiet-run st27-f5 -- cargo test -p ashiato-ai-satellite st27_cli_rejects_cleartext_off_loopback_before_credential_read` — 1 passed; 0 failed。
+- suite: `scripts/quiet-run st27-f5-suite -- cargo test -p ashiato-ai-satellite st27_cli_` — 10 passed; 0 failed。
+- gate: `scripts/quiet-run st27-2.1-f5 -- scripts/verify-run 2.1` — rc=0、test / Windows clippy / licenses / SPDX の 4 検証が PASS。証跡は `openspec/changes/st27-ai-satellite/evidence.jsonl`。
+
+## Fix round 2 自己レビュー
+
+- F5 のみを修正し、実装コード・他のテスト・Task 3 以降の機能は変更していない。
+- 既存レビューで保留された Windows 実資格情報マネージャ実行と `--config-dir` の確認は変更していない。
