@@ -372,3 +372,23 @@
 - 確かめた範囲: tasks の 13 項目の検証コマンドを全部実行した（`check-workspace.sh` 952 秒、`smoke.sh`、`check-vulns`・`check-gradle-locks`、Android の `assembleDebug` と `testDebugUnitTest`、検査 8 本と `check_scenarios`、windows-gnu の clippy 2 本、`check-shared-appends`）。試験の本数は `-- --list` で数えた。直しと決めた値は、HEAD の複製で 25 通りに壊した（落ちた 7・通った 16・等価 2。bin の `eprintln!`・ロックの版・`delete_generic` を含む）。`question-set.sh` は偽の本体で走らせ、ps と DELETE を見た。空の資格情報・バッチの応答・場所に当たらない滞在は、実物か一時的な試験で確かめた。crate の試験は 20 回まわした。期待値は python で計算し直した。`plan_fix.py pending` と `check` も走らせた
 - 見ていない範囲: Windows の実機と CI（枝は push されておらず CI は 0 回。`st27_cred_` はまだどこでも走っていない）。Claude Desktop での見え方と P8・P9（12.1）。本番の DB（12.2・12.3）。携帯の `:app:assembleRelease` と計測テスト。smoke に `question-set.sh` の印とログアウトを見る守りは無く、動きを手で確かめただけで、壊して確かめてはいない。1 回目の `check-workspace.sh` は、先に走らせた `smoke.sh` が終わりに DB を止めた（コンテナが消えた）ため rc=101 になった。DB を起こして役を整え直した後の 2 回目を証跡にした
 - 範囲判定: 全量（理由: 差分が `collector-android` の gradle の組み立て定義・2 つのロックファイル・`osv-scanner.toml`（設定）に触れる）
+
+## security review（8e95245..ed87305）
+
+見た経路: 端末・画面 → `GET /question-set`（`api_router` の `route_layer(access_log::middleware)` の内側。`crates/server/src/lib.rs:5323`・`access_log.rs:273-345`）→ 認証なし 401・API の合言葉 403・衛星の資格情報 403・ログインの印で 200（真偽だけで件数・時刻なし）（4）
+- `tools/question-set.sh` → パスワードは stdin → jq → 一時ファイル、Cookie はヘッダのファイルで curl に渡し、終わりに `DELETE /session`（2。`tools/question-set.sh:33-78`）
+- `ashiato-ai serve --server <URL>` → `validate_server_url`（https は何でも、http は `127.0.0.1`・`::1`・`localhost` だけ）→ ureq（`proxy(None)`・platform-verifier）→ `Authorization: Bearer` で `/satellite/v1/*` だけを読む（4）
+- 検査をすり抜ける URL: `http://<外>\@127.0.0.1/` と `http://<外>%3A<port>@localhost` は `validate_server_url` を通るが、ureq が解析で断り、外の待ち受け（127.0.0.2）には何も届かない（4。下の台本）
+- 本体が 302 で別の待ち受けへ転送 → 転送先へは `Authorization` を付けない（ureq の既定）（4。下の台本）
+- AI の引数 → `SatelliteSession::dispatch` → `log_call` → `calls.jsonl`（R33）（4）
+- `record_rating` → `ratings.jsonl` に答えの文（spec の約束どおり。本体で記録を消しても、この写しは手元に残る。合意の IMP-02・価値観 2 の範囲で、新しい指摘にはしない）（2。`crates/ai-satellite/src/lib.rs:659-695`）
+- 資格情報: Windows は `ashiato-ai/<名前>`（名前は `[a-z0-9-]{1,32}` で検査）で資格情報マネージャ、ほかは 0600 のファイル（権限が広ければ読まない）。標準エラーへは手元のフォルダの絶対パスだけ（2。`lib.rs:1531-1642`・`bin/ashiato-ai.rs:7-12`）
+- 足した依存: `rpassword 7`・ureq 3 の features はどちらも workspace の既存の crate と同じ名前・同じ指定。BouncyCastle は 1.79〜1.81 → 1.85 へ上げ、例外の表の行を消しただけ（2。`git diff` の `Cargo.lock`・`gradle.lockfile`）
+安全の決め手: 新しい入口 `/question-set` は `api_router` の中にあり、`route_layer` の `access_log::middleware` の素通しの一覧（`access_log.rs:281-292`）に載っていないので、ログインの印でなければ 401/403 になる —— 確かさ 4。`scripts/quiet-run st27sec -- cargo test -p ashiato-server st27_` で 17 本が通った（`st27_question_set_rejects_missing_cookie_and_api_key`（印なし 401・API の合言葉 403）・`st27_question_set_rejects_satellite_credential`・`st27_ai_reads_question_set_is_forbidden` を含む）。AI の衛星の資格情報が平文で loopback の外に出ないことは、使い捨ての crate（`/tmp/st27sec`。本物の `ashiato_ai_satellite::connect` を呼ぶ）で 127.0.0.2 に待ち受けて確かめた: 検査を通さない対照では `authorization: Bearer SECRET-TOKEN` が届き、バックスラッシュの URL は検査を通るが何も届かず、302 で転送された先には `GET` だけが届いて `authorization` の行は無かった
+見ていない範囲: Windows の実機（資格情報マネージャの読み書き・`%USERPROFILE%\ashiato-ai` の ACL）、Claude Desktop が `inputSchema` の外の引数を送るかどうか、BouncyCastle 1.85 の中身（版の上げだけを見た）
+
+## R33. AI が渡した引数を検査せずに丸ごと `calls.jsonl` に書くので、スキーマの外の欄や期間の欄に入れた文が手元のログに残る
+- 成果物: `crates/ai-satellite/src/lib.rs`
+- 根拠: `log_call` が `record_rating` 以外の引数を `args.clone()` でそのまま書く（`crates/ai-satellite/src/lib.rs:727-737`）。ツールの側も、`inputSchema` の `additionalProperties:false` の外にある欄を断らない（`read_records` は `kind`・`from`・`to`・`next_page` だけを読む。`lib.rs:800-812`）。使い捨ての crate（`/tmp/st27sec`）で、偽の本体に `connect_with_state_dir` してから `dispatch` を 2 回呼んだ: `read_records` に `{"kind":"location","from":"2026-11-05","answer":"PRIVATE-PROBE 自宅に一番長く居た"}` を渡すと `isError=false` が返り、`calls.jsonl` に `"args":{"answer":"PRIVATE-PROBE 自宅に一番長く居た",…}` が書かれた。`stay_places` の `from` に `"PRIVATE-PROBE2 渋谷のカフェ"` を渡すと `invalid_arguments` で断られたが、その文も `"args":{"from":"PRIVATE-PROBE2 渋谷のカフェ"}` として書かれた。AI は読んだ記録（場所の名前・本文）を会話に持っているので、spec の「ログに、記録の中身・場所の名前・まとめた値…を書かない」（`specs/ai-access/spec.md:366`）を、AI の書き方しだいで破れる。`record_rating` で答えの文をわざわざ落としている（`lib.rs:733-735`）のに、ほかのツールでは同じ文が残る。このファイルは本体の削除が届かない写しになる（確かさ 4）
+- kind: technical
+- 提案: `log_call` で、ツールごとにスキーマにある欄（`kind`・`from`・`to`・`next_page` の offset）だけを拾って書く。`from`・`to` は `normalize_period` を通った値だけを書き、通らなかったときは書かない。あわせて、スキーマの外の欄が来たら `invalid_arguments` で断る。`PRIVATE-PROBE` を外の欄と `from` に入れて `calls.jsonl` に出ないことを見る試験を足す
