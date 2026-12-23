@@ -41,7 +41,13 @@ else
 fi
 
 tmp_dir=$(mktemp -d)
-cleanup() { rm -rf "$tmp_dir"; }
+cookie_file="$tmp_dir/cookies"
+cleanup() {
+  if [[ -s $cookie_file ]]; then
+    curl -sS -o /dev/null -X DELETE -b "$cookie_file" "$server/session" || true
+  fi
+  rm -rf "$tmp_dir"
+}
 trap cleanup EXIT
 
 # jq はパスワードを標準入力から読み、curl には一時ファイルを `@` で渡す。
@@ -65,9 +71,10 @@ while IFS= read -r header; do
   esac
 done <"$headers"
 [[ -n $cookie ]] || { echo 'ログインの印がありません' >&2; exit 1; }
+printf '%s\n' "$cookie" >"$cookie_file"
 
 body="$tmp_dir/question-set.json"
-curl -sS -f -H "cookie: $cookie" "$server/question-set" -o "$body"
+curl -sS -f -b "$cookie_file" "$server/question-set" -o "$body"
 
 printf '%s\n' '問いの収集状況（直近365日）'
 jq -r '.questions[] |

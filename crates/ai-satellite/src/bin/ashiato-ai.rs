@@ -25,7 +25,11 @@ fn run(args: Vec<String>) -> anyhow::Result<()> {
                 std::io::stdin().lock().read_line(&mut line)?;
                 line
             };
-            ashiato_ai_satellite::credential_set(config_dir, name, line.trim())?;
+            let credential = line.trim();
+            if credential.is_empty() {
+                bail!("資格情報は空にできません");
+            }
+            ashiato_ai_satellite::credential_set(config_dir, name, credential)?;
         }
         "credential clear" => ashiato_ai_satellite::credential_clear(config_dir, name)?,
         "serve" => {

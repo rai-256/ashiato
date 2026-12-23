@@ -75,7 +75,8 @@
   | `day` | 1 日（滞在は 7 日前から。D8（仮）） | `stay`・`stay-places`・`app-usage`・`window`・`browser-history`・`subjective` と、ほかの承認された種類の件数（`location` は読まない） |
 
   `whoami` は `me` を写すだけで、承認の一覧は返さない（衛星向けの API に承認を読むエンドポイントは無い。承認は読むツールが `not_approved` を受けたときに分かる）。
-  `pc_app_time` の時間は、前景のウィンドウの記録（`payload.kind` が `foreground`）の出来事の時刻から、次の `foreground`・`idle`・`powered-off`・`excluded` の記録の出来事の時刻までで、`clock-skew`（1 時間ごとに届く時計のずれの記録）では切らない。1 区間は 60 分で切り、期間の最後の記録の後は数えない。衛星向けの API の記録は `device_id` を持たない（正典 `satellite-platform`「衛星に渡す記録は、版 1 の記録の形だけを持つ」）ので、PC が 2 台以上でも 1 本の並びとして数え、応答にそう書く。アプリの名前は前景の記録のアプリの欄を使う（下流は欄の名前を `crates/collector-windows/src/contract.rs` の送る形から読む）。
+  `pc_app_time` の時間は、前景のウィンドウの記録（`payload.kind` が `foreground`）の出来事の時刻から、次の `foreground`・`idle`・`powered-off`・`excluded` の記録の出来事の時刻までで、`clock-skew`（1 時間ごとに届く時計のずれの記録）では切らない。`idle` の `transition: leave` の後に新しい前景が無ければ、直前の前景を leave の時刻から再開する。1 区間は 60 分で切り、期間の最後の記録の後は数えない。衛星向けの API の記録は `device_id` を持たない（正典 `satellite-platform`「衛星に渡す記録は、版 1 の記録の形だけを持つ」）ので、PC が 2 台以上でも 1 本の並びとして数え、応答にそう書く。アプリの名前は前景の記録のアプリの欄を使う（下流は欄の名前を `crates/collector-windows/src/contract.rs` の送る形から読む）。
+  - 出所: review/code.md#R17
   `site_visits` は閲覧履歴の記録の URL のホスト名で数え（`www.` は外さない）、URL と出来事の時刻が同じ行は 1 回に数える（衛星向けの API は画面がまとめる重複の行をまとめずに返す）。
   `place_time` と `day` が数える滞在は `s01-stay`（本体が位置から作った滞在）だけで、書庫から取り込んだタイムラインの訪問（`c03-timeline-visit`・`c03-legacy-visit`）は数えない（場所が当たるのは `s01-stay` だけで、同じ時間を二重に数えうる）。
   `phone_app_time` を 31 日にしたのは、衛星向けの API が論理ソースで絞れず、1 日ごとのまとめを読むと同じ種類の 1 回ごとの利用の記録（1 イベント 1 件）も全部読んで台帳に積むため（review/spec.md R2）
@@ -120,7 +121,8 @@
 
 ### D11（仮）. NFR-14 の (a) は本体の内部の API `GET /question-set` が判定する
 
-- 決めたこと: `crates/server/src/question_set.rs` に、10 問と要る種類の表（spec の表）を定数で持ち、種類ごとに「その種類に今属する論理ソースの、消していない記録で、出来事の時刻が `now() - 365 日` 以上のもの」が 1 件以上あるかを `EXISTS` で引く（件数は数えない）。
+- 決めたこと: `crates/server/src/question_set.rs` に、10 問と要る種類の表（spec の表）を定数で持ち、種類ごとに「その種類に今属する論理ソースの、消していない記録で、出来事の時刻が `now() - 365 日` 以上のもの」が 1 件以上あるかを `EXISTS` で引く（件数は数えない）。ただし `place` は場所を登録・編集した時刻しか持たず、滞在しても増えないので、消していない場所の記録が 1 件以上あることを使う。
+  - 出所: review/code.md#R2・R19
   承認は承認の行（取り消していない読む承認）を見る。認可は画面のログインの印だけ（ほかの内部の読み出しと同じ層の扱い。衛星の資格情報は 403）。読み出しの記録（誰がいつ読んだか）はほかの内部の読み出しと同じく残る。
   `tools/question-set.sh` は `tools/web-login.sh` を使い、パスワードは端末なら入力を出さずに読み、パイプなら標準入力の 1 行を読む。出力は 1 行 1 問（`QS-1  揃っている  承認なし: 外部 AI=subjective`）
 - 出所: defaults.md C10（仮）・review/deep.md R2・R7・ブリーフの成功の基準

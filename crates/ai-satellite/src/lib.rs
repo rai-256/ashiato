@@ -5,6 +5,8 @@ use chrono::{DateTime, FixedOffset, NaiveDate, TimeZone as _, Utc};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::fmt;
+#[cfg(unix)]
+use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
 
 const MCP_PROTOCOL_VERSION: &str = "2025-06-18";
@@ -81,7 +83,11 @@ pub fn normalize_period(from: &str, to: Option<&str>) -> anyhow::Result<(String,
         Some(value) if NaiveDate::parse_from_str(value, "%Y-%m-%d").is_ok() => {
             let date = NaiveDate::parse_from_str(value, "%Y-%m-%d").expect("parsed above");
             japan
-                .from_local_datetime(&date.and_hms_opt(0, 0, 0).expect("midnight"))
+                .from_local_datetime(
+                    &(date + chrono::Days::new(1))
+                        .and_hms_opt(0, 0, 0)
+                        .expect("midnight"),
+                )
                 .single()
                 .expect("JST is unambiguous")
         }
@@ -313,6 +319,7 @@ pub struct SatelliteSession {
 
 fn http_agent() -> ureq::Agent {
     agent_builder()
+        .proxy(None)
         .http_status_as_error(false)
         .timeout_global(Some(std::time::Duration::from_secs(30)))
         .build()
@@ -476,6 +483,36 @@ fn parse_time(value: Option<&str>) -> Option<DateTime<FixedOffset>> {
     value.and_then(|text| DateTime::parse_from_rfc3339(text).ok())
 }
 
+fn create_private_state_dir(path: &Path) -> anyhow::Result<()> {
+    std::fs::create_dir_all(path).context("手元のフォルダを作れない")?;
+    #[cfg(unix)]
+    {
+        let mode = std::fs::metadata(path)?.permissions().mode() & 0o777;
+        if mode & 0o077 != 0 {
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))
+                .context("手元のフォルダの権限を直せない")?;
+        }
+    }
+    Ok(())
+}
+
+fn open_private_append(path: &Path) -> anyhow::Result<std::fs::File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.create(true).append(true).write(true);
+    #[cfg(unix)]
+    options.mode(0o600);
+    let file = options.open(path)?;
+    #[cfg(unix)]
+    {
+        let mode = std::fs::metadata(path)?.permissions().mode() & 0o777;
+        if mode & 0o077 != 0 {
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
+                .context("手元のファイルの権限を直せない")?;
+        }
+    }
+    Ok(file)
+}
+
 fn sort_rows(rows: &mut [Value], amount: &str, name: &str) {
     rows.sort_by(|a, b| {
         b[amount]
@@ -550,6 +587,16 @@ impl SatelliteSession {
 
     /// MCP の一つの要求を、役を含む応答へ変換する。
     pub fn dispatch(&mut self, request: Value) -> Value {
+        if let Some(requests) = request.as_array() {
+            return Value::Array(
+                requests
+                    .iter()
+                    .cloned()
+                    .map(|request| self.dispatch(request))
+                    .filter(|response| !response.is_null())
+                    .collect(),
+            );
+        }
         if request.get("id").is_none() {
             return Value::Null;
         }
@@ -578,7 +625,7 @@ impl SatelliteSession {
                 }}),
                 Ok(body) => json!({"jsonrpc":"2.0", "id":id, "result": {
                     "isError": false, "as": self.role.as_str(),
-                    "content": [{"type":"text", "text": serde_json::to_string(&body).unwrap_or_default()}],
+                    "content": [{"type":"text", "text": format!("[{} として読んだ] {}", self.satellite_name, serde_json::to_string(&body).unwrap_or_default())}],
                     "structuredContent": {"as": self.role.as_str(), "data": body}
                 }}),
                 Err(message) => self.tool_error(id, &message.to_string()),
@@ -639,6 +686,10 @@ impl SatelliteSession {
             "answer": answer,
             "score": score,
         });
+        // `dispatch` writes the call ledger after this method returns.  Check that
+        // both append-only files can be opened before persisting a rating, so a
+        // caller never receives an error after the rating has already been saved.
+        self.ensure_state_files_writable(&["ratings.jsonl", "calls.jsonl"])?;
         self.append_state_line("ratings.jsonl", &entry)?;
         Ok(json!({"recorded":true}))
     }
@@ -648,18 +699,28 @@ impl SatelliteSession {
             return Ok(());
         };
         use std::io::Write as _;
-        std::fs::create_dir_all(state_dir).context("手元のフォルダを作れない")?;
+        create_private_state_dir(state_dir)?;
         let path = state_dir.join(filename);
-        let mut file = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&path)
+        let mut file = open_private_append(&path)
             .with_context(|| format!("手元のファイルを書けない: {}", path.display()))?;
         let mut line = serde_json::to_vec(value).context("手元のファイルへ JSON を書けない")?;
         line.push(b'\n');
         file.write_all(&line)
             .context("手元のファイルへ JSON を書けない")?;
         file.flush().context("手元のファイルを flush できない")?;
+        Ok(())
+    }
+
+    fn ensure_state_files_writable(&self, filenames: &[&str]) -> anyhow::Result<()> {
+        let Some(state_dir) = &self.state_dir else {
+            return Ok(());
+        };
+        create_private_state_dir(state_dir)?;
+        for filename in filenames {
+            let path = state_dir.join(filename);
+            let _ = open_private_append(&path)
+                .with_context(|| format!("手元のファイルを書けない: {}", path.display()))?;
+        }
         Ok(())
     }
 
@@ -1041,7 +1102,11 @@ impl SatelliteSession {
         let to_time = DateTime::parse_from_rfc3339(&to)?;
         let widened = (from_time - chrono::Duration::days(7)).to_rfc3339();
         let records = self.records("stay", &widened, &to)?;
-        let stays = self.stays(&widened, &to)?;
+        let (stays, place_not_approved) = match self.stays(&widened, &to) {
+            Ok(stays) => (stays, false),
+            Err(error) if not_approved_kind(&error) == Some("place") => (Vec::new(), true),
+            Err(error) => return Err(error),
+        };
         let places: std::collections::HashMap<_, _> = stays
             .iter()
             .filter_map(|s| {
@@ -1057,7 +1122,11 @@ impl SatelliteSession {
             let Some(start) = parse_time(record["event_time"].as_str()) else {
                 continue;
             };
-            let Some(end) = parse_time(record["end_time"].as_str()) else {
+            let Some(end) = parse_time(
+                record["end_time"]
+                    .as_str()
+                    .or_else(|| record["payload"]["end"].as_str()),
+            ) else {
                 continue;
             };
             let begin = start.max(from_time);
@@ -1065,11 +1134,10 @@ impl SatelliteSession {
             if finish <= begin {
                 continue;
             }
-            let Some((place_id, place_name)) =
-                places.get(record["id"].as_str().unwrap_or_default())
-            else {
-                continue;
-            };
+            let (place_id, place_name) = places
+                .get(record["id"].as_str().unwrap_or_default())
+                .cloned()
+                .unwrap_or((Value::Null, Value::String("名前のない場所".to_owned())));
             let key = place_id
                 .as_str()
                 .map(str::to_owned)
@@ -1103,7 +1171,7 @@ impl SatelliteSession {
         sort_rows(&mut rows, "minutes", "place_name");
         let (rows, next) = cap_rows(rows);
         Ok(
-            json!({"places":rows,"next_page":next,"note":"期間の始まりより 7 日以上前から続く滞在は数えていない"}),
+            json!({"places":rows,"next_page":next,"not_approved": if place_not_approved { json!(["place"]) } else { json!([]) },"note":"期間の始まりより 7 日以上前から続く滞在は数えていない"}),
         )
     }
 
@@ -1162,34 +1230,53 @@ impl SatelliteSession {
         let mut records = self.records("window", &from, &to)?;
         records.sort_by_key(|r| r["event_time"].as_str().unwrap_or_default().to_owned());
         let mut totals: BTreeMap<String, i64> = BTreeMap::new();
-        for (index, record) in records.iter().enumerate() {
-            if record["logical_source"] != "c02-window" || record["payload"]["kind"] != "foreground"
-            {
+        let mut active: Option<(String, DateTime<FixedOffset>)> = None;
+        let mut add_segment =
+            |name: &str, begin: DateTime<FixedOffset>, end: DateTime<FixedOffset>| {
+                let begin = begin.max(start);
+                let end = end.min(begin + chrono::Duration::minutes(60)).min(finish);
+                if end > begin {
+                    *totals.entry(name.to_owned()).or_default() += (end - begin).num_milliseconds();
+                }
+            };
+        for record in &records {
+            if record["logical_source"] != "c02-window" {
                 continue;
             }
             let Some(at) = parse_time(record["event_time"].as_str()) else {
                 continue;
             };
-            let next = records.iter().skip(index + 1).find_map(|r| {
-                let kind = r["payload"]["kind"].as_str()?;
-                (kind == "foreground"
-                    || kind == "idle"
-                    || kind == "powered-off"
-                    || kind == "excluded")
-                    .then(|| parse_time(r["event_time"].as_str()))
-                    .flatten()
-            });
-            let Some(next) = next else {
-                continue;
-            };
-            let end = next.min(at + chrono::Duration::minutes(60)).min(finish);
-            let begin = at.max(start);
-            if end > begin {
-                let name = record["payload"]["app_name"]
-                    .as_str()
-                    .or_else(|| record["payload"]["process_name"].as_str())
-                    .unwrap_or("不明なアプリ");
-                *totals.entry(name.to_owned()).or_default() += (end - begin).num_milliseconds();
+            match record["payload"]["kind"].as_str() {
+                Some("foreground") => {
+                    if let Some((name, begin)) = active.take() {
+                        add_segment(&name, begin, at);
+                    }
+                    let name = record["payload"]["app_name"]
+                        .as_str()
+                        .or_else(|| record["payload"]["process_name"].as_str())
+                        .unwrap_or("不明なアプリ");
+                    active = Some((name.to_owned(), at));
+                }
+                Some("idle") if record["payload"]["transition"].as_str() == Some("enter") => {
+                    if let Some((name, begin)) = active.as_ref() {
+                        add_segment(name, *begin, at);
+                    }
+                    active = active.map(|(name, _)| (name, at));
+                }
+                Some("idle") if record["payload"]["transition"].as_str() == Some("leave") => {
+                    if let Some((name, _)) = active.as_ref() {
+                        active = Some((name.clone(), at));
+                    }
+                }
+                Some("idle") => {
+                    if let Some((name, begin)) = active.take() {
+                        add_segment(&name, begin, at);
+                    }
+                }
+                Some("powered-off" | "excluded") => {
+                    active = None;
+                }
+                _ => {}
             }
         }
         let mut rows: Vec<_> = totals
@@ -1260,6 +1347,12 @@ impl SatelliteSession {
                 json!({"places":[],"note":"期間の始まりより 7 日以上前から続く滞在は数えていない"})
             }
         };
+        if places["not_approved"]
+            .as_array()
+            .is_some_and(|kinds| !kinds.is_empty())
+        {
+            not_approved.push("place".to_owned());
+        }
         let phone = match self.phone_app_time(&json!({"from":from,"to":to})) {
             Ok(value) => value,
             Err(error) => {
@@ -1314,12 +1407,13 @@ impl SatelliteSession {
             }
         }
         Ok(
-            json!({"date":args["from"],"places":places["places"],"phone_apps":phone["apps"],"pc_apps":pc["apps"],"sites":sites["sites"],"subjective":subjective,"material_counts":material_counts,"not_approved":not_approved,"note":places["note"]}),
+            json!({"date":args["from"],"places":places["places"],"places_next_page":places["next_page"],"phone_apps":phone["apps"],"phone_apps_next_page":phone["next_page"],"pc_apps":pc["apps"],"pc_apps_next_page":pc["next_page"],"sites":sites["sites"],"sites_next_page":sites["next_page"],"subjective":subjective,"material_counts":material_counts,"not_approved":not_approved,"note":places["note"]}),
         )
     }
 
     fn tool_error(&self, id: Value, message: &str) -> Value {
-        let mut response = tool_error(id, message);
+        let message = format!("[{} として読んだ] {message}", self.satellite_name);
+        let mut response = tool_error(id, &message);
         response["result"]["as"] = json!(self.role.as_str());
         response["result"]["structuredContent"] = json!({"as": self.role.as_str()});
         response

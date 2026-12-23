@@ -82,7 +82,7 @@ async fn kind_state(pool: &sqlx::PgPool, kind: &str) -> Result<KindState, sqlx::
               WHERE s.kind_id = (SELECT id FROM core.data_kind WHERE name = $1)
                 AND e.user_id = '00000000-0000-0000-0000-000000000000'
                 AND e.deleted_at IS NULL
-                AND e.event_time >= now() - interval '365 days'
+                AND ($1 = 'place' OR e.event_time >= now() - interval '365 days')
            ),
            EXISTS (
              SELECT 1
