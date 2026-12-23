@@ -514,3 +514,119 @@
 - kind: technical
 - 処置: fixed 9.1
 - 判定: ADDRESSED（re-review 2 @2af44830b886b26f6b92f9c5299b55d6af6e14ec）
+
+## final review（8e95245..29e7b58）
+
+`code-reviewer.md` の席 1 つ。Critical 0 / Important 1 / Minor 15。判定は「Ready to merge? With fixes」。重さは reviewer が付けたまま（小さな残りをまとめた 1 件は、処置を 1 つずつ付けられるように分けた）。
+
+## R44. 数えていない状態で離席に入ると、離席の間に届いた前景を戻る前から数え、離席 1 回につき最大 60 分を余計に足す（R17・R35 と Task 14 の直しの漏れ）
+- 成果物: crates/ai-satellite/src/lib.rs
+- 根拠: crates/ai-satellite/src/lib.rs:1449-1497。離席の終わり（`range_end`）を `active` の中にしか持たず、`active` が `None`（除外の窓の後・電源の切れの後・読み始めより前からの前景）だと `leave` の `range_end` を捨てる。spec の「離席の間は数えない」「離席の間に前景の記録が届いたときは…戻った時刻から数える」に反し、`day` と QS-7 の答えが狂う。複製で実行して再現: 0:00 A・0:10〜0:40 離席・0:20 除外・0:21 A・0:50 B で A が 39 分（正しくは 20 分）、0:00 A・0:10 除外・0:20〜1:40 離席・0:21 Lock・1:40 B で Lock に 60 分（正しくは 0 分）。除外の設定は既定で空なので、主に当たるのは除外を設定した PC
+- kind: technical
+- 重さ: Important
+- 提案: 離席の終わりを `active` と別の変数で持ち、`leave` で更新して、前景を数え始める時刻を `max(at, 離席の終わり)` にする。除外と電源の切れは `active` だけを消す。上の 2 例を試験に足す（crates/ai-satellite/tests/st27_guard.rs）。spec は変えなくてよい
+
+## R45. `QS-01` と `QS-+1` を正しい問いとして受け、その表記のまま採点に保存する（Task 6 の F10 が残っている）
+- 成果物: crates/ai-satellite/src/lib.rs
+- 根拠: crates/ai-satellite/src/lib.rs:59-64（`parse::<usize>`）。spec は `QS-1`〜`QS-10` のほかを断る。`ratings.jsonl` は追記だけなので後から直せず、半年ごとの比べで別の問いに見える。実行して確認: どちらも `isError: false` で、`"question":"QS-01"` が 1 行書かれた。reviewer は R44 と一緒に直すことを勧めている
+- kind: technical
+- 重さ: Minor
+- 提案: `QS-<n>` との完全一致で引く。試験は crates/ai-satellite/tests/st27_guard.rs
+
+## R46. 携帯のアプリを package ではなく表示名で合計するので、名前の無い日は別の行に割れ、同じ名前の別アプリは混ざる（Task 5 の F12 が残っている）
+- 成果物: crates/ai-satellite/src/lib.rs
+- 根拠: crates/ai-satellite/src/lib.rs:1400-1413。`app_label` は引けなければ欄ごと省かれる。実行して確認: `com.foo` の 40 分 + 40 分（2 日目は名前なし）が `Foo` 40 と `com.foo` 40 に割れ、50 分の `Bar` より下に並んだ。別の 2 つの `Cal` は 60 分の 1 行になった。reviewer は R44 と一緒に直すことを勧めている
+- kind: technical
+- 重さ: Minor
+- 提案: package で合計し、名前は表示だけに使う。同名を見分けられるよう行に `package` を足す。試験は crates/ai-satellite/tests/st27_mcp.rs と crates/ai-satellite/tests/st27_guard.rs
+
+## R47. 本体の 1 ページが 10 MB を越えると、読めない理由が「本体に届かない」と誤って伝わり、その種類が読めない
+- 成果物: crates/ai-satellite/src/lib.rs
+- 根拠: crates/ai-satellite/src/lib.rs:443-446（`read_to_string`。ureq 3.4.1 の既定の上限は 10 MiB）と crates/ai-satellite/src/lib.rs:913。本体のページは 1,000 件で切るだけで、大きさの上限が無い。`day` はその種類が 1 つあるだけで全体が失敗する。11 KB の記録 1,000 件で再現した。実際のデータがこの大きさになるかは確かめていない。reviewer は R44 と一緒に直すことを勧めている
+- kind: technical
+- 重さ: Minor
+- 提案: `into_with_config().limit(…)` で上限を明示して上げ、「応答を読めない」を「届かない」と分ける。試験は crates/ai-satellite/tests/st27_guard.rs
+
+## R48. `read_generic` は、空の資格情報の項目で null を `from_raw_parts` に渡しうる（Task 1 の F1 が残っている）
+- 成果物: crates/winsvc/src/credential.rs
+- 根拠: crates/winsvc/src/credential.rs:69-72。名前を受け取る safe な公開の関数になったので、外で作られた空の項目が未定義動作になりうる。読んで確かめただけで、Windows が null を返すかは未確認
+- kind: technical
+- 重さ: Minor
+- 提案: 長さ 0 か null なら空として扱う。試験を足すなら同じファイル
+
+## R49. 縦串の印と中身がずれたまま（R10 の処置は `fixed D9`・ADDRESSED だが、縦串の分は残っている）
+- 成果物: tools/smoke.d/202612231200_st27-ai-satellite.sh
+- 根拠: tools/smoke.d/202612231200_st27-ai-satellite.sh:185-202 で「名前を指定すると、その名前の資格情報で読む」の印の下は `external` を読むだけで、`local-app` の確かめは次の「AI でない衛星の資格情報では動かない」の印の下にある。tools/smoke.d/202612231200_st27-ai-satellite.sh:96-164 の 450 件の節は件数だけを見て、spec の「同じ識別子は無く」を本物の本体で見ていない（偽の本体の試験は見ている）。tools/smoke.d/202612231200_st27-ai-satellite.sh:213 の `OK revoked satellite kind` は読書ログを断った後の出力で、取り消しと紛らわしい。読んで確かめた
+- kind: technical
+- 重さ: Minor
+- 提案: `local-app` の確かめを正しい印の下へ移し、3 ページの識別子に重なりが無いことを見て、出力の文を直す
+
+## R50. `/question-set` を衛星の資格情報で断る試験が、「ローカル AI」ではなく一般の衛星の資格情報を使っている（R28 の処置は一部だけ）
+- 成果物: crates/server/src/st27_question_set_tests.rs
+- 根拠: crates/server/src/st27_question_set_tests.rs:239（`seed_satellite`）。Cookie は外れたが、R9 の答えと Scenario の WHEN は「ローカル AI」。外部 AI は crates/server/src/st27_ai_reads_tests.rs の `st27_ai_reads_question_set_is_forbidden` が見ている。読んで確かめた
+- kind: technical
+- 重さ: Minor
+- 提案: `st27_ai_reads_question_set_is_forbidden` で `ashiato.ai-local` も回し、Scenario の印もそこへ移す
+
+## R51. 「直近 365 日」が定数と SQL の 2 か所にあり、片方だけ変えると応答の `window_days` が判定とずれる
+- 成果物: crates/server/src/question_set.rs
+- 根拠: crates/server/src/question_set.rs:12（`WINDOW_DAYS`）と crates/server/src/question_set.rs:85（`interval '365 days'`）。読んで確かめた
+- kind: technical
+- 重さ: Minor
+- 提案: SQL の日数も `WINDOW_DAYS` から渡す
+
+## R52. `SatelliteSession` が資格情報を持ったまま `Debug` を derive している
+- 成果物: crates/ai-satellite/src/lib.rs
+- 根拠: crates/ai-satellite/src/lib.rs:406-409。`{:?}` で出せば資格情報がそのまま出る。今は出力する所が無い。読んで確かめた
+- kind: technical
+- 重さ: Minor
+- 提案: `Debug` を外すか、資格情報を伏せる実装にする
+
+## R53. まとめるツールの「残りがある」印が、ほかのツールの続きのトークンと同じ `next_page` という名前で、渡すと引数のエラーになる
+- 成果物: crates/ai-satellite/src/lib.rs
+- 根拠: crates/ai-satellite/src/lib.rs:634（`{"remaining":true}`）。読んで確かめた
+- kind: technical
+- 重さ: Minor
+- 提案: `has_more` などの別の欄に分ける。試験は crates/ai-satellite/tests/st27_mcp.rs と crates/ai-satellite/tests/st27_guard.rs、縦串が見ていれば tools/smoke.d/202612231200_st27-ai-satellite.sh
+
+## R54. `day` が時刻も受け、その時刻からの 24 時間を「その日」として返す
+- 成果物: crates/ai-satellite/src/lib.rs
+- 根拠: crates/ai-satellite/src/lib.rs の `day`。spec は日本時間の 1 日。実行して確認: `2026-11-10T15:00:00+09:00` を渡すと 15 時からの 24 時間になる
+- kind: technical
+- 重さ: Minor
+- 提案: 日付だけを受け、時刻は `invalid_arguments` で断る。試験は crates/ai-satellite/tests/st27_guard.rs
+
+## R55. 起動時に本体が 403・500 を返しても「本体に届かない」と出る
+- 成果物: crates/ai-satellite/src/lib.rs
+- 根拠: crates/ai-satellite/src/lib.rs:483。届いているのに接続の問題に見え、直す所を誤る。読んで確かめた
+- kind: technical
+- 重さ: Minor
+- 提案: 401 と 2xx のほかは、状態の番号を添えて「本体が断った／失敗した」と出す。試験は crates/ai-satellite/tests/st27_guard.rs か crates/ai-satellite/tests/st27_cli.rs
+
+## R56. Bouncy Castle を `1.85` に固定した 2 か所に、理由の注記が無い
+- 成果物: collector-android/app/build.gradle.kts
+- 根拠: collector-android/app/build.gradle.kts:24 と collector-android/build.gradle.kts:17。理由は GHSA-cggx-vw4r-j93f・design の D18 だが、コードからは辿れず、いつ外せるか分からない。読んで確かめた
+- kind: technical
+- 重さ: Minor
+- 提案: 2 つのファイルに理由と外す条件を 1 行ずつ書く
+
+## R57. 試験の印「2 回呼ぶとログが 2 行で、1 行目が書き換わらない」が spec に無い名前で、`check_scenarios.py` が警告を出す
+- 成果物: crates/ai-satellite/tests/st27_mcp.rs
+- 根拠: crates/ai-satellite/tests/st27_mcp.rs:1173。Global Constraints は「印の名前は spec の `#### Scenario:` と一字一句合わせる」。読んで確かめた
+- kind: technical
+- 重さ: Minor
+- 提案: spec の Scenario の名前に合わせるか、印でないただのコメントにする
+
+## R58. `CLAUDE.md` の「構成」のコードの表に `crates/ai-satellite` が無い
+- 成果物: CLAUDE.md
+- 根拠: CLAUDE.md の「コード（探索の入口…）」の表。レビューや Task の agent がここから当たりを付けるので、新しい crate が探索から漏れる。読んで確かめた
+- kind: technical
+- 重さ: Minor
+- 提案: 表に 1 行足す（何が置かれているか・テストの置き場）
+
+## R59. design の D11 は `tools/web-login.sh` を使うと書くが、tasks 9.1 と実装は使わない（計画側の文の誤り）
+- 成果物: openspec/changes/st27-ai-satellite/design.md
+- 根拠: openspec/changes/st27-ai-satellite/design.md:133 と tools/question-set.sh。読んで確かめた
+- kind: technical
+- 重さ: Minor
+- 提案: design の文を実装に合わせる
