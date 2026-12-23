@@ -187,6 +187,7 @@
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 判定: ADDRESSED（re-review 1 @4c0e642aec96cef8a40c2310920973e29545cf3f）
+- 判定: ADDRESSED（re-review 2 @2af44830b886b26f6b92f9c5299b55d6af6e14ec）
 
 ## R16. Windows 以外では、AI の答えの本文を持つ `ratings.jsonl` と `calls.jsonl` を、ほかのアカウントも読める権限で作る。`append_state_line` の `create_dir_all` と `OpenOptions` は mode を指定せず、umask 任せになっている(資格情報のファイルは 0600)。Fix: unix ではフォルダを 0700、ファイルを 0600 で作り、既存の広い権限も直すか拒否する。
 - 処置: fixed D10
@@ -503,6 +504,7 @@
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 処置: fixed 9.1
 - 判定: ADDRESSED（re-review 1 @4c0e642aec96cef8a40c2310920973e29545cf3f）
+- 判定: ADDRESSED（re-review 2 @2af44830b886b26f6b92f9c5299b55d6af6e14ec）
 
 ## settle_review（re-review 1 @4c0e642）: 処置の直しが新しく壊したもの
 
@@ -511,3 +513,4 @@
 - 根拠: tools/question-set.sh:34-41（re-review 1 の New Breakage。Minor）
 - kind: technical
 - 処置: fixed 9.1
+- 判定: ADDRESSED（re-review 2 @2af44830b886b26f6b92f9c5299b55d6af6e14ec）
