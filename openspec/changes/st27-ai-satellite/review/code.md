@@ -142,3 +142,79 @@
 - loss: exported
 - 提案: 印は一時フォルダ（`mktemp -d`。0700）の cookie のファイルに書き、curl には `-b <ファイル>` で渡す（または `-H @<ファイル>`）。`trap` の後始末で `DELETE /session` を呼んで取り消す。smoke の ST27 の節で、走っている間の `ps` に印が出ないことを見る。
 
+
+## /code-review（8e95245..1366a1d）
+
+見た: Claude Code の組み込みの `/code-review`（12 件）。写しは scripts/code_review_record.py
+
+## R13. 本物の滞在では `place_time` がいつも空になり、`day` の場所も出ない。終わりの時刻を `record["end_time"]` だけから読むが、本体が作る `s01-stay` は `end_time` の列を埋めず、終わりを `payload.end` に持つ(`stay_store.rs` の `insert_stay` と `span_of`)。衛星向け API は列の値だけを返すので `null` になり、その滞在を飛ばす。Fix: `end_time` が無ければ `payload.end` を読む。試験と縦串の材料も、本体が作る形(列は空、`payload.end` あり)に直す。
+- 成果物: crates/ai-satellite/src/lib.rs:1060
+- 根拠: サーバが位置の記録から 9:00〜17:00 の職場の滞在を作った日に `place_time` を呼ぶ。`/satellite/v1/records?kind=stay` は `end_time: null`、`payload.end: "…17:00…"` を返し、`parse_time` が `None` になって飛ばすので `places: []` が返る。縦串は `end_time` の列を手で入れた行を使っているため通ってしまう。（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R14. 環境変数にプロキシがあると、資格情報と記録が平文で別の機械へ渡る。ureq 3.4.1 の既定は `Proxy::try_from_env()` で `ALL_PROXY`・`HTTPS_PROXY`・`HTTP_PROXY` を読み、`http_agent` はこれを切っていないので、`validate_server_url` の loopback 検査が意味を失う。Fix: `http_agent` の組み立てに `.proxy(None)` を足し、プロキシの環境変数があっても直接つなぐことを試験で見る。
+- 成果物: crates/ai-satellite/src/lib.rs:315
+- 根拠: `HTTP_PROXY=http://proxy.corp:3128`(`NO_PROXY` なし)の環境で `ashiato-ai serve --server http://127.0.0.1:8787` を起動する。検査は loopback として通るが、`Authorization: Bearer <資格情報>` 付きのリクエストは proxy.corp へ平文で送られる。プロキシが中継すれば記録もそこを通り、中継できなければ「本体に届かない」で起動しない。（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R15. 画面のログインの印が、同じ機械のほかのアカウントからプロセス一覧で読める。`curl -H "cookie: $cookie"` と引数で渡しており、終わった後もログアウトしないので印は期限まで有効なまま残る。Fix: 0700 の一時フォルダのファイルから `-H @file` か `-b file` で渡し、`cleanup` で `DELETE /session` を呼ぶ。
+- 成果物: tools/question-set.sh:73
+- 根拠: 本人が `tools/question-set.sh` を実行している間に、別のアカウントが `ps -eo args` か `/proc/<pid>/cmdline` を読む。`ashiato_session=…` を拾えば、台本が終わった後も画面の全記録を読める。（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R16. Windows 以外では、AI の答えの本文を持つ `ratings.jsonl` と `calls.jsonl` を、ほかのアカウントも読める権限で作る。`append_state_line` の `create_dir_all` と `OpenOptions` は mode を指定せず、umask 任せになっている(資格情報のファイルは 0600)。Fix: unix ではフォルダを 0700、ファイルを 0600 で作り、既存の広い権限も直すか拒否する。
+- 成果物: crates/ai-satellite/src/lib.rs:651
+- 根拠: umask 022 の Linux で `record_rating` を呼ぶ。`~/.local/state/ashiato-ai/ratings.jsonl` が 0644、フォルダが 0755 になり、上位のフォルダを辿れる別のアカウントが、場所や気分を含む答えの文を読める。（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R17. 離席から同じウィンドウに戻った後の利用時間が、`pc_app_time` と `day` で丸ごと落ちる。前景の区間を `idle` で切った後、次の `foreground` の記録まで何も数えないが、収集アプリは戻ったときに前景が変わっていなければ新しい `foreground` を出さない(`engine.rs` の `observe_foreground`)。Fix: `transition: leave` の `range_end` から直前の前景の区間を再開する。spec の数え方の文も合わせて直す。
+- 成果物: crates/ai-satellite/src/lib.rs:1173
+- 根拠: 9:00 にエディタを前景にし、9:10〜9:20 に離席、戻って同じウィンドウのまま 10:00 まで作業して 10:00 に別のアプリへ移る。記録は 9:00 の foreground、9:10 の idle enter と leave、10:00 の foreground だけなので、エディタは 50 分ではなく 10 分と返る。（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R18. `to` に日付を渡すと、その日の記録が黙って抜ける。`normalize_period` は `to` の日付をその日の 0 時にするが、spec は日付を「その日の 0 時から次の日の 0 時」と決めている。`tools/list` の説明にも `to` の日を含まないとは書かれていない。Fix: `to` が日付なら次の日の 0 時にする。含まない扱いを残すなら、各ツールの `inputSchema` の説明にそう書く。
+- 成果物: crates/ai-satellite/src/lib.rs:81
+- 根拠: 「9 月 1 日から 7 日」と聞かれた AI が `site_visits` を `from=2026-09-01`・`to=2026-09-07` で呼ぶと、7 日の訪問が入らない 6 日分が何の断りもなく返る。1 日だけのつもりで `from` と `to` を同じ日にすると「期間の終わりは始まりより後でなければなりません」で失敗する。（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R19. 1 年以上前に登録した場所だけを使っていると、`/question-set` が QS-1・QS-3・QS-4 をずっと「不足: place」と返す。`kind_state` はどの種類にも「出来事の時刻が直近 365 日」を当てるが、場所の記録の時刻は登録や編集をした時刻で、滞在しても増えない。Fix: `place` は日数で切らず、消していない場所の記録があるかで判定する。
+- 成果物: crates/server/src/question_set.rs:87
+- 根拠: 自宅と職場を 400 日前に登録し、以後は編集していない。滞在と主観は毎日ある。それでも `place.collected` が false になり、QS-1 の `complete` が false になる。（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R20. `stay` は承認済みで `place` だけ未承認のとき、滞在の時間がまったく返らない。`place_time` は滞在を読めた後でも、`stays()` の `not_approved` で全体をエラーにし、`day` はそれを受けて `places: []` にする。spec の「その種類を除いた材料でまとめる」に反する。Fix: `place` の未承認だけを受け止め、名前なしの滞在として時間を返し、応答に `place` が承認されていないと書く。
+- 成果物: crates/ai-satellite/src/lib.rs:1044
+- 根拠: 本人がローカル AI の `place` の承認だけを取り消し、`stay` は残す。`place_time` は「place は、この AI に承認されていない」のエラーだけを返し、`day` は 8 時間の滞在がある日でも `places` が空になる。（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R21. `day` の一覧が 200 行で切られても、AI には全部に見える。`cap_rows` が付けた「残りがある」印(`next_page`)を、`day` は `places`・`apps`・`sites` の配列だけを取り出すときに捨てている。spec は残りがあることを返すよう求めている。Fix: 一覧ごとに、切ったことを示す欄を `day` の応答へ写す。
+- 成果物: crates/ai-satellite/src/lib.rs:1317
+- 根拠: 1 日に 250 のホスト名を訪れた日に `day` を呼ぶ。`sites` は 200 行で、残り 50 行があることはどこにも出ない。同じ期間の `site_visits` なら `next_page: {"remaining":true}` が付く。（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R22. 空の入力で `credential set` を実行すると、保存済みの資格情報が空の値で上書きされ、成功(終了コード 0)と返る。`line.trim()` の結果が空かどうかを見ずに保存している。発行した値は 1 回しか表示されないので、元に戻すには再発行が要る。Fix: 空なら保存せずにエラーで終える。
+- 成果物: crates/ai-satellite/src/bin/ashiato-ai.rs:29
+- 根拠: `ashiato-ai credential set </dev/null` を実行するか、端末で貼り付けに失敗したまま Enter を押す。有効だった `default` の資格情報が消え、次の `serve` は「資格情報が認められない」で起動しない。（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R23. JSON-RPC のバッチ(配列)を送ると応答が 1 つも返らず、相手は待ち続ける。`dispatch` は配列に `id` が無いので通知とみなして `Null` を返すが、`initialize` で受け入れる版 `2025-03-26` はバッチの受信を必須にしている。Fix: 配列なら要素ごとに処理して応答の配列を返すか、`2025-03-26` を受け入れる版から外して配列に `-32600` を返す。
+- 成果物: crates/ai-satellite/src/lib.rs:553
+- 根拠: `2025-03-26` で接続したクライアントが `[{"jsonrpc":"2.0","id":1,"method":"tools/list"},{"jsonrpc":"2.0","id":2,"method":"ping"}]` を 1 行で送る。標準出力には何も出ず、クライアントは時間切れになる。（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R24. 採点が保存されたのに、AI には失敗と伝わることがある。`record_rating` は先に `ratings.jsonl` へ書き、その後の `calls.jsonl` への追記が失敗すると `dispatch` が全体をエラーにする。追記のみのファイルなので、AI がやり直すと同じ採点が重なって残る。Fix: 採点を書く前にログへ書けることを確かめるか、採点に識別子を付けて重複を見分けられるようにする。
+- 成果物: crates/ai-satellite/src/lib.rs:570
+- 根拠: `calls.jsonl` だけが書き込めない(読み取り専用、または別のプログラムが掴んでいる)状態で QS-1 に 4 点を付ける。`ratings.jsonl` に 1 行足された後「手元のログに書けないため、記録を返せない」が返り、AI が再試行するたびに同じ採点が 1 行ずつ増える。（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
