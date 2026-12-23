@@ -143,7 +143,7 @@
 
 ## Task 13: 携帯の Bouncy Castle を 1.85 に上げ、脆弱性検査を通す（D18）
 
-- [ ] 13.1 design D18 のとおりに、`collector-android/app/build.gradle.kts`（全構成）と `collector-android/build.gradle.kts`（`buildscript` の classpath）で `org.bouncycastle` の版を 1.85 に指定する。ロックは `./collector-android/gradlew -p collector-android --no-daemon --no-configuration-cache --write-locks -q :app:dependencies :app:compileDebugKotlin` で書き直し、差分が `org.bouncycastle` の行だけであることを `git diff` で見る。
+- [x] 13.1 design D18 のとおりに、`collector-android/app/build.gradle.kts`（全構成）と `collector-android/build.gradle.kts`（`buildscript` の classpath）で `org.bouncycastle` の版を 1.85 に指定する。ロックは `./collector-android/gradlew -p collector-android --no-daemon --no-configuration-cache --write-locks -q :app:dependencies :app:compileDebugKotlin` で書き直し、差分が `org.bouncycastle` の行だけであることを `git diff` で見る。
   `tools/check-vulns.sh` が「勧告がもう出ない」と出した行を `osv-scanner.toml` から外す（2026-12-23 に試したときは 7 行）。上げると壊れる構成があったときだけ、D18 の形で例外の行を足し、ID・理由・期限を ledger の `Ruling:` の行に書く（PR 本文に写る）。
   `tools/check-gradle-locks.sh` は HEAD の木を見るので、変更を commit してから検証を走らせる。Task 11 の 11.1 の本文にある `tools/check-vulns.sh` は、PASS の証跡をこの項目で残す（11.1 の行は書き換えない）。
   検証: `scripts/quiet-run vulns -- tools/check-vulns.sh` rc=0 /
