@@ -510,3 +510,4 @@
 - 成果物: tools/question-set.sh
 - 根拠: tools/question-set.sh:34-41（re-review 1 の New Breakage。Minor）
 - kind: technical
+- 処置: fixed 9.1
