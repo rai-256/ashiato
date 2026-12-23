@@ -808,3 +808,18 @@ reviewer が HEAD 79fab42 で走らせた検査: `cargo test -p ashiato-ai-satel
 - 提案: `operation_id` と 401・500 の応答を足し、docs/openapi.json を作り直す
 - 処置: fixed 7.1
 - 判定: ADDRESSED（re-review 4 @84866b03c3182271754f2f92690440721c817980）
+
+## 手 7（machine-corrections 2026-12-23: 1.1 @04:18:10・10.1 @04:18:24）
+
+| 訂正 | 新しい入口 | 壊したもの | 壊した後 | 戻した後 |
+|---|---|---|---|---|
+| 1.1 | `./tools/check-winsvc-credential.sh` | credential.rs:86 `delete_generic` が消さずに Ok | rc=1（st27_cred_ 2 本 FAILED） | rc=0 |
+| 10.1 | `tools/check-ci-ai-satellite.py` | ci.yml:103 旗 windows から 2 crate を外す | rc=1（2 crate で旗が立たない） | rc=0 |
+
+どちらも落ちたので、新しい指摘は無し（前回 落ちなかった R26・R25/R37 の壊し方を同じにして確かめた）。
+
+## code-verify の結論
+- 結論: 申告と実測が一致（手 7 の訂正 2 件はどちらも壊すと落ちた。新しい指摘 0 件）
+- 確かめた範囲: 手 7 のみ。`plan_fix.py pending` の 1.1・10.1 について、守る振る舞いをコード側で壊して新しい入口を走らせ（rc=1）、戻して `git status --porcelain`・`git diff` が壊す前と同じこと・rc=0 を確かめた
+- 見ていない範囲: 手 1〜6（この呼ばれ方では行わない）。1.1 の本物の資格情報マネージャでの実行と 10.1 の CI の Windows の job の実走（Windows の実機・GitHub Actions）
+- 範囲判定: 差分と影響範囲だけ（対象: machine-corrections の訂正 1.1・10.1 の手 7）
