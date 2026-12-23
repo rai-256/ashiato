@@ -153,7 +153,7 @@
 
 ## Task 14: 離席の間の前景の数え方を直し、離席の後と古い場所の登録を試験で固定する（D6（仮）・D11（仮））
 
-- [ ] 14.1 spec に足した Scenario 4 本の試験と印を置き、`pc_app_time` の不具合を 1 つ直す。
+- [x] 14.1 spec に足した Scenario 4 本の試験と印を置き、`pc_app_time` の不具合を 1 つ直す。
   `離席の間に前景の記録が届いても、離席の間は数えない` は、いまのコードでは落ちる（離席の間に届いた前景の時刻から数え始め、アプリ A が 40 分になる）。`crates/ai-satellite/tests/st27_mcp.rs` に `st27_sum_pc_app_time_ignores_foreground_during_idle` を足し、落ちることを確かめてから、`crates/ai-satellite/src/lib.rs` を design D6（仮）のとおりに直す。
   `収集から外した窓の後は、離席から戻っても次の前景まで数えない` は、いまのコードでも成り立つ。同じファイルに `st27_sum_pc_app_time_stays_stopped_after_excluded` を足す。
   残りの 2 本の振る舞いはもう実装してある（2eedf7eed・1878d8fb6）。
