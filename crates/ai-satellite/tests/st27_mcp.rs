@@ -2093,7 +2093,7 @@ fn st27_sum_pc_app_time_stays_stopped_after_excluded() {
 }
 
 #[test]
-// Scenario: 離席のまま（leave が無い）次の前景が来ても、離席の間は数えない
+// 離席のまま（leave が無い）次の前景が来ても、離席の間は数えない
 fn st27_sum_pc_app_time_does_not_count_open_idle() {
     let apps = pc_apps(serde_json::json!([
         {"id":"a","logical_source":"c02-window","event_time":"2026-11-10T00:00:00Z","payload":{"kind":"foreground","app_name":"A"}},
