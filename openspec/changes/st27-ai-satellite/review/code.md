@@ -345,6 +345,7 @@
 - 提案: step は `run:` の塊ごとに（`yq` か、`run: |` の続きの行も含めて）読み、旗は `has '…'` の正規表現を取り出して、`crates/ai-satellite/src/lib.rs` と `crates/winsvc/src/credential.rs` に当てる。直したら、ci.yml:103 を狭める壊し方で rc≠0 になることを確かめる。そのうえで `plan_fix` の訂正として通し、correction-review に「落ちた」を残す（R26 も同じ扱い）。
 - 処置: fixed 10.1
 - 判定: ADDRESSED（re-review 1 @4c0e642aec96cef8a40c2310920973e29545cf3f）
+- 判定: ADDRESSED（re-review 6 @c328e48f65999dc7f4b822015327257cd9fbfcba）
 
 ## R26. 1.1 の検証は前回から変わっておらず、資格情報を消す処理を壊しても rc=0 のまま。`plan_fix.py check` は 1.1 と 10.1 で落ちる
 - 成果物: tools/check-winsvc-credential-test.sh:7（Linux では `--no-run`）/ crates/winsvc/src/credential.rs:81 / openspec/changes/st27-ai-satellite/correction-review.md
