@@ -1822,6 +1822,36 @@
         }
       }
     },
+    "/question-set": {
+      "get": {
+        "tags": [
+          "question_set"
+        ],
+        "summary": "画面のログインの印だけで読む本体内部の判定（衛星向けの契約には載せない）。",
+        "operationId": "question_set_get",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuestionSet"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": ""
+          },
+          "403": {
+            "description": "API の合言葉では通らない"
+          },
+          "500": {
+            "description": ""
+          }
+        }
+      }
+    },
     "/records/withhold": {
       "post": {
         "tags": [
@@ -3217,6 +3247,21 @@
             "items": {
               "$ref": "#/components/schemas/AppSeconds"
             }
+          }
+        }
+      },
+      "Approval": {
+        "type": "object",
+        "required": [
+          "external_ai",
+          "local_ai"
+        ],
+        "properties": {
+          "external_ai": {
+            "type": "boolean"
+          },
+          "local_ai": {
+            "type": "boolean"
           }
         }
       },
@@ -7301,6 +7346,66 @@
           }
         },
         "additionalProperties": false
+      },
+      "Question": {
+        "type": "object",
+        "required": [
+          "id",
+          "kinds",
+          "complete"
+        ],
+        "properties": {
+          "complete": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string"
+          },
+          "kinds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/QuestionKind"
+            }
+          }
+        }
+      },
+      "QuestionKind": {
+        "type": "object",
+        "required": [
+          "kind",
+          "collected",
+          "approved"
+        ],
+        "properties": {
+          "approved": {
+            "$ref": "#/components/schemas/Approval"
+          },
+          "collected": {
+            "type": "boolean"
+          },
+          "kind": {
+            "type": "string"
+          }
+        }
+      },
+      "QuestionSet": {
+        "type": "object",
+        "required": [
+          "window_days",
+          "questions"
+        ],
+        "properties": {
+          "questions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Question"
+            }
+          },
+          "window_days": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
       },
       "Reading": {
         "type": "object",

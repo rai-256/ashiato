@@ -66,7 +66,7 @@ ALLOWED = {
 ALLOWED_DEBUG = {"location"}   # panic の発生位置（ソースの file:line）
 
 MARK = re.compile(r"//\s*log-ok:\s*\S")
-RUST_MAC = re.compile(r"\b(?:tracing::)?(info|warn|error|debug|trace)!\s*\(|\b(println|eprintln|print|eprint|dbg)!\s*\(")
+RUST_MAC = re.compile(r"\b(?:tracing::)?(info|warn|error|debug|trace)!\s*\(|\b(println|eprintln|print|eprint|dbg|writeln)!\s*\(")
 TELEMETRY = re.compile(r"^\s*(?:\w+::)*telemetry::line\s*\(")
 STR = re.compile(r'"(?:[^"\\]|\\.)*"')
 
@@ -148,6 +148,8 @@ def check_rust(path, text):
     for m in RUST_MAC.finditer(text):
         ln = text.count("\n", 0, m.start()) + 1
         if lines[ln - 1].lstrip().startswith("//") or marked(lines, ln):
+            continue
+        if m.group(2) == "writeln" and not path.startswith("crates/ai-satellite/"):
             continue
         if m.group(2):
             out.append(f"{path}:{ln}: {m.group(2)}! を使わない（tracing の構造化フィールドで出す）")
@@ -263,10 +265,17 @@ def files(*globs):
     return subprocess.run(["git", "ls-files", *globs], capture_output=True, text=True, check=True).stdout.split()
 
 
+def scanned(p):
+    """見る Rust のファイルか。bin は見ない（道具の出力）が、AI の衛星の bin は資格情報を読むので見る。"""
+    if p.endswith("_tests.rs") or "/tests/" in p or "/src/" not in p:
+        return False
+    return "/src/bin/" not in p or p.startswith("crates/ai-satellite/")
+
+
 def scan():
     out = []
     for p in files("crates/*.rs"):
-        if p.endswith("_tests.rs") or "/tests/" in p or "/src/bin/" in p or "/src/" not in p:
+        if not scanned(p):
             continue
         out += check_rust(p, open(p, encoding="utf-8").read())
     kts = [p for p in files("collector-android/app/src/main/*.kt")]
@@ -306,6 +315,13 @@ def self_test():
         got = len(check_rust("t.rs", "fn f() {\n" + src + "\n}\n"))
         if (got > 0) != (want > 0):
             fails.append(f"Rust {name}: 期待 {'違反' if want else '通る'} / 実際 {got} 件")
+    # AI の衛星だけは標準エラーへの writeln! も止める（資格情報を持つプログラム。ST27 review/code.md R27）
+    for path, want in (("crates/ai-satellite/src/bin/ashiato-ai.rs", 1), ("crates/server/src/lib.rs", 0)):
+        got = len(check_rust(path, "fn f() {\n    writeln!(std::io::stderr(), \"{credential}\");\n}\n"))
+        if got != want:
+            fails.append(f"Rust writeln {path}: 期待 {want} / 実際 {got} 件")
+    if not scanned("crates/ai-satellite/src/bin/ashiato-ai.rs") or scanned("crates/server/src/bin/openapi.rs"):
+        fails.append("Rust の対象: AI の衛星の bin だけを見る")
     names = callback_names(["class A(private val log: (String) -> Unit)"])
     kt = {
         "手組みの文字列": ('Log.w(TAG, "kind=x source=$s error=$e")', 1),

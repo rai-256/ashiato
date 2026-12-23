@@ -268,6 +268,8 @@ mod purge_tests;
 /// 確認の口の「一覧に出ている重なる滞在」を HTTP の口から見る（CH08 Task 4 / design D7）。
 #[cfg(test)]
 mod purge_visible_tests;
+/// 成功条件 2 の 10 問ごとの収集状況（ST27 / D11（仮））。
+pub mod question_set;
 /// 登録簿の本物の行を、全移行を当てた後の状態で見る（ST07 / design D2）。
 #[cfg(test)]
 mod registry_tests;
@@ -314,6 +316,10 @@ pub mod sources;
 #[cfg(test)]
 mod sources_tests;
 pub mod spawn;
+#[cfg(test)]
+mod st27_ai_reads_tests;
+#[cfg(test)]
+mod st27_question_set_tests;
 #[cfg(test)]
 pub(crate) mod st30_tests;
 #[cfg(test)]
@@ -5400,6 +5406,7 @@ fn api_router(app: App) -> Router {
                 .layer(axum::extract::DefaultBodyLimit::max(app.media.body_limit())),
         )
         .route("/events", get(events))
+        .route("/question-set", get(question_set::get))
         .route("/coverage", get(coverage_get))
         .route("/coverage/achievement", get(achievement_get))
         .route("/archives/status", get(archives_status_get))
@@ -5967,6 +5974,7 @@ pub(crate) async fn run_inner() -> anyhow::Result<()> {
         approvals::dismiss_post,
         places_post,
         places_get,
+        question_set::get,
         place_candidates_get,
         update_status::get,
         backup::status::get,
@@ -5979,6 +5987,10 @@ pub(crate) async fn run_inner() -> anyhow::Result<()> {
         backup::now::send_now
     ),
     components(schemas(
+        question_set::QuestionSet,
+        question_set::Question,
+        question_set::QuestionKind,
+        question_set::Approval,
         IngestResult,
         IngestError,
         EventRow,

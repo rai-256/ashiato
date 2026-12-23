@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/server", "crates/collector-windows", "crates/build-stamp", "crates/winsvc", "crates/installer", "crates/update-check", "crates/updater", "crates/offsite-key"]
+members = ["crates/server", "crates/collector-windows", "crates/build-stamp", "crates/winsvc", "crates/installer", "crates/update-check", "crates/updater", "crates/offsite-key", "crates/ai-satellite"]
 
 [workspace.package]
 version = "0.0.1"
