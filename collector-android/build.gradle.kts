@@ -13,6 +13,9 @@ plugins {
 buildscript {
     configurations.classpath {
         resolutionStrategy.activateDependencyLocking()
+        resolutionStrategy.eachDependency {
+            if (requested.group == "org.bouncycastle") useVersion("1.85")
+        }
     }
 }
 

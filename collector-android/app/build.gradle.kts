@@ -19,6 +19,12 @@ dependencyLocking {
     lockMode.set(LockMode.STRICT)
 }
 
+configurations.configureEach {
+    resolutionStrategy.eachDependency {
+        if (requested.group == "org.bouncycastle") useVersion("1.85")
+    }
+}
+
 // 資格情報は gradle の property が先で、無ければ追跡されない collector-android/local.properties から読む
 // （tools/record-env.sh が書く。追跡される gradle.properties には書かない）。
 val localProps = Properties().apply {
