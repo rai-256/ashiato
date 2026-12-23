@@ -355,6 +355,7 @@
 - 処置: fixed 1.1
 - 判定: ADDRESSED（re-review 1 @4c0e642aec96cef8a40c2310920973e29545cf3f）
 - 判定: ADDRESSED（re-review 3 @4f3f3ce447b7b31af0e721aebfccf1571b4da8be）
+- 判定: ADDRESSED（re-review 5 @ad68516f6b6a165015eff7748be9cc522d9ec807）
 
 ## R27. settle の答え R8（資格情報を標準エラーに出さない検査）が入っておらず、bin で資格情報を `eprintln!` しても検査も試験も通る
 - 成果物: tools/check-log-private.sh:269（`"/src/bin/" in p` で除外）/ crates/ai-satellite/src/bin/ashiato-ai.rs:38-41 / crates/ai-satellite/src/lib.rs:1455（標準エラーへの `writeln!`）
