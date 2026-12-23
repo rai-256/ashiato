@@ -242,3 +242,133 @@
 - 根拠: `calls.jsonl` だけが書き込めない(読み取り専用、または別のプログラムが掴んでいる)状態で QS-1 に 4 点を付ける。`ratings.jsonl` に 1 行足された後「手元のログに書けないため、記録を返せない」が返り、AI が再試行するたびに同じ採点が 1 行ずつ増える。（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+# ST27 code-verify 2 回目（HEAD a242fd81e。前回の HEAD 688c744b8 から）
+
+## 申告と実測
+
+申告: 機械の Task 13/13 が `[x]`（1.1〜11.1・13.1・14.1。人間の確認待ち 12.1〜12.3 は `[ ]`）。CI 全緑の申告は無い（枝は origin に無い）。
+
+| 項目 | 検証コマンド（tasks.md の本文） | 申告 | 実測（この席で実行） |
+|---|---|---|---|
+| 1.1 | `./tools/check-winsvc-credential-test.sh` / windows-gnu の clippy（winsvc） / `check-unsafe-scope` | `[x]` | rc=0 / rc=0 / rc=0。ただし台本は前回から変わっておらず、`delete_generic` を壊しても rc=0（R26） |
+| 2.1 | `st27_cli_` ≥10 ほか | `[x]` | 10 本 PASS。一致 |
+| 3.1 | `st27_mcp_` ≥9 | `[x]` | 18 本 PASS。crate 全体を 20 回まわして落ちたのは 0 回（前回の R6 は解消）。一致 |
+| 4.1 | `st27_tools_` ≥11 | `[x]` | 22 本 PASS。一致 |
+| 5.1 | `st27_sum_` ≥15 | `[x]` | 26 本 PASS。一致 |
+| 6.1 | `st27_local_` ≥12 | `[x]` | 16 本 PASS。一致 |
+| 7.1 | `st27_question_set_` ≥10 / `check-openapi` / `check-satellite-contract` | `[x]` | 13 本 PASS / rc=0 / rc=0。一致 |
+| 8.1 | `st27_ai_reads_` ≥4 / `ch48_` ≥5 | `[x]` | 4 本 / 6 本 PASS。一致 |
+| 9.1 | `tools/smoke.sh` / `check-shared-appends` | `[x]` | rc=0（ST27 の節は全部 OK）/ rc=0。一致 |
+| 10.1 | `tools/check-st27-task-10.sh` / windows-gnu の clippy（2 crate） | `[x]` | **rc=1** / rc=0（R25） |
+| 11.1 | `tools/check-workspace.sh` / 絞った検証 / 検査 8 本と `check_scenarios.py` / `smoke.sh` / `check-vulns.sh` | `[x]` | rc=0（952 秒）/ PASS / rc=0（`scenarios: OK`）/ rc=0 / rc=0。一致（前回の R7 は解消） |
+| 13.1 | `check-vulns` / `check-gradle-locks` / `:app:assembleDebug :app:testDebugUnitTest` / ロックの grep | `[x]` | rc=0（6 秒）/ rc=0 / rc=0（130 秒）/ rc=0。一致 |
+| 14.1 | `st27_question_set_` と `--list` / `st27_sum_` と 3 本の `--list` / `check_scenarios` | `[x]` | rc=0 / rc=0 / rc=0。一致 |
+
+実測: **不一致 2 件**（10.1 は今 rc=1。1.1 の検証は振る舞いを守っておらず、`plan_fix.py check` が 1.1 と 10.1 で rc=1）。ほかに、settle で決めた直し（deep-answers-4）のうち入っていないもの・試験の無いもの、直しで入った spec に無い振る舞いが 6 件ある。
+
+手 1: 指摘なし（確かめた範囲: Task 14 の試験の期待値 45・20・10 分、滞在 480 分、`to=2026-09-07` が `2026-09-08T00:00:00+09:00` になることを python の `datetime` で計算し直して一致。試験の `00:00Z` は spec の「9:00」（日本時間）と同じ時刻）
+
+手 2: 下の R26・R27・R29・R30。複製（`git archive HEAD`）の上で直しを 1 つずつ外し、そのたびに元へ戻した。
+- 落ちた: `payload.end` の読み（R13）・`to` の日付 +1 日（R18）・離席の間の前景（M17）・`range_end` からの再開（M18）・60 分の区切り（M19）・`place` の 365 日の例外（14.1。`st27_question_set_old_place_is_collected` が落ちた）・携帯のロックを 1.81 に戻す（13.1 の grep が rc=1、`check-vulns.sh` が rc=1 で `GHSA-cggx-vw4r-j93f` ほか 4 件）
+- 通った: R26〜R30 に書いたもの
+- 等価として外した壊し方が 2 つある。ファイルの mode を `0o644` で作る壊し方は、直後の `set_permissions(0o600)` が直す。enter と leave の並べ替えを外す壊し方は、どちらが先に来ても結果が同じ
+- `tools/question-set.sh` の直し（前回の R12・R15）は動きで確かめた。偽の本体（`Set-Cookie` に乱数の印を返す）に向けて走らせ、要求の間の `ps -eo args` に印は 0 件だった。GET と `DELETE /session` は印を持って届き、DELETE が 500 のときは rc=0 で、標準エラーに「ログアウトできませんでした」を出した。空の入力の `credential set` は HEAD の実物で rc=1（「資格情報は空にできません」）になり、元の値が残った
+
+手 3: 指摘なし（確かめた範囲: `python3 scripts/check_scenarios.py . st27-ai-satellite` は `scenarios: OK`。`grep -c '^#### Scenario:' specs/ai-access/spec.md` は 65 で、tasks の「ADDED 65 本」と一致する。Task 14 で足した 4 本の Scenario は、spec の GIVEN の時刻と THEN の分数を試験の材料と assert に照らして一致を確かめた。そのうち 3 本は、外すと落ちる壊し方（M17・M18・14.1 の place）で観測を確かめた。`収集から外した窓の後は…` は、もとから成り立つ振る舞いの試験。spec の差分（`git diff 688c744b8..HEAD -- specs/`）は `pc_app_time` の離席の文・`collected` の `place` の例外と、その 4 本の Scenario だけだった。前回の R10 のうち縦串の分は直っていない。`tools/smoke.d/202612231200_st27-ai-satellite.sh` は差分に無く、印の位置と 450 件の `id` の重なりはそのまま。前回の R10 の範囲なので再掲しない）
+
+手 4: 指摘なし（確かめた範囲: 本人の答え Q1〜Q4 の値。Q4 の `--as` を作らないことは `st27_cli_rejects_as_argument`、役が `me` の識別子だけで決まることは `st27_mcp_local_role_is_in_whoami_response`、Q3 の 8 種類は `st38_registry_tests.rs:472` の `count(EXTERNAL_AI) == 8`。どれも今もある。R7〜R12 の答えは本人ではなく AI の判断なので、手 4 ではなく R27〜R29 で扱った）
+
+手 5: R25・R26（ほかの `[x]` は、本文のコマンドが実在し rc=0 で、`-- --list` の本数も下限以上）
+
+手 6: R31・R32。ほかは指摘なし（確かめた範囲: 採点の書き込みを先に開いて確かめる直しは、開いた後で `calls.jsonl` への追記が失敗する経路（ディスクの空きなど）を残す。ただし壊さないと再現できず、実行していないので指摘にしない。`pc_app_time` で `range_end` が読めない leave の後は、次の前景まで数えない。数えない側に倒れるので、記録は失われない）
+
+手 7: 該当なし（確かめた範囲: `python3 scripts/plan_fix.py pending openspec/changes/st27-ai-satellite` は `[]`。correction-review.md は追記していない。前回の 1.1・10.1 の「落ちなかった」が残り、`plan_fix.py check` は rc=1。R26 に書いた）
+
+## R25. 10.1 は `[x]` だが、検証の台本 `tools/check-st27-task-10.sh` は今の HEAD で必ず rc=1 になる
+- 成果物: tools/check-st27-task-10.sh:6-12（2eedf7eed で書き換え）/ .github/workflows/ci.yml:310・:368・:373 / openspec/changes/st27-ai-satellite/evidence.jsonl
+- 根拠: `tools/check-st27-task-10.sh` は rc=1 で、`set -e` により最初の条件で止まる。条件を 1 つずつ走らせると、`run:` の行から探す 3 条件は全部 rc=1 になった。
+  - `cargo test -p ashiato-winsvc --lib st27_cred_`（ci.yml:368）と `cargo test -p ashiato-ai-satellite`（:373）は `run: |` の中の行で、`^[[:space:]]+run:` の行に入らない
+  - clippy（:310）は `      - run:` の形で、`-` があるので `^[[:space:]]+run:` に当たらない
+  - 旗の条件は `filters:` から取り出す。ところが `grep -c 'filters:' ci.yml` は 0 で、旗は `has '^(crates/|Cargo\.)…'`（:103）の形で書かれている
+  - 10.1 の PASS の証跡は a97896f1b のもの（evidence.jsonl の最後の 10.1）で、台本を書き換えた 2eedf7eed より前にある。書き換えた後の台本は一度も PASS していない
+  - ci.yml 自体は 10.1 の中身を持っている（:310・:368・:373・:103）。落ちているのは検証のほう
+- kind: technical
+- 提案: step は `run:` の塊ごとに（`yq` か、`run: |` の続きの行も含めて）読み、旗は `has '…'` の正規表現を取り出して、`crates/ai-satellite/src/lib.rs` と `crates/winsvc/src/credential.rs` に当てる。直したら、ci.yml:103 を狭める壊し方で rc≠0 になることを確かめる。そのうえで `plan_fix` の訂正として通し、correction-review に「落ちた」を残す（R26 も同じ扱い）。
+
+## R26. 1.1 の検証は前回から変わっておらず、資格情報を消す処理を壊しても rc=0 のまま。`plan_fix.py check` は 1.1 と 10.1 で落ちる
+- 成果物: tools/check-winsvc-credential-test.sh:7（Linux では `--no-run`）/ crates/winsvc/src/credential.rs:81 / openspec/changes/st27-ai-satellite/correction-review.md
+- 根拠: `git diff --stat 688c744b8..HEAD -- tools/check-winsvc-credential-test.sh crates/winsvc` は空だった。複製で `delete_generic` の先頭に `if !target.is_empty() { return Ok(()); }` を足して台本を走らせると、rc=0 で、出力は `Executable unittests … ashiato_winsvc-….exe`（組み立てだけ）だった。
+  `python3 scripts/plan_fix.py check openspec/changes/st27-ai-satellite` は rc=1 で、`[FAIL] 1.1 …: 壊しても新しいコマンドが落ちなかった` と `[FAIL] 10.1 …` を出した。`deep-answers-4.txt` の「R3・R4」の行は、壊すと落ちる検証に直して plan_fix で差し替えると決めている。1.1 は手付かずのままで、10.1 は台本を差し替えずに中身だけを書き換えている（R25）。どちらも、merge gate を通らない
+- kind: premise
+- 提案: 1.1 の完了の証跡を、CI の Windows の job で `st27_cred_` が 1 本以上走った結果に結ぶ。手元で振る舞いを確かめたいなら、`wine` で `.exe` を走らせる。Linux の台本は「組み立ての確認」と名前と出力で明示し、振る舞いの検証とは呼ばない。plan_fix で訂正を出し直し、壊して落ちる結果を correction-review に残す。
+
+## R27. settle の答え R8（資格情報を標準エラーに出さない検査）が入っておらず、bin で資格情報を `eprintln!` しても検査も試験も通る
+- 成果物: tools/check-log-private.sh:269（`"/src/bin/" in p` で除外）/ crates/ai-satellite/src/bin/ashiato-ai.rs:38-41 / crates/ai-satellite/src/lib.rs:1455（標準エラーへの `writeln!`）
+- 根拠: `git diff 688c744b8..HEAD --stat` に `tools/check-log-private.sh` は無く、`grep -n ai-satellite tools/check-log-private.sh` も 0 件だった。作業木で、bin が資格情報を読んだ直後（ashiato-ai.rs:39 の後、`if let Some(state_dir)` の前。serve の試験は `--state-dir` を付けてこの行を通る。st27_mcp.rs:32）に `eprintln!("credential={credential}")` を足して確かめ、元へ戻した。`tools/check-log-private.sh` は rc=0（`check-log-private: OK`）で、`cargo test -p ashiato-ai-satellite` も rc=0（10 + 83 本 PASS）だった。`deep-answers-4.txt` の R8 は、次の 3 つをすると決めている。
+  - `crates/ai-satellite/src/bin` を検査の対象に入れる
+  - `writeln!` も止める型に足す
+  - 起動に成功する serve の試験で、標準エラーに値が無いことを見る
+
+  3 つとも入っていない
+- kind: technical
+- 提案: 答えのとおりに入れる（運用上要る出力は `// log-ok:` で 1 か所ずつ許す）。入れたら、上と同じ `eprintln!` の壊し方で、検査と試験の両方が落ちることを確かめる。
+
+## R28. settle の答え R9（Cookie を付けずに 403 を見る）が入っておらず、2 つの試験は今もログインの Cookie を付けて送る
+- 成果物: crates/server/src/st27_question_set_tests.rs:78-84（`Ctx::get` は必ず `cookie` を付ける）・:219-229（`st27_question_set_rejects_satellite_credential`）・:232-252（`st27_question_set_rejects_missing_cookie_and_api_key` の後半）
+- 根拠: `git diff 688c744b8..HEAD -- crates/server/src/st27_question_set_tests.rs` の変更は、`st27_question_set_old_place_is_collected` を足しただけだった。2 つの試験は今も `c.get(&[("authorization", …)])` で送っていて、`Ctx::get` はそこに必ずログインの Cookie を足す（:79-83 を読んだ）。答えは次の 2 つを決めている。
+  - Cookie を付けず、ローカル AI の資格情報だけ・API キーだけの要求にする
+  - 403 と、本文が内部の API のエラーの文字列であることを見る
+
+  spec の WHEN（Cookie 無し）の経路は、どの試験も観測していない
+- kind: technical
+- 提案: 答えのとおり、この 2 本だけを Cookie 無しの要求に直す（ローカル AI は `World::builtin("ashiato.ai-local")` の作り方に揃える）。
+
+## R29. 指摘の直し 8 つに試験が無く、外しても全部の試験が通る（答えは「直しを外すと落ちる試験を 1 本ずつ足す」）
+- 成果物: crates/ai-satellite/src/lib.rs:322・:590・:692・:492・:628・:1431・:1107・:1426 / crates/ai-satellite/src/bin/ashiato-ai.rs:29 / crates/ai-satellite/tests/st27_mcp.rs・st27_cli.rs
+- 根拠: 複製で 1 つずつ外して `cargo test -p ashiato-ai-satellite`（93 本）を走らせ、そのたびに戻した。次の壊し方は、どれも rc=0 で全部の試験が通った。
+  - R14: `.proxy(None)` を消す（:322）
+  - R23: 配列の受け付けを消す（:590）
+  - R24: 採点の前の `ensure_state_files_writable` を消す（:692）
+  - R11/R16: フォルダの権限を `0o700` に直す処理を消す（:492）。ファイルの側を直す処理（:509）を消す壊し方も通った。tests には mode を見る試験が無く、`st27_cli_rejects_broad_credential_permissions` は資格情報のファイルを見ている
+  - R1: 成功の本文の `[… として読んだ]`（:628）を消す。エラーの本文のもの（:1431）を消す壊し方も、別々に試して通った。`grep -n 'として読んだ' crates/ai-satellite/tests/*.rs` は 0 件
+  - R20: `place` だけが未承認のときの受け止め（:1107）を消す
+  - R21: `day` の `places_next_page`（:1426）を消す。`pc_apps_next_page` を消す壊し方も通った
+  - R22: bin の空の資格情報の検査（ashiato-ai.rs:29）を外す
+
+  `deep-answers-4.txt` は、R14・R20・R21・R22・R23・R24 に「直しを外すと落ちる試験を 1 本ずつ」、R11 に「権限が直ることを stat で見る試験」を足すと決めている。R1（処置 fixed D5）の前回の提案も、「`content[].text` に役があることを見る試験」だった
+- kind: technical
+- 提案: 上の壊し方のそれぞれで落ちる試験を足す（プロキシの環境変数を立てて試験用のサーバに直接届くこと、配列で応答の配列が返ること、`calls.jsonl` が書けないとき `ratings.jsonl` が増えないこと、umask の広い状態で作った後の stat、`content[0].text` の役の文字、`place` だけ 403 のときの `place_time` の行と `not_approved`、201 行で `day` の `*_next_page`、空の入力の `credential set` が rc≠0 で元の値が残ること）。
+
+## R30. 前回 R5 の境い目の値は、今も書き換えると全部の試験が通る
+- 成果物: crates/ai-satellite/src/lib.rs:63（`_ => 366`）・:675（`1..=5`）/ crates/server/src/question_set.rs:93（外部 AI の `a.revoked_at IS NULL`）/ crates/server/src/st27_question_set_tests.rs:361-377
+- 根拠: 複製で次の壊し方を 1 つずつ試した。どれも rc=0 だった（ai-satellite は 93 本、`st27_question_set_` は 13 本 PASS）。
+  - `_ => 366` → `367`
+  - `1..=5` → `0..=5`
+  - 外部 AI の承認の `a.revoked_at IS NULL` を消す
+
+  取り消しの試験（:361）は、今もローカル AI の `stay` しか取り消していない。R5 の処置は `fixed D6 仮` だが、`git diff 688c744b8..HEAD` に境い目の試験は足されていない。前回の 7 件のうち、366→365・`stay_places` と `place_time` の 366・`day` の 2 日の 4 件は走らせ直していない（境い目の試験が足されていないことは、差分を読んで確かめた）
+- kind: technical
+- 提案: 前回の R5 の提案のとおり、次の境い目の試験を足す。
+  - 366 日ちょうどは通り、366 日 + 1 秒は本体へ出さずに断る
+  - 点 0 を断る
+  - 外部 AI の承認を取り消すと `external_ai` が偽になる
+
+## R31. 空の配列と通知だけの配列に、応答として `[]` を書き出す
+- 成果物: crates/ai-satellite/src/lib.rs:590-599（配列の受け付け）・:1474（`if !response.is_null()` だけで書き出す）
+- 根拠: 一時の試験で `SatelliteSession::dispatch` を呼んだ。`[]` は `[]` を、`[{"jsonrpc":"2.0","method":"notifications/initialized"}]` も `[]` を、入れ子の `[[{…"ping"}]]` は `[[{"id":1,…}]]` を返した。`target/debug/ashiato-ai serve` を偽の本体（`me` だけを返す）に向けて、`[]`・通知だけの配列・`ping` の 3 行を流した。標準出力は `[]`・`[]`・`{"id":9,…}` で、rc=0 だった（serve の繰り返しは null だけを飛ばす。lib.rs:1474）。JSON-RPC 2.0 は、空の配列には Invalid Request を 1 つ返し、通知だけの配列には何も返さない、と決めている。厳しい相手は `id` の無い `[]` を読めないおそれがある（Claude Desktop で配列を送るかは見ていない）
+- kind: technical
+- 提案: 空の配列は `-32600` を 1 つ返す。応答の配列が空なら何も書かない。要素が配列なら `-32600` を返す。R29 の配列の試験に、この 3 つを含める。
+
+
+## R32. 登録した場所に当たらない滞在を、`place` が承認済みでも「名前のない場所」の 1 行にまとめて返す（spec にも試験にも無い）
+- 成果物: crates/ai-satellite/src/lib.rs:1137-1140（`unwrap_or((Value::Null, "名前のない場所"))`）/ openspec/changes/st27-ai-satellite/specs/ai-access/spec.md:246（`place_time` は「場所ごとに合計」）
+- 根拠: 前回の HEAD では、場所に当たらない滞在は `continue` で飛ばしていた（688c744b8 の lib.rs:1069-1072）。R20 の直しで、`place` が未承認のときだけでなく、いつでも「名前のない場所」へ足す形になった。作業木に一時的な試験を置いて確かめ、元へ戻した。試験の材料は、`place` 承認済みで `stay-places` が空、`s01-stay` の滞在 1 件（2 時間）。`place_time` の応答は `{"places":[{"days":1,"minutes":120,"place_name":"名前のない場所"}],"not_approved":[]}` だった。どこにも登録していない滞在が全部 1 つの「場所」として合計され、`not_approved` は空なので、AI は「名前のない場所」という 1 か所に居たと読みうる。`grep -rn 名前のない場所` は specs・design・tests のどれにも当たらない。R29 の M10（:1107 を消す）が通ったように、この経路を固定する試験も無い
+- kind: technical
+- 提案: 「名前のない場所」へ足すのは `place` が未承認のときだけにし、承認済みで当たらない滞在は今までどおり数えない。両方を残すなら、場所に当たらない滞在の扱いを spec の `place_time`・`day` の文と Scenario に書き、試験で固定する。
+
+## code-verify の結論
+- 結論: 不一致（2 件。R25・R26）。ほかに、settle の答えが入っていないもの・直しに試験の無いもの・直しで入った spec に無い振る舞いが 6 件ある（R27〜R32）。前回の R6・R7・R12・R13・R15・R18 と、Task 13・14 の守りは、実測で解消を確かめた
+- 確かめた範囲: tasks の 13 項目の検証コマンドを全部実行した（`check-workspace.sh` 952 秒、`smoke.sh`、`check-vulns`・`check-gradle-locks`、Android の `assembleDebug` と `testDebugUnitTest`、検査 8 本と `check_scenarios`、windows-gnu の clippy 2 本、`check-shared-appends`）。試験の本数は `-- --list` で数えた。直しと決めた値は、HEAD の複製で 25 通りに壊した（落ちた 7・通った 16・等価 2。bin の `eprintln!`・ロックの版・`delete_generic` を含む）。`question-set.sh` は偽の本体で走らせ、ps と DELETE を見た。空の資格情報・バッチの応答・場所に当たらない滞在は、実物か一時的な試験で確かめた。crate の試験は 20 回まわした。期待値は python で計算し直した。`plan_fix.py pending` と `check` も走らせた
+- 見ていない範囲: Windows の実機と CI（枝は push されておらず CI は 0 回。`st27_cred_` はまだどこでも走っていない）。Claude Desktop での見え方と P8・P9（12.1）。本番の DB（12.2・12.3）。携帯の `:app:assembleRelease` と計測テスト。smoke に `question-set.sh` の印とログアウトを見る守りは無く、動きを手で確かめただけで、壊して確かめてはいない。1 回目の `check-workspace.sh` は、先に走らせた `smoke.sh` が終わりに DB を止めた（コンテナが消えた）ため rc=101 になった。DB を起こして役を整え直した後の 2 回目を証跡にした
+- 範囲判定: 全量（理由: 差分が `collector-android` の gradle の組み立て定義・2 つのロックファイル・`osv-scanner.toml`（設定）に触れる）
