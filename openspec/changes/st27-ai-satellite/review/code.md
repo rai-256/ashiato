@@ -33,6 +33,7 @@
 - 処置: fixed D5
 - 判定: ADDRESSED（re-review 1 @4c0e642aec96cef8a40c2310920973e29545cf3f）
 - 判定: ADDRESSED（re-review 3 @4f3f3ce447b7b31af0e721aebfccf1571b4da8be）
+- 判定: ADDRESSED（re-review 4 @84866b03c3182271754f2f92690440721c817980）
 
 ## R2. 場所を 365 日より前に登録すると、その後も滞在が続いていても `place` が「収集の不足」になる
 - 成果物: crates/server/src/question_set.rs:78-87（`collected` の `EXISTS`。`e.event_time >= now() - interval '365 days'`）/ web/src/places.ts:267・283（場所の記録の `event_time` は書いた時刻 `now`）/ openspec/changes/st27-ai-satellite/design.md（D11（仮））
@@ -43,6 +44,7 @@
 - 処置: fixed D11 仮
 - 判定: ADDRESSED（re-review 1 @4c0e642aec96cef8a40c2310920973e29545cf3f）
 - 判定: ADDRESSED（re-review 3 @4f3f3ce447b7b31af0e721aebfccf1571b4da8be）
+- 判定: ADDRESSED（re-review 4 @84866b03c3182271754f2f92690440721c817980）
 
 ## R3. 1.1 の検証コマンドは Linux では試験を走らせず、資格情報を消す処理を壊しても rc=0 になる（手 7）
 - 成果物: tools/check-winsvc-credential-test.sh:7（Linux では `cargo test … --no-run`）/ crates/winsvc/src/credential.rs:81（`delete_generic`）/ correction-review.md の 1.1
@@ -79,6 +81,7 @@
 - 処置: fixed D6 仮
 - 判定: ADDRESSED（re-review 1 @4c0e642aec96cef8a40c2310920973e29545cf3f）
 - 判定: ADDRESSED（re-review 3 @4f3f3ce447b7b31af0e721aebfccf1571b4da8be）
+- 判定: ADDRESSED（re-review 4 @84866b03c3182271754f2f92690440721c817980）
 
 ## R6. 起動に失敗する試験が、子プロセスの標準入力への書き込みで 1/15 回落ちる
 - 成果物: crates/ai-satellite/tests/st27_mcp.rs:39-45（`write_all(...).expect("input")`）
@@ -89,6 +92,7 @@
 - 処置: fixed 3.1
 - 判定: ADDRESSED（re-review 1 @4c0e642aec96cef8a40c2310920973e29545cf3f）
 - 判定: ADDRESSED（re-review 3 @4f3f3ce447b7b31af0e721aebfccf1571b4da8be）
+- 判定: ADDRESSED（re-review 4 @84866b03c3182271754f2f92690440721c817980）
 
 ## R7. 11.1 は `[x]` だが、`tools/check-vulns.sh` の PASS の証跡が無く、今は rc=1
 - 成果物: openspec/changes/st27-ai-satellite/tasks.md:132 / openspec/changes/st27-ai-satellite/evidence.jsonl / osv-scanner.toml
@@ -125,6 +129,7 @@
 - 処置: fixed D9
 - 判定: ADDRESSED（re-review 1 @4c0e642aec96cef8a40c2310920973e29545cf3f）
 - 判定: ADDRESSED（re-review 3 @4f3f3ce447b7b31af0e721aebfccf1571b4da8be）
+- 判定: ADDRESSED（re-review 4 @84866b03c3182271754f2f92690440721c817980）
 
 ## code-verify の結論
 - 結論: 不一致（3 件。R3・R4・R7）。ほかに実装・試験・検査の指摘が 7 件（R1・R2・R5・R6・R8・R9・R10）
@@ -177,6 +182,7 @@
 - 処置: fixed 5.1
 - 判定: ADDRESSED（re-review 1 @4c0e642aec96cef8a40c2310920973e29545cf3f）
 - 判定: ADDRESSED（re-review 3 @4f3f3ce447b7b31af0e721aebfccf1571b4da8be）
+- 判定: ADDRESSED（re-review 4 @84866b03c3182271754f2f92690440721c817980）
 
 ## R14. 環境変数にプロキシがあると、資格情報と記録が平文で別の機械へ渡る。ureq 3.4.1 の既定は `Proxy::try_from_env()` で `ALL_PROXY`・`HTTPS_PROXY`・`HTTP_PROXY` を読み、`http_agent` はこれを切っていないので、`validate_server_url` の loopback 検査が意味を失う。Fix: `http_agent` の組み立てに `.proxy(None)` を足し、プロキシの環境変数があっても直接つなぐことを試験で見る。
 - 成果物: crates/ai-satellite/src/lib.rs:315
@@ -186,6 +192,7 @@
 - 処置: fixed D15
 - 判定: ADDRESSED（re-review 1 @4c0e642aec96cef8a40c2310920973e29545cf3f）
 - 判定: ADDRESSED（re-review 3 @4f3f3ce447b7b31af0e721aebfccf1571b4da8be）
+- 判定: ADDRESSED（re-review 4 @84866b03c3182271754f2f92690440721c817980）
 
 ## R15. 画面のログインの印が、同じ機械のほかのアカウントからプロセス一覧で読める。`curl -H "cookie: $cookie"` と引数で渡しており、終わった後もログアウトしないので印は期限まで有効なまま残る。Fix: 0700 の一時フォルダのファイルから `-H @file` か `-b file` で渡し、`cleanup` で `DELETE /session` を呼ぶ。
 - 処置: fixed 9.1
@@ -204,6 +211,7 @@
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 判定: ADDRESSED（re-review 1 @4c0e642aec96cef8a40c2310920973e29545cf3f）
 - 判定: ADDRESSED（re-review 3 @4f3f3ce447b7b31af0e721aebfccf1571b4da8be）
+- 判定: ADDRESSED（re-review 4 @84866b03c3182271754f2f92690440721c817980）
 
 ## R17. 離席から同じウィンドウに戻った後の利用時間が、`pc_app_time` と `day` で丸ごと落ちる。前景の区間を `idle` で切った後、次の `foreground` の記録まで何も数えないが、収集アプリは戻ったときに前景が変わっていなければ新しい `foreground` を出さない(`engine.rs` の `observe_foreground`)。Fix: `transition: leave` の `range_end` から直前の前景の区間を再開する。spec の数え方の文も合わせて直す。
 - 処置: fixed D6 仮
@@ -213,6 +221,7 @@
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 判定: ADDRESSED（re-review 1 @4c0e642aec96cef8a40c2310920973e29545cf3f）
 - 判定: ADDRESSED（re-review 3 @4f3f3ce447b7b31af0e721aebfccf1571b4da8be）
+- 判定: ADDRESSED（re-review 4 @84866b03c3182271754f2f92690440721c817980）
 
 ## R18. `to` に日付を渡すと、その日の記録が黙って抜ける。`normalize_period` は `to` の日付をその日の 0 時にするが、spec は日付を「その日の 0 時から次の日の 0 時」と決めている。`tools/list` の説明にも `to` の日を含まないとは書かれていない。Fix: `to` が日付なら次の日の 0 時にする。含まない扱いを残すなら、各ツールの `inputSchema` の説明にそう書く。
 - 処置: fixed D6 仮
@@ -222,6 +231,7 @@
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 判定: ADDRESSED（re-review 1 @4c0e642aec96cef8a40c2310920973e29545cf3f）
 - 判定: ADDRESSED（re-review 3 @4f3f3ce447b7b31af0e721aebfccf1571b4da8be）
+- 判定: ADDRESSED（re-review 4 @84866b03c3182271754f2f92690440721c817980）
 
 ## R19. 1 年以上前に登録した場所だけを使っていると、`/question-set` が QS-1・QS-3・QS-4 をずっと「不足: place」と返す。`kind_state` はどの種類にも「出来事の時刻が直近 365 日」を当てるが、場所の記録の時刻は登録や編集をした時刻で、滞在しても増えない。Fix: `place` は日数で切らず、消していない場所の記録があるかで判定する。
 - 処置: fixed D11
@@ -231,6 +241,7 @@
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 判定: ADDRESSED（re-review 1 @4c0e642aec96cef8a40c2310920973e29545cf3f）
 - 判定: ADDRESSED（re-review 3 @4f3f3ce447b7b31af0e721aebfccf1571b4da8be）
+- 判定: ADDRESSED（re-review 4 @84866b03c3182271754f2f92690440721c817980）
 
 ## R20. `stay` は承認済みで `place` だけ未承認のとき、滞在の時間がまったく返らない。`place_time` は滞在を読めた後でも、`stays()` の `not_approved` で全体をエラーにし、`day` はそれを受けて `places: []` にする。spec の「その種類を除いた材料でまとめる」に反する。Fix: `place` の未承認だけを受け止め、名前なしの滞在として時間を返し、応答に `place` が承認されていないと書く。
 - 処置: fixed D6 仮
@@ -240,6 +251,7 @@
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 判定: ADDRESSED（re-review 1 @4c0e642aec96cef8a40c2310920973e29545cf3f）
 - 判定: ADDRESSED（re-review 3 @4f3f3ce447b7b31af0e721aebfccf1571b4da8be）
+- 判定: ADDRESSED（re-review 4 @84866b03c3182271754f2f92690440721c817980）
 
 ## R21. `day` の一覧が 200 行で切られても、AI には全部に見える。`cap_rows` が付けた「残りがある」印(`next_page`)を、`day` は `places`・`apps`・`sites` の配列だけを取り出すときに捨てている。spec は残りがあることを返すよう求めている。Fix: 一覧ごとに、切ったことを示す欄を `day` の応答へ写す。
 - 処置: fixed D6 仮
@@ -249,6 +261,7 @@
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 判定: ADDRESSED（re-review 1 @4c0e642aec96cef8a40c2310920973e29545cf3f）
 - 判定: ADDRESSED（re-review 3 @4f3f3ce447b7b31af0e721aebfccf1571b4da8be）
+- 判定: ADDRESSED（re-review 4 @84866b03c3182271754f2f92690440721c817980）
 
 ## R22. 空の入力で `credential set` を実行すると、保存済みの資格情報が空の値で上書きされ、成功(終了コード 0)と返る。`line.trim()` の結果が空かどうかを見ずに保存している。発行した値は 1 回しか表示されないので、元に戻すには再発行が要る。Fix: 空なら保存せずにエラーで終える。
 - 処置: fixed 2.1
@@ -266,6 +279,7 @@
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 判定: ADDRESSED（re-review 1 @4c0e642aec96cef8a40c2310920973e29545cf3f）
 - 判定: ADDRESSED（re-review 3 @4f3f3ce447b7b31af0e721aebfccf1571b4da8be）
+- 判定: ADDRESSED（re-review 4 @84866b03c3182271754f2f92690440721c817980）
 
 ## R24. 採点が保存されたのに、AI には失敗と伝わることがある。`record_rating` は先に `ratings.jsonl` へ書き、その後の `calls.jsonl` への追記が失敗すると `dispatch` が全体をエラーにする。追記のみのファイルなので、AI がやり直すと同じ採点が重なって残る。Fix: 採点を書く前にログへ書けることを確かめるか、採点に識別子を付けて重複を見分けられるようにする。
 - 処置: fixed D9
@@ -275,6 +289,7 @@
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
 - 判定: ADDRESSED（re-review 1 @4c0e642aec96cef8a40c2310920973e29545cf3f）
 - 判定: ADDRESSED（re-review 3 @4f3f3ce447b7b31af0e721aebfccf1571b4da8be）
+- 判定: ADDRESSED（re-review 4 @84866b03c3182271754f2f92690440721c817980）
 
 # ST27 code-verify 2 回目（HEAD a242fd81e。前回の HEAD 688c744b8 から）
 
@@ -354,6 +369,7 @@
 - 処置: fixed 2.1
 - 判定: ADDRESSED（re-review 1 @4c0e642aec96cef8a40c2310920973e29545cf3f）
 - 判定: ADDRESSED（re-review 3 @4f3f3ce447b7b31af0e721aebfccf1571b4da8be）
+- 判定: ADDRESSED（re-review 4 @84866b03c3182271754f2f92690440721c817980）
 
 ## R28. settle の答え R9（Cookie を付けずに 403 を見る）が入っておらず、2 つの試験は今もログインの Cookie を付けて送る
 - 成果物: crates/server/src/st27_question_set_tests.rs:78-84（`Ctx::get` は必ず `cookie` を付ける）・:219-229（`st27_question_set_rejects_satellite_credential`）・:232-252（`st27_question_set_rejects_missing_cookie_and_api_key` の後半）
@@ -386,6 +402,7 @@
 - 処置: fixed 6.1
 - 判定: ADDRESSED（re-review 1 @4c0e642aec96cef8a40c2310920973e29545cf3f）
 - 判定: ADDRESSED（re-review 3 @4f3f3ce447b7b31af0e721aebfccf1571b4da8be）
+- 判定: ADDRESSED（re-review 4 @84866b03c3182271754f2f92690440721c817980）
 
 ## R30. 前回 R5 の境い目の値は、今も書き換えると全部の試験が通る
 - 成果物: crates/ai-satellite/src/lib.rs:63（`_ => 366`）・:675（`1..=5`）/ crates/server/src/question_set.rs:93（外部 AI の `a.revoked_at IS NULL`）/ crates/server/src/st27_question_set_tests.rs:361-377
@@ -403,6 +420,7 @@
 - 処置: fixed D6 仮
 - 判定: ADDRESSED（re-review 1 @4c0e642aec96cef8a40c2310920973e29545cf3f）
 - 判定: ADDRESSED（re-review 3 @4f3f3ce447b7b31af0e721aebfccf1571b4da8be）
+- 判定: ADDRESSED（re-review 4 @84866b03c3182271754f2f92690440721c817980）
 
 ## R31. 空の配列と通知だけの配列に、応答として `[]` を書き出す
 - 成果物: crates/ai-satellite/src/lib.rs:590-599（配列の受け付け）・:1474（`if !response.is_null()` だけで書き出す）
@@ -412,6 +430,7 @@
 - 処置: fixed 3.1
 - 判定: ADDRESSED（re-review 1 @4c0e642aec96cef8a40c2310920973e29545cf3f）
 - 判定: ADDRESSED（re-review 3 @4f3f3ce447b7b31af0e721aebfccf1571b4da8be）
+- 判定: ADDRESSED（re-review 4 @84866b03c3182271754f2f92690440721c817980）
 
 
 ## R32. 登録した場所に当たらない滞在を、`place` が承認済みでも「名前のない場所」の 1 行にまとめて返す（spec にも試験にも無い）
@@ -422,6 +441,7 @@
 - 処置: fixed D8 仮
 - 判定: ADDRESSED（re-review 1 @4c0e642aec96cef8a40c2310920973e29545cf3f）
 - 判定: ADDRESSED（re-review 3 @4f3f3ce447b7b31af0e721aebfccf1571b4da8be）
+- 判定: ADDRESSED（re-review 4 @84866b03c3182271754f2f92690440721c817980）
 
 ## code-verify の結論
 - 結論: 不一致（2 件。R25・R26）。ほかに、settle の答えが入っていないもの・直しに試験の無いもの・直しで入った spec に無い振る舞いが 6 件ある（R27〜R32）。前回の R6・R7・R12・R13・R15・R18 と、Task 13・14 の守りは、実測で解消を確かめた
@@ -451,6 +471,7 @@
 - 処置: fixed D9
 - 判定: ADDRESSED（re-review 1 @4c0e642aec96cef8a40c2310920973e29545cf3f）
 - 判定: ADDRESSED（re-review 3 @4f3f3ce447b7b31af0e721aebfccf1571b4da8be）
+- 判定: ADDRESSED（re-review 4 @84866b03c3182271754f2f92690440721c817980）
 
 ## /code-review（8e95245..7c49f87）
 
@@ -464,6 +485,7 @@
 - 処置: fixed D9
 - 判定: ADDRESSED（re-review 1 @4c0e642aec96cef8a40c2310920973e29545cf3f）
 - 判定: ADDRESSED（re-review 3 @4f3f3ce447b7b31af0e721aebfccf1571b4da8be）
+- 判定: ADDRESSED（re-review 4 @84866b03c3182271754f2f92690440721c817980）
 
 ## R35. PC app time is under-counted at the start of the period, and the response does not say so. `pc_app_time` (also used by `day`) reads window records only from `from`. It therefore misses a foreground app that started before `from`, and an idle `leave` record, whose event time is the start of the idle. Fix: read from before `from` and clip to the period as `place_time` does, or at least state the limitation in the note.
 - 成果物: crates/ai-satellite/src/lib.rs:1230
@@ -473,6 +495,7 @@
 - 処置: fixed D6 仮
 - 判定: ADDRESSED（re-review 1 @4c0e642aec96cef8a40c2310920973e29545cf3f）
 - 判定: ADDRESSED（re-review 3 @4f3f3ce447b7b31af0e721aebfccf1571b4da8be）
+- 判定: ADDRESSED（re-review 4 @84866b03c3182271754f2f92690440721c817980）
 
 ## R36. `place_periods` can return an unlimited number of rows to the AI. It passes the server body straight through, and that endpoint is not paged and includes every unnamed place over the whole history. The spec caps every tool response at 200 rows with a continuation. Fix: cap the rows at `PAGE_SIZE` and return a continuation token or a remaining marker.
 - 成果物: crates/ai-satellite/src/lib.rs:1028
@@ -482,6 +505,7 @@
 - 処置: fixed D6 仮
 - 判定: ADDRESSED（re-review 1 @4c0e642aec96cef8a40c2310920973e29545cf3f）
 - 判定: ADDRESSED（re-review 3 @4f3f3ce447b7b31af0e721aebfccf1571b4da8be）
+- 判定: ADDRESSED（re-review 4 @84866b03c3182271754f2f92690440721c817980）
 
 ## R37. The Task 10 verification script always fails on the current tree (it exits 1 when run). It greps for lines matching `^[[:space:]]+run:`, but the workflow uses `- run:` and multi-line `run: |` blocks. It also looks for a `filters:` key that `ci.yml` does not have. Fix: parse the run blocks including their continuation lines, and test the paths against the regex in the `has '...'` line that sets `windows`.
 - 成果物: tools/check-st27-task-10.sh:6
@@ -499,6 +523,7 @@
 - 処置: fixed 3.1
 - 判定: ADDRESSED（re-review 1 @4c0e642aec96cef8a40c2310920973e29545cf3f）
 - 判定: ADDRESSED（re-review 3 @4f3f3ce447b7b31af0e721aebfccf1571b4da8be）
+- 判定: ADDRESSED（re-review 4 @84866b03c3182271754f2f92690440721c817980）
 
 ## R39. Stays that match no place appear as `名前のない場所` even when `place` is approved, and different unnamed places get identical labels. `place_time` uses this fallback for every missing or null name and returns neither `place_kind` nor an id. Fix: use the missing-stay fallback only when `place` is not approved, and return `place_kind` or an identifier so the rows can be told apart.
 - 成果物: crates/ai-satellite/src/lib.rs:1140
@@ -508,6 +533,7 @@
 - 処置: fixed D8 仮
 - 判定: ADDRESSED（re-review 1 @4c0e642aec96cef8a40c2310920973e29545cf3f）
 - 判定: ADDRESSED（re-review 3 @4f3f3ce447b7b31af0e721aebfccf1571b4da8be）
+- 判定: ADDRESSED（re-review 4 @84866b03c3182271754f2f92690440721c817980）
 
 ## R40. A `to` or `next_page` of the wrong type is silently ignored instead of being rejected. `args["to"].as_str()` turns a number or object into `None`, so the period falls back to one day. The same pattern is in `stay_places` (line 929) and `period_with_limit` (line 1037). Fix: return `invalid_arguments` when the key is present, not null and not a string.
 - 成果物: crates/ai-satellite/src/lib.rs:808
@@ -517,6 +543,7 @@
 - 処置: fixed 4.1
 - 判定: ADDRESSED（re-review 1 @4c0e642aec96cef8a40c2310920973e29545cf3f）
 - 判定: ADDRESSED（re-review 3 @4f3f3ce447b7b31af0e721aebfccf1571b4da8be）
+- 判定: ADDRESSED（re-review 4 @84866b03c3182271754f2f92690440721c817980）
 
 ## R41. The AI is never told how to write a period or which record kinds exist, so it can get silently wrong totals. The schemas in `mcp_tools` declare `from`, `to` and `kind` as bare strings. They do not say that a date-only `to` includes that whole day, while a timestamp `to` is exclusive. Fix: add descriptions covering the formats, the inclusive date and the period limits, and an enum of kinds.
 - 成果物: crates/ai-satellite/src/lib.rs:127
@@ -526,6 +553,7 @@
 - 処置: fixed D6 仮
 - 判定: ADDRESSED（re-review 1 @4c0e642aec96cef8a40c2310920973e29545cf3f）
 - 判定: ADDRESSED（re-review 3 @4f3f3ce447b7b31af0e721aebfccf1571b4da8be）
+- 判定: ADDRESSED（re-review 4 @84866b03c3182271754f2f92690440721c817980）
 
 ## R42. [security] The web password and login cookie can be sent unencrypted to another machine without a warning. The script accepts any `http://` value for `--server`, and adds `http://` to any `BIND` host, then posts the password there. The `ashiato-ai` program in the same change refuses this case. Fix: reject `http://` unless the host is loopback.
 - 成果物: tools/question-set.sh:60
@@ -557,6 +585,7 @@
 - 提案: 離席の終わりを `active` と別の変数で持ち、`leave` で更新して、前景を数え始める時刻を `max(at, 離席の終わり)` にする。除外と電源の切れは `active` だけを消す。上の 2 例を試験に足す（crates/ai-satellite/tests/st27_guard.rs）。spec は変えなくてよい
 - 処置: fixed 5.1
 - 判定: ADDRESSED（re-review 3 @4f3f3ce447b7b31af0e721aebfccf1571b4da8be）
+- 判定: ADDRESSED（re-review 4 @84866b03c3182271754f2f92690440721c817980）
 
 ## R45. `QS-01` と `QS-+1` を正しい問いとして受け、その表記のまま採点に保存する（Task 6 の F10 が残っている）
 - 成果物: crates/ai-satellite/src/lib.rs
@@ -566,6 +595,7 @@
 - 提案: `QS-<n>` との完全一致で引く。試験は crates/ai-satellite/tests/st27_guard.rs
 - 処置: fixed 6.1
 - 判定: ADDRESSED（re-review 3 @4f3f3ce447b7b31af0e721aebfccf1571b4da8be）
+- 判定: ADDRESSED（re-review 4 @84866b03c3182271754f2f92690440721c817980）
 
 ## R46. 携帯のアプリを package ではなく表示名で合計するので、名前の無い日は別の行に割れ、同じ名前の別アプリは混ざる（Task 5 の F12 が残っている）
 - 成果物: crates/ai-satellite/src/lib.rs
@@ -575,6 +605,7 @@
 - 提案: package で合計し、名前は表示だけに使う。同名を見分けられるよう行に `package` を足す。試験は crates/ai-satellite/tests/st27_mcp.rs と crates/ai-satellite/tests/st27_guard.rs
 - 処置: fixed 5.1
 - 判定: ADDRESSED（re-review 3 @4f3f3ce447b7b31af0e721aebfccf1571b4da8be）
+- 判定: ADDRESSED（re-review 4 @84866b03c3182271754f2f92690440721c817980）
 
 ## R47. 本体の 1 ページが 10 MB を越えると、読めない理由が「本体に届かない」と誤って伝わり、その種類が読めない
 - 成果物: crates/ai-satellite/src/lib.rs
@@ -584,6 +615,7 @@
 - 提案: `into_with_config().limit(…)` で上限を明示して上げ、「応答を読めない」を「届かない」と分ける。試験は crates/ai-satellite/tests/st27_guard.rs
 - 処置: fixed 4.1
 - 判定: ADDRESSED（re-review 3 @4f3f3ce447b7b31af0e721aebfccf1571b4da8be）
+- 判定: ADDRESSED（re-review 4 @84866b03c3182271754f2f92690440721c817980）
 
 ## R48. `read_generic` は、空の資格情報の項目で null を `from_raw_parts` に渡しうる（Task 1 の F1 が残っている）
 - 成果物: crates/winsvc/src/credential.rs
@@ -620,6 +652,7 @@
 - 提案: SQL の日数も `WINDOW_DAYS` から渡す
 - 処置: fixed 7.1
 - 判定: ADDRESSED（re-review 3 @4f3f3ce447b7b31af0e721aebfccf1571b4da8be）
+- 判定: ADDRESSED（re-review 4 @84866b03c3182271754f2f92690440721c817980）
 
 ## R52. `SatelliteSession` が資格情報を持ったまま `Debug` を derive している
 - 成果物: crates/ai-satellite/src/lib.rs
@@ -629,6 +662,7 @@
 - 提案: `Debug` を外すか、資格情報を伏せる実装にする
 - 処置: fixed 3.1
 - 判定: ADDRESSED（re-review 3 @4f3f3ce447b7b31af0e721aebfccf1571b4da8be）
+- 判定: ADDRESSED（re-review 4 @84866b03c3182271754f2f92690440721c817980）
 
 ## R53. まとめるツールの「残りがある」印が、ほかのツールの続きのトークンと同じ `next_page` という名前で、渡すと引数のエラーになる
 - 成果物: crates/ai-satellite/src/lib.rs
@@ -638,6 +672,7 @@
 - 提案: `has_more` などの別の欄に分ける。試験は crates/ai-satellite/tests/st27_mcp.rs と crates/ai-satellite/tests/st27_guard.rs、縦串が見ていれば tools/smoke.d/202612231200_st27-ai-satellite.sh
 - 処置: fixed 5.1
 - 判定: ADDRESSED（re-review 3 @4f3f3ce447b7b31af0e721aebfccf1571b4da8be）
+- 判定: ADDRESSED（re-review 4 @84866b03c3182271754f2f92690440721c817980）
 
 ## R54. `day` が時刻も受け、その時刻からの 24 時間を「その日」として返す
 - 成果物: crates/ai-satellite/src/lib.rs
@@ -647,6 +682,7 @@
 - 提案: 日付だけを受け、時刻は `invalid_arguments` で断る。試験は crates/ai-satellite/tests/st27_guard.rs
 - 処置: fixed 5.1
 - 判定: ADDRESSED（re-review 3 @4f3f3ce447b7b31af0e721aebfccf1571b4da8be）
+- 判定: ADDRESSED（re-review 4 @84866b03c3182271754f2f92690440721c817980）
 
 ## R55. 起動時に本体が 403・500 を返しても「本体に届かない」と出る
 - 成果物: crates/ai-satellite/src/lib.rs
@@ -656,6 +692,7 @@
 - 提案: 401 と 2xx のほかは、状態の番号を添えて「本体が断った／失敗した」と出す。試験は crates/ai-satellite/tests/st27_guard.rs か crates/ai-satellite/tests/st27_cli.rs
 - 処置: fixed 3.1
 - 判定: ADDRESSED（re-review 3 @4f3f3ce447b7b31af0e721aebfccf1571b4da8be）
+- 判定: ADDRESSED（re-review 4 @84866b03c3182271754f2f92690440721c817980）
 
 ## R56. Bouncy Castle を `1.85` に固定した 2 か所に、理由の注記が無い
 - 成果物: collector-android/app/build.gradle.kts
@@ -674,6 +711,7 @@
 - 提案: spec の Scenario の名前に合わせるか、印でないただのコメントにする
 - 処置: fixed 6.1
 - 判定: ADDRESSED（re-review 3 @4f3f3ce447b7b31af0e721aebfccf1571b4da8be）
+- 判定: ADDRESSED（re-review 4 @84866b03c3182271754f2f92690440721c817980）
 
 ## R58. `CLAUDE.md` の「構成」のコードの表に `crates/ai-satellite` が無い
 - 成果物: CLAUDE.md
@@ -692,6 +730,7 @@
 - 提案: design の文を実装に合わせる
 - 処置: fixed 9.1
 - 判定: ADDRESSED（re-review 3 @4f3f3ce447b7b31af0e721aebfccf1571b4da8be）
+- 判定: ADDRESSED（re-review 4 @84866b03c3182271754f2f92690440721c817980）
 
 ## final review 2（8e95245..79fab42）
 
@@ -705,6 +744,7 @@ reviewer が HEAD 79fab42 で走らせた検査: `cargo test -p ashiato-ai-satel
 - 重さ: Minor
 - 提案: 注記に「1 台の離席の間は、ほかの PC の利用も数えない」と足す。注記を見る試験があれば合わせる（crates/ai-satellite/tests/st27_mcp.rs と crates/ai-satellite/tests/st27_guard.rs）。PC が 2 台以上あるなら D6 の反転条件（端末を見分ける欄）を検討する
 - 処置: fixed 5.1
+- 判定: ADDRESSED（re-review 4 @84866b03c3182271754f2f92690440721c817980）
 
 ## R61. 携帯の日ごとの箱が日本時間の 0 時に始まらないと、利用時間が別の日に付く（実データが揃っているかは未確認）
 - 成果物: crates/ai-satellite/src/lib.rs
@@ -713,6 +753,7 @@ reviewer が HEAD 79fab42 で走らせた検査: `cargo test -p ashiato-ai-satel
 - 重さ: Minor
 - 提案: tasks 12.2 で本番の `c01-app-usage-rollup` の日ごとの `begin` の時刻を見る。ずれていれば、重なりの長いほうの日に付けるか、応答に注記を足す（crates/ai-satellite/tests/st27_guard.rs と openspec/changes/st27-ai-satellite/specs/ai-access/spec.md の `phone_app_time` も合わせる）
 - 処置: fixed 5.1
+- 判定: ADDRESSED（re-review 4 @84866b03c3182271754f2f92690440721c817980）
 
 ## R62. `day` の主観の記録に 200 件の上限が無く、ログの `returned` は AI に渡していない記録まで数える
 - 成果物: crates/ai-satellite/src/lib.rs
@@ -721,6 +762,7 @@ reviewer が HEAD 79fab42 で走らせた検査: `cargo test -p ashiato-ai-satel
 - 重さ: Minor
 - 提案: 主観を `cap_rows` に通して `has_more` を付け、`day_returned_count` から `material_counts` を外す。試験は crates/ai-satellite/tests/st27_mcp.rs と crates/ai-satellite/tests/st27_guard.rs
 - 処置: fixed 5.1
+- 判定: ADDRESSED（re-review 4 @84866b03c3182271754f2f92690440721c817980）
 
 ## R63. 範囲の端の日付を引数に渡すと chrono が panic し、`serve` が落ちる
 - 成果物: crates/ai-satellite/src/lib.rs
@@ -729,6 +771,7 @@ reviewer が HEAD 79fab42 で走らせた検査: `cargo test -p ashiato-ai-satel
 - 重さ: Minor
 - 提案: 年を 4 桁に限り、足し算を `checked_add_*` にして `invalid_arguments` で断る。試験は crates/ai-satellite/tests/st27_guard.rs
 - 処置: fixed 4.1
+- 判定: ADDRESSED（re-review 4 @84866b03c3182271754f2f92690440721c817980）
 
 ## R64. 標準入力に UTF-8 でない行が 1 つ来ると、`serve` が応答を返さずに終わる
 - 成果物: crates/ai-satellite/src/lib.rs
@@ -737,6 +780,7 @@ reviewer が HEAD 79fab42 で走らせた検査: `cargo test -p ashiato-ai-satel
 - 重さ: Minor
 - 提案: `read_until(b'\n')` と `serde_json::from_slice` で読み、`-32700` を返して続ける。試験は crates/ai-satellite/tests/st27_guard.rs
 - 処置: fixed 3.1
+- 判定: ADDRESSED（re-review 4 @84866b03c3182271754f2f92690440721c817980）
 
 ## R65. `site_visits` が IPv6 のホストを壊す（Task 5 の F13 が残っている）
 - 成果物: crates/ai-satellite/src/lib.rs
@@ -745,6 +789,7 @@ reviewer が HEAD 79fab42 で走らせた検査: `cargo test -p ashiato-ai-satel
 - 重さ: Minor
 - 提案: `[` で始まれば `]` までをホストにする。試験は crates/ai-satellite/tests/st27_guard.rs
 - 処置: fixed 5.1
+- 判定: ADDRESSED（re-review 4 @84866b03c3182271754f2f92690440721c817980）
 
 ## R66. 続きのトークンが 500 字を越え、中身も読める（D7 は「中身の無い不透明な文字列」）
 - 成果物: crates/ai-satellite/src/lib.rs
@@ -753,6 +798,7 @@ reviewer が HEAD 79fab42 で走らせた検査: `cargo test -p ashiato-ai-satel
 - 重さ: Minor
 - 提案: プロセスの中の表を引く短い乱数にする（続きが使えるのはプロセスの間だけなので失うものは無い）。トークンを使う試験は crates/ai-satellite/tests/st27_mcp.rs と crates/ai-satellite/tests/st27_guard.rs
 - 処置: fixed 4.1
+- 判定: ADDRESSED（re-review 4 @84866b03c3182271754f2f92690440721c817980）
 
 ## R67. `/question-set` の `operationId` が `get` のままで、401 と 500 の応答も契約に載っていない（Task 7 の F7 が残っている）
 - 成果物: crates/server/src/question_set.rs
@@ -761,3 +807,4 @@ reviewer が HEAD 79fab42 で走らせた検査: `cargo test -p ashiato-ai-satel
 - 重さ: Minor
 - 提案: `operation_id` と 401・500 の応答を足し、docs/openapi.json を作り直す
 - 処置: fixed 7.1
+- 判定: ADDRESSED（re-review 4 @84866b03c3182271754f2f92690440721c817980）
