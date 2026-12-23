@@ -75,7 +75,7 @@
   | `day` | 1 日（滞在は 7 日前から。D8（仮）） | `stay`・`stay-places`・`app-usage`・`window`・`browser-history`・`subjective` と、ほかの承認された種類の件数（`location` は読まない） |
 
   `whoami` は `me` を写すだけで、承認の一覧は返さない（衛星向けの API に承認を読むエンドポイントは無い。承認は読むツールが `not_approved` を受けたときに分かる）。
-  `pc_app_time` の時間は、前景のウィンドウの記録（`payload.kind` が `foreground`）の出来事の時刻から、次の `foreground`・`idle`・`powered-off`・`excluded` の記録の出来事の時刻までで、`clock-skew`（1 時間ごとに届く時計のずれの記録）では切らない。`idle` の `transition: leave` の後に新しい前景が無ければ、直前の前景を leave の時刻から再開する。1 区間は 60 分で切り、期間の最後の記録の後は数えない。衛星向けの API の記録は `device_id` を持たない（正典 `satellite-platform`「衛星に渡す記録は、版 1 の記録の形だけを持つ」）ので、PC が 2 台以上でも 1 本の並びとして数え、応答にそう書く。アプリの名前は前景の記録のアプリの欄を使う（下流は欄の名前を `crates/collector-windows/src/contract.rs` の送る形から読む）。
+  `pc_app_time` の時間は、前景のウィンドウの記録（`payload.kind` が `foreground`）の出来事の時刻から、次の `foreground`・`idle`・`powered-off`・`excluded` の記録の出来事の時刻までで、`clock-skew`（1 時間ごとに届く時計のずれの記録）では切らない。`idle` の `transition: leave` の後に新しい前景が無ければ、直前の前景を、leave の記録の `range_end`（戻った時刻。leave の出来事の時刻は離席の始まり）から再開する。離席の間に届いた `foreground` は、アプリの名前だけを替え、数え始めは `range_end` のままにする。`powered-off`・`excluded` の後は、次の `foreground` まで再開しない。1 区間は 60 分で切り、期間の最後の記録の後は数えない。衛星向けの API の記録は `device_id` を持たない（正典 `satellite-platform`「衛星に渡す記録は、版 1 の記録の形だけを持つ」）ので、PC が 2 台以上でも 1 本の並びとして数え、応答にそう書く。アプリの名前は前景の記録のアプリの欄を使う（下流は欄の名前を `crates/collector-windows/src/contract.rs` の送る形から読む）。
   - 出所: review/code.md#R17
   `site_visits` は閲覧履歴の記録の URL のホスト名で数え（`www.` は外さない）、URL と出来事の時刻が同じ行は 1 回に数える（衛星向けの API は画面がまとめる重複の行をまとめずに返す）。
   `place_time` と `day` が数える滞在は `s01-stay`（本体が位置から作った滞在）だけで、書庫から取り込んだタイムラインの訪問（`c03-timeline-visit`・`c03-legacy-visit`）は数えない（場所が当たるのは `s01-stay` だけで、同じ時間を二重に数えうる）。
@@ -185,6 +185,15 @@
 - 出所: review/deep.md R6・provisional-review.md の D10（否）・Microsoft の文書（パッケージの形のアプリが AppData の下に作るファイルは、アプリを消すと一緒に消える）
 - 失わない理由: アプリの入れ直しで消えうる場所を避け、残る側を選ぶ。外へは出さない
 - 反転条件: 確認バッチで、このフォルダに書けない・別の場所に書かれると分かったら、置き場を直す
+
+### D18. 脆弱性検査で見つかった Bouncy Castle を、ST27 の中で 1.85 に上げる
+
+- 決めたこと: 携帯の `org.bouncycastle` の依存（`bcprov-jdk18on` と、一緒に使われる `bcpkix`・`bcutil`・`bcpg`）を、勧告 GHSA-cggx-vw4r-j93f の修正版 1.85 にそろえる。どれも推移的な依存なので、`collector-android/app/build.gradle.kts` の全構成と `collector-android/build.gradle.kts` の `buildscript` の classpath で、`resolutionStrategy.eachDependency` により版を指定し、`--write-locks` で 2 つのロックファイルを書き直す。
+  上げると勧告が出なくなる例外の行は `osv-scanner.toml` から外す（残すと `tools/check-vulns.sh` が「勧告がもう出ない」で落ちる）。上げると壊れる構成が見つかったときだけ、その構成を元の版に残し、理由（`届かない: ` で始める）と 90 日以内の期限を付けた例外の行を足す
+- 出所: `deep.md` の R7（第 2 回の Q1［脆弱性］の答え。本人の決定ではなく、AI の技術の判断）・review/code.md R7・AGENTS.md「依存の脆弱性」
+- 理由: この依存は配る携帯アプリに入らない（単体試験・Kotlin の道具・組み立ての classpath だけ）ので、アプリの利用者への影響は無い。別の change に分けると、ST27 の Task 11 の脆弱性検査が失敗したまま残る
+- 選ばなかった側: 期限つきの例外にする（修正版に上げられるのに、既知の脆弱性を期限まで残す）
+- 確かめたこと（2026-12-23。使い捨ての複製で試した。base は b21e8fa56）: 1.85 でロックの解決・`:app:assembleDebug`・`:app:testDebugUnitTest` が rc=0。変わったロックの行は `org.bouncycastle` だけで、`releaseRuntimeClasspath` の行は変わらない。勧告が出なくなった例外 7 行を外すと `tools/check-vulns.sh` が rc=0 で、新しい例外は要らなかった。`:app:assembleRelease` と計測テストは試していない
 
 ## Risks / Trade-offs
 

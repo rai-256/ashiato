@@ -10,7 +10,7 @@
 ## Global Constraints
 
 - **テストには `Scenario: <名前>` の印を置く。** Rust はコメント（`// Scenario: …`）、bash は `#` か echo。`scripts/check_scenarios.py` が spec の全 Scenario と突き合わせる。印の名前は spec の `#### Scenario:` と**一字一句合わせる**
-- **この change で新しく印を置く Scenario は 62 本**: `ai-access` の ADDED 59 本と、`satellite-platform` の MODIFIED で足した 3 本（`AI の資格情報で、自分が誰かを確かめるエンドポイントを読める`・`AI の資格情報で、導いた結果のエンドポイントを読める`・`AI の資格情報で導いた結果を読むと、台帳にエンドポイントごとの行が残る`）。全部このファイルのどこかの Task が名指しする。
+- **この change で新しく印を置く Scenario は 68 本**: `ai-access` の ADDED 65 本と、`satellite-platform` の MODIFIED で足した 3 本（`AI の資格情報で、自分が誰かを確かめるエンドポイントを読める`・`AI の資格情報で、導いた結果のエンドポイントを読める`・`AI の資格情報で導いた結果を読むと、台帳にエンドポイントごとの行が残る`）。全部このファイルのどこかの Task が名指しする。
   `satellite-platform` と `data-sensitivity` の MODIFIED で注記だけを直した要求の Scenario は、既存のテストが印を持っている。**名前を変えない・印を消さない**
 - **深掘りの答え（第 1 回は推奨で先に書いた。本人の答えで推奨と違えば仕様が先に直る）**: Q1 PC で動く MCP のプログラムを作る / Q2 Claude Desktop（本体と同じ自宅 PC）/ Q3 最初の承認のまま渡す（8 種類）/ Q4 本人の設定に任せる（推奨の B と違う A。外部 AI とローカル AI のどちらとして読むかは、設定した資格情報が `me` で返す識別子だけで決まる。役を指定する引数 `--as` は作らない）。
   聞かない既定: C1〜C15（design の対応表）。仮: D2・D3・D4・D6・D7・D8・D9・D10・D11・D13（反転条件は design）
@@ -140,3 +140,26 @@
   > 物理: realdata（10 問の答えの良し悪しと台帳の量は本人の 1 年分の記録と本人の判断にだけあり、試験の材料で再現できない）
 - [ ] 12.3 本番の DB で、本体が位置から作った滞在（`s01-stay`・消していないもの）の最長の長さを数え、premises P10 の結果に書く。7 日を越える滞在があれば、design D8（仮）の反転条件に進む
   > 物理: realdata（本番の滞在の長さは本人の DB にだけある）
+
+## Task 13: 携帯の Bouncy Castle を 1.85 に上げ、脆弱性検査を通す（D18）
+
+- [ ] 13.1 design D18 のとおりに、`collector-android/app/build.gradle.kts`（全構成）と `collector-android/build.gradle.kts`（`buildscript` の classpath）で `org.bouncycastle` の版を 1.85 に指定する。ロックは `./collector-android/gradlew -p collector-android --no-daemon --no-configuration-cache --write-locks -q :app:dependencies :app:compileDebugKotlin` で書き直し、差分が `org.bouncycastle` の行だけであることを `git diff` で見る。
+  `tools/check-vulns.sh` が「勧告がもう出ない」と出した行を `osv-scanner.toml` から外す（2026-12-23 に試したときは 7 行）。上げると壊れる構成があったときだけ、D18 の形で例外の行を足し、ID・理由・期限を ledger の `Ruling:` の行に書く（PR 本文に写る）。
+  `tools/check-gradle-locks.sh` は HEAD の木を見るので、変更を commit してから検証を走らせる。Task 11 の 11.1 の本文にある `tools/check-vulns.sh` は、PASS の証跡をこの項目で残す（11.1 の行は書き換えない）。
+  検証: `scripts/quiet-run vulns -- tools/check-vulns.sh` rc=0 /
+  `scripts/quiet-run locks -- tools/check-gradle-locks.sh` rc=0 /
+  `scripts/quiet-run unit -- ./collector-android/gradlew -p collector-android :app:assembleDebug :app:testDebugUnitTest` rc=0 /
+  `bash -c 'cd collector-android && grep -q "^org.bouncycastle:bcprov-jdk18on:1.85=" app/gradle.lockfile && grep -q "^org.bouncycastle:bcprov-jdk18on:1.85=" buildscript-gradle.lockfile && ! grep -h "^org.bouncycastle:" app/gradle.lockfile buildscript-gradle.lockfile | grep -qv ":1.85=" && ! grep "^org.bouncycastle:" app/gradle.lockfile | grep -q releaseRuntimeClasspath && ! grep -q "GHSA-cggx-vw4r-j93f" ../osv-scanner.toml'` rc=0（どちらのロックファイルも 1.85 だけで、配る携帯アプリの依存に入らず、例外で通していない。壊れる構成を例外にしたときだけ、この条件を実態に合わせて `plan_fix.py` で直す）
+
+## Task 14: 離席の間の前景の数え方を直し、離席の後と古い場所の登録を試験で固定する（D6（仮）・D11（仮））
+
+- [ ] 14.1 spec に足した Scenario 4 本の試験と印を置き、`pc_app_time` の不具合を 1 つ直す。
+  `離席の間に前景の記録が届いても、離席の間は数えない` は、いまのコードでは落ちる（離席の間に届いた前景の時刻から数え始め、アプリ A が 40 分になる）。`crates/ai-satellite/tests/st27_mcp.rs` に `st27_sum_pc_app_time_ignores_foreground_during_idle` を足し、落ちることを確かめてから、`crates/ai-satellite/src/lib.rs` を design D6（仮）のとおりに直す。
+  `収集から外した窓の後は、離席から戻っても次の前景まで数えない` は、いまのコードでも成り立つ。同じファイルに `st27_sum_pc_app_time_stays_stopped_after_excluded` を足す。
+  残りの 2 本の振る舞いはもう実装してある（2eedf7eed・1878d8fb6）。
+  `離席から同じウィンドウに戻ると、戻った時刻から数え直す` は `crates/ai-satellite/tests/st27_mcp.rs` の `st27_sum_pc_app_time_resumes_after_idle` が同じ材料で見ているので、印を足す。
+  `365 日より前に登録した場所も、揃っているに数える` は `crates/server/src/st27_question_set_tests.rs` に `st27_question_set_old_place_is_collected` を足す（400 日前の場所と、直近の滞在・主観）。`question_set.rs` の `place` の例外を外すと落ちることを確かめ、元に戻す。
+  前からある Scenario `続きの呼び出しの行から、元の呼び出しと何件目からが引ける` は、`st27_mcp.rs` の `st27_continuation_logs_keep_each_period_offset` に印がある（どの Task も名指ししていなかったので、ここで走らせる）。
+  検証: `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; scripts/quiet-run ct -- cargo test -p ashiato-server st27_question_set_ && test "$(cargo test -p ashiato-server st27_question_set_old_place_is_collected -- --list 2>/dev/null | grep -c ": test$")" -ge 1'` rc=0 /
+  `bash -c 'scripts/quiet-run ct -- cargo test -p ashiato-ai-satellite st27_sum_ && scripts/quiet-run ct -- cargo test -p ashiato-ai-satellite st27_continuation_logs_keep_each_period_offset && test "$(cargo test -p ashiato-ai-satellite st27_continuation_logs_keep_each_period_offset -- --list 2>/dev/null | grep -c ": test$")" -eq 1 && test "$(cargo test -p ashiato-ai-satellite st27_sum_pc_app_time_ -- --list 2>/dev/null | grep -cE "(resumes_after_idle|ignores_foreground_during_idle|stays_stopped_after_excluded): test$")" -eq 3'` rc=0 /
+  `python3 scripts/check_scenarios.py . st27-ai-satellite` rc=0

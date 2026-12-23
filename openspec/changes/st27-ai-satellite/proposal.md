@@ -49,4 +49,5 @@
 - `crates/server`: 内部の API `GET /question-set` と、その試験。`docs/openapi.json` が変わる（衛星向けの契約 `docs/satellite-api/v1/openapi.json` は変わらない）
 - `tools/question-set.sh`（新規）・`tools/smoke.d/<時刻>_st27-ai-satellite.sh`（新規。縦串）
 - 移行は無い。依存は MCP の部品を足さない（JSON-RPC を自前で書く。D4（仮））
+- `collector-android` のビルドの設定・ロックファイルと `osv-scanner.toml`: 脆弱性検査で見つかった、組み立てと単体試験だけで使う依存を修正版へ上げる（D18）。配る携帯アプリの依存と動作は変わらない
 - requires: ST45（archive 済み）
