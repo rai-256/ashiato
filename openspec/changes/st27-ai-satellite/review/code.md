@@ -704,6 +704,7 @@ reviewer が HEAD 79fab42 で走らせた検査: `cargo test -p ashiato-ai-satel
 - kind: technical
 - 重さ: Minor
 - 提案: 注記に「1 台の離席の間は、ほかの PC の利用も数えない」と足す。注記を見る試験があれば合わせる（crates/ai-satellite/tests/st27_mcp.rs と crates/ai-satellite/tests/st27_guard.rs）。PC が 2 台以上あるなら D6 の反転条件（端末を見分ける欄）を検討する
+- 処置: fixed 5.1
 
 ## R61. 携帯の日ごとの箱が日本時間の 0 時に始まらないと、利用時間が別の日に付く（実データが揃っているかは未確認）
 - 成果物: crates/ai-satellite/src/lib.rs
@@ -711,6 +712,7 @@ reviewer が HEAD 79fab42 で走らせた検査: `cargo test -p ashiato-ai-satel
 - kind: technical
 - 重さ: Minor
 - 提案: tasks 12.2 で本番の `c01-app-usage-rollup` の日ごとの `begin` の時刻を見る。ずれていれば、重なりの長いほうの日に付けるか、応答に注記を足す（crates/ai-satellite/tests/st27_guard.rs と openspec/changes/st27-ai-satellite/specs/ai-access/spec.md の `phone_app_time` も合わせる）
+- 処置: fixed 5.1
 
 ## R62. `day` の主観の記録に 200 件の上限が無く、ログの `returned` は AI に渡していない記録まで数える
 - 成果物: crates/ai-satellite/src/lib.rs
@@ -718,6 +720,7 @@ reviewer が HEAD 79fab42 で走らせた検査: `cargo test -p ashiato-ai-satel
 - kind: technical
 - 重さ: Minor
 - 提案: 主観を `cap_rows` に通して `has_more` を付け、`day_returned_count` から `material_counts` を外す。試験は crates/ai-satellite/tests/st27_mcp.rs と crates/ai-satellite/tests/st27_guard.rs
+- 処置: fixed 5.1
 
 ## R63. 範囲の端の日付を引数に渡すと chrono が panic し、`serve` が落ちる
 - 成果物: crates/ai-satellite/src/lib.rs
@@ -725,6 +728,7 @@ reviewer が HEAD 79fab42 で走らせた検査: `cargo test -p ashiato-ai-satel
 - kind: technical
 - 重さ: Minor
 - 提案: 年を 4 桁に限り、足し算を `checked_add_*` にして `invalid_arguments` で断る。試験は crates/ai-satellite/tests/st27_guard.rs
+- 処置: fixed 4.1
 
 ## R64. 標準入力に UTF-8 でない行が 1 つ来ると、`serve` が応答を返さずに終わる
 - 成果物: crates/ai-satellite/src/lib.rs
@@ -732,6 +736,7 @@ reviewer が HEAD 79fab42 で走らせた検査: `cargo test -p ashiato-ai-satel
 - kind: technical
 - 重さ: Minor
 - 提案: `read_until(b'\n')` と `serde_json::from_slice` で読み、`-32700` を返して続ける。試験は crates/ai-satellite/tests/st27_guard.rs
+- 処置: fixed 3.1
 
 ## R65. `site_visits` が IPv6 のホストを壊す（Task 5 の F13 が残っている）
 - 成果物: crates/ai-satellite/src/lib.rs
@@ -739,6 +744,7 @@ reviewer が HEAD 79fab42 で走らせた検査: `cargo test -p ashiato-ai-satel
 - kind: technical
 - 重さ: Minor
 - 提案: `[` で始まれば `]` までをホストにする。試験は crates/ai-satellite/tests/st27_guard.rs
+- 処置: fixed 5.1
 
 ## R66. 続きのトークンが 500 字を越え、中身も読める（D7 は「中身の無い不透明な文字列」）
 - 成果物: crates/ai-satellite/src/lib.rs
@@ -746,6 +752,7 @@ reviewer が HEAD 79fab42 で走らせた検査: `cargo test -p ashiato-ai-satel
 - kind: technical
 - 重さ: Minor
 - 提案: プロセスの中の表を引く短い乱数にする（続きが使えるのはプロセスの間だけなので失うものは無い）。トークンを使う試験は crates/ai-satellite/tests/st27_mcp.rs と crates/ai-satellite/tests/st27_guard.rs
+- 処置: fixed 4.1
 
 ## R67. `/question-set` の `operationId` が `get` のままで、401 と 500 の応答も契約に載っていない（Task 7 の F7 が残っている）
 - 成果物: crates/server/src/question_set.rs
@@ -753,3 +760,4 @@ reviewer が HEAD 79fab42 で走らせた検査: `cargo test -p ashiato-ai-satel
 - kind: technical
 - 重さ: Minor
 - 提案: `operation_id` と 401・500 の応答を足し、docs/openapi.json を作り直す
+- 処置: fixed 7.1

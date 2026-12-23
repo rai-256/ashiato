@@ -48,7 +48,7 @@ fn calls(state: &Path) -> Vec<Value> {
         .collect()
 }
 
-fn serve(server: &str, envs: &[(&str, &str)], input: &str) -> Output {
+fn serve(server: &str, envs: &[(&str, &str)], input: impl AsRef<[u8]>) -> Output {
     let dir = tempfile::tempdir().unwrap();
     // Windows では置き場が PC に 1 つなので、試験ごとに名前を分ける
     let name = format!("st27-guard-{}", envs.len());
@@ -65,7 +65,7 @@ fn serve(server: &str, envs: &[(&str, &str)], input: &str) -> Output {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    let _ = child.stdin.take().unwrap().write_all(input.as_bytes());
+    let _ = child.stdin.take().unwrap().write_all(input.as_ref());
     let output = child.wait_with_output().unwrap();
     ashiato_ai_satellite::credential_clear(Some(dir.path()), &name).unwrap();
     output
@@ -623,7 +623,10 @@ fn st27_guard_pc_time_counts_the_return_from_an_overnight_idle() {
     let result = call(&mut session, "pc_app_time", json!({"from":"2026-11-10"}));
     let data = &result["structuredContent"]["data"];
     assert_eq!(data["apps"], json!([{"app_name":"エディタ","minutes":40}]));
-    assert!(data["note"].as_str().unwrap().contains("24 時間以上前"));
+    let note = data["note"].as_str().unwrap();
+    assert!(note.contains("24 時間以上前"));
+    // PC が 2 台以上のときに数え落ちることを、AI が知れる
+    assert!(note.contains("ほかの PC の利用も数えない"), "{note}");
     let requests = test_server.requests.join().unwrap();
     assert!(
         requests[1]
@@ -847,4 +850,190 @@ fn st27_guard_place_periods_refuses_a_token_of_another_tool() {
     let result = call(&mut session, "place_periods", json!({"next_page":token}));
     assert_eq!(result["isError"], true);
     assert_eq!(test_server.requests.join().unwrap().len(), 2);
+}
+
+#[test]
+// Scenario: 携帯のまとめが 0 時に区切られていないと、重なりの長いほうの日に数える
+fn st27_guard_phone_box_belongs_to_the_day_it_mostly_covers() {
+    let rollup = |id: &str, begin: &str, end: &str, minutes: i64| json!({"id":id,"logical_source":"c01-app-usage-rollup","event_time":end,"payload":{"granularity":"daily","package":id,"begin":begin,"end":end,"total_foreground_ms":minutes * 60_000}});
+    // 時刻は日本時間。どの日を聞いても、本体は同じ記録を返す
+    let boxes = records(vec![
+        rollup(
+            "late",
+            "2026-11-09T23:59:00+09:00",
+            "2026-11-10T23:59:00+09:00",
+            120,
+        ),
+        // 14 時に始まる箱は翌日のほうが長い。育つ途中の版も同じ日に付く
+        rollup(
+            "afternoon",
+            "2026-11-10T14:00:00+09:00",
+            "2026-11-10T18:00:00+09:00",
+            10,
+        ),
+        rollup(
+            "afternoon",
+            "2026-11-10T14:00:00+09:00",
+            "2026-11-11T14:00:00+09:00",
+            30,
+        ),
+    ]);
+    let test_server = serving(vec![boxes.clone(), boxes.clone(), boxes]);
+    let mut session = connect(&test_server.url, CREDENTIAL).unwrap();
+    for (day, expected) in [
+        ("2026-11-09", json!([])),
+        (
+            "2026-11-10",
+            json!([{"app_name":"late","package":"late","minutes":120}]),
+        ),
+        (
+            "2026-11-11",
+            json!([{"app_name":"afternoon","package":"afternoon","minutes":30}]),
+        ),
+    ] {
+        let result = call(&mut session, "phone_app_time", json!({"from":day}));
+        let data = &result["structuredContent"]["data"];
+        assert_eq!(data["apps"], expected, "{day}");
+        assert!(data["note"].as_str().unwrap().contains("0 時"));
+    }
+}
+
+#[test]
+// Scenario: 1 日の様子の主観の記録も 200 件までで、ログの件数は AI に渡した分だけを数える
+fn st27_guard_day_caps_subjective_and_logs_only_what_it_returned() {
+    let many = |count: usize| records((0..count).map(|n| json!({"id":n})).collect());
+    let mut bodies = vec![
+        records(vec![]),
+        json!({"stays":[],"next_cursor":null}),
+        records(vec![]),
+        records(vec![]),
+        records(vec![]),
+        many(250),
+        records(vec![]),
+        many(300),
+    ];
+    bodies.extend(vec![records(vec![]); 7]);
+    let test_server = serving(bodies);
+    let state = tempfile::tempdir().unwrap();
+    let mut session = connect_with_state_dir(&test_server.url, CREDENTIAL, state.path()).unwrap();
+    let result = call(&mut session, "day", json!({"from":"2026-11-10"}));
+    let data = &result["structuredContent"]["data"];
+    let subjective = data["subjective"]["records"].as_array().unwrap();
+    assert_eq!(subjective.len(), 200);
+    assert_eq!(subjective[199]["id"], 199);
+    assert_eq!(data["subjective_has_more"], true);
+    assert_eq!(data["material_counts"]["operation"], 300);
+    assert_eq!(calls(state.path())[0]["returned"], 200);
+}
+
+#[test]
+fn st27_guard_dates_out_of_range_are_refused_without_a_request() {
+    let test_server = serving(vec![]);
+    let state = tempfile::tempdir().unwrap();
+    let mut session = connect_with_state_dir(&test_server.url, CREDENTIAL, state.path()).unwrap();
+    for (tool, arguments) in [
+        ("day", json!({"from":"+262142-12-31"})),
+        ("day", json!({"from":"9999-12-31"})),
+        ("day", json!({"from":"-262143-01-01"})),
+        ("place_time", json!({"from":"3000-01-01"})),
+        ("place_time", json!({"from":"1899-12-31"})),
+        (
+            "place_time",
+            json!({"from":"2026-11-10","to":"+262142-12-31"}),
+        ),
+        ("phone_app_time", json!({"from":"9999-12-31T23:00:00Z"})),
+        (
+            "phone_app_time",
+            json!({"from":"2026-11-10","to":"9999-12-31T23:00:00Z"}),
+        ),
+    ] {
+        let result = call(&mut session, tool, arguments.clone());
+        assert_eq!(result["isError"], true, "{arguments}");
+        assert!(text(&result).contains("期間の年は"), "{arguments}");
+    }
+    assert!(calls(state.path())
+        .iter()
+        .all(|line| line["result"] == "invalid_arguments"));
+    assert_eq!(test_server.requests.join().unwrap().len(), 1);
+}
+
+#[test]
+fn st27_guard_serve_answers_after_a_line_that_is_not_utf8() {
+    let test_server = serving(vec![]);
+    let mut input = b"\xff\n{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"\xff\"}\n".to_vec();
+    input.extend(b"{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"ping\"}\n");
+    let output = serve(&test_server.url, &[("ST27_GUARD_UTF8", "1")], &input);
+    assert!(output.status.success());
+    let answers: Vec<Value> = String::from_utf8(output.stdout)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(answers.len(), 3);
+    assert_eq!(answers[0]["error"]["code"], -32700);
+    assert_eq!(answers[1]["error"]["code"], -32700);
+    assert_eq!(answers[2]["id"], 7);
+}
+
+#[test]
+fn st27_guard_site_visits_keep_ipv6_hosts_whole() {
+    let visits = [
+        "http://[::1]/a",
+        "http://[::1]:8080/b",
+        "http://[fd00::2]/a",
+        "http://user:pw@[fd00::3]:80/a",
+        "https://example.com:8443/a",
+    ]
+    .iter()
+    .map(|url| json!({"id":url,"logical_source":"c02-browser-history","event_time":"2026-11-10T00:00:00Z","payload":{"kind":"visit","url":url}}))
+    .collect();
+    let test_server = serving(vec![records(visits)]);
+    let mut session = connect(&test_server.url, CREDENTIAL).unwrap();
+    let result = call(&mut session, "site_visits", json!({"from":"2026-11-10"}));
+    assert_eq!(
+        result["structuredContent"]["data"]["sites"],
+        json!([
+            {"host":"[::1]","count":2},
+            {"host":"[fd00::2]","count":1},
+            {"host":"[fd00::3]","count":1},
+            {"host":"example.com","count":1}
+        ])
+    );
+}
+
+#[test]
+// 続きのトークンは短く、期間・時刻・識別子を含まない。プロセス（セッション）が違えば通らない
+fn st27_guard_page_tokens_are_short_and_say_nothing() {
+    let page = || {
+        records(
+            (0..201)
+                .map(|n| json!({"id":format!("id-{n:03}"),"event_time":"2026-11-10T00:00:00Z"}))
+                .collect(),
+        )
+    };
+    let test_server = serving(vec![page(), page()]);
+    let mut session = connect(&test_server.url, CREDENTIAL).unwrap();
+    let arguments = json!({"kind":"stay","from":"2026-11-10"});
+    let tokens: Vec<String> = (0..2)
+        .map(|_| {
+            let result = call(&mut session, "read_records", arguments.clone());
+            result["structuredContent"]["data"]["next_page"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        })
+        .collect();
+    for token in &tokens {
+        assert_eq!(token.len(), 16, "{token}");
+        assert!(token.bytes().all(|byte| byte.is_ascii_hexdigit()));
+    }
+    // 同じ要求でも別のトークンになる（中身から作っていない）
+    assert_ne!(tokens[0], tokens[1]);
+
+    let other_server = serving(vec![]);
+    let mut other = connect(&other_server.url, CREDENTIAL).unwrap();
+    let mut continued = arguments;
+    continued["next_page"] = json!(tokens[0]);
+    let result = call(&mut other, "read_records", continued);
+    assert!(text(&result).contains("続きのトークンが古い"));
 }

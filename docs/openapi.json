@@ -1590,7 +1590,7 @@
           "question_set"
         ],
         "summary": "画面のログインの印だけで読む本体内部の判定（衛星向けの契約には載せない）。",
-        "operationId": "get",
+        "operationId": "question_set_get",
         "responses": {
           "200": {
             "description": "",
@@ -1602,8 +1602,14 @@
               }
             }
           },
+          "401": {
+            "description": ""
+          },
           "403": {
             "description": "API の合言葉では通らない"
+          },
+          "500": {
+            "description": ""
           }
         }
       }

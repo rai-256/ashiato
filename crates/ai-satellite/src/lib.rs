@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-ashiato-play-services
 
 use anyhow::{bail, Context as _};
-use chrono::{DateTime, FixedOffset, NaiveDate, TimeZone as _, Utc};
+use chrono::{DateTime, Datelike as _, FixedOffset, NaiveDate, TimeZone as _, Utc};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::fmt;
@@ -91,10 +91,25 @@ pub fn page_token_limit() -> usize {
     PAGE_TOKEN_LIMIT
 }
 
+/// 期間に使える年。時刻の足し引き（1 日先まで・7 日前から読む分）をしても 4 桁の年から出ない範囲にする。
+const PERIOD_YEARS: std::ops::RangeInclusive<i32> = 1900..=2999;
+
+fn check_period_year(year: i32) -> anyhow::Result<()> {
+    if !PERIOD_YEARS.contains(&year) {
+        bail!(
+            "期間の年は {} から {} までです",
+            PERIOD_YEARS.start(),
+            PERIOD_YEARS.end()
+        );
+    }
+    Ok(())
+}
+
 /// MCP の引数に使う期間を本体契約の RFC 3339 へ直す。
 pub fn normalize_period(from: &str, to: Option<&str>) -> anyhow::Result<(String, String)> {
     let japan = FixedOffset::east_opt(9 * 60 * 60).expect("JST offset");
     let start = if let Ok(date) = NaiveDate::parse_from_str(from, "%Y-%m-%d") {
+        check_period_year(date.year())?;
         japan
             .from_local_datetime(&date.and_hms_opt(0, 0, 0).expect("midnight"))
             .single()
@@ -102,9 +117,11 @@ pub fn normalize_period(from: &str, to: Option<&str>) -> anyhow::Result<(String,
     } else {
         DateTime::parse_from_rfc3339(from).context("期間の始まりが RFC 3339 ではありません")?
     };
+    check_period_year(start.year())?;
     let end = match to {
         Some(value) if NaiveDate::parse_from_str(value, "%Y-%m-%d").is_ok() => {
             let date = NaiveDate::parse_from_str(value, "%Y-%m-%d").expect("parsed above");
+            check_period_year(date.year())?;
             japan
                 .from_local_datetime(
                     &(date + chrono::Days::new(1))
@@ -115,7 +132,10 @@ pub fn normalize_period(from: &str, to: Option<&str>) -> anyhow::Result<(String,
                 .expect("JST is unambiguous")
         }
         Some(value) => {
-            DateTime::parse_from_rfc3339(value).context("期間の終わりが RFC 3339 ではありません")?
+            let end = DateTime::parse_from_rfc3339(value)
+                .context("期間の終わりが RFC 3339 ではありません")?;
+            check_period_year(end.year())?;
+            end
         }
         None => start + chrono::Duration::days(1),
     };
@@ -176,7 +196,7 @@ fn mcp_tools() -> Value {
         {"name":"phone_app_time","description":"携帯のアプリ利用時間をまとめる。期間は 31 日まで","inputSchema":period_schema(false)},
         {"name":"pc_app_time","description":"PCのアプリ利用時間をまとめる。期間は 31 日まで","inputSchema":period_schema(false)},
         {"name":"site_visits","description":"サイトごとの訪問をまとめる。期間は 31 日まで","inputSchema":period_schema(false)},
-        {"name":"day","description":"日本時間の一日の様子をまとめる","inputSchema":{"type":"object","properties":{"from":{"type":"string","description":"見たい日。日本時間の YYYY-MM-DD"}},"required":["from"],"additionalProperties":false}},
+        {"name":"day","description":"日本時間の一日の様子をまとめる。subjective_has_more が true なら、主観の記録の残りは read_records（kind=subjective）で読む","inputSchema":{"type":"object","properties":{"from":{"type":"string","description":"見たい日。日本時間の YYYY-MM-DD"}},"required":["from"],"additionalProperties":false}},
         {"name":"record_rating","description":"本人が点を言ったときだけ呼ぶ。点を AI が付けない","inputSchema":{"type":"object","properties":{"question":{"type":"string","description":"問いの番号（QS-1 から QS-10）"},"answer":{"type":"string","description":"採点された答えの文"},"score":{"type":"integer","description":"本人が言った点（1 から 5）"}},"required":["question","answer","score"],"additionalProperties":false}}
     ])
 }
@@ -260,17 +280,14 @@ fn returned_count(name: &str, body: &Value) -> usize {
     body[field].as_array().map_or(0, Vec::len)
 }
 
-/// `day` は記録本体ではなく、まとめて返した契約上の行数を記録する。
+/// `day` は AI に渡した行と主観の記録の数を記録する。件数の数字だけを渡した種類（`material_counts`）は数えない。
 fn day_returned_count(body: &Value) -> usize {
     let summaries = ["places", "phone_apps", "pc_apps", "sites"]
         .into_iter()
         .map(|field| body[field].as_array().map_or(0, Vec::len))
         .sum::<usize>();
     let subjective = body["subjective"]["records"].as_array().map_or(0, Vec::len);
-    let material = body["material_counts"].as_object().map_or(0, |counts| {
-        counts.values().filter_map(Value::as_u64).sum::<u64>() as usize
-    });
-    summaries + subjective + material
+    summaries + subjective
 }
 
 fn request_log_entry(endpoint: &str, params: &[(&str, String)]) -> Value {
@@ -370,8 +387,10 @@ fn validate_tool_arguments(name: &str, args: &Value) -> anyhow::Result<()> {
 }
 
 fn is_period_text(text: &str) -> bool {
-    NaiveDate::parse_from_str(text, "%Y-%m-%d").is_ok()
-        || DateTime::parse_from_rfc3339(text).is_ok()
+    NaiveDate::parse_from_str(text, "%Y-%m-%d")
+        .map(|date| date.year())
+        .or_else(|_| DateTime::parse_from_rfc3339(text).map(|time| time.year()))
+        .is_ok_and(|year| PERIOD_YEARS.contains(&year))
 }
 
 fn error_result_name(error: &anyhow::Error) -> &'static str {
@@ -415,7 +434,8 @@ pub struct SatelliteSession {
     role: AiRole,
     satellite_name: String,
     revoked: bool,
-    page_tokens: VecDeque<String>,
+    /// 出した続きのトークンと、それが指す位置。トークンそのものは中身を持たない。
+    page_tokens: VecDeque<(String, PageToken)>,
     state_dir: Option<PathBuf>,
     last_requests: Vec<Value>,
 }
@@ -561,7 +581,8 @@ fn connect_inner(
     })
 }
 
-#[derive(Debug, serde::Serialize, serde::Deserialize)]
+/// 続きの位置。プロセスの中だけに持ち、AI には [`new_page_token`] の文字列だけを渡す。
+#[derive(Clone)]
 struct PageToken {
     endpoint: String,
     kind: Option<String>,
@@ -576,36 +597,12 @@ struct PageToken {
     page_offset: usize,
 }
 
-fn hex_encode(bytes: &[u8]) -> String {
-    const HEX: &[u8] = b"0123456789abcdef";
-    bytes
-        .iter()
-        .flat_map(|b| [HEX[(b >> 4) as usize], HEX[(b & 15) as usize]])
-        .map(char::from)
-        .collect()
-}
-
-fn hex_decode(text: &str) -> Option<Vec<u8>> {
-    if !text.len().is_multiple_of(2) {
-        return None;
-    }
-    text.as_bytes()
-        .chunks(2)
-        .map(|pair| {
-            let hi = (pair[0] as char).to_digit(16)?;
-            let lo = (pair[1] as char).to_digit(16)?;
-            Some(((hi << 4) | lo) as u8)
-        })
-        .collect()
-}
-
-fn encode_page_token(token: &PageToken) -> anyhow::Result<String> {
-    Ok(hex_encode(&serde_json::to_vec(token)?))
-}
-
-fn decode_page_token(text: &str) -> anyhow::Result<PageToken> {
-    let bytes = hex_decode(text).context("続きのトークンが不正")?;
-    serde_json::from_slice(&bytes).context("続きのトークンが不正")
+/// 中身の無い短い続きのトークン。AI が一字一句写すので短くし、前に動いていたプロセスのトークンと
+/// 取り違えないよう乱数にする（`RandomState` の鍵は OS の乱数から作られる）。
+fn new_page_token() -> String {
+    use std::hash::BuildHasher as _;
+    let random = std::collections::hash_map::RandomState::new().hash_one(std::process::id());
+    format!("{random:016x}")
 }
 
 fn query_escape(value: &str) -> String {
@@ -617,6 +614,18 @@ fn query_escape(value: &str) -> String {
         }
         out
     })
+}
+
+/// URL のホスト（ポートと利用者の名前は除く）。IPv6 は `[::1]` のように角括弧ごと返す。
+fn url_host(url: &str) -> Option<&str> {
+    let (_, rest) = url.split_once("://")?;
+    let authority = rest.split(['/', '?', '#']).next()?;
+    let hostport = authority.rsplit('@').next()?;
+    let host = match hostport.find(']') {
+        Some(end) if hostport.starts_with('[') => &hostport[..=end],
+        _ => hostport.rsplit_once(':').map_or(hostport, |(host, _)| host),
+    };
+    (!host.is_empty()).then_some(host)
 }
 
 fn endpoint_url(server: &str, endpoint: &str, params: &[(&str, String)]) -> String {
@@ -914,14 +923,14 @@ impl SatelliteSession {
                 "from" | "to" => is_period_text(text),
                 "question" => question_text(text).is_some(),
                 "score" => value.is_i64(),
-                "next_page" => self.page_tokens.iter().any(|token| token == text),
+                "next_page" => self.known_position(text).is_some(),
                 _ => false, // `answer` は記録の中身を含みうる
             };
             if known {
                 safe.insert((*key).to_owned(), value.clone());
                 if *key == "next_page" {
-                    if let Ok(token) = decode_page_token(text) {
-                        safe.insert("offset".to_owned(), json!(token.offset));
+                    if let Some(position) = self.known_position(text) {
+                        safe.insert("offset".to_owned(), json!(position.offset));
                     }
                 }
             }
@@ -990,11 +999,27 @@ impl SatelliteSession {
         Ok(body)
     }
 
-    fn remember_token(&mut self, token: String) {
-        self.page_tokens.push_back(token);
+    /// 続きの位置を覚え、それを指すトークンを返す。
+    fn remember_position(&mut self, position: PageToken) -> String {
+        let token = new_page_token();
+        self.page_tokens.push_back((token.clone(), position));
         while self.page_tokens.len() > PAGE_TOKEN_LIMIT {
             self.page_tokens.pop_front();
         }
+        token
+    }
+
+    fn known_position(&self, token: &str) -> Option<&PageToken> {
+        self.page_tokens
+            .iter()
+            .find(|(known, _)| known == token)
+            .map(|(_, position)| position)
+    }
+
+    fn page_position(&self, token: &str) -> anyhow::Result<PageToken> {
+        self.known_position(token)
+            .cloned()
+            .ok_or_else(|| classified(LogErrorKind::StalePage, "続きのトークンが古い"))
     }
 
     fn read_records(&mut self, args: &Value) -> anyhow::Result<Value> {
@@ -1023,10 +1048,7 @@ impl SatelliteSession {
         }
         let supplied = args["next_page"].as_str();
         let mut token = match supplied {
-            Some(text) if !self.page_tokens.iter().any(|known| known == text) => {
-                return Err(classified(LogErrorKind::StalePage, "続きのトークンが古い"));
-            }
-            Some(text) => decode_page_token(text).map_err(invalid_arguments)?,
+            Some(text) => self.page_position(text)?,
             None => PageToken {
                 endpoint: "/satellite/v1/records".into(),
                 kind: Some(kind.into()),
@@ -1114,8 +1136,7 @@ impl SatelliteSession {
                 } else {
                     return Ok(json!({"records": records}));
                 }
-                let next = encode_page_token(&token)?;
-                self.remember_token(next.clone());
+                let next = self.remember_position(token);
                 return Ok(json!({"records": records, "next_page": next}));
             }
             match body["next_cursor"].as_str() {
@@ -1143,10 +1164,7 @@ impl SatelliteSession {
         }
         let supplied = args["next_page"].as_str();
         let mut token = match supplied {
-            Some(text) if !self.page_tokens.iter().any(|known| known == text) => {
-                return Err(classified(LogErrorKind::StalePage, "続きのトークンが古い"));
-            }
-            Some(text) => decode_page_token(text).map_err(invalid_arguments)?,
+            Some(text) => self.page_position(text)?,
             None => PageToken {
                 endpoint: "/satellite/v1/stay-places".into(),
                 kind: None,
@@ -1210,14 +1228,12 @@ impl SatelliteSession {
                     } else {
                         return Ok(json!({"stays": stays}));
                     }
-                    let next = encode_page_token(&token)?;
-                    self.remember_token(next.clone());
+                    let next = self.remember_position(token);
                     return Ok(json!({"stays": stays, "next_page": next}));
                 }
             }
             if stays.len() == PAGE_SIZE {
-                let next = encode_page_token(&token)?;
-                self.remember_token(next.clone());
+                let next = self.remember_position(token);
                 return Ok(json!({"stays": stays, "next_page": next}));
             }
             match body["next_cursor"].as_str() {
@@ -1234,10 +1250,7 @@ impl SatelliteSession {
     fn place_periods(&mut self, args: &Value) -> anyhow::Result<Value> {
         const ENDPOINT: &str = "/satellite/v1/place-periods";
         let previous = match args["next_page"].as_str() {
-            Some(text) if !self.page_tokens.iter().any(|known| known == text) => {
-                return Err(classified(LogErrorKind::StalePage, "続きのトークンが古い"));
-            }
-            Some(text) => Some(decode_page_token(text).map_err(invalid_arguments)?),
+            Some(text) => Some(self.page_position(text)?),
             None => None,
         };
         if previous
@@ -1262,7 +1275,7 @@ impl SatelliteSession {
         let end = (start + PAGE_SIZE).min(places.len());
         let page = places[start..end].to_vec();
         if end < places.len() {
-            let next = encode_page_token(&PageToken {
+            let next = self.remember_position(PageToken {
                 endpoint: ENDPOINT.into(),
                 kind: None,
                 from: String::new(),
@@ -1272,8 +1285,7 @@ impl SatelliteSession {
                 last_id: places[end - 1]["place_id"].as_str().map(str::to_owned),
                 offset: previous.map_or(0, |token| token.offset) + page.len(),
                 page_offset: end - 1,
-            })?;
-            self.remember_token(next.clone());
+            });
             body["next_page"] = json!(next);
         }
         body["places"] = Value::Array(page);
@@ -1435,9 +1447,10 @@ impl SatelliteSession {
         let from_time = DateTime::parse_from_rfc3339(&from)?;
         let to_time = DateTime::parse_from_rfc3339(&to)?;
         // 日ごとのまとめの出来事の時刻は、その日の箱の**終わり**（携帯の AppUsageRollupRecord）。本体は出来事の時刻で
-        // 期間を切るので、そのまま読むと最後の日の締まった箱が外れ、前の日の箱が入る。1 日先まで読み、箱の始まりで選ぶ
+        // 期間を切るので、そのまま読むと最後の日の締まった箱が外れ、前の日の箱が入る。1 日先まで読み、下で箱の日を決めて選ぶ
         let widened = (to_time + chrono::Duration::days(1)).to_rfc3339();
         let records = self.records("app-usage", &from, &widened)?;
+        let japan = FixedOffset::east_opt(9 * 60 * 60).expect("JST offset");
         let mut latest: BTreeMap<(String, String), i64> = BTreeMap::new();
         // 名前（`app_label`）は引けない日があり、別のアプリと同じこともあるので、合計は package で分け、
         // 名前は表示だけに使う（いちばん新しい日の名前）
@@ -1456,7 +1469,14 @@ impl SatelliteSession {
             let Some(started) = parse_time(Some(&begin)) else {
                 continue;
             };
-            if started < from_time || started >= to_time {
+            // 箱は端末の 0 時に始まるとは限らない（取得元の `firstTimeStamp` の写し）。始まりから 24 時間の箱とみて、
+            // 重なりの長いほうの日（真ん中の時刻がある日）に付ける。育つ途中の箱も同じ日になるよう `end` は使わない
+            let day = (started.with_timezone(&japan) + chrono::Duration::hours(12)).date_naive();
+            let day_start = japan
+                .from_local_datetime(&day.and_hms_opt(0, 0, 0).expect("midnight"))
+                .single()
+                .expect("JST is unambiguous");
+            if day_start < from_time || day_start >= to_time {
                 continue;
             }
             if let Some(label) = payload["app_label"].as_str() {
@@ -1481,7 +1501,9 @@ impl SatelliteSession {
             .collect();
         sort_rows(&mut rows, "minutes", "app_name");
         let (rows, has_more) = cap_rows(rows);
-        Ok(json!({"apps":rows,"has_more":has_more}))
+        Ok(
+            json!({"apps":rows,"has_more":has_more,"note":"携帯の 1 日ごとのまとめは 0 時に区切られているとは限らない。0 時をまたぐまとめは、重なりの長いほうの日に全部を付けた"}),
+        )
     }
 
     fn pc_app_time(&mut self, args: &Value) -> anyhow::Result<Value> {
@@ -1562,7 +1584,7 @@ impl SatelliteSession {
         sort_rows(&mut rows, "minutes", "app_name");
         let (rows, has_more) = cap_rows(rows);
         Ok(
-            json!({"apps":rows,"has_more":has_more,"note":"衛星向け API は PC を見分けないため、PC の記録を一本の並びとして数えた。期間の始まりより 24 時間以上前から続く離席の後は、次に前景が変わるまで数えていない"}),
+            json!({"apps":rows,"has_more":has_more,"note":"衛星向け API は PC を見分けないため、PC の記録を一本の並びとして数えた。PC が 2 台以上あるときは、1 台が離席している間、ほかの PC の利用も数えない。期間の始まりより 24 時間以上前から続く離席の後は、次に前景が変わるまで数えていない"}),
         )
     }
 
@@ -1578,18 +1600,7 @@ impl SatelliteSession {
             let Some(url) = payload["url"].as_str() else {
                 continue;
             };
-            let Some(host) = url
-                .split_once("://")
-                .and_then(|(_, rest)| rest.split(['/', '?', '#']).next())
-                .map(|authority| authority.rsplit('@').next().unwrap_or(authority))
-                .map(|authority| {
-                    authority
-                        .rsplit_once(':')
-                        .map_or(authority, |(host, _)| host)
-                })
-                .filter(|host| !host.is_empty())
-                .map(str::to_owned)
-            else {
+            let Some(host) = url_host(url).map(str::to_owned) else {
                 continue;
             };
             let key = format!(
@@ -1668,8 +1679,13 @@ impl SatelliteSession {
                 json!({"sites":[]})
             }
         };
+        let mut subjective_has_more = false;
         let subjective = match self.records("subjective", &from, &to) {
-            Ok(records) => json!({"records":records}),
+            Ok(records) => {
+                let (records, has_more) = cap_rows(records);
+                subjective_has_more = has_more;
+                json!({"records":records})
+            }
             Err(error) if not_approved_kind(&error) == Some("subjective") => {
                 not_approved.push("subjective".to_owned());
                 json!({"not_approved":true,"message":"subjective は、この AI に承認されていない"})
@@ -1692,7 +1708,7 @@ impl SatelliteSession {
             }
         }
         Ok(
-            json!({"date":args["from"],"places":places["places"],"places_has_more":places["has_more"] == true,"unplaced":places["unplaced"],"phone_apps":phone["apps"],"phone_apps_has_more":phone["has_more"] == true,"pc_apps":pc["apps"],"pc_apps_has_more":pc["has_more"] == true,"pc_apps_note":pc["note"],"sites":sites["sites"],"sites_has_more":sites["has_more"] == true,"subjective":subjective,"material_counts":material_counts,"not_approved":not_approved,"note":places["note"]}),
+            json!({"date":args["from"],"places":places["places"],"places_has_more":places["has_more"] == true,"unplaced":places["unplaced"],"phone_apps":phone["apps"],"phone_apps_has_more":phone["has_more"] == true,"phone_apps_note":phone["note"],"pc_apps":pc["apps"],"pc_apps_has_more":pc["has_more"] == true,"pc_apps_note":pc["note"],"sites":sites["sites"],"sites_has_more":sites["has_more"] == true,"subjective":subjective,"subjective_has_more":subjective_has_more,"material_counts":material_counts,"not_approved":not_approved,"note":places["note"]}),
         )
     }
 
@@ -1728,14 +1744,23 @@ pub fn serve_with_state_dir(
         absolute_state_dir.display()
     )
     .context("標準エラーへ手元のフォルダを書けない")?;
-    let stdin = std::io::stdin();
+    let mut stdin = std::io::stdin().lock();
     let mut stdout = std::io::BufWriter::new(std::io::stdout().lock());
-    for line in stdin.lock().lines() {
-        let line = line.context("標準入力を読めない")?;
-        if line.trim().is_empty() {
+    let mut line = Vec::new();
+    loop {
+        // 文字列としては読まない。UTF-8 でない行も、壊れた JSON と同じに断って続ける
+        line.clear();
+        if stdin
+            .read_until(b'\n', &mut line)
+            .context("標準入力を読めない")?
+            == 0
+        {
+            break;
+        }
+        if line.trim_ascii().is_empty() {
             continue;
         }
-        let response = match serde_json::from_str::<Value>(&line) {
+        let response = match serde_json::from_slice::<Value>(&line) {
             Ok(request) => session.dispatch(request),
             Err(_) => {
                 json!({"jsonrpc":"2.0", "id":Value::Null, "error":{"code":-32700,"message":"Parse error"}})

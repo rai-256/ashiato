@@ -1446,7 +1446,8 @@ fn st27_local_day_returned_count_includes_returned_records() {
             .trim(),
     )
     .unwrap();
-    assert_eq!(log["returned"], 10);
+    // 主観の 1 件だけ。件数の数字だけを渡した 9 種類は、AI に返した記録に数えない
+    assert_eq!(log["returned"], 1);
 }
 
 #[test]

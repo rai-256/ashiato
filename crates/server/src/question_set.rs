@@ -113,7 +113,8 @@ async fn kind_state(pool: &sqlx::PgPool, kind: &str) -> Result<KindState, sqlx::
 }
 
 /// 画面のログインの印だけで読む本体内部の判定（衛星向けの契約には載せない）。
-#[utoipa::path(get, path = "/question-set", responses((status = 200, body = QuestionSet)))]
+#[utoipa::path(get, path = "/question-set", operation_id = "question_set_get",
+    responses((status = 200, body = QuestionSet), (status = 401), (status = 500)))]
 pub async fn get(State(app): State<App>) -> impl IntoResponse {
     let mut states = HashMap::new();
     for kind in QUESTIONS
