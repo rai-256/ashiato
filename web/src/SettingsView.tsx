@@ -21,6 +21,7 @@ import { FOCUS_ATTR, useFocusRule, useScheme } from "./scheme";
 import { controlStyle, inputStyle, pageStyle, primaryStyle, sectionStyle, titleStyle } from "./surface";
 import { font, SCHEMES, SPACE, TYPE, tone } from "./tokens";
 import { formatDateTime, isUpdateStatus, lastUpdateLine, updateReason, type UpdateStatus } from "./update";
+import { BackupPanel } from "./BackupPanel";
 
 const m = msg("settings");
 const common = msg("common");
@@ -311,6 +312,8 @@ export function SettingsView(): React.ReactElement {
           </>
         )}
       </section>
+
+      <BackupPanel />
 
       <p style={{ font: font(TYPE.caption), color: tone(c.muted) }}>{m.next}</p>
     </main>

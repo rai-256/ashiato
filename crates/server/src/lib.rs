@@ -91,6 +91,12 @@ mod ch39_backup_tests;
 #[cfg(test)]
 mod ch39_ledger_tests;
 #[cfg(test)]
+mod ch45_place_tests;
+#[cfg(test)]
+mod ch45_scenario_tests;
+#[cfg(test)]
+mod ch45_settings_tests;
+#[cfg(test)]
 mod ch48_ai_satellite_tests;
 #[cfg(test)]
 mod clock_tests;
@@ -947,6 +953,12 @@ pub struct App {
     backup: Option<backup::run::BackupConfig>,
     /// 予定の仕事が書くバックアップの様子（CH39 D4（仮））。
     backup_state: backup::BackupState,
+    /// 夜の書き直しとバックアップが共有する錠。
+    pub(crate) maintenance: purge_compaction::MaintenanceLock,
+    /// 今すぐの要求を 1 つだけ待たせるゲート。
+    pub(crate) backup_now: backup::NowGate,
+    /// 予定の送りと今すぐ送るが共有する送り手。
+    pub(crate) backup_sender: backup::SenderSlot,
     /// 受け口が受け付けた件数の箱（1 時間ごとのログ。CH35 / design D10（仮））。
     tally: ingest_tally::IngestTally,
     /// S-01 が受け付ける契約の版（ST50 / design D4）。本番は定数のまま。設定や環境変数では変えられない。
@@ -1008,6 +1020,9 @@ impl App {
             storage_watch: None,
             backup: None,
             backup_state: backup::BackupState::Off,
+            maintenance: purge_compaction::MaintenanceLock::default(),
+            backup_now: backup::NowGate::default(),
+            backup_sender: std::sync::Arc::new(std::sync::Mutex::new(None)),
             tally: ingest_tally::IngestTally::default(),
             contract_version: contract_version::CONTRACT_VERSION,
             satellite_versions: satellite_api::ApiVersions::embedded(),
@@ -1068,6 +1083,13 @@ impl App {
     /// 状態の口が読むバックアップの設定を差し替えた複製（起動の環境変数と試験）。
     pub fn with_backup(self, backup: Option<backup::run::BackupConfig>) -> Self {
         Self { backup, ..self }
+    }
+
+    pub(crate) fn with_backup_sender(self, backup_sender: backup::SenderSlot) -> Self {
+        Self {
+            backup_sender,
+            ..self
+        }
     }
 
     /// 予定の仕事の状態を差し替える（起動処理と試験）。
@@ -4660,8 +4682,10 @@ pub async fn server_alerts_get(
     authorize(&app, &headers).await?;
     let now = app.now();
     let user = q.user_id.unwrap_or_default();
-    let chosen = app
-        .backup
+    let backup = backup::settings::current_config(&app)
+        .await
+        .or_else(|| app.backup.clone());
+    let chosen = backup
         .as_ref()
         .and_then(|config| config.chosen_mark())
         .map(|mark| backup::alert::Chosen::Selected {
@@ -4692,7 +4716,7 @@ pub async fn server_alerts_get(
         }));
     }
 
-    let (record, manifests) = if let Some(config) = app.backup.clone() {
+    let (record, manifests) = if let Some(config) = backup.clone() {
         tokio::task::spawn_blocking(move || {
             (
                 backup::status::read_record_for_alert(&config),
@@ -4715,7 +4739,27 @@ pub async fn server_alerts_get(
             },
         )
     };
-    let judged = backup::alert::judge(
+    let controls = backup
+        .as_ref()
+        .map(|config| {
+            backup::controls::read_or_default(&config.controls_file()).map(|controls| {
+                backup::alert::AlertControls {
+                    local_enabled: controls.local.enabled,
+                    local_off_since: controls.local.off_since,
+                    local_enabled_since: controls.local.enabled_since,
+                    offsite_enabled: controls.offsite.enabled,
+                    offsite_off_since: controls.offsite.off_since,
+                    offsite_configured: config.offsite.configuration_status() == "ok",
+                    offsite_last_success_at: crate::offsite::status::read(
+                        &config.offsite.state_dir,
+                    )
+                    .last_sent
+                    .map(|sent| sent.finished_at),
+                }
+            })
+        })
+        .unwrap_or(Ok(backup::alert::AlertControls::default()));
+    let judged = backup::alert::judge_with_controls(
         &app.backup_state,
         match &record {
             Ok(Some(record)) => Ok(Some(record)),
@@ -4726,18 +4770,60 @@ pub async fn server_alerts_get(
         progress.as_ref(),
         chosen.clone(),
         now,
+        controls.map_err(|_| ()),
     );
-    if matches!(judged, backup::alert::Judged::Pending) {
-        return Ok(Json(ServerAlertsResponse {
-            status: ServerAlertsStatus::Pending,
-            judged_at: now,
-            alerts: None,
-        }));
+    let mut alerts = Vec::new();
+    let has_backup = judged.iter().any(|alert| {
+        matches!(
+            alert.kind,
+            backup::alert::BackupAlertKind::Stale
+                | backup::alert::BackupAlertKind::ChosenUnavailable
+                | backup::alert::BackupAlertKind::Unreadable
+                | backup::alert::BackupAlertKind::LocalOff
+                | backup::alert::BackupAlertKind::LocalOffLong
+        )
+    });
+    let has_offsite = judged.iter().any(|alert| {
+        matches!(
+            alert.kind,
+            backup::alert::BackupAlertKind::OffsiteOff
+                | backup::alert::BackupAlertKind::OffsiteOffLong
+                | backup::alert::BackupAlertKind::OffsiteNoSource
+        )
+    });
+    for domain in ["backup", "offsite"] {
+        let present = if domain == "backup" {
+            has_backup
+        } else {
+            has_offsite
+        };
+        if !present {
+            alerts.extend(
+                server_alert_store::close_domain(
+                    &app.pool,
+                    user,
+                    now,
+                    q.device_id.as_deref(),
+                    domain,
+                )
+                .await
+                .map_err(|e| internal_at("server_alerts.judge", e))?,
+            );
+        }
     }
-    let alerts =
-        server_alert_store::judge_and_record(&app.pool, user, now, q.device_id.as_deref(), judged)
+    for alert in judged {
+        alerts.extend(
+            server_alert_store::judge_and_record(
+                &app.pool,
+                user,
+                now,
+                q.device_id.as_deref(),
+                backup::alert::Judged::Ready(Some(alert)),
+            )
             .await
-            .map_err(|e| internal_at("server_alerts.judge", e))?;
+            .map_err(|e| internal_at("server_alerts.judge", e))?,
+        );
+    }
     Ok(Json(ServerAlertsResponse {
         status: ServerAlertsStatus::Ready,
         judged_at: now,
@@ -5398,6 +5484,19 @@ fn api_router(app: App) -> Router {
         .route("/web-password", post(web_session::web_password_post))
         .route("/update-status", get(update_status::get))
         .route("/backup-status", get(backup::status::get))
+        .route("/backup/settings", get(backup::settings::get))
+        .route("/backup/drives", get(backup::settings::get_drives))
+        .route("/backup/settings/local", put(backup::settings::put_local))
+        .route(
+            "/backup/settings/offsite",
+            put(backup::settings::put_offsite),
+        )
+        .route(
+            "/backup/leftovers/repos/{index}",
+            delete(backup::settings::delete_leftover_repo),
+        )
+        .route("/backup/take-now", post(backup::now::take_now))
+        .route("/backup/offsite/send-now", post(backup::now::send_now))
         // 衛星向けの口（ST42）。契約は `satellite_api::SatelliteApiDoc` が持ち、内部の口の契約に載せない
         .route(
             "/satellite/v1/me",
@@ -5739,7 +5838,7 @@ pub(crate) async fn run_inner() -> anyhow::Result<()> {
         state.pool.clone(),
         server_channel,
         &settings,
-        maintenance,
+        maintenance.clone(),
         std::sync::Arc::new(chrono::Utc::now),
     );
     // 状態の口は切っていても読める。設定を読めないことは `backup::start` がログに残す
@@ -5753,10 +5852,13 @@ pub(crate) async fn run_inner() -> anyhow::Result<()> {
             std::sync::Arc::new(chrono::Utc::now),
         ));
     }
-    let state = state
+    let backup_sender = backup_started.sender_slot();
+    let mut state = state
         .with_backup_state(backup_started.into_state())
         .with_backup(backup_config)
+        .with_backup_sender(backup_sender)
         .with_storage_watch(watch);
+    state.maintenance = maintenance;
     // 1 時間ごとの受け付けた件数の行（要求が無い時間も書く。CH35 D10（仮））。`run` が終わると止まる
     let _tally_job = ingest_tally::spawn_hourly(state.tally.clone());
     let mut app = router(state);
@@ -5875,7 +5977,14 @@ pub(crate) async fn run_inner() -> anyhow::Result<()> {
         question_set::get,
         place_candidates_get,
         update_status::get,
-        backup::status::get
+        backup::status::get,
+        backup::settings::get,
+        backup::settings::get_drives,
+        backup::settings::put_local,
+        backup::settings::put_offsite,
+        backup::settings::delete_leftover_repo,
+        backup::now::take_now,
+        backup::now::send_now
     ),
     components(schemas(
         question_set::QuestionSet,
@@ -6041,11 +6150,17 @@ pub(crate) async fn run_inner() -> anyhow::Result<()> {
         places::PlaceStays,
         update_status::UpdateStatus,
         backup::status::BackupStatus,
+        backup::status::LocalBackupStatus,
         backup::status::BackupSuccess,
         backup::status::BackupPlace,
         backup::status::BackupSets,
         backup::status::BackupChosenUnavailable,
         backup::status::OffsiteStatus,
+        backup::settings::BackupSettings,
+        backup::settings::LocalSettings,
+        backup::settings::OffsiteSettings,
+        backup::settings::LocalSettingsRequest,
+        backup::settings::OffsiteSettingsRequest,
         offsite::status::OffsiteFailureKind,
         offsite::status::OffsiteFailure,
         offsite::status::OffsiteSent,

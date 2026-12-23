@@ -66,6 +66,8 @@ class ServerAlertNotifier(private val context: Context, private val log: (String
         fun title(alert: ServerAlert) = when (ServerAlertKind.parse(alert.kind)) {
             ServerAlertKind.STALE -> TITLE_STALE
             ServerAlertKind.CHOSEN_UNAVAILABLE -> TITLE_CHOSEN_UNAVAILABLE
+            ServerAlertKind.BACKUP_OFF_LONG -> "拠点内のバックアップを切っています"
+            ServerAlertKind.OFFSITE_OFF_LONG -> "拠点外へのバックアップを切っています"
             ServerAlertKind.UNREADABLE, null -> TITLE_UNREADABLE
         }
 
@@ -75,6 +77,10 @@ class ServerAlertNotifier(private val context: Context, private val log: (String
             zone: ZoneId = ZoneId.systemDefault(),
         ): String = when (ServerAlertKind.parse(alert.kind)) {
             ServerAlertKind.UNREADABLE, null -> "サーバのバックアップの設定か状態の記録を確かめてください"
+            ServerAlertKind.BACKUP_OFF_LONG ->
+                "${FORMAT.withZone(zone).format(alert.since)} から取っていません。設定のバックアップで入れ直せます"
+            ServerAlertKind.OFFSITE_OFF_LONG ->
+                "${FORMAT.withZone(zone).format(alert.since)} から送っていません。設定のバックアップで入れ直せます"
             ServerAlertKind.STALE -> alert.lastSuccessAt?.let {
                 "最後に取れたのは ${FORMAT.withZone(zone).format(it)} です"
             }

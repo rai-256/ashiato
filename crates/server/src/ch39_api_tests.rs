@@ -69,6 +69,282 @@ async fn get_uri(app: App, uri: &str, bearer: Option<&str>) -> (StatusCode, Valu
     )
 }
 
+fn write_controls(
+    app: &mut App,
+    local_enabled: bool,
+    local_off_since: Option<&str>,
+    local_enabled_since: Option<&str>,
+    offsite_enabled: bool,
+    offsite_off_since: Option<&str>,
+) {
+    let config = app.backup.as_mut().unwrap();
+    let mut controls = crate::backup::controls::Controls::default();
+    controls.local.enabled = local_enabled;
+    controls.local.off_since = local_off_since.map(|v| v.parse().unwrap());
+    controls.local.enabled_since = local_enabled_since.map(|v| v.parse().unwrap());
+    controls.offsite.enabled = offsite_enabled;
+    controls.offsite.off_since = offsite_off_since.map(|v| v.parse().unwrap());
+    crate::backup::controls::write(&config.controls_file(), &controls).unwrap();
+}
+
+fn configure_offsite(app: &mut App) {
+    let config = app.backup.as_mut().unwrap();
+    config.offsite.repository = Some("http://127.0.0.1:1/ch45".to_owned());
+    config.offsite.offsite_key =
+        Some(crate::offsite::key::OffsiteKey::parse("0123456789ABCDEFGHJKMNPQRSTVWXYZ").unwrap());
+}
+
+fn alert_kinds(body: &Value) -> Vec<&str> {
+    body["alerts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|alert| alert["kind"].as_str().unwrap())
+        .collect()
+}
+
+#[tokio::test]
+// Scenario: 拠点内を切ると、取れていないの代わりに切っていることを返す
+// Scenario: 拠点内を切ると、予定の時刻にも取り直しにも組を取らない
+// Scenario: 切っていることの 1 件は、切った時刻を数え始めに持ち、最後に取れた時刻は空
+async fn ch45_alert_endpoint_local_off_replaces_stale() {
+    let (mut app, root) = configured_app(Duration::hours(60)).await;
+    write_controls(
+        &mut app,
+        false,
+        Some("2026-12-09T03:00:00Z"),
+        None,
+        true,
+        None,
+    );
+    let (status, body) = get(app, Some(TOKEN)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(alert_kinds(&body), vec!["backup_off"]);
+    assert_eq!(body["alerts"][0]["since"], "2026-12-09T03:00:00Z");
+    assert_eq!(body["alerts"][0]["last_success_at"], Value::Null);
+    assert!(std::fs::read_dir(root.path().join("sets"))
+        .unwrap()
+        .next()
+        .is_none());
+}
+
+#[tokio::test]
+// Scenario: 切ってから 7 日を超えると、同じ識別子のまま種類が変わる
+async fn ch45_alert_endpoint_local_off_becomes_long() {
+    let (mut app, _root) = configured_app(Duration::hours(10)).await;
+    write_controls(
+        &mut app,
+        false,
+        Some("2026-12-03T03:00:00Z"),
+        None,
+        true,
+        None,
+    );
+    let (status, body) = get(app, Some(TOKEN)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(alert_kinds(&body), vec!["backup_off_long"]);
+}
+
+#[tokio::test]
+// Scenario: 拠点外だけを切ると、領域 offsite に切っていることを返す
+async fn ch45_alert_endpoint_offsite_off_is_separate() {
+    let (mut app, _root) = configured_app(Duration::hours(10)).await;
+    configure_offsite(&mut app);
+    write_controls(
+        &mut app,
+        true,
+        None,
+        None,
+        false,
+        Some("2026-12-03T03:00:00Z"),
+    );
+    let (status, body) = get(app, Some(TOKEN)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(alert_kinds(&body), vec!["offsite_off_long"]);
+    assert_eq!(body["alerts"][0]["domain"], "offsite");
+}
+
+#[tokio::test]
+// Scenario: 拠点内だけを切ると、拠点外に送る写しが無いことも返す
+async fn ch45_alert_endpoint_local_off_has_no_offsite_source() {
+    let (mut app, _root) = configured_app(Duration::hours(10)).await;
+    configure_offsite(&mut app);
+    write_controls(
+        &mut app,
+        false,
+        Some("2026-12-09T03:00:00Z"),
+        None,
+        true,
+        None,
+    );
+    let (status, body) = get(app, Some(TOKEN)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(alert_kinds(&body), vec!["backup_off", "offsite_no_source"]);
+}
+
+#[tokio::test]
+// Scenario: 拠点外が設定されていなければ、切っても領域 offsite は返さない
+async fn ch45_alert_endpoint_unconfigured_offsite_is_silent() {
+    let (mut app, _root) = configured_app(Duration::hours(10)).await;
+    write_controls(
+        &mut app,
+        true,
+        None,
+        None,
+        false,
+        Some("2026-12-03T03:00:00Z"),
+    );
+    let (status, body) = get(app, Some(TOKEN)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body["alerts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|a| a["domain"] != "offsite"));
+}
+
+#[tokio::test]
+// Scenario: 入れ直した直後は、切っていた間のことで取れていないと判定しない
+async fn ch45_alert_endpoint_reenabled_has_a_fresh_stale_floor() {
+    let (mut app, _root) = configured_app(Duration::hours(60)).await;
+    write_controls(
+        &mut app,
+        true,
+        Some("2026-12-01T03:00:00Z"),
+        Some("2026-12-09T02:00:00Z"),
+        true,
+        None,
+    );
+    let (status, body) = get(app, Some(TOKEN)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body["alerts"].as_array().unwrap().is_empty());
+}
+
+#[tokio::test]
+// Scenario: 入れ直すと、切っていることの異常は直ったとして台帳に残る
+async fn ch45_alert_endpoint_reenable_closes_the_alert() {
+    let (mut app, _root) = configured_app(Duration::hours(10)).await;
+    let pool = app.pool.clone();
+    let user = uuid::Uuid::new_v4();
+    write_controls(
+        &mut app,
+        false,
+        Some("2026-12-09T03:00:00Z"),
+        None,
+        true,
+        None,
+    );
+    let uri = format!("/server-alerts?user_id={user}");
+    let (status, first) = get_uri(app.clone(), &uri, Some(TOKEN)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(first["alerts"][0]["kind"], "backup_off");
+    write_controls(
+        &mut app,
+        true,
+        None,
+        Some("2026-12-11T02:00:00Z"),
+        true,
+        None,
+    );
+    let (status, closed) = get_uri(app, &uri, Some(TOKEN)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(closed["alerts"].as_array().unwrap().is_empty());
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM core.server_alert_ledger WHERE user_id = $1 AND event = 'closed' AND domain = 'backup'")
+        .bind(user)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(count, 1);
+}
+
+#[tokio::test]
+// Scenario: 予定と入切のファイルが読めなければ、取らずに状態を読めないと返す
+// Scenario: 予定と入切の置き場が読めなければ、状態を読めないと判定する
+async fn ch45_alert_endpoint_unreadable_controls_is_reported() {
+    let (app, root) = configured_app(Duration::hours(60)).await;
+    let config = app.backup.as_ref().unwrap();
+    std::fs::write(config.controls_file(), b"{").unwrap();
+    let (status, body) = get(app, Some(TOKEN)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(alert_kinds(&body), vec!["backup_unreadable"]);
+    assert_eq!(body["alerts"][0]["domain"], "backup");
+    assert!(std::fs::read_dir(root.path().join("sets"))
+        .unwrap()
+        .next()
+        .is_none());
+}
+
+#[tokio::test]
+// Scenario: 開発用にバックアップを切っていれば、画面の入切に依らず何も返さない
+async fn ch45_alert_endpoint_backup_off_is_silent() {
+    let (mut app, _root) = configured_app(Duration::hours(60)).await;
+    write_controls(
+        &mut app,
+        false,
+        Some("2026-12-01T03:00:00Z"),
+        None,
+        true,
+        None,
+    );
+    let app = app.with_backup_state(crate::backup::BackupState::Off);
+    let (status, body) = get(app, Some(TOKEN)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body["alerts"].as_array().unwrap().is_empty());
+}
+
+#[tokio::test]
+// Scenario: 開発用にバックアップを切っていれば何も返さない
+async fn ch39_api_backup_off_server_is_judged_without_backup_alerts() {
+    let pool = testdb::pool().await;
+    let root = tempfile::tempdir().unwrap();
+    let sets = root.path().join("sets");
+    std::fs::create_dir_all(&sets).unwrap();
+    let values = BTreeMap::from([
+        ("ASHIATO_BACKUP".to_owned(), "off".to_owned()),
+        (
+            "ASHIATO_STATE_DIR".to_owned(),
+            root.path().join("state").display().to_string(),
+        ),
+        ("ASHIATO_BACKUP_DIR".to_owned(), sets.display().to_string()),
+        ("DATABASE_URL".to_owned(), testdb::url()),
+    ]);
+    let booted: chrono::DateTime<chrono::Utc> = "2026-12-08T03:00:00Z".parse().unwrap();
+    // `main` と同じく、設定から予定の仕事を起こす（`ASHIATO_BACKUP=off` なので起こさない）
+    let started = crate::backup::start(
+        pool.clone(),
+        crate::build_channel(),
+        &values,
+        crate::purge_compaction::MaintenanceLock::default(),
+        std::sync::Arc::new(move || booted),
+    );
+    let state = started.into_state();
+    assert!(matches!(state, crate::backup::BackupState::Off));
+    let config =
+        crate::backup::run::BackupConfig::from_values(crate::build_channel(), &values).unwrap();
+    // 最後に取れた組は起きる 5 日前（入れていれば取れていないと判定する古さ）
+    std::fs::create_dir_all(&config.state_dir).unwrap();
+    std::fs::write(
+        config.status_file(),
+        serde_json::json!({"last_success":{"name":"set","seq":1,"kind":"full","at":booted - Duration::days(5),"place":"default"}}).to_string(),
+    )
+    .unwrap();
+    let app = App::for_test(pool, TOKEN)
+        .at(booted + Duration::days(3))
+        .with_backup(Some(config))
+        .with_backup_state(state);
+    let (status, body) = get(app, Some(TOKEN)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["status"], "ready");
+    assert!(
+        body["alerts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|alert| alert["domain"] != "backup"),
+        "{body}"
+    );
+}
+
 #[tokio::test]
 // Scenario: 収集アプリの資格情報でサーバの異常の一覧を読める
 async fn ch39_api_collector_reads_server_alerts() {
@@ -222,6 +498,7 @@ async fn ch39_api_kind_change_is_an_endpoint_response() {
 }
 
 #[tokio::test]
+// Scenario: 入れ直すと、切っていることの異常は直ったとして台帳に残る
 // Scenario: 直ってからまた起きた異常は別の識別子になる
 async fn ch39_api_reopen_is_an_endpoint_response() {
     let (app, _root) = configured_app(Duration::hours(60)).await;

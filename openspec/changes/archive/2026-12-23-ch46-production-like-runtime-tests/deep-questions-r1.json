@@ -1,0 +1,55 @@
+{
+  "format": 2,
+  "title": "CH46 の深掘り（第 1 回）",
+  "subtitle": "大量の未送信を置いた携帯の起動経路",
+  "makes": "本物の量の未送信を置いた携帯で、収集アプリが起動して送信できることを確かめる。",
+  "note": "MainActivity 経由で同じ timeout が再現したため、試験を直接起動へ逃がしてよいかを決める問いです。",
+  "questions": [
+    {
+      "id": "Q14",
+      "topic": "大量の未送信を MainActivity 経由で起こせるか",
+      "kind": "irreversible",
+      "loss": "uncaptured",
+      "question": "大量の未送信で MainActivity が timeout する場合、どの経路を本物の量の受け入れ条件にするか",
+      "decide": "MainActivity 経由の timeout を製品問題として扱うか、送信量だけを測る直接起動を受け入れるか。",
+      "points": [
+        "20,000 件を置いた実 emulator で MainActivity 経由の Input dispatching timeout が再現した。",
+        "LocationService の直接起動なら、同じ量を送って捨てないことを測れる。",
+        "直接起動を採ると、通常の UI 起動で送信できない問題をこの受け入れ条件から失う。"
+      ],
+      "no_figure": "起動経路の採否を文章で比較する問いで、図にしても情報が増えない。",
+      "why": "通常の起動経路が大量の未送信で止まるなら、後から失われた記録を作れず、試験だけで回避してよいかは実装者が決められない。",
+      "context": "一時的な揺らぎかを確かめるため MainActivity 経路を再実行したが、同じ timeout になった。",
+      "multi": false,
+      "allow_free": true,
+      "family": {
+        "name": "大量の未送信を置いた携帯の起動経路",
+        "siblings": [
+          {"case": "MainActivity から通常起動する", "decided": "未決 Q14"},
+          {"case": "LocationService を直接起動して送信量だけ測る", "decided": "Task 7 の実装で採用。ただし Q14 の答えに従う"},
+          {"case": "既存の RetentionInstrumentedTest の大量控え起動", "decided": "未決 Q14 と同じ製品経路として扱う"}
+        ]
+      },
+      "upstream_miss": {
+        "stage": "premises",
+        "why": "上流では未送信の量と年齢の作り方は決めたが、MainActivity の UI 起動経路が本物の量で応答し続けることを前提として明示しなかった。",
+        "prevention": "本物の量の計測試験を計画する前に、通常の起動経路で同じ量を置いた smoke を走らせ、timeout を製品問題か emulator 問題か分類する。"
+      },
+      "options": [
+        {
+          "label": "MainActivity の timeout を製品問題として扱う",
+          "gain": "利用者が実際に使う起動経路の不成立を隠さず、製品側の修正対象として残せる。",
+          "irreversible": "直接起動だけで通した受け入れ結果を採用できず、Task 7 は製品側の対応待ちになる。",
+          "harm": {"when": "emulator の一時的な揺らぎだった場合。", "who": "本物の量の試験を待つ開発者と利用者。", "link": "CH46 の受け入れ判定と後続 Task の実行時試験。", "unknown": "MainActivity の timeout が製品コードの負荷問題か emulator 固有かは、追加調査が必要。"},
+          "recommended": true
+        },
+        {
+          "label": "直接起動を受け入れる",
+          "gain": "送信量と破棄件数の受け入れ条件を、UI の揺らぎから切り離して確かめられる。",
+          "irreversible": "通常の MainActivity 起動で大量の未送信を送れない問題を、CH46 の試験結果から失う。",
+          "harm": {"when": "利用者がアプリを通常起動して大量の未送信を抱えている場合。", "who": "その端末の利用者。", "link": "収集アプリの起動と未送信の送信。", "unknown": "timeout 後もバックグラウンドのサービスだけは送信を続けられるか。"}
+        }
+      ]
+    }
+  ]
+}

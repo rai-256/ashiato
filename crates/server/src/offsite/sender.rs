@@ -1,5 +1,5 @@
 use crate::backup::encryption::{decrypt_file, EncryptionKey};
-use crate::backup::plan::SetKind;
+use crate::backup::plan::{SetKind, SetOrigin};
 use crate::backup::run::{scan_sets_with_key, CompletedSet, SET_MANIFEST};
 use crate::offsite::key::OffsiteKey;
 use crate::offsite::status::{self, OffsiteFailure, OffsiteSending, OffsiteSent};
@@ -23,6 +23,8 @@ pub enum ClockDecision {
 #[derive(Debug, Clone)]
 pub struct BackupNotice {
     pub kind: SetKind,
+    /// この通知を作った回。今すぐ送る由来も ST31 の送信仕事へそのまま渡す。
+    pub origin: SetOrigin,
     /// 取れた組のフォルダ。取れなかった回は組が無いので `None`（置き場を名乗らない。code.md R70）。
     pub set_dir: Option<PathBuf>,
     pub verified: bool,
@@ -35,6 +37,7 @@ pub struct BackupNotice {
 pub struct SenderConfig {
     pub sets_dir: PathBuf,
     pub state_dir: PathBuf,
+    pub controls_file: PathBuf,
     pub backup_status_file: PathBuf,
     pub repository: Option<String>,
     pub rest_password: String,
@@ -107,9 +110,46 @@ pub struct Sender {
     status: &'static str,
     pending_clock: ClockDecision,
     pending_previous: Option<DateTime<Utc>>,
+    reconcile_on_review: bool,
+    last_offsite_enabled: bool,
+    /// 区切りごとに昼の絞りを決める壁時計。本番は `Utc::now`（試験だけが差し替える）。
+    wall: fn() -> DateTime<Utc>,
 }
 
 impl Sender {
+    /// 区切りごとの昼の絞りを決める壁時計を差し替えた送り手（試験だけ）。
+    #[cfg(all(test, unix))]
+    pub(crate) fn with_wall_clock(mut self, wall: fn() -> DateTime<Utc>) -> Self {
+        self.wall = wall;
+        self
+    }
+
+    /// 現在の拠点内の置き場を、入れ直し後の再開前に反映する。
+    pub(crate) fn refresh_sets_dir(&mut self, sets_dir: PathBuf) {
+        self.config.sets_dir = sets_dir;
+    }
+
+    pub(crate) fn refresh_config(&mut self, config: SenderConfig) {
+        self.config = config;
+        self.reconcile_on_review = true;
+    }
+
+    /// 拠点外の入切を、送りの直前に状態ファイルから読む。
+    pub(crate) fn offsite_enabled(&self) -> bool {
+        crate::backup::controls::read_or_default(&self.config.controls_file)
+            .map(|controls| controls.offsite.enabled)
+            .unwrap_or(false)
+    }
+
+    pub(crate) fn should_reconcile_on_review(&mut self) -> bool {
+        let enabled = self.offsite_enabled();
+        let changed = enabled != self.last_offsite_enabled;
+        let reconcile = self.reconcile_on_review || changed;
+        self.reconcile_on_review = false;
+        self.last_offsite_enabled = enabled;
+        reconcile && enabled
+    }
+
     pub fn new(config: SenderConfig) -> Result<Self> {
         let staging = config.state_dir.join("offsite/staging");
         if staging.exists() {
@@ -140,14 +180,20 @@ impl Sender {
         } else {
             None
         };
-        let sender = Self {
+        let mut sender = Self {
             status: initial_status,
             config,
             clock_notices: Vec::new(),
             retry_after,
             pending_clock: ClockDecision::Normal,
             pending_previous: None,
+            reconcile_on_review: false,
+            last_offsite_enabled: false,
+            wall: Utc::now,
         };
+        // 起動は入れ直しではない（spec: 送るのは「拠点外を入れ直す」とき）。起動の時点の入切を基準にし、
+        // 起動しただけで未送の完全を送らない（ST31 の「増分の回は送らない」を保つ。診断 CH45）
+        sender.last_offsite_enabled = sender.offsite_enabled();
         sender.persist_status(|record| {
             record.status = sender.status.to_owned();
             // 前の起動で止まった送りの「送っている」は、この起動の送りではない（すぐ試し直す。review R99）
@@ -164,6 +210,12 @@ impl Sender {
     pub fn clock_notices(&self) -> &[BackupNotice] {
         &self.clock_notices
     }
+
+    /// 今すぐ送るの由来を付け、通常の送り仕事へ渡す。
+    pub fn receive_now_at(&mut self, mut notice: BackupNotice, now: DateTime<Utc>) -> Result<()> {
+        notice.origin = SetOrigin::SendNow;
+        self.receive_at(notice, now)
+    }
     pub fn status(&self) -> &'static str {
         self.status
     }
@@ -176,6 +228,9 @@ impl Sender {
 
     /// ST30 の回の知らせを、予定の仕事の時計の今 `now` で受け取る。
     pub fn receive_at(&mut self, notice: BackupNotice, now: DateTime<Utc>) -> Result<()> {
+        if !self.offsite_enabled() {
+            return Ok(());
+        }
         // A scheduled run can write to a user-selected backup drive. Send that
         // run rather than silently scanning the default location (code.md R29).
         if notice.verified {
@@ -224,7 +279,9 @@ impl Sender {
 
     /// 前の送りが失敗し、試し直しの時刻 `retry_after` を過ぎたか（予定の仕事が見直しのたびに見る。review R77）。
     pub fn retry_due(&self, now: DateTime<Utc>) -> bool {
-        self.retry_after.is_some_and(|at| at <= now) && self.config.configuration_status() == "ok"
+        self.retry_after.is_some_and(|at| at <= now)
+            && self.offsite_enabled()
+            && self.config.configuration_status() == "ok"
     }
 
     /// 試し直しの時刻を過ぎていれば、最も新しい完全を送りにいく（失敗した回は 1 時間空けて試し直す。
@@ -234,6 +291,70 @@ impl Sender {
             return Ok(());
         }
         self.attempt(None, now)
+    }
+
+    /// 入れ直した後、最後に送った完全より新しい完全があれば 1 つだけ送る。
+    pub fn send_latest_if_needed(&mut self, now: DateTime<Utc>) -> Result<()> {
+        if !self.offsite_enabled() || self.config.configuration_status() != "ok" {
+            return Ok(());
+        }
+        if self.retry_due(now) {
+            return self.retry_if_due(now);
+        }
+        let latest = scan_sets_with_key(&self.config.sets_dir, self.config.local_key.as_ref())?
+            .sets
+            .into_iter()
+            .filter(|set| set.manifest.kind == SetKind::Full && !set.metadata_only)
+            .max_by_key(|set| set.manifest.seq);
+        let Some(latest) = latest else {
+            return Ok(());
+        };
+        if status::read(&self.config.state_dir)
+            .last_sent
+            .is_some_and(|sent| sent.name == latest.name.as_str())
+        {
+            return Ok(());
+        }
+        self.attempt(Some(latest.name.as_str().to_owned()), now)
+    }
+
+    /// 拠点内または拠点外を切っている間の、送らない保持だけの回。
+    pub fn retain_only(&mut self, now: DateTime<Utc>) -> Result<()> {
+        self.persist_status(|record| {
+            record.last_retention_only = Some(now);
+            record.last_retention_deleted = 0;
+            record.last_retention_reason = None;
+        });
+        if self.config.configuration_status() != "ok" {
+            return Ok(());
+        }
+        let result = (|| {
+            let repository = self.config.repository.as_deref().expect("設定済み");
+            super::target::ensure_private(repository)?;
+            let observed = super::restic::Restic::new(
+                &self.config.executable,
+                repository,
+                self.config.cache_dir.clone(),
+                &self.config.rest_password,
+                self.config.offsite_key.as_ref().expect("設定済み"),
+                self.config.stop,
+            );
+            let id = observed.repository_id()?;
+            let receipt = super::target::read_receipt(&self.config.state_dir)?;
+            if !super::target::receipt_matches(receipt.as_ref(), repository)
+                || receipt.as_ref().is_none_or(|receipt| receipt.id != id)
+            {
+                return Err(anyhow::anyhow!("repo_mismatch"));
+            }
+            super::retention::retain_only(&observed, &self.config.state_dir, now)
+        })();
+        if let Ok(outcome) = &result {
+            self.persist_status(|record| {
+                record.last_retention_deleted = outcome.deleted;
+                record.last_retention_reason = outcome.reason.map(str::to_owned);
+            });
+        }
+        result.map(|_| ())
     }
 
     /// 最も新しい完全を送り、結果を状態とログに残す。失敗したら `now` の 1 時間後まで試し直さない。
@@ -423,6 +544,10 @@ impl Sender {
                 })
                 .collect::<std::collections::BTreeSet<_>>();
             for (index, group) in groups.into_iter().enumerate() {
+                // 切り替えは、既に始めた区切りを終えてから次の区切りの前で効かせる。
+                if !self.offsite_enabled() {
+                    return Ok(());
+                }
                 if existing.contains(&index) {
                     continue;
                 }
@@ -455,7 +580,7 @@ impl Sender {
                     &part_sources,
                     &tags,
                     set.manifest.taken_at,
-                    upload_limit(Utc::now(), self.config.day_limit_kib),
+                    upload_limit((self.wall)(), self.config.day_limit_kib),
                 );
                 match gone_while_sending(&restic, set.name.as_str(), &source, root, &tags[2])? {
                     Gone::No => {}
@@ -488,7 +613,7 @@ impl Sender {
                 root,
                 &tags,
                 set.manifest.taken_at,
-                upload_limit(Utc::now(), self.config.day_limit_kib),
+                upload_limit((self.wall)(), self.config.day_limit_kib),
             );
             match gone_while_sending(&restic, set.name.as_str(), &source, root, "full")? {
                 Gone::No => {}
@@ -1000,6 +1125,7 @@ mod tests {
         SenderConfig {
             sets_dir: PathBuf::from("sets"),
             state_dir: PathBuf::from("state"),
+            controls_file: PathBuf::from("state/backups/controls.json"),
             backup_status_file: PathBuf::from("state/status.json"),
             repository,
             rest_password: "password".into(),
@@ -1013,6 +1139,183 @@ mod tests {
             part_bytes: DEFAULT_PART_BYTES,
             stop: &super::super::restic::NEVER_STOPS,
         }
+    }
+
+    fn sender_with_offsite_switch(enabled: Option<bool>) -> (tempfile::TempDir, Sender) {
+        let root = tempfile::tempdir().unwrap();
+        let state = root.path().join("state");
+        let file = state.join("backups/controls.json");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        if let Some(enabled) = enabled {
+            let mut controls = crate::backup::controls::Controls::default();
+            controls.offsite.enabled = enabled;
+            crate::backup::controls::write(&file, &controls).unwrap();
+        }
+        let mut config = test_config(None, None);
+        config.state_dir = state;
+        config.controls_file = file;
+        (root, Sender::new(config).unwrap())
+    }
+
+    #[test]
+    fn ch45_offsite_control_defaults_to_enabled() {
+        let (_root, sender) = sender_with_offsite_switch(None);
+        assert!(sender.offsite_enabled());
+    }
+
+    #[test]
+    fn ch45_offsite_control_reads_enabled_switch() {
+        let (_root, sender) = sender_with_offsite_switch(Some(true));
+        assert!(sender.offsite_enabled());
+    }
+
+    #[test]
+    fn ch45_offsite_control_reads_disabled_switch() {
+        let (_root, sender) = sender_with_offsite_switch(Some(false));
+        assert!(!sender.offsite_enabled());
+    }
+
+    #[test]
+    fn ch45_offsite_control_reads_backup_controls_not_state_root_controls() {
+        let root = tempfile::tempdir().unwrap();
+        let state = root.path().join("state");
+        let backup_file = state.join("backups/controls.json");
+        let root_file = state.join("controls.json");
+        let mut enabled = crate::backup::controls::Controls::default();
+        enabled.offsite.enabled = true;
+        crate::backup::controls::write(&root_file, &enabled).unwrap();
+        let mut disabled = enabled;
+        disabled.offsite.enabled = false;
+        crate::backup::controls::write(&backup_file, &disabled).unwrap();
+        let mut config = test_config(None, None);
+        config.state_dir = state;
+        config.controls_file = backup_file;
+        let sender = Sender::new(config).unwrap();
+        assert!(!sender.offsite_enabled());
+    }
+
+    #[test]
+    fn ch45_offsite_reconciles_only_when_switch_changes() {
+        let (root, mut sender) = sender_with_offsite_switch(Some(true));
+        assert!(
+            !sender.should_reconcile_on_review(),
+            "起動は入れ直しではない"
+        );
+        let file = root.path().join("state/backups/controls.json");
+        let mut controls = crate::backup::controls::read_or_default(&file).unwrap();
+        controls.offsite.enabled = false;
+        crate::backup::controls::write(&file, &controls).unwrap();
+        assert!(!sender.should_reconcile_on_review(), "切ったときは送らない");
+        controls.offsite.enabled = true;
+        crate::backup::controls::write(&file, &controls).unwrap();
+        assert!(sender.should_reconcile_on_review(), "入れ直したら 1 度だけ");
+        assert!(!sender.should_reconcile_on_review());
+    }
+
+    #[test]
+    fn ch45_offsite_control_stays_disabled_when_local_is_enabled() {
+        let (_root, sender) = sender_with_offsite_switch(Some(false));
+        assert!(!sender.offsite_enabled());
+    }
+
+    #[test]
+    fn ch45_offsite_control_can_be_enabled_again() {
+        let (root, sender) = sender_with_offsite_switch(Some(false));
+        let file = root.path().join("state/backups/controls.json");
+        let mut controls = crate::backup::controls::read(&file).unwrap();
+        controls.offsite.enabled = true;
+        crate::backup::controls::write(&file, &controls).unwrap();
+        assert!(sender.offsite_enabled());
+    }
+
+    #[test]
+    fn ch45_offsite_control_rejects_broken_controls() {
+        let (root, sender) = sender_with_offsite_switch(None);
+        std::fs::write(root.path().join("state/backups/controls.json"), b"{").unwrap();
+        assert!(!sender.offsite_enabled());
+    }
+
+    #[test]
+    fn ch45_offsite_control_uses_dev_controls_when_present() {
+        let root = tempfile::tempdir().unwrap();
+        let state = root.path().join("state");
+        let file = state.join("backups/controls-dev.json");
+        let mut controls = crate::backup::controls::Controls::default();
+        controls.offsite.enabled = false;
+        crate::backup::controls::write(&file, &controls).unwrap();
+        let mut config = test_config(None, None);
+        config.state_dir = state;
+        config.controls_file = file;
+        let sender = Sender::new(config).unwrap();
+        assert!(!sender.offsite_enabled());
+    }
+
+    #[test]
+    fn ch45_offsite_control_is_independent_of_local_switch() {
+        let (root, sender) = sender_with_offsite_switch(Some(true));
+        let file = root.path().join("state/backups/controls.json");
+        let mut controls = crate::backup::controls::read(&file).unwrap();
+        controls.local.enabled = false;
+        crate::backup::controls::write(&file, &controls).unwrap();
+        assert!(sender.offsite_enabled());
+    }
+
+    #[test]
+    fn ch45_offsite_control_reads_the_latest_saved_value() {
+        let (root, sender) = sender_with_offsite_switch(Some(true));
+        let file = root.path().join("state/backups/controls.json");
+        let mut controls = crate::backup::controls::read(&file).unwrap();
+        controls.offsite.enabled = false;
+        crate::backup::controls::write(&file, &controls).unwrap();
+        assert!(!sender.offsite_enabled());
+    }
+
+    #[test]
+    fn ch45_offsite_control_is_safe_when_the_file_is_missing() {
+        let (_root, sender) = sender_with_offsite_switch(None);
+        assert!(sender.offsite_enabled());
+    }
+
+    #[test]
+    fn ch45_offsite_disabled_does_not_record_a_send_notice() {
+        let (_root, mut sender) = sender_with_offsite_switch(Some(false));
+        sender
+            .receive_at(
+                BackupNotice {
+                    kind: SetKind::Full,
+                    origin: SetOrigin::Scheduled,
+                    set_dir: None,
+                    verified: true,
+                    clock: ClockDecision::Normal,
+                    started_at: Utc::now(),
+                    previous_started_at: None,
+                },
+                Utc::now(),
+            )
+            .unwrap();
+        assert!(sender.clock_notices().is_empty());
+        assert_eq!(status::read(&sender.config.state_dir).last_sent, None);
+    }
+
+    #[test]
+    fn ch45_now_send_notice_keeps_the_now_marker_before_dispatch() {
+        let (_root, mut sender) = sender_with_offsite_switch(Some(true));
+        sender
+            .receive_now_at(
+                BackupNotice {
+                    kind: SetKind::Full,
+                    origin: SetOrigin::Scheduled,
+                    set_dir: None,
+                    verified: true,
+                    clock: ClockDecision::Normal,
+                    started_at: Utc::now(),
+                    previous_started_at: None,
+                },
+                Utc::now(),
+            )
+            .unwrap();
+        assert_eq!(sender.clock_notices().len(), 1);
+        assert_eq!(sender.clock_notices()[0].origin, SetOrigin::SendNow);
     }
 
     fn integration_sender(
@@ -1037,6 +1340,7 @@ mod tests {
         let config = SenderConfig {
             sets_dir: sets,
             state_dir: state.clone(),
+            controls_file: state.join("backups/controls.json"),
             backup_status_file: state.join("status.json"),
             repository: Some(repository.clone()),
             rest_password: password.clone(),
@@ -1092,6 +1396,7 @@ mod tests {
         sender
             .receive(BackupNotice {
                 kind: SetKind::Full,
+                origin: SetOrigin::Scheduled,
                 set_dir: None,
                 verified: true,
                 clock: ClockDecision::Normal,
@@ -1175,6 +1480,7 @@ mod tests {
         sender
             .receive(BackupNotice {
                 kind: SetKind::Full,
+                origin: SetOrigin::Scheduled,
                 set_dir: Some(chosen.join(name)),
                 verified: true,
                 clock: ClockDecision::Normal,
@@ -1201,6 +1507,7 @@ mod tests {
         sender
             .receive(BackupNotice {
                 kind: SetKind::Full,
+                origin: SetOrigin::Scheduled,
                 set_dir: Some(other.join("20261212T000000Z-full")),
                 verified: false,
                 clock: ClockDecision::Normal,
@@ -1214,6 +1521,7 @@ mod tests {
         sender
             .receive(BackupNotice {
                 kind: SetKind::Full,
+                origin: SetOrigin::Scheduled,
                 set_dir: None,
                 verified: false,
                 clock: ClockDecision::Normal,
@@ -1375,6 +1683,7 @@ mod tests {
         sender
             .receive(BackupNotice {
                 kind: SetKind::Full,
+                origin: SetOrigin::Scheduled,
                 set_dir: None,
                 verified: false,
                 clock: ClockDecision::Normal,
@@ -1465,6 +1774,7 @@ mod tests {
         assert!(sender
             .receive(BackupNotice {
                 kind: SetKind::Full,
+                origin: SetOrigin::Scheduled,
                 set_dir: None,
                 verified: true,
                 clock: ClockDecision::Normal,
@@ -1485,6 +1795,7 @@ mod tests {
         sender
             .receive(BackupNotice {
                 kind: SetKind::Incremental,
+                origin: SetOrigin::Scheduled,
                 set_dir: None,
                 verified: true,
                 clock: ClockDecision::Ahead,
@@ -1508,6 +1819,7 @@ mod tests {
         sender
             .receive(BackupNotice {
                 kind: SetKind::Full,
+                origin: SetOrigin::Scheduled,
                 set_dir: None,
                 verified: true,
                 clock: ClockDecision::Normal,
@@ -1568,6 +1880,7 @@ mod tests {
         let now = Utc::now();
         let notice = BackupNotice {
             kind: SetKind::Full,
+            origin: SetOrigin::Scheduled,
             set_dir: Some(config.sets_dir.join(name)),
             verified: true,
             clock: ClockDecision::Normal,
@@ -1618,6 +1931,7 @@ mod tests {
         let now = Utc::now();
         let notice = BackupNotice {
             kind: SetKind::Full,
+            origin: SetOrigin::Scheduled,
             set_dir: Some(config.sets_dir.join(name)),
             verified: true,
             clock: ClockDecision::Normal,
@@ -1672,6 +1986,7 @@ mod tests {
         let result = sender.receive_at(
             BackupNotice {
                 kind: SetKind::Full,
+                origin: SetOrigin::Scheduled,
                 set_dir: None,
                 verified: true,
                 clock: ClockDecision::Normal,
@@ -1780,6 +2095,7 @@ mod tests {
         let sender = Sender::new(SenderConfig {
             sets_dir: root.path().join("sets"),
             state_dir: state.clone(),
+            controls_file: state.join("backups/controls.json"),
             backup_status_file: state.join("status.json"),
             repository: None,
             rest_password: String::new(),
@@ -1818,6 +2134,7 @@ mod tests {
         let sender = Sender::new(SenderConfig {
             sets_dir: root.path().join("sets"),
             state_dir: state.clone(),
+            controls_file: state.join("backups/controls.json"),
             backup_status_file: state.join("status.json"),
             repository: Some("rest:http://127.0.0.1:1/x".to_owned()),
             rest_password: String::new(),
@@ -1891,6 +2208,7 @@ mod tests {
         assert!(sender
             .receive(BackupNotice {
                 kind: SetKind::Full,
+                origin: SetOrigin::Scheduled,
                 set_dir: None,
                 verified: true,
                 clock: ClockDecision::Normal,
@@ -1910,6 +2228,7 @@ mod tests {
         sender
             .receive(BackupNotice {
                 kind: SetKind::Full,
+                origin: SetOrigin::Scheduled,
                 set_dir: None,
                 verified: true,
                 clock: ClockDecision::Normal,
@@ -1949,6 +2268,7 @@ mod tests {
         let config = SenderConfig {
             sets_dir: root.path().join("sets"),
             state_dir: root.path().to_path_buf(),
+            controls_file: root.path().join("backups/controls.json"),
             backup_status_file: root.path().join("status.json"),
             repository: None,
             rest_password: String::new(),
@@ -2145,6 +2465,7 @@ mod tests {
         let now = Utc::now();
         let notice = BackupNotice {
             kind: SetKind::Full,
+            origin: SetOrigin::Scheduled,
             set_dir: Some(sender.config.sets_dir.join(name)),
             verified: true,
             clock: ClockDecision::Normal,
@@ -2217,6 +2538,7 @@ mod tests {
         let now = Utc::now();
         let notice = BackupNotice {
             kind: SetKind::Full,
+            origin: SetOrigin::Scheduled,
             set_dir: Some(sender.config.sets_dir.join(name)),
             verified: true,
             clock: ClockDecision::Normal,
@@ -2278,6 +2600,7 @@ mod tests {
 
         let result = sender.receive(BackupNotice {
             kind: SetKind::Full,
+            origin: SetOrigin::Scheduled,
             set_dir: None,
             verified: true,
             clock: ClockDecision::Normal,
@@ -2380,6 +2703,7 @@ mod tests {
 
         let result = sender.receive(BackupNotice {
             kind: SetKind::Full,
+            origin: SetOrigin::Scheduled,
             set_dir: None,
             verified: true,
             clock: ClockDecision::Normal,
@@ -2406,6 +2730,7 @@ mod tests {
 
         let result = sender.receive(BackupNotice {
             kind: SetKind::Full,
+            origin: SetOrigin::Scheduled,
             set_dir: None,
             verified: true,
             clock: ClockDecision::Normal,
@@ -2912,6 +3237,7 @@ mod tests {
         sender
             .receive(BackupNotice {
                 kind: SetKind::Full,
+                origin: SetOrigin::Scheduled,
                 set_dir: None,
                 verified: true,
                 clock: ClockDecision::Normal,
@@ -2939,6 +3265,7 @@ mod tests {
         sender
             .receive(BackupNotice {
                 kind: SetKind::Full,
+                origin: SetOrigin::Scheduled,
                 set_dir: None,
                 verified: true,
                 clock: ClockDecision::Normal,
@@ -3018,6 +3345,7 @@ mod tests {
         sender
             .receive(BackupNotice {
                 kind: SetKind::Full,
+                origin: SetOrigin::Scheduled,
                 set_dir: None,
                 verified: true,
                 clock: ClockDecision::Normal,
