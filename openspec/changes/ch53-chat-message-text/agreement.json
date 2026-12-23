@@ -1,0 +1,41 @@
+{
+  "status": "accepted",
+  "digest": "03d4bf948778d1881e16a6b1fc774fca7c45158e6ef1c2f0585b7fdfa5139887",
+  "head": "747e78106b8cdc8b1f23d908ed9983ebfc30181f",
+  "answers": "deep-answers-2.txt",
+  "picked": "合意する",
+  "notes": [],
+  "at": "2026-12-23T04:01:04Z",
+  "minor_accepted": [
+    {
+      "id": "IMP-01",
+      "severity": "medium",
+      "title": "PC の収集アプリ自身から通知を読めるかは、まだ分からない"
+    },
+    {
+      "id": "IMP-02",
+      "severity": "medium",
+      "title": "許可しないと決めても、途切れの知らせが出続ける"
+    },
+    {
+      "id": "IMP-03",
+      "severity": "medium",
+      "title": "会話の 1 件を消す操作も、「衛星に出さない」を付ける画面も無い"
+    },
+    {
+      "id": "IMP-04",
+      "severity": "low",
+      "title": "PC がサーバへ送れないとき、知らせが二重に出る"
+    },
+    {
+      "id": "IMP-06",
+      "severity": "medium",
+      "title": "PC で除外した会話が、携帯の通知から残って渡りうる"
+    },
+    {
+      "id": "IMP-05",
+      "severity": "medium",
+      "title": "消した滞在の場所が、発言の言葉から衛星に伝わりうる"
+    }
+  ]
+}
