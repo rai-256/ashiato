@@ -525,6 +525,7 @@
 - kind: technical
 - 重さ: Important
 - 提案: 離席の終わりを `active` と別の変数で持ち、`leave` で更新して、前景を数え始める時刻を `max(at, 離席の終わり)` にする。除外と電源の切れは `active` だけを消す。上の 2 例を試験に足す（crates/ai-satellite/tests/st27_guard.rs）。spec は変えなくてよい
+- 処置: fixed 5.1
 
 ## R45. `QS-01` と `QS-+1` を正しい問いとして受け、その表記のまま採点に保存する（Task 6 の F10 が残っている）
 - 成果物: crates/ai-satellite/src/lib.rs
@@ -532,6 +533,7 @@
 - kind: technical
 - 重さ: Minor
 - 提案: `QS-<n>` との完全一致で引く。試験は crates/ai-satellite/tests/st27_guard.rs
+- 処置: fixed 6.1
 
 ## R46. 携帯のアプリを package ではなく表示名で合計するので、名前の無い日は別の行に割れ、同じ名前の別アプリは混ざる（Task 5 の F12 が残っている）
 - 成果物: crates/ai-satellite/src/lib.rs
@@ -539,6 +541,7 @@
 - kind: technical
 - 重さ: Minor
 - 提案: package で合計し、名前は表示だけに使う。同名を見分けられるよう行に `package` を足す。試験は crates/ai-satellite/tests/st27_mcp.rs と crates/ai-satellite/tests/st27_guard.rs
+- 処置: fixed 5.1
 
 ## R47. 本体の 1 ページが 10 MB を越えると、読めない理由が「本体に届かない」と誤って伝わり、その種類が読めない
 - 成果物: crates/ai-satellite/src/lib.rs
@@ -546,6 +549,7 @@
 - kind: technical
 - 重さ: Minor
 - 提案: `into_with_config().limit(…)` で上限を明示して上げ、「応答を読めない」を「届かない」と分ける。試験は crates/ai-satellite/tests/st27_guard.rs
+- 処置: fixed 4.1
 
 ## R48. `read_generic` は、空の資格情報の項目で null を `from_raw_parts` に渡しうる（Task 1 の F1 が残っている）
 - 成果物: crates/winsvc/src/credential.rs
@@ -553,6 +557,7 @@
 - kind: technical
 - 重さ: Minor
 - 提案: 長さ 0 か null なら空として扱う。試験を足すなら同じファイル
+- 処置: fixed 1.1
 
 ## R49. 縦串の印と中身がずれたまま（R10 の処置は `fixed D9`・ADDRESSED だが、縦串の分は残っている）
 - 成果物: tools/smoke.d/202612231200_st27-ai-satellite.sh
@@ -560,6 +565,7 @@
 - kind: technical
 - 重さ: Minor
 - 提案: `local-app` の確かめを正しい印の下へ移し、3 ページの識別子に重なりが無いことを見て、出力の文を直す
+- 処置: fixed 9.1
 
 ## R50. `/question-set` を衛星の資格情報で断る試験が、「ローカル AI」ではなく一般の衛星の資格情報を使っている（R28 の処置は一部だけ）
 - 成果物: crates/server/src/st27_question_set_tests.rs
@@ -567,6 +573,7 @@
 - kind: technical
 - 重さ: Minor
 - 提案: `st27_ai_reads_question_set_is_forbidden` で `ashiato.ai-local` も回し、Scenario の印もそこへ移す
+- 処置: fixed 8.1
 
 ## R51. 「直近 365 日」が定数と SQL の 2 か所にあり、片方だけ変えると応答の `window_days` が判定とずれる
 - 成果物: crates/server/src/question_set.rs
@@ -574,6 +581,7 @@
 - kind: technical
 - 重さ: Minor
 - 提案: SQL の日数も `WINDOW_DAYS` から渡す
+- 処置: fixed 7.1
 
 ## R52. `SatelliteSession` が資格情報を持ったまま `Debug` を derive している
 - 成果物: crates/ai-satellite/src/lib.rs
@@ -581,6 +589,7 @@
 - kind: technical
 - 重さ: Minor
 - 提案: `Debug` を外すか、資格情報を伏せる実装にする
+- 処置: fixed 3.1
 
 ## R53. まとめるツールの「残りがある」印が、ほかのツールの続きのトークンと同じ `next_page` という名前で、渡すと引数のエラーになる
 - 成果物: crates/ai-satellite/src/lib.rs
@@ -588,6 +597,7 @@
 - kind: technical
 - 重さ: Minor
 - 提案: `has_more` などの別の欄に分ける。試験は crates/ai-satellite/tests/st27_mcp.rs と crates/ai-satellite/tests/st27_guard.rs、縦串が見ていれば tools/smoke.d/202612231200_st27-ai-satellite.sh
+- 処置: fixed 5.1
 
 ## R54. `day` が時刻も受け、その時刻からの 24 時間を「その日」として返す
 - 成果物: crates/ai-satellite/src/lib.rs
@@ -595,6 +605,7 @@
 - kind: technical
 - 重さ: Minor
 - 提案: 日付だけを受け、時刻は `invalid_arguments` で断る。試験は crates/ai-satellite/tests/st27_guard.rs
+- 処置: fixed 5.1
 
 ## R55. 起動時に本体が 403・500 を返しても「本体に届かない」と出る
 - 成果物: crates/ai-satellite/src/lib.rs
@@ -602,6 +613,7 @@
 - kind: technical
 - 重さ: Minor
 - 提案: 401 と 2xx のほかは、状態の番号を添えて「本体が断った／失敗した」と出す。試験は crates/ai-satellite/tests/st27_guard.rs か crates/ai-satellite/tests/st27_cli.rs
+- 処置: fixed 3.1
 
 ## R56. Bouncy Castle を `1.85` に固定した 2 か所に、理由の注記が無い
 - 成果物: collector-android/app/build.gradle.kts
@@ -609,6 +621,7 @@
 - kind: technical
 - 重さ: Minor
 - 提案: 2 つのファイルに理由と外す条件を 1 行ずつ書く
+- 処置: fixed D18
 
 ## R57. 試験の印「2 回呼ぶとログが 2 行で、1 行目が書き換わらない」が spec に無い名前で、`check_scenarios.py` が警告を出す
 - 成果物: crates/ai-satellite/tests/st27_mcp.rs
@@ -616,6 +629,7 @@
 - kind: technical
 - 重さ: Minor
 - 提案: spec の Scenario の名前に合わせるか、印でないただのコメントにする
+- 処置: fixed 6.1
 
 ## R58. `CLAUDE.md` の「構成」のコードの表に `crates/ai-satellite` が無い
 - 成果物: CLAUDE.md
@@ -623,6 +637,7 @@
 - kind: technical
 - 重さ: Minor
 - 提案: 表に 1 行足す（何が置かれているか・テストの置き場）
+- 処置: fixed 2.1
 
 ## R59. design の D11 は `tools/web-login.sh` を使うと書くが、tasks 9.1 と実装は使わない（計画側の文の誤り）
 - 成果物: openspec/changes/st27-ai-satellite/design.md
@@ -630,3 +645,4 @@
 - kind: technical
 - 重さ: Minor
 - 提案: design の文を実装に合わせる
+- 処置: fixed 9.1

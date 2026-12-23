@@ -21,6 +21,8 @@ dependencyLocking {
 
 configurations.configureEach {
     resolutionStrategy.eachDependency {
+        // 既知の脆弱性 GHSA-cggx-vw4r-j93f の修正版にそろえる（推移的な依存。ST27 design D18）。
+        // 道具が自分で 1.85 以上を引くようになったら外せる（外してロックを書き直し、tools/check-vulns.sh が通ること）
         if (requested.group == "org.bouncycastle") useVersion("1.85")
     }
 }

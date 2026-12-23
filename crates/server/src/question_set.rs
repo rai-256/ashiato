@@ -82,7 +82,7 @@ async fn kind_state(pool: &sqlx::PgPool, kind: &str) -> Result<KindState, sqlx::
               WHERE s.kind_id = (SELECT id FROM core.data_kind WHERE name = $1)
                 AND e.user_id = '00000000-0000-0000-0000-000000000000'
                 AND e.deleted_at IS NULL
-                AND ($1 = 'place' OR e.event_time >= now() - interval '365 days')
+                AND ($1 = 'place' OR e.event_time >= now() - $2::bigint * interval '1 day')
            ),
            EXISTS (
              SELECT 1
@@ -102,6 +102,7 @@ async fn kind_state(pool: &sqlx::PgPool, kind: &str) -> Result<KindState, sqlx::
            )",
     )
     .bind(kind)
+    .bind(WINDOW_DAYS)
     .fetch_one(pool)
     .await
     .map(|(collected, external_ai, local_ai)| KindState {

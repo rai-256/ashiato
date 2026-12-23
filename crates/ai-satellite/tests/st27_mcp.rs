@@ -1170,7 +1170,7 @@ fn st27_local_all_tools_use_only_authenticated_satellite_requests() {
 }
 
 #[test]
-// Scenario: 2 回呼ぶとログが 2 行で、1 行目が書き換わらない
+// 2 回呼ぶとログが 2 行で、1 行目が書き換わらない（要求「既にある行を書き換えない・消さない」）
 fn st27_local_calls_log_is_append_only() {
     let server = empty_tool_server();
     let state = tempfile::tempdir().unwrap();
@@ -1920,7 +1920,7 @@ fn st27_sum_tools_have_bounded_rows() {
         200
     );
     assert_eq!(
-        result["result"]["structuredContent"]["data"]["next_page"]["remaining"],
+        result["result"]["structuredContent"]["data"]["has_more"],
         true
     );
 }
@@ -2523,7 +2523,7 @@ fn st27_sum_phone_app_time_picks_the_day_by_when_the_box_began() {
     let result = session.dispatch(serde_json::json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"phone_app_time","arguments":{"from":"2026-11-10"}}}));
     assert_eq!(
         result["result"]["structuredContent"]["data"]["apps"],
-        serde_json::json!([{"app_name":"A","minutes":40}])
+        serde_json::json!([{"app_name":"A","package":"a","minutes":40}])
     );
     let requests = test_server.requests.join().unwrap();
     assert!(

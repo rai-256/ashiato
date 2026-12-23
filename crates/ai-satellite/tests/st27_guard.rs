@@ -128,6 +128,96 @@ fn st27_guard_empty_credential_is_rejected_and_keeps_the_old_value() {
     ashiato_ai_satellite::credential_clear(Some(dir.path()), name).unwrap();
 }
 
+/// 本体の応答を 1 回ずつ、書いたとおりのバイト列で返す（JSON でない本文と途中で切れる本文のため）。
+fn raw_server(responses: Vec<String>) -> String {
+    use std::io::Read as _;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for response in responses {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = Vec::new();
+            let mut byte = [0; 1];
+            while !request.ends_with(b"\r\n\r\n") && stream.read_exact(&mut byte).is_ok() {
+                request.push(byte[0]);
+            }
+            stream.write_all(response.as_bytes()).unwrap();
+        }
+    });
+    url
+}
+
+fn raw_response(status: u16, length: usize, body: &str) -> String {
+    format!("HTTP/1.1 {status} X\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n{body}")
+}
+
+#[test]
+fn st27_guard_debug_output_hides_the_credential() {
+    let test_server = server(me(), 200);
+    let session = connect(&test_server.url, CREDENTIAL).unwrap();
+    let shown = format!("{session:?}");
+    assert!(shown.contains("External"), "{shown}");
+    assert!(!shown.contains(CREDENTIAL));
+}
+
+#[test]
+fn st27_guard_startup_tells_a_refusal_from_an_unreachable_server() {
+    for (status, body, expected) in [
+        (403, "\"forbidden\"", "本体が断った（HTTP 403）"),
+        (500, "\"internal\"", "本体が失敗した（HTTP 500）"),
+        // 本文が JSON でなくても、状態の番号で伝える
+        (502, "Bad Gateway", "本体が失敗した（HTTP 502）"),
+        (401, "Unauthorized", "資格情報が認められない"),
+    ] {
+        let url = raw_server(vec![raw_response(status, body.len(), body)]);
+        let error = connect(&url, CREDENTIAL).err().unwrap().to_string();
+        assert_eq!(error, expected);
+    }
+}
+
+#[test]
+fn st27_guard_unreadable_answers_are_not_called_unreachable() {
+    let me = me().to_string();
+    let url = raw_server(vec![
+        raw_response(200, me.len(), &me),
+        raw_response(200, 100, "{\"records\":["),
+        raw_response(200, 4, "oops"),
+        raw_response(503, 4, "oops"),
+    ]);
+    let state = tempfile::tempdir().unwrap();
+    let mut session = connect_with_state_dir(&url, CREDENTIAL, state.path()).unwrap();
+    for (expected, kind) in [
+        ("本体の応答を最後まで読めない", "bad_response"),
+        ("本体の応答が JSON ではない", "bad_response"),
+        ("本体が失敗した（HTTP 503）", "error"),
+    ] {
+        let result = call(
+            &mut session,
+            "read_records",
+            json!({"kind":"stay","from":"2026-11-10"}),
+        );
+        assert_eq!(result["isError"], true);
+        assert!(text(&result).contains(expected), "{result}");
+        assert_eq!(calls(state.path()).pop().unwrap()["result"], kind);
+    }
+}
+
+#[test]
+fn st27_guard_a_page_over_ten_megabytes_is_read() {
+    let note = "x".repeat(11 * 1024);
+    let page: Vec<_> = (0..1000)
+        .map(|n| json!({"id":format!("{n:04}"),"logical_source":"s01-feeling","event_time":"2026-11-10T01:00:00Z","payload":{"note":note}}))
+        .collect();
+    let test_server = serving(vec![records(page)]);
+    let mut session = connect(&test_server.url, CREDENTIAL).unwrap();
+    let result = call(
+        &mut session,
+        "read_records",
+        json!({"kind":"subjective","from":"2026-11-10"}),
+    );
+    assert_eq!(result["isError"], false, "{}", text(&result));
+}
+
 // ---- JSON-RPC の配列
 
 #[test]
@@ -204,6 +294,7 @@ fn st27_guard_malformed_arguments_are_refused_without_a_request() {
         ),
         ("read_records", json!({"kind":"stays","from":"2026-11-01"})),
         ("day", json!({"from":"2026-11-01","to":"2026-11-02"})),
+        ("day", json!({"from":"2026-11-10T15:00:00+09:00"})),
         ("whoami", json!({"as":"local"})),
         ("whoami", json!("x")),
     ] {
@@ -280,6 +371,23 @@ fn st27_guard_scores_outside_one_to_five_are_refused() {
         );
         assert_eq!(result["isError"], refused, "{score}");
     }
+}
+
+#[test]
+fn st27_guard_question_ids_must_match_exactly() {
+    let test_server = server(me(), 200);
+    let state = tempfile::tempdir().unwrap();
+    let mut session = connect_with_state_dir(&test_server.url, CREDENTIAL, state.path()).unwrap();
+    for question in ["QS-01", "QS-+1", "QS-0", "QS-11", "qs-1", "QS-1 "] {
+        let result = call(
+            &mut session,
+            "record_rating",
+            json!({"question":question,"answer":"x","score":3}),
+        );
+        assert_eq!(result["isError"], true, "{question}");
+        assert_eq!(ashiato_ai_satellite::question_text(question), None);
+    }
+    assert!(!state.path().join("ratings.jsonl").exists());
 }
 
 #[test]
@@ -526,6 +634,105 @@ fn st27_guard_pc_time_counts_the_return_from_an_overnight_idle() {
     );
 }
 
+/// `(時刻, 種類, 前景のアプリか離席の終わり)` の並びから、PC のアプリの時間を数えさせる。時刻は日本時間の 11-10。
+fn pc_minutes(events: &[(&str, &str, &str)]) -> Value {
+    let at = |time: &str| format!("2026-11-10T{time}:00+09:00");
+    let windows = events
+        .iter()
+        .map(|(time, kind, detail)| {
+            let payload = match *kind {
+                "foreground" => json!({"kind":"foreground","app_name":detail}),
+                "leave" => json!({"kind":"idle","transition":"leave","range_end":at(detail)}),
+                "enter" => json!({"kind":"idle","transition":"enter"}),
+                kind => json!({"kind":kind}),
+            };
+            window(&at(time), payload)
+        })
+        .collect();
+    let test_server = serving(vec![records(windows)]);
+    let mut session = connect(&test_server.url, CREDENTIAL).unwrap();
+    let result = call(&mut session, "pc_app_time", json!({"from":"2026-11-10"}));
+    result["structuredContent"]["data"]["apps"].clone()
+}
+
+#[test]
+// 前景を見失った状態で離席に入っても、離席の間に届いた前景は戻った時刻から数える（要求「離席の間は数えない」）
+fn st27_guard_pc_time_never_counts_inside_an_idle_range() {
+    for lost in ["excluded", "powered-off"] {
+        // 離席の間に除外の窓が来て、その後に前景が届く
+        assert_eq!(
+            pc_minutes(&[
+                ("00:00", "foreground", "A"),
+                ("00:10", "enter", ""),
+                ("00:10", "leave", "00:40"),
+                ("00:20", lost, ""),
+                ("00:21", "foreground", "A"),
+                ("00:50", "foreground", "B"),
+            ]),
+            json!([{"app_name":"A","minutes":20}]),
+            "{lost}"
+        );
+        // 除外の窓の後に離席に入る。ロック画面は離席の間だけなので 0 分
+        assert_eq!(
+            pc_minutes(&[
+                ("00:00", "foreground", "A"),
+                ("00:10", lost, ""),
+                ("00:20", "enter", ""),
+                ("00:20", "leave", "01:40"),
+                ("00:21", "foreground", "Lock"),
+                ("01:40", "foreground", "B"),
+            ]),
+            json!([{"app_name":"A","minutes":10}]),
+            "{lost}"
+        );
+    }
+    // 読み始めより前からの前景（並びの先頭が離席）
+    assert_eq!(
+        pc_minutes(&[
+            ("00:10", "enter", ""),
+            ("00:10", "leave", "00:40"),
+            ("00:20", "foreground", "A"),
+            ("00:50", "foreground", "B"),
+        ]),
+        json!([{"app_name":"A","minutes":10}])
+    );
+}
+
+#[test]
+fn st27_guard_phone_time_is_summed_by_package() {
+    let rollup = |package: &str, day: u32, label: Option<&str>, minutes: i64| {
+        let mut payload = json!({"granularity":"daily","package":package,"begin":format!("2026-11-{day}T00:00:00+09:00"),"total_foreground_ms":minutes * 60_000});
+        if let Some(label) = label {
+            payload["app_label"] = json!(label);
+        }
+        json!({"id":format!("{package}-{day}"),"logical_source":"c01-app-usage-rollup","event_time":format!("2026-11-{day}T23:59:00+09:00"),"payload":payload})
+    };
+    let test_server = serving(vec![records(vec![
+        rollup("com.foo", 10, Some("Foo"), 40),
+        rollup("com.foo", 11, None, 40),
+        rollup("com.bar", 10, Some("Bar"), 50),
+        rollup("a.cal", 10, Some("Cal"), 35),
+        rollup("b.cal", 10, Some("Cal"), 25),
+        rollup("com.nameless", 10, None, 5),
+    ])]);
+    let mut session = connect(&test_server.url, CREDENTIAL).unwrap();
+    let result = call(
+        &mut session,
+        "phone_app_time",
+        json!({"from":"2026-11-10","to":"2026-11-11"}),
+    );
+    assert_eq!(
+        result["structuredContent"]["data"]["apps"],
+        json!([
+            {"app_name":"Foo","package":"com.foo","minutes":80},
+            {"app_name":"Bar","package":"com.bar","minutes":50},
+            {"app_name":"Cal","package":"a.cal","minutes":35},
+            {"app_name":"Cal","package":"b.cal","minutes":25},
+            {"app_name":"com.nameless","package":"com.nameless","minutes":5}
+        ])
+    );
+}
+
 #[test]
 // 60 分の上限は、期間の始まりではなく区間の始まりから数える
 fn st27_guard_pc_time_caps_from_the_real_start_of_the_segment() {
@@ -584,11 +791,7 @@ fn st27_guard_day_marks_every_truncated_list() {
     let data = &result["structuredContent"]["data"];
     for list in ["places", "phone_apps", "pc_apps", "sites"] {
         assert_eq!(data[list].as_array().unwrap().len(), 200, "{list}");
-        assert_eq!(
-            data[format!("{list}_next_page")]["remaining"],
-            true,
-            "{list}"
-        );
+        assert_eq!(data[format!("{list}_has_more")], true, "{list}");
     }
 }
 

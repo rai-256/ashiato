@@ -13,6 +13,9 @@ const MCP_PROTOCOL_VERSION: &str = "2025-06-18";
 const MCP_OLD_PROTOCOL_VERSION: &str = "2025-03-26";
 const PAGE_TOKEN_LIMIT: usize = 16;
 const PAGE_SIZE: usize = 200;
+/// 本体の 1 回の応答で読む大きさの上限。本体のページは 1,000 件で切れるだけで大きさの上限が無いので、
+/// ureq の既定（10 MiB）では中身の大きい記録のページを読めない。
+const RESPONSE_LIMIT_BYTES: u64 = 256 * 1024 * 1024;
 const DAY_OTHER_MATERIAL_KINDS: [&str; 7] = [
     "health",
     "photo",
@@ -57,10 +60,10 @@ const QUESTIONS: [&str; 10] = [
 ];
 
 pub fn question_text(id: &str) -> Option<&'static str> {
-    let number = id.strip_prefix("QS-")?.parse::<usize>().ok()?;
+    // 採点は追記だけで後から直せないので、`QS-01` のような別の書き方は受けない
     (1..=QUESTIONS.len())
-        .contains(&number)
-        .then(|| QUESTIONS[number - 1])
+        .find(|number| id == format!("QS-{number}"))
+        .map(|number| QUESTIONS[number - 1])
 }
 
 fn prompt_list() -> Value {
@@ -285,6 +288,7 @@ fn request_log_entry(endpoint: &str, params: &[(&str, String)]) -> Value {
 enum LogErrorKind {
     Unauthorized,
     Unreachable,
+    BadResponse,
     PeriodLimit,
     StalePage,
     InvalidArguments,
@@ -381,6 +385,7 @@ fn error_result_name(error: &anyhow::Error) -> &'static str {
     {
         Some(LogErrorKind::Unauthorized) => "unauthorized",
         Some(LogErrorKind::Unreachable) => "unreachable",
+        Some(LogErrorKind::BadResponse) => "bad_response",
         Some(LogErrorKind::PeriodLimit) => "period_limit",
         Some(LogErrorKind::StalePage) => "stale_page",
         Some(LogErrorKind::InvalidArguments) => "invalid_arguments",
@@ -403,7 +408,7 @@ impl AiRole {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct SatelliteSession {
     server: String,
     credential: String,
@@ -413,6 +418,16 @@ pub struct SatelliteSession {
     page_tokens: VecDeque<String>,
     state_dir: Option<PathBuf>,
     last_requests: Vec<Value>,
+}
+
+/// 資格情報と、位置を含む続きのトークンを出さない。
+impl fmt::Debug for SatelliteSession {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SatelliteSession")
+            .field("role", &self.role)
+            .field("revoked", &self.revoked)
+            .finish_non_exhaustive()
+    }
 }
 
 fn http_agent() -> ureq::Agent {
@@ -438,14 +453,51 @@ fn get_json(agent: &ureq::Agent, url: &str, credential: &str) -> anyhow::Result<
         .get(url)
         .header("Authorization", &format!("Bearer {credential}"))
         .call()
-        .with_context(|| "本体に届かない")?;
+        .map_err(|_| classified(LogErrorKind::Unreachable, "本体に届かない"))?;
     let status = response.status().as_u16();
+    let ok = (200..300).contains(&status);
     let body = response
         .into_body()
-        .read_to_string()
-        .context("本体の応答を読めない")?;
-    let value = serde_json::from_str(&body).context("本体の応答が JSON ではない")?;
-    Ok((status, value))
+        .into_with_config()
+        .limit(RESPONSE_LIMIT_BYTES)
+        .read_to_string();
+    let value = match body {
+        Ok(body) => serde_json::from_str(&body).ok(),
+        // 断られた理由は状態の番号で伝わるので、本文が読めなくても番号を返す
+        Err(_) if !ok => None,
+        Err(ureq::Error::BodyExceedsLimit(_)) => {
+            return Err(classified(
+                LogErrorKind::BadResponse,
+                format!(
+                    "本体の応答が大きすぎて読めない（上限 {} MB）。期間を短くしてください",
+                    RESPONSE_LIMIT_BYTES / 1024 / 1024
+                ),
+            ));
+        }
+        Err(_) => {
+            return Err(classified(
+                LogErrorKind::BadResponse,
+                "本体の応答を最後まで読めない",
+            ));
+        }
+    };
+    match value {
+        Some(value) => Ok((status, value)),
+        None if !ok => Ok((status, Value::Null)),
+        None => Err(classified(
+            LogErrorKind::BadResponse,
+            "本体の応答が JSON ではない",
+        )),
+    }
+}
+
+/// 本体に届いたうえで断られたか失敗したときの文。
+fn refused_message(status: u16) -> String {
+    if status >= 500 {
+        format!("本体が失敗した（HTTP {status}）")
+    } else {
+        format!("本体が断った（HTTP {status}）")
+    }
 }
 
 /// 接続先・資格情報・`/me` を順に確かめ、MCP のセッションを作る。
@@ -472,8 +524,7 @@ fn connect_inner(
         &agent,
         &format!("{}/satellite/v1/me", server.trim_end_matches('/')),
         credential,
-    )
-    .map_err(|_| classified(LogErrorKind::Unreachable, "本体に届かない"))?;
+    )?;
     if status == 401 {
         return Err(classified(
             LogErrorKind::Unauthorized,
@@ -481,7 +532,10 @@ fn connect_inner(
         ));
     }
     if !(200..300).contains(&status) {
-        return Err(classified(LogErrorKind::Unreachable, "本体に届かない"));
+        return Err(classified(
+            LogErrorKind::BadResponse,
+            refused_message(status),
+        ));
     }
     let satellite = &body["satellite"];
     let identifier = satellite["id"]
@@ -626,15 +680,20 @@ fn sort_rows(rows: &mut [Value], amount: &str, name: &str) {
     });
 }
 
-fn cap_rows(mut rows: Vec<Value>) -> (Vec<Value>, Option<Value>) {
-    if rows.len() <= PAGE_SIZE {
-        return (rows, None);
-    }
+/// 上位の行と、残りがあるか。まとめるツールは続きを返さないので、続きのトークン（`next_page`）とは別の欄に出す。
+fn cap_rows(mut rows: Vec<Value>) -> (Vec<Value>, bool) {
+    let has_more = rows.len() > PAGE_SIZE;
     rows.truncate(PAGE_SIZE);
-    (rows, Some(json!({"remaining":true})))
+    (rows, has_more)
 }
 
-fn api_error(endpoint: &str, kind: Option<&str>, body: &Value, role: AiRole) -> String {
+fn api_error(
+    endpoint: &str,
+    kind: Option<&str>,
+    status: u16,
+    body: &Value,
+    role: AiRole,
+) -> String {
     if body["error"] == "not_approved" {
         return match (endpoint, kind) {
             ("/satellite/v1/records", Some(kind)) => {
@@ -647,7 +706,7 @@ fn api_error(endpoint: &str, kind: Option<&str>, body: &Value, role: AiRole) -> 
     match body["error"].as_str() {
         Some("unauthorized") => "資格情報が認められない".to_owned(),
         Some(error) => format!("本体が要求を断った: {error}"),
-        None => "本体の応答が不正".to_owned(),
+        None => refused_message(status),
     }
 }
 
@@ -909,8 +968,7 @@ impl SatelliteSession {
             &http_agent(),
             &endpoint_url(&self.server, endpoint, params),
             &self.credential,
-        )
-        .map_err(|_| classified(LogErrorKind::Unreachable, "本体に届かない"))?;
+        )?;
         if status == 401 {
             self.revoked = true;
             return Err(classified(
@@ -925,9 +983,9 @@ impl SatelliteSession {
                         kind: kind.to_owned(),
                     }));
                 }
-                bail!("{}", api_error(endpoint, None, &body, self.role));
+                bail!("{}", api_error(endpoint, None, status, &body, self.role));
             }
-            bail!("{}", api_error(endpoint, kind, &body, self.role));
+            bail!("{}", api_error(endpoint, kind, status, &body, self.role));
         }
         Ok(body)
     }
@@ -1366,9 +1424,9 @@ impl SatelliteSession {
             })
             .collect();
         sort_rows(&mut rows, "minutes", "place_name");
-        let (rows, next) = cap_rows(rows);
+        let (rows, has_more) = cap_rows(rows);
         Ok(
-            json!({"places":rows,"next_page":next,"unplaced":{"minutes":unplaced.0 / 60_000,"days":unplaced.1.len()},"not_approved": if place_not_approved { json!(["place"]) } else { json!([]) },"note":"期間の始まりより 7 日以上前から続く滞在は数えていない"}),
+            json!({"places":rows,"has_more":has_more,"unplaced":{"minutes":unplaced.0 / 60_000,"days":unplaced.1.len()},"not_approved": if place_not_approved { json!(["place"]) } else { json!([]) },"note":"期間の始まりより 7 日以上前から続く滞在は数えていない"}),
         )
     }
 
@@ -1380,7 +1438,11 @@ impl SatelliteSession {
         // 期間を切るので、そのまま読むと最後の日の締まった箱が外れ、前の日の箱が入る。1 日先まで読み、箱の始まりで選ぶ
         let widened = (to_time + chrono::Duration::days(1)).to_rfc3339();
         let records = self.records("app-usage", &from, &widened)?;
-        let mut latest: BTreeMap<(String, String), (String, i64)> = BTreeMap::new();
+        let mut latest: BTreeMap<(String, String), i64> = BTreeMap::new();
+        // 名前（`app_label`）は引けない日があり、別のアプリと同じこともあるので、合計は package で分け、
+        // 名前は表示だけに使う（いちばん新しい日の名前）
+        let mut labels: std::collections::HashMap<String, (DateTime<FixedOffset>, String)> =
+            std::collections::HashMap::new();
         for record in records
             .iter()
             .filter(|r| r["logical_source"] == "c01-app-usage-rollup")
@@ -1397,27 +1459,29 @@ impl SatelliteSession {
             if started < from_time || started >= to_time {
                 continue;
             }
-            let name = payload["app_label"]
-                .as_str()
-                .or_else(|| payload["package"].as_str())
-                .unwrap_or("不明なアプリ");
-            let ms = payload["total_foreground_ms"].as_i64().unwrap_or(0);
-            let key = (package, begin);
-            if latest.get(&key).is_none_or(|(_, old)| ms > *old) {
-                latest.insert(key, (name.to_owned(), ms));
+            if let Some(label) = payload["app_label"].as_str() {
+                if labels.get(&package).is_none_or(|(at, _)| started >= *at) {
+                    labels.insert(package.clone(), (started, label.to_owned()));
+                }
             }
+            let ms = payload["total_foreground_ms"].as_i64().unwrap_or(0);
+            let longest = latest.entry((package, begin)).or_default();
+            *longest = ms.max(*longest);
         }
         let mut totals: BTreeMap<String, i64> = BTreeMap::new();
-        for (name, milliseconds) in latest.into_values() {
-            *totals.entry(name).or_default() += milliseconds;
+        for ((package, _), milliseconds) in latest {
+            *totals.entry(package).or_default() += milliseconds;
         }
         let mut rows: Vec<_> = totals
             .into_iter()
-            .map(|(app, milliseconds)| json!({"app_name":app,"minutes":milliseconds / 60_000}))
+            .map(|(package, milliseconds)| {
+                let name = labels.get(&package).map_or(&package, |(_, label)| label);
+                json!({"app_name":name,"package":package,"minutes":milliseconds / 60_000})
+            })
             .collect();
         sort_rows(&mut rows, "minutes", "app_name");
-        let (rows, next) = cap_rows(rows);
-        Ok(json!({"apps":rows,"next_page":next}))
+        let (rows, has_more) = cap_rows(rows);
+        Ok(json!({"apps":rows,"has_more":has_more}))
     }
 
     fn pc_app_time(&mut self, args: &Value) -> anyhow::Result<Value> {
@@ -1446,7 +1510,10 @@ impl SatelliteSession {
                     *totals.entry(name.to_owned()).or_default() += (end - begin).num_milliseconds();
                 }
             };
-        // 直前の前景のアプリと、数え始めた時刻（離席の間は None）
+        // これまでに見た離席の終わり。前景を見失っている間（除外・電源の切れの後）に離席に入っても覚えておき、
+        // 離席の間に届いた前景を、戻った時刻から数える
+        let mut idle_until: Option<DateTime<FixedOffset>> = None;
+        // 直前の前景のアプリと、数え始める時刻（離席の間は None か、戻る時刻）
         let mut active: Option<(String, Option<DateTime<FixedOffset>>)> = None;
         for record in &records {
             if record["logical_source"] != "c02-window" {
@@ -1460,15 +1527,10 @@ impl SatelliteSession {
             if !matches!(kind, "foreground" | "idle" | "powered-off" | "excluded") {
                 continue;
             }
-            let idle_resume_pending = match active.as_ref() {
-                Some((_, Some(begin))) => *begin > at,
-                _ => false,
-            };
-            if !idle_resume_pending {
-                if let Some((name, begin)) = active.as_mut() {
-                    if let Some(begin) = begin.take() {
-                        add_segment(name, begin, at);
-                    }
+            // 数え始めがこの記録より後（まだ離席の間）なら、区間はまだ始まっていない
+            if let Some((name, begin)) = active.as_mut() {
+                if let Some(begin) = begin.take_if(|begin| *begin <= at) {
+                    add_segment(name, begin, at);
                 }
             }
             match kind {
@@ -1477,19 +1539,16 @@ impl SatelliteSession {
                         .as_str()
                         .or_else(|| payload["process_name"].as_str())
                         .unwrap_or("不明なアプリ");
-                    if idle_resume_pending {
-                        if let Some((active_name, _)) = active.as_mut() {
-                            *active_name = name.to_owned();
-                        }
-                    } else {
-                        active = Some((name.to_owned(), Some(at)));
-                    }
+                    let begin = idle_until.map_or(at, |until| until.max(at));
+                    active = Some((name.to_owned(), Some(begin)));
                 }
                 // 戻った時刻は leave の `range_end`（出来事の時刻は離席の始まり）。前景が変わっていなければ
                 // 収集アプリは新しい前景を出さないので、直前のアプリをここから数え直す
                 "idle" if payload["transition"].as_str() == Some("leave") => {
+                    let returned = parse_time(payload["range_end"].as_str());
+                    idle_until = idle_until.max(returned);
                     if let Some((_, begin)) = active.as_mut() {
-                        *begin = parse_time(payload["range_end"].as_str());
+                        *begin = returned.and(idle_until);
                     }
                 }
                 "idle" => {}
@@ -1501,9 +1560,9 @@ impl SatelliteSession {
             .map(|(app, milliseconds)| json!({"app_name":app,"minutes":milliseconds / 60_000}))
             .collect();
         sort_rows(&mut rows, "minutes", "app_name");
-        let (rows, next) = cap_rows(rows);
+        let (rows, has_more) = cap_rows(rows);
         Ok(
-            json!({"apps":rows,"next_page":next,"note":"衛星向け API は PC を見分けないため、PC の記録を一本の並びとして数えた。期間の始まりより 24 時間以上前から続く離席の後は、次に前景が変わるまで数えていない"}),
+            json!({"apps":rows,"has_more":has_more,"note":"衛星向け API は PC を見分けないため、PC の記録を一本の並びとして数えた。期間の始まりより 24 時間以上前から続く離席の後は、次に前景が変わるまで数えていない"}),
         )
     }
 
@@ -1547,11 +1606,20 @@ impl SatelliteSession {
             .map(|(host, count)| json!({"host":host,"count":count}))
             .collect();
         sort_rows(&mut rows, "count", "host");
-        let (rows, next) = cap_rows(rows);
-        Ok(json!({"sites":rows,"next_page":next}))
+        let (rows, has_more) = cap_rows(rows);
+        Ok(json!({"sites":rows,"has_more":has_more}))
     }
 
     fn day(&mut self, args: &Value) -> anyhow::Result<Value> {
+        if args["from"]
+            .as_str()
+            .is_some_and(|from| NaiveDate::parse_from_str(from, "%Y-%m-%d").is_err())
+        {
+            return Err(classified(
+                LogErrorKind::InvalidArguments,
+                "from は日本時間の日 YYYY-MM-DD で指定してください（時刻は受けない）",
+            ));
+        }
         let (from, to) = self.period_with_limit(args, 1)?;
         let mut not_approved = Vec::new();
         let places = match self.place_time(&json!({"from":from,"to":to})) {
@@ -1624,7 +1692,7 @@ impl SatelliteSession {
             }
         }
         Ok(
-            json!({"date":args["from"],"places":places["places"],"places_next_page":places["next_page"],"unplaced":places["unplaced"],"phone_apps":phone["apps"],"phone_apps_next_page":phone["next_page"],"pc_apps":pc["apps"],"pc_apps_next_page":pc["next_page"],"pc_apps_note":pc["note"],"sites":sites["sites"],"sites_next_page":sites["next_page"],"subjective":subjective,"material_counts":material_counts,"not_approved":not_approved,"note":places["note"]}),
+            json!({"date":args["from"],"places":places["places"],"places_has_more":places["has_more"] == true,"unplaced":places["unplaced"],"phone_apps":phone["apps"],"phone_apps_has_more":phone["has_more"] == true,"pc_apps":pc["apps"],"pc_apps_has_more":pc["has_more"] == true,"pc_apps_note":pc["note"],"sites":sites["sites"],"sites_has_more":sites["has_more"] == true,"subjective":subjective,"material_counts":material_counts,"not_approved":not_approved,"note":places["note"]}),
         )
     }
 

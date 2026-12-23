@@ -77,12 +77,15 @@ async fn st27_ai_reads_derived_result_endpoints_are_logged_separately() {
     );
 }
 
+// Scenario: 衛星の資格情報では、揃っているかのエンドポイントは通らない
 #[tokio::test]
 async fn st27_ai_reads_question_set_is_forbidden() {
     let w = World::new().await;
-    let external = w.builtin("ashiato.ai-external").await;
 
-    let (status, body) = w.get(Some(&external.bearer), "/question-set").await;
-
-    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    for identifier in ["ashiato.ai-external", "ashiato.ai-local"] {
+        let sat = w.builtin(identifier).await;
+        let (status, body) = w.get(Some(&sat.bearer), "/question-set").await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{identifier}: {body}");
+        assert_eq!(body, "forbidden", "{identifier}");
+    }
 }

@@ -161,6 +161,8 @@ printf '%s\n' "$(jq -cn --arg token "$page_token" '{jsonrpc:"2.0",id:23,method:"
 IFS= read -r page3 <&4
 test "$(printf '%s' "$page3" | jq -r '.result.structuredContent.data.records | length')" -eq 50
 test "$(printf '%s' "$page3" | jq -r '.result.structuredContent.data.next_page // null')" = null
+# 3 回を合わせて同じ識別子が無い
+test "$(printf '%s\n' "$page1" "$page2" "$page3" | jq -r '.result.structuredContent.data.records[].id' | sort -u | wc -l)" -eq 450
 echo 'OK page3'
 exec 3>&- 4<&-
 wait "$page_pid"
@@ -183,23 +185,15 @@ echo 'OK ashiato-ai の 10 ツールと手元の台帳'
 
 echo '== ST27. 資格情報の名前・衛星種別・取り消しを実体で拒否する'
 # Scenario: 名前を指定すると、その名前の資格情報で読む
-target/debug/ashiato-ai serve --server "http://$BIND" --credential-name external --config-dir "$AI_CONFIG_DIR" --state-dir "$AI_STATE_DIR" \
+# `default` を外部 AI に替え、名前の指定を無視すれば external になる形にする
+target/debug/ashiato-ai credential set --config-dir "$AI_CONFIG_DIR" <<<"$external_credential"
+target/debug/ashiato-ai serve --server "http://$BIND" --credential-name local-app --config-dir "$AI_CONFIG_DIR" --state-dir "$AI_STATE_DIR" \
   <<'EOF' >"$AI_OUTPUT" 2>"$AI_ERROR"
 {"jsonrpc":"2.0","id":13,"method":"tools/call","params":{"name":"whoami","arguments":{}}}
 EOF
-jq -e 'select(.id == 13 and .result.as == "external")' "$AI_OUTPUT" >/dev/null
-echo 'OK credential name'
+jq -e 'select(.id == 13 and .result.as == "local" and .result.structuredContent.satellite.name == "ローカル AI")' "$AI_OUTPUT" >/dev/null
+echo 'OK 名前で指定した資格情報で読む'
 # Scenario: AI でない衛星の資格情報では動かない
-set +e
-target/debug/ashiato-ai serve --server "http://$BIND" --credential-name local-app --config-dir "$AI_CONFIG_DIR" --state-dir "$AI_STATE_DIR" \
-  <<'EOF' >"$AI_OUTPUT" 2>"$AI_ERROR"
-{"jsonrpc":"2.0","id":14,"method":"tools/call","params":{"name":"whoami","arguments":{}}}
-EOF
-status=$?
-set -e
-jq -e 'select(.result.as == "local" and (.result.structuredContent.satellite.name // "") == "ローカル AI")' "$AI_OUTPUT" >/dev/null
-test "$status" -eq 0
-echo 'OK named local credential'
 bad_id=$(curl -sSf -H "$login_header" -H 'content-type: application/json' \
   -d '{"name":"読書ログ","identifier":"dev.example.booklog"}' "http://$BIND/satellites" | jq -r '.id')
 bad_credential=$(issue_credential "$bad_id" 'ST27 booklog')
@@ -210,7 +204,7 @@ status=$?
 set -e
 test "$status" -ne 0
 grep -F '読書ログ' "$AI_ERROR" >/dev/null
-echo 'OK revoked satellite kind'
+echo 'OK AI でない衛星の資格情報を断る'
 # Scenario: 取り消した資格情報では動かない
 revoked=$(issue_credential "$external_id" 'ST27 revoked')
 revoked_id=$(curl -sSf -H "$login_header" "http://$BIND/satellites" | jq -r --arg id "$external_id" '.satellites[] | select(.id == $id) | .credentials[] | select(.label == "ST27 revoked") | .id')
@@ -222,3 +216,4 @@ status=$?
 set -e
 test "$status" -ne 0
 grep -F '資格情報が認められない' "$AI_ERROR" >/dev/null
+echo 'OK 取り消した資格情報を断る'

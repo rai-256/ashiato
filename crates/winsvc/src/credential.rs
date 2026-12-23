@@ -66,10 +66,14 @@ pub fn read_generic(target: &str) -> Result<Option<String>, String> {
     }
     // SAFETY: a successful CredReadW returns an allocated credential; CredFree releases it once.
     let value = unsafe {
-        let bytes = std::slice::from_raw_parts(
-            (*credential).CredentialBlob,
-            (*credential).CredentialBlobSize as usize,
-        );
+        let blob = (*credential).CredentialBlob;
+        let size = (*credential).CredentialBlobSize as usize;
+        // 中身の無い項目では null が返りうる。null からは長さ 0 の slice も作れない
+        let bytes = if blob.is_null() || size == 0 {
+            &[][..]
+        } else {
+            std::slice::from_raw_parts(blob, size)
+        };
         let value = String::from_utf8(bytes.to_vec()).map_err(|_| "credential is not UTF-8");
         CredFree(credential.cast());
         value?
@@ -195,7 +199,13 @@ mod stand_in {
                     LAST_ERROR.set(Foundation::ERROR_NOT_FOUND);
                     return 0;
                 };
-                let blob = Box::leak(blob.into_boxed_slice());
+                // 中身の無い項目は null で返す（本物が null を返す場合の代わり）
+                let (blob, size) = if blob.is_empty() {
+                    (std::ptr::null_mut(), 0)
+                } else {
+                    let blob = Box::leak(blob.into_boxed_slice());
+                    (blob.as_mut_ptr(), blob.len() as u32)
+                };
                 *credential = Box::into_raw(Box::new(CREDENTIALW {
                     Flags: 0,
                     Type: CRED_TYPE_GENERIC,
@@ -205,8 +215,8 @@ mod stand_in {
                         dwLowDateTime: 0,
                         dwHighDateTime: 0,
                     },
-                    CredentialBlobSize: blob.len() as u32,
-                    CredentialBlob: blob.as_mut_ptr(),
+                    CredentialBlobSize: size,
+                    CredentialBlob: blob,
                     Persist: CRED_PERSIST_LOCAL_MACHINE,
                     AttributeCount: 0,
                     Attributes: std::ptr::null_mut(),
@@ -230,10 +240,12 @@ mod stand_in {
             // SAFETY: only `CredReadW` above hands out these pointers, and each is freed once.
             unsafe {
                 let credential = Box::from_raw(credential.cast_mut().cast::<CREDENTIALW>());
-                drop(Box::from_raw(std::ptr::slice_from_raw_parts_mut(
-                    credential.CredentialBlob,
-                    credential.CredentialBlobSize as usize,
-                )));
+                if !credential.CredentialBlob.is_null() {
+                    drop(Box::from_raw(std::ptr::slice_from_raw_parts_mut(
+                        credential.CredentialBlob,
+                        credential.CredentialBlobSize as usize,
+                    )));
+                }
             }
         }
     }
@@ -263,5 +275,13 @@ mod tests {
         );
         // 無い項目を消すのは成功（tasks 1.1）
         delete_generic(&target).expect("deleting a missing credential succeeds");
+
+        // 中身の無い項目は空の値として読む（外の道具が作りうる）
+        write_generic(&target, "").expect("empty credential write succeeds");
+        assert_eq!(
+            read_generic(&target).expect("empty credential is readable"),
+            Some(String::new())
+        );
+        delete_generic(&target).expect("empty credential delete succeeds");
     }
 }

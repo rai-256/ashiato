@@ -171,6 +171,23 @@ async fn st27_question_set_ignores_old_and_deleted_events() {
     assert_eq!(body["questions"][5]["kinds"][0]["collected"], false);
 }
 
+// 応答の `window_days` と判定の線が同じ日数
+#[tokio::test]
+async fn st27_question_set_window_matches_the_returned_days() {
+    let c = Ctx::new().await;
+    let window = Duration::days(crate::question_set::WINDOW_DAYS);
+    let health = c.source("health", "health").await;
+    c.event(&health, Utc::now() - window - Duration::hours(1))
+        .await;
+    let person = c.source("person", "person").await;
+    c.event(&person, Utc::now() - window + Duration::hours(1))
+        .await;
+    let (_, body) = c.get(&[]).await;
+    assert_eq!(body["window_days"], crate::question_set::WINDOW_DAYS);
+    assert_eq!(body["questions"][8]["kinds"][0]["collected"], false);
+    assert_eq!(body["questions"][5]["kinds"][0]["collected"], true);
+}
+
 // Scenario: 365 日より前に登録した場所も、揃っているに数える
 #[tokio::test]
 async fn st27_question_set_old_place_is_collected() {
@@ -232,7 +249,7 @@ async fn st27_question_set_body_has_no_counts_or_timestamps() {
     assert_allowed_question_set_values(&body);
 }
 
-// Scenario: 衛星の資格情報では、揃っているかのエンドポイントは通らない
+// AI でない一般の衛星。AI の 2 つの衛星は `st27_ai_reads_question_set_is_forbidden` が見る
 #[tokio::test]
 async fn st27_question_set_rejects_satellite_credential() {
     let c = Ctx::new().await;
