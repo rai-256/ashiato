@@ -692,3 +692,64 @@
 - 提案: design の文を実装に合わせる
 - 処置: fixed 9.1
 - 判定: ADDRESSED（re-review 3 @4f3f3ce447b7b31af0e721aebfccf1571b4da8be）
+
+## final review 2（8e95245..79fab42）
+
+`code-reviewer.md` の席 1 つ。Critical 0 / Important 0 / Minor 8。判定は「Ready to merge? Yes」（CI の Windows の job が緑になるのを確かめてから）。重さは reviewer が付けたまま。R44〜R59 の直しは全部読み、未修正のものは無かった（副作用は R60 だけ）。
+reviewer が HEAD 79fab42 で走らせた検査: `cargo test -p ashiato-ai-satellite` rc=0、`cargo test -p ashiato-server st27_` 18 本 PASS、`tools/smoke.sh` rc=0。確かめていないこと: CI（この枝では未実行）、Windows の実機（資格情報マネージャ・`%USERPROFILE%` への書き込み）、Claude Desktop との接続、`cargo test --workspace` の全体、携帯の組み立てと試験、`tools/question-set.sh` の端末からの入力。
+
+## R60. PC が 2 台のとき、片方の離席がもう片方の利用時間を消す場合が R44 の直しで増え、応答の注記からはそれが読み取れない
+- 成果物: crates/ai-satellite/src/lib.rs
+- 根拠: crates/ai-satellite/src/lib.rs:1513-1549（`idle_until`）と crates/ai-satellite/src/lib.rs:1565（注記）。新旧の両方で実行して再現: PC1 が 00:00〜09:00（UTC）に離席し、PC2 が 01:00〜02:10 に使った並びで、HEAD は `apps: []`、29e7b58 は 40 分 + 30 分。spec の「1 本の並びとして数える」「離席の間の前景は戻った時刻から」には合うので仕様違反ではないが、つけっぱなしの PC があるともう片方が 0 分になりうることを AI が知れない
+- kind: technical
+- 重さ: Minor
+- 提案: 注記に「1 台の離席の間は、ほかの PC の利用も数えない」と足す。注記を見る試験があれば合わせる（crates/ai-satellite/tests/st27_mcp.rs と crates/ai-satellite/tests/st27_guard.rs）。PC が 2 台以上あるなら D6 の反転条件（端末を見分ける欄）を検討する
+
+## R61. 携帯の日ごとの箱が日本時間の 0 時に始まらないと、利用時間が別の日に付く（実データが揃っているかは未確認）
+- 成果物: crates/ai-satellite/src/lib.rs
+- 根拠: crates/ai-satellite/src/lib.rs:1455-1461。箱の始まりだけで日を選ぶ。実行して確認: 2026-11-09 23:59（日本時間）に始まる 24 時間の箱を流すと、`from=2026-11-10` は空、`2026-11-09` に 120 分が全部付いた。収集側の `begin` は `getFirstTimeStamp()` の写しで、0 時に揃う保証は repo の中に見つからず、Android が実際に揃えるかも確かめていない。縦串の材料は 0 時ちょうどの手書き
+- kind: technical
+- 重さ: Minor
+- 提案: tasks 12.2 で本番の `c01-app-usage-rollup` の日ごとの `begin` の時刻を見る。ずれていれば、重なりの長いほうの日に付けるか、応答に注記を足す（crates/ai-satellite/tests/st27_guard.rs と openspec/changes/st27-ai-satellite/specs/ai-access/spec.md の `phone_app_time` も合わせる）
+
+## R62. `day` の主観の記録に 200 件の上限が無く、ログの `returned` は AI に渡していない記録まで数える
+- 成果物: crates/ai-satellite/src/lib.rs
+- 根拠: crates/ai-satellite/src/lib.rs:1671-1678 と crates/ai-satellite/src/lib.rs:264-274（`day_returned_count` が `material_counts` を足す）。実行して確認: 主観 250 件・`operation` 300 件の日で、主観が 250 件全部返り、`calls.jsonl` は `returned: 550`（`operation` は件数の数字しか渡していない）。spec は 1 回の応答を 200 件までとし、`returned` は AI に返した件数
+- kind: technical
+- 重さ: Minor
+- 提案: 主観を `cap_rows` に通して `has_more` を付け、`day_returned_count` から `material_counts` を外す。試験は crates/ai-satellite/tests/st27_mcp.rs と crates/ai-satellite/tests/st27_guard.rs
+
+## R63. 範囲の端の日付を引数に渡すと chrono が panic し、`serve` が落ちる
+- 成果物: crates/ai-satellite/src/lib.rs
+- 根拠: crates/ai-satellite/src/lib.rs:95-121（`normalize_period` の検査の無い足し算）。`dispatch` を直に呼んで再現: `day` に `from: "+262142-12-31"` で panic。`serve` のプロセスが終わることは読んで判断した。`9999-12-31` は落ちないが、「input contains invalid characters」という分からないエラーになり、ログの種別も `error` になる
+- kind: technical
+- 重さ: Minor
+- 提案: 年を 4 桁に限り、足し算を `checked_add_*` にして `invalid_arguments` で断る。試験は crates/ai-satellite/tests/st27_guard.rs
+
+## R64. 標準入力に UTF-8 でない行が 1 つ来ると、`serve` が応答を返さずに終わる
+- 成果物: crates/ai-satellite/src/lib.rs
+- 根拠: crates/ai-satellite/src/lib.rs:1733-1734。実行して確認: `\xff` の行の後に `ping` を送ると、応答は 1 つも無く終了コード 2。JSON が壊れた行には `-32700` を返して続けるので、扱いが揃っていない
+- kind: technical
+- 重さ: Minor
+- 提案: `read_until(b'\n')` と `serde_json::from_slice` で読み、`-32700` を返して続ける。試験は crates/ai-satellite/tests/st27_guard.rs
+
+## R65. `site_visits` が IPv6 のホストを壊す（Task 5 の F13 が残っている）
+- 成果物: crates/ai-satellite/src/lib.rs
+- 根拠: crates/ai-satellite/src/lib.rs:1585-1589（最後の `:` で切る）。実行して確認: `http://[::1]/a` は `[:`、`http://[fd00::2]/a` は `[fd00:` になる。同じ接頭辞の別のホストが 1 行に混ざりうる
+- kind: technical
+- 重さ: Minor
+- 提案: `[` で始まれば `]` までをホストにする。試験は crates/ai-satellite/tests/st27_guard.rs
+
+## R66. 続きのトークンが 500 字を越え、中身も読める（D7 は「中身の無い不透明な文字列」）
+- 成果物: crates/ai-satellite/src/lib.rs
+- 根拠: crates/ai-satellite/src/lib.rs:564-604（種類・期間・位置の JSON を 16 進にしたもの）。実行して確認: `cursor` の無い最初のページでも 516 字。AI が一字一句写す必要があり、写し間違えると「古い」と断られる。最後の記録の時刻と識別子が `calls.jsonl` にも残る（長さのほかは読んだだけ）
+- kind: technical
+- 重さ: Minor
+- 提案: プロセスの中の表を引く短い乱数にする（続きが使えるのはプロセスの間だけなので失うものは無い）。トークンを使う試験は crates/ai-satellite/tests/st27_mcp.rs と crates/ai-satellite/tests/st27_guard.rs
+
+## R67. `/question-set` の `operationId` が `get` のままで、401 と 500 の応答も契約に載っていない（Task 7 の F7 が残っている）
+- 成果物: crates/server/src/question_set.rs
+- 根拠: crates/server/src/question_set.rs:113 と docs/openapi.json:1593。契約から型や関数を作ると意味の無い名前になる。読んで確かめた
+- kind: technical
+- 重さ: Minor
+- 提案: `operation_id` と 401・500 の応答を足し、docs/openapi.json を作り直す
