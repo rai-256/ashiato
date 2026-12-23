@@ -1,7 +1,6 @@
 # CH51 — 携帯を再起動した後、アプリを開かなくても収集を再開する
 
 > 軽い路（`lane.json` の `reason: small`）。深掘りと合意は省いてある。何を・なぜ・どこまでは本人の決定（受け皿 #574）。
-> 先行の ST27 の実装を待つため、この版は proposal だけ。specs・design・tasks は後の回で書く。
 
 ## Why
 
@@ -21,7 +20,8 @@
   | 位置の権限が無い | 位置以外を再開する。この通知は出さない |
 
 - この通知の文は再起動に合わせて別に用意する（いまの「更新の後、位置の収集が止まっています。開いてください」は再起動に合わない）。
-  文言は design の仮の決定にする。通知の権限が無い端末では通知は出ないが、位置以外の収集は再開する
+  文は「再起動の後、位置の収集が止まっています。開いてください」（design D3（仮））。通知の権限が無い端末では通知は出ないが、位置以外の収集は再開する
+- Android がサービスを裏から起こすこと自体を断ったときは、異常終了せずに「再起動の後、収集が止まっています。開いてください」と通知する（design D3（仮）・D4）
 - 知らせが届く前に本人がアプリを開いて収集が始まっていれば、その収集をそのまま続ける
 
 変えないもの:
@@ -46,12 +46,11 @@
 ## Impact
 
 - 製品のコード（`collector-android/app/src/main`）: `AndroidManifest.xml`・起動の完了を受ける受け手（新規 `BootCompletedReceiver.kt`）・
-  `LocationService.kt`（起動の後に起こされたことの見分けと通知）。更新の側と印を共有するなら `PackageReplacedReceiver.kt`・`UpdateInstall.kt` も触れる
+  `LocationService.kt`（起動の後に起こされたことの見分けと通知）。更新の側とは印のファイルを分けるので、`PackageReplacedReceiver.kt`・`UpdateInstall.kt` は変えない見込み
 - 試験: 単体（`app/src/test`）、計測テスト（`app/src/androidTest`）、エミュレータを実際に再起動するスクリプト（新規 `tools/android-ch51-boot.sh`）と、
   それを呼ぶ `tools/android-emulator.sh`・`.github/workflows/ci.yml`。予定のパスの全部は `lane.json`
 - 権限は足さない（`RECEIVE_BOOT_COMPLETED` は ST17 で宣言済み）。サーバ・API・送信の契約・移行・依存には触れない
 - ST27 とは振る舞いの依存が無い（ST27 の delta は `ai-access`・`data-sensitivity`・`satellite-platform`）。ST27 の後にするのは本人が了承した着手の順。
-  CH46 も `tools/android-emulator.sh` と `ci.yml` に触れる予定なので、同じ箇所の編集が重なりうる
 
 ### 確かめていないこと
 
@@ -62,4 +61,5 @@
 
 - 画面ロックのある端末では、`BOOT_COMPLETED` は再起動の後に一度解錠してから届く。解錠するまでの間は収集が止まったままになる。
   設定と未送信の置き場が、解錠するまで読めない領域にあるため、この change では縮めない
+- 位置が「使用中のみ許可」の端末で、再開した後に OS がサービスを終わらせて立て直すと、位置以外の収集も開くまで止まりうる。更新の後の再開にもある限界で、この change では変えない
 - 設定アプリで「強制停止」したアプリには `BOOT_COMPLETED` が届かないので、本人が開くまで再開しない
