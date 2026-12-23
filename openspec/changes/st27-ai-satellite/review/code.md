@@ -392,3 +392,61 @@
 - 根拠: `log_call` が `record_rating` 以外の引数を `args.clone()` でそのまま書く（`crates/ai-satellite/src/lib.rs:727-737`）。ツールの側も、`inputSchema` の `additionalProperties:false` の外にある欄を断らない（`read_records` は `kind`・`from`・`to`・`next_page` だけを読む。`lib.rs:800-812`）。使い捨ての crate（`/tmp/st27sec`）で、偽の本体に `connect_with_state_dir` してから `dispatch` を 2 回呼んだ: `read_records` に `{"kind":"location","from":"2026-11-05","answer":"PRIVATE-PROBE 自宅に一番長く居た"}` を渡すと `isError=false` が返り、`calls.jsonl` に `"args":{"answer":"PRIVATE-PROBE 自宅に一番長く居た",…}` が書かれた。`stay_places` の `from` に `"PRIVATE-PROBE2 渋谷のカフェ"` を渡すと `invalid_arguments` で断られたが、その文も `"args":{"from":"PRIVATE-PROBE2 渋谷のカフェ"}` として書かれた。AI は読んだ記録（場所の名前・本文）を会話に持っているので、spec の「ログに、記録の中身・場所の名前・まとめた値…を書かない」（`specs/ai-access/spec.md:366`）を、AI の書き方しだいで破れる。`record_rating` で答えの文をわざわざ落としている（`lib.rs:733-735`）のに、ほかのツールでは同じ文が残る。このファイルは本体の削除が届かない写しになる（確かさ 4）
 - kind: technical
 - 提案: `log_call` で、ツールごとにスキーマにある欄（`kind`・`from`・`to`・`next_page` の offset）だけを拾って書く。`from`・`to` は `normalize_period` を通った値だけを書き、通らなかったときは書かない。あわせて、スキーマの外の欄が来たら `invalid_arguments` で断る。`PRIVATE-PROBE` を外の欄と `from` に入れて `calls.jsonl` に出ないことを見る試験を足す
+
+## /code-review（8e95245..7c49f87）
+
+見た: Claude Code の組み込みの `/code-review`（9 件）。写しは scripts/code_review_record.py
+
+## R34. [security] Text the AI puts in tool arguments, such as place names or record contents, is stored permanently in `calls.jsonl`. `log_call` writes `args.clone()` for every tool except `record_rating`, and no tool rejects keys outside its schema. `record_rating` also logs an unvalidated `question`. Fix: log only the validated schema fields for each tool, and reject unknown keys with `invalid_arguments`.
+- 成果物: crates/ai-satellite/src/lib.rs:736
+- 根拠: The AI calls `read_records` with `{"kind":"location","from":"2026-11-05","answer":"自宅に一番長く居た"}`, or `stay_places` with `from` set to a place name. The text is appended verbatim to the append-only log. The spec says the log must never contain record contents or place names, and deleting records on the server does not remove this copy.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R35. PC app time is under-counted at the start of the period, and the response does not say so. `pc_app_time` (also used by `day`) reads window records only from `from`. It therefore misses a foreground app that started before `from`, and an idle `leave` record, whose event time is the start of the idle. Fix: read from before `from` and clip to the period as `place_time` does, or at least state the limitation in the note.
+- 成果物: crates/ai-satellite/src/lib.rs:1230
+- 根拠: The PC goes idle at 23:50 with an editor in front, and the user returns at 08:00 to the same window and works until 09:00. The `leave` record has event_time 23:50 the previous day and the collector emits no new foreground record. `day` for that date therefore omits the 08:00-09:00 editor time.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R36. `place_periods` can return an unlimited number of rows to the AI. It passes the server body straight through, and that endpoint is not paged and includes every unnamed place over the whole history. The spec caps every tool response at 200 rows with a continuation. Fix: cap the rows at `PAGE_SIZE` and return a continuation token or a remaining marker.
+- 成果物: crates/ai-satellite/src/lib.rs:1028
+- 根拠: A user with years of history has 600 registered and unnamed places. One `place_periods` call sends all 600 rows to the external AI provider with no `next_page`, which breaks the 200-row limit and uses up the AI quota.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R37. The Task 10 verification script always fails on the current tree (it exits 1 when run). It greps for lines matching `^[[:space:]]+run:`, but the workflow uses `- run:` and multi-line `run: |` blocks. It also looks for a `filters:` key that `ci.yml` does not have. Fix: parse the run blocks including their continuation lines, and test the paths against the regex in the `has '...'` line that sets `windows`.
+- 成果物: tools/check-st27-task-10.sh:6
+- 根拠: Running `tools/check-st27-task-10.sh`, the verification command in tasks.md 10.1, returns rc=1 even though `ci.yml` contains the required steps. Task 10.1 can never be re-verified, and a real regression in the CI wiring looks the same as today's failure.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R38. A JSON-RPC batch holding only notifications, or an empty batch, gets `[]` written to stdout. `dispatch` always returns an array for array input, and `serve` suppresses only `null`. JSON-RPC requires no response for a notification-only batch and a single `-32600` error for an empty one. Fix: return `Null` when no responses remain, and an Invalid Request error for an empty array.
+- 成果物: crates/ai-satellite/src/lib.rs:591
+- 根拠: A client on protocol 2025-03-26 sends `[{"jsonrpc":"2.0","method":"notifications/initialized"}]`. The server prints `[]`, an invalid message that a strict client may treat as a protocol error and disconnect on.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R39. Stays that match no place appear as `名前のない場所` even when `place` is approved, and different unnamed places get identical labels. `place_time` uses this fallback for every missing or null name and returns neither `place_kind` nor an id. Fix: use the missing-stay fallback only when `place` is not approved, and return `place_kind` or an identifier so the rows can be told apart.
+- 成果物: crates/ai-satellite/src/lib.rs:1140
+- 根拠: A user spends 5 hours at one unregistered location and 3 hours at another. `place_time` returns two rows that are both named `名前のない場所`, with `not_approved` empty. The AI can add them up or describe them as one place, which gives a wrong answer to QS-1.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R40. A `to` or `next_page` of the wrong type is silently ignored instead of being rejected. `args["to"].as_str()` turns a number or object into `None`, so the period falls back to one day. The same pattern is in `stay_places` (line 929) and `period_with_limit` (line 1037). Fix: return `invalid_arguments` when the key is present, not null and not a string.
+- 成果物: crates/ai-satellite/src/lib.rs:808
+- 根拠: The AI calls `place_time` with `{"from":"2026-11-01","to":20261130}`. It gets a successful result covering only 2026-11-01 and presents it as the total for November.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R41. The AI is never told how to write a period or which record kinds exist, so it can get silently wrong totals. The schemas in `mcp_tools` declare `from`, `to` and `kind` as bare strings. They do not say that a date-only `to` includes that whole day, while a timestamp `to` is exclusive. Fix: add descriptions covering the formats, the inclusive date and the period limits, and an enum of kinds.
+- 成果物: crates/ai-satellite/src/lib.rs:127
+- 根拠: Asked about November, the AI uses the common exclusive form `{"from":"2026-11-01","to":"2026-12-01"}` with `place_time`. `normalize_period` extends the end to 2026-12-02, so all of December 1 is added to the November total without any notice.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
+
+## R42. [security] The web password and login cookie can be sent unencrypted to another machine without a warning. The script accepts any `http://` value for `--server`, and adds `http://` to any `BIND` host, then posts the password there. The `ashiato-ai` program in the same change refuses this case. Fix: reject `http://` unless the host is loopback.
+- 成果物: tools/question-set.sh:60
+- 根拠: The operator runs `tools/question-set.sh --server http://ashiato.example.test:8080` instead of the https address. The script posts the login password in clear text, and anyone on the network path can read it and the session cookie.（確かさ 2）
+- kind: technical
+- 提案: （/code-review は提案を持たない。settle が直し方を決める）
