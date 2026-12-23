@@ -153,6 +153,22 @@ async fn st27_question_set_ignores_old_and_deleted_events() {
     assert_eq!(body["questions"][5]["kinds"][0]["collected"], false);
 }
 
+// Scenario: 365 日より前に登録した場所も、揃っているに数える
+#[tokio::test]
+async fn st27_question_set_old_place_is_collected() {
+    let c = Ctx::new().await;
+    let place = c.source("old-place", "place").await;
+    c.event(&place, Utc::now() - Duration::days(400)).await;
+    let stay = c.source("recent-stay", "stay").await;
+    c.event(&stay, Utc::now()).await;
+    let subjective = c.source("recent-subjective", "subjective").await;
+    c.event(&subjective, Utc::now()).await;
+
+    let (_, body) = c.get(&[]).await;
+    assert_eq!(body["questions"][0]["kinds"][1]["collected"], true);
+    assert_eq!(body["questions"][0]["complete"], true);
+}
+
 // Scenario: AI ごとの承認が種類ごとに返る
 #[tokio::test]
 async fn st27_question_set_reports_external_and_local_approval() {

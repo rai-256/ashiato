@@ -2050,6 +2050,7 @@ fn pc_apps(records: serde_json::Value) -> serde_json::Value {
 }
 
 #[test]
+// Scenario: 離席から同じウィンドウに戻ると、戻った時刻から数え直す
 // 収集アプリは、離席から同じ窓に戻ると新しい前景を出さない。leave の出来事の時刻は離席の始まりで、戻った時刻は range_end
 fn st27_sum_pc_app_time_resumes_after_idle() {
     let apps = pc_apps(serde_json::json!([
@@ -2066,7 +2067,33 @@ fn st27_sum_pc_app_time_resumes_after_idle() {
 }
 
 #[test]
-// 離席のまま（leave が無い）次の前景が来ても、離席の間は数えない
+// Scenario: 離席の間に前景の記録が届いても、離席の間は数えない
+fn st27_sum_pc_app_time_ignores_foreground_during_idle() {
+    let apps = pc_apps(serde_json::json!([
+        {"id":"a","logical_source":"c02-window","event_time":"2026-11-10T00:00:00Z","payload":{"kind":"foreground","app_name":"A"}},
+        {"id":"leave","logical_source":"c02-window","event_time":"2026-11-10T00:10:00Z","payload":{"kind":"idle","transition":"leave","range_end":"2026-11-10T00:40:00Z"}},
+        {"id":"enter","logical_source":"c02-window","event_time":"2026-11-10T00:10:00Z","payload":{"kind":"idle","transition":"enter"}},
+        {"id":"idle-foreground","logical_source":"c02-window","event_time":"2026-11-10T00:20:00Z","payload":{"kind":"foreground","app_name":"A"}},
+        {"id":"b","logical_source":"c02-window","event_time":"2026-11-10T00:50:00Z","payload":{"kind":"foreground","app_name":"B"}}
+    ]));
+    assert_eq!(apps, serde_json::json!([{"app_name":"A","minutes":20}]));
+}
+
+#[test]
+// Scenario: 収集から外した窓の後は、離席から戻っても次の前景まで数えない
+fn st27_sum_pc_app_time_stays_stopped_after_excluded() {
+    let apps = pc_apps(serde_json::json!([
+        {"id":"a","logical_source":"c02-window","event_time":"2026-11-10T00:00:00Z","payload":{"kind":"foreground","app_name":"A"}},
+        {"id":"excluded","logical_source":"c02-window","event_time":"2026-11-10T00:10:00Z","payload":{"kind":"excluded"}},
+        {"id":"leave","logical_source":"c02-window","event_time":"2026-11-10T00:20:00Z","payload":{"kind":"idle","transition":"leave","range_end":"2026-11-10T00:30:00Z"}},
+        {"id":"enter","logical_source":"c02-window","event_time":"2026-11-10T00:20:00Z","payload":{"kind":"idle","transition":"enter"}},
+        {"id":"b","logical_source":"c02-window","event_time":"2026-11-10T00:50:00Z","payload":{"kind":"foreground","app_name":"B"}}
+    ]));
+    assert_eq!(apps, serde_json::json!([{"app_name":"A","minutes":10}]));
+}
+
+#[test]
+// Scenario: 離席のまま（leave が無い）次の前景が来ても、離席の間は数えない
 fn st27_sum_pc_app_time_does_not_count_open_idle() {
     let apps = pc_apps(serde_json::json!([
         {"id":"a","logical_source":"c02-window","event_time":"2026-11-10T00:00:00Z","payload":{"kind":"foreground","app_name":"A"}},

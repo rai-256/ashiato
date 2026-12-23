@@ -1259,9 +1259,15 @@ impl SatelliteSession {
             if !matches!(kind, "foreground" | "idle" | "powered-off" | "excluded") {
                 continue;
             }
-            if let Some((name, begin)) = active.as_mut() {
-                if let Some(begin) = begin.take() {
-                    add_segment(name, begin, at);
+            let idle_resume_pending = match active.as_ref() {
+                Some((_, Some(begin))) => *begin > at,
+                _ => false,
+            };
+            if !idle_resume_pending {
+                if let Some((name, begin)) = active.as_mut() {
+                    if let Some(begin) = begin.take() {
+                        add_segment(name, begin, at);
+                    }
                 }
             }
             match kind {
@@ -1270,7 +1276,13 @@ impl SatelliteSession {
                         .as_str()
                         .or_else(|| payload["process_name"].as_str())
                         .unwrap_or("不明なアプリ");
-                    active = Some((name.to_owned(), Some(at)));
+                    if idle_resume_pending {
+                        if let Some((active_name, _)) = active.as_mut() {
+                            *active_name = name.to_owned();
+                        }
+                    } else {
+                        active = Some((name.to_owned(), Some(at)));
+                    }
                 }
                 // 戻った時刻は leave の `range_end`（出来事の時刻は離席の始まり）。前景が変わっていなければ
                 // 収集アプリは新しい前景を出さないので、直前のアプリをここから数え直す
