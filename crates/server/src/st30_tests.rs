@@ -1732,6 +1732,7 @@ mod keep {
     use super::run::Site;
     use super::{put, sha, tree};
     use crate::backup::files::{FileEntry, FilesManifest};
+    use crate::backup::plan::SetOrigin;
     use crate::backup::plan::{
         decide, Decision, RetentionSkip, ScheduleInput, SetInfo, SetKind, SetName, GIB,
     };
@@ -1784,6 +1785,7 @@ mod keep {
             taken_at: at,
             db_manifest_sha256: sha(db),
             place: "default".to_owned(),
+            origin: SetOrigin::Scheduled,
             files,
         };
         let dir = site.sets_dir().join(&name);
@@ -1865,6 +1867,141 @@ mod keep {
 
     fn skipped(site: &Site) -> Option<RetentionSkip> {
         site.status().retention_skipped.map(|s| s.reason)
+    }
+
+    fn disable_local(site: &Site) {
+        let config = site.config();
+        let mut controls = crate::backup::controls::Controls::default();
+        controls.local.enabled = false;
+        crate::backup::controls::write(&config.controls_file(), &controls).unwrap();
+    }
+
+    async fn retention_only(site: &Site, at: DateTime<Utc>) {
+        site.set_now(at);
+        crate::backup::run::run_retention_only(&site.config(), at)
+            .await
+            .unwrap();
+    }
+
+    // Scenario: 拠点内を切っている間も、30 日より古い鎖は消える
+    #[tokio::test]
+    async fn ch45_retain_disabled_local_removes_old_chains_without_taking_a_set() {
+        let site = Site::new().await;
+        let today = day("2026-12-04");
+        let laid = daily(&site, before(today, 40), before(today, 1));
+        disable_local(&site);
+
+        retention_only(&site, at_two(today)).await;
+
+        assert_absent(&site, &names(&laid, |d| d < before(today, 33)));
+        assert_present(&site, &names(&laid, |d| d >= before(today, 33)));
+        assert!(site.status().last_retention_only.unwrap().deleted > 0);
+    }
+
+    // Scenario: 拠点内を 60 日切っていても、最新の鎖は消えない
+    #[tokio::test]
+    async fn ch45_retain_disabled_local_keeps_the_latest_chain() {
+        let site = Site::new().await;
+        let today = day("2026-12-04");
+        let laid = daily(&site, before(today, 60), before(today, 59));
+        disable_local(&site);
+        put(
+            &site.path("state/backups"),
+            "status.json",
+            serde_json::json!({ "last_attempt": at_two(before(today, 1)) })
+                .to_string()
+                .as_bytes(),
+        );
+
+        retention_only(&site, at_two(today)).await;
+
+        assert_present(&site, &names(&laid, |_| true));
+    }
+
+    // Scenario: 切っている間の保持だけの回が毎日続いても、時計が先へ進んだとはみなさない
+    #[tokio::test]
+    async fn ch45_retain_daily_rounds_do_not_change_the_last_skip() {
+        let site = Site::new().await;
+        let today = day("2026-12-04");
+        let laid = daily(&site, before(today, 40), before(today, 10));
+        disable_local(&site);
+
+        for offset in 0..=10 {
+            retention_only(&site, at_two(after(before(today, 10), offset))).await;
+        }
+
+        assert_absent(&site, &names(&laid, |d| d < before(today, 33)));
+        assert_eq!(site.status().retention_skipped, None);
+    }
+
+    // Scenario: 切っている間に時計が 40 日進んだ保持だけの回は、古い組を消さない
+    #[tokio::test]
+    async fn ch45_retain_clock_ahead_keeps_sets_and_records_reason() {
+        let site = Site::new().await;
+        let today = day("2026-12-04");
+        let laid = daily(&site, before(today, 60), before(today, 59));
+        disable_local(&site);
+        put(
+            &site.path("state/backups"),
+            "status.json",
+            serde_json::json!({ "last_attempt": at_two(before(today, 1)) })
+                .to_string()
+                .as_bytes(),
+        );
+        retention_only(&site, at_two(today)).await;
+        let before_jump = site.folders();
+
+        retention_only(&site, at_two(after(today, 40))).await;
+
+        assert_eq!(site.folders(), before_jump);
+        assert_eq!(skipped(&site), Some(RetentionSkip::ClockAhead));
+        assert_present(&site, &names(&laid, |_| true));
+    }
+
+    #[tokio::test]
+    async fn ch45_retain_disabled_chosen_place_removes_old_chains() {
+        let site = Site::new().await;
+        let today = day("2026-12-04");
+        let chosen = site.choose("keep", "chosen-retention");
+        let laid = daily(&site, before(today, 40), before(today, 1));
+        for (_, name) in &laid {
+            let from = site.sets_dir().join(name);
+            let to = chosen.join(name);
+            fs::rename(&from, &to).unwrap();
+            let manifest = fs::read_to_string(to.join("manifest.json")).unwrap();
+            fs::write(
+                to.join("manifest.json"),
+                manifest.replace("\"place\":\"default\"", "\"place\":\"chosen-retention\""),
+            )
+            .unwrap();
+        }
+        disable_local(&site);
+
+        retention_only(&site, at_two(today)).await;
+
+        for name in names(&laid, |d| d < before(today, 33)) {
+            assert!(!chosen.join(&name).exists(), "{name} が残っている");
+        }
+        for name in names(&laid, |d| d >= before(today, 33)) {
+            assert!(chosen.join(&name).is_dir(), "{name} が消えている");
+        }
+    }
+
+    // Scenario: 保持だけの回は、取れていないの数え始めにならない
+    #[tokio::test]
+    async fn ch45_retain_rounds_do_not_start_failure_counters() {
+        let site = Site::new().await;
+        let today = day("2026-12-04");
+        daily(&site, before(today, 40), before(today, 1));
+        disable_local(&site);
+
+        for offset in 0..3 {
+            retention_only(&site, at_two(after(today, offset))).await;
+        }
+
+        let status = site.status();
+        assert_eq!(status.first_attempt, None);
+        assert_eq!(status.failing_since, None);
     }
 
     /// 空きが全く無いドライブにする。
@@ -3228,6 +3365,57 @@ pub(crate) mod sched {
         assert_eq!(sets(&site).len(), 2);
     }
 
+    // Scenario: 取っている途中に予定を変えても、その組は止まらない
+    #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
+    async fn ch45_sched_schedule_change_during_a_full_round_keeps_the_round() {
+        use axum::http::{header, Method, Request, StatusCode};
+        use tower::ServiceExt as _;
+
+        // 画面の設定の口は設定のファイルの場所をプロセスの環境から読む（開発の形で起こす）
+        let _env_lock = crate::st55_tests::env_lock();
+        let _env =
+            crate::st55_tests::EnvRestore::save(&["ASHIATO_SERVICE_MODE", "ASHIATO_SETTINGS_PATH"]);
+        std::env::remove_var("ASHIATO_SERVICE_MODE");
+        std::env::remove_var("ASHIATO_SETTINGS_PATH");
+        let site = Site::new().await;
+        let (config, _) = paused_config(&site);
+        let controls_file = config.controls_file();
+        let app = crate::App::for_test(site.pool.clone(), "test-token-0123456789abcdef")
+            .with_backup(Some(config));
+        let cookie = crate::testdb::web_cookie(&app, app.web_password_for_test()).await;
+        let _hold = freeze();
+        let (mut server, mark) = start_a_paused_round(&site, MaintenanceLock::default()).await;
+        assert!(sets(&site).is_empty(), "組を取っている途中でない");
+
+        let response = crate::router(app.clone())
+            .oneshot(
+                Request::builder()
+                    .method(Method::PUT)
+                    .uri("/backup/settings/local")
+                    .header(header::COOKIE, &cookie)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(axum::body::Body::from(r#"{"hour":5}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            crate::backup::controls::read(&controls_file).unwrap().hour,
+            5
+        );
+
+        // 止めていた回を先へ進めると、その組は取れる（同じ予定の仕事のまま）
+        finish_the_paused_round(&mut server, &mark).await;
+        assert!(!server.task.is_finished(), "予定の仕事が起き直した");
+        let taken = sets(&site);
+        assert_eq!(taken.len(), 1);
+        assert_eq!(taken[0].manifest.kind, SetKind::Full);
+        assert_eq!(site.calls("pg_basebackup").len(), 1);
+        assert_eq!(site.status().last_failure, None);
+    }
+
     // Scenario: 更新の途中の印がある間は取らない
     #[tokio::test]
     async fn st30_sched_update_mark_holds_the_round() {
@@ -3647,6 +3835,69 @@ mod status {
         assert_eq!(status["last_failure"], Value::Null);
         assert_eq!(status["retention_skipped"], Value::Null);
         assert_eq!(status["chosen_unavailable"], Value::Null);
+    }
+
+    // Scenario: 状態の口に、次の予定の時刻が出る
+    #[tokio::test]
+    async fn ch45_status_endpoint_reports_next_due() {
+        let site = Site::new().await;
+        let status = read(&app_of(&site, site.pool.clone())).await;
+        assert_eq!(status["local"]["enabled"], true);
+        assert!(status["local"]["next_due"].is_string());
+    }
+
+    // Scenario: 切っている間は、次の予定の時刻が空で、切った時刻が出る
+    #[tokio::test]
+    async fn ch45_status_endpoint_reports_disabled_times() {
+        let site = Site::new().await;
+        let mut controls = crate::backup::controls::Controls::default();
+        controls.local.enabled = false;
+        controls.local.off_since = Some("2026-11-30T00:00:00Z".parse().unwrap());
+        controls.offsite.enabled = false;
+        controls.offsite.off_since = controls.local.off_since;
+        crate::backup::controls::write(&site.config().controls_file(), &controls).unwrap();
+        let status = read(&app_of(&site, site.pool.clone())).await;
+        assert_eq!(status["local"]["enabled"], false);
+        assert_eq!(status["local"]["next_due"], Value::Null);
+        assert_eq!(status["local"]["off_since"], "2026-11-30T00:00:00Z");
+        assert_eq!(status["offsite"]["enabled"], false);
+        assert_eq!(status["offsite"]["off_since"], "2026-11-30T00:00:00Z");
+    }
+
+    // Scenario: 保持だけの回の結果が状態に出る
+    #[tokio::test]
+    async fn ch45_status_endpoint_reports_retention_only_result() {
+        let site = Site::new().await;
+        fs::create_dir_all(site.config().status_file().parent().unwrap()).unwrap();
+        fs::write(
+            site.config().status_file(),
+            json!({
+                "last_retention_only": {
+                    "at": "2026-11-30T02:00:00Z",
+                    "deleted": 3,
+                    "reason": null
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let status = read(&app_of(&site, site.pool.clone())).await;
+        assert_eq!(status["local"]["last_retention_only"]["deleted"], 3);
+        assert_eq!(
+            status["local"]["last_retention_only"]["reason"],
+            Value::Null
+        );
+    }
+
+    // Scenario: 今すぐの求めを待っている間は、状態にそう出る
+    #[tokio::test]
+    async fn ch45_status_endpoint_reports_now_pending() {
+        let site = Site::new().await;
+        let app = app_of(&site, site.pool.clone());
+        let _guard = app.backup_now.try_start().unwrap();
+        let status = read(&app).await;
+        assert_eq!(status["local"]["taking"], Value::Null);
+        assert_eq!(status["local"]["now_pending"], true);
     }
 
     /// 組のフォルダの中の全部のファイルの大きさの和。

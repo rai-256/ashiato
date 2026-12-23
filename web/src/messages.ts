@@ -77,6 +77,26 @@ const ja = {
       title: "バックアップの状態を読めません",
       body: (): string => "サーバのバックアップの設定か状態の記録を確かめてください",
     },
+    backup_off: {
+      title: "拠点内のバックアップを切っています",
+      body: (at: string | null): string => `${at ?? ""} から取っていません。設定のバックアップで入れ直せます`,
+    },
+    backup_off_long: {
+      title: "拠点内のバックアップを切っています",
+      body: (at: string | null): string => `${at ?? ""} から取っていません。設定のバックアップで入れ直せます`,
+    },
+    offsite_off: {
+      title: "拠点外へのバックアップを切っています",
+      body: (at: string | null): string => `${at ?? ""} から送っていません。設定のバックアップで入れ直せます`,
+    },
+    offsite_off_long: {
+      title: "拠点外へのバックアップを切っています",
+      body: (at: string | null): string => `${at ?? ""} から送っていません。設定のバックアップで入れ直せます`,
+    },
+    offsite_no_source: {
+      title: "拠点外へ送る新しい写しがありません",
+      body: (at: string | null): string => `拠点内のバックアップを ${at ?? ""} から切っているので、拠点外へ送る写しが増えません`,
+    },
   },
 
   /** S-7 設定（SettingsView.tsx。ST33 / design D13）。文面は仮（D13 の反転条件） */
@@ -125,6 +145,22 @@ const ja = {
     ready: "合言葉が一致しています。",
     confirmGo: "書き出す",
     next: "ほかの設定は、ここに足していきます。",
+    backup: {
+      title: "バックアップ", loading: "バックアップの状態を読み込み中…", tabs: "バックアップの種類", local: "拠点内", offsite: "拠点外",
+      localNever: "まだ取れていません", offsiteNever: "まだ送れていません", offsiteUnconfigured: "設定されていません", noSource: "拠点内を切っているので、送る新しい写しがありません",
+      localLast: (at: string, kind: string): string => `最後に取れた ${at}（${kind}）`, offsiteLast: (at: string, kind: string): string => `最後に送れた ${at} の${kind}`, next: (at: string): string => `・次 ${at}`, taking: "・取っています", incremental: "増分", full: "完全",
+      enabled: "入切", localEnabled: "拠点内のバックアップを入れる", offsiteEnabled: "拠点外へのバックアップを入れる", disabled: "切っています", disabledSince: (at: string): string => `切っています（${at} から）`,
+      frequency: "増分の頻度", daily: "毎日", every12h: "12時間ごと", every6h: "6時間ごと", hour: "始まりの時刻", weekday: "完全の曜日", days: { sun: "日曜", mon: "月曜", tue: "火曜", wed: "水曜", thu: "木曜", fri: "金曜", sat: "土曜" }, encrypt: "暗号化",
+      keyCommand: "拠点外へ送るには、PC で ashiato-setup.exe offsite-key new を走らせて暗号化の鍵を作ってください。", place: "置き場", defaultPlace: "既定の置き場", url: "保管先の URL", restPassword: "rest-server のパスワード", passwordSaved: "保存済み（変えるときだけ入れる）", keyFingerprint: (fingerprint: string): string => `暗号化の鍵の指紋: ${fingerprint}`,
+      takeNow: "今すぐ取る", sendNow: "今すぐ送る", save: "保存", cancel: "やめる", passwordRequired: "この変更にはログインのパスワードが要ります", loginPassword: "ログインのパスワード", saved: "保存しました。次の回から効きます", wrongPassword: "パスワードが違います", invalidUrl: "送り先の形が違います", noKey: "暗号化の鍵がありません", notSaved: "保存できませんでした。設定は変わっていません", busy: "いまは別のバックアップを取っています", loadFailed: "バックアップの設定を読み込めませんでした", controlsUnreadable: "予定と入切の設定を読めません。いまは予定の回を取っていません。下は既定の値です。保存し直すと、拠点内・拠点外とも表示の値で書き直します", driveFilesystem: "権限を付けられないファイルシステム", driveNetwork: "ネットワークのドライブ", driveUnreadable: "読めません", waitAndRetry: "しばらく待ってから試してください",
+      placeUnusable: (reason: string): string => {
+        const reasons: Record<string, string> = { permissions: "権限を付けられません", not_empty: "ashiato のものでない中身があります", owner: "持ち主が違います", network: "ネットワークのドライブ", not_ready: "読めません", invalid: "置き場の指定が違います" };
+        return `このドライブは置き場に使えません（${reasons[reason] ?? "理由が分かりません"}）`;
+      },
+      sameDrive: "同じドライブです。ドライブの故障は守りません", retainedPlace: (place: string): string => `前の置き場 ${place} に組が残っています。要らなければ手で消してください`, retainedRepository: (url: string): string => `元の保管庫 ${url} が残っています。要らなければ機器で手で消してください`, cleanup: "片付けた",
+      statusLine: (label: string, line: string): string => `${label}: ${line}`, kindExternal: "・外付け", kindNetwork: "・ネットワーク",
+      drive: (name: string, filesystem: string, free: number, total: number, kind: string): string => `${name}（${filesystem}・空き ${free} GB / ${total} GB${kind}）`,
+    },
     update: {
       title: "更新の確認",
       enabledAvailable: "有効・新しい版あり",

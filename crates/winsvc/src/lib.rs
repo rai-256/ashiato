@@ -4,6 +4,10 @@
 
 mod credential;
 pub use credential::{read_offsite_key, write_offsite_key};
+mod filesystem;
+pub use filesystem::{
+    create_secure_directory_tree, logical_drives, read_directory_security, DriveInfo,
+};
 
 use std::ffi::OsString;
 use std::sync::{Arc, OnceLock};

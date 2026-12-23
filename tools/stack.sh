@@ -106,6 +106,7 @@ if [ "${STACK_RESET:-}" = "1" ]; then export MIGRATE_BACKUP=off
 else export PG_DUMP="${PG_DUMP:-$PWD/tools/pg_dump-docker.sh}"; fi
 # 毎日と毎週のバックアップ（ST30）は、開発と確認バッチの DB では取らない（手元に写しの道具と役割が無い）
 export ASHIATO_BACKUP=off
+export ASHIATO_BACKUP_TEST_DRIVES='[{"name":"C:","filesystem":"NTFS","total_bytes":100000000000,"free_bytes":50000000000,"kind":"fixed"},{"name":"E:","filesystem":"FAT32","total_bytes":64000000000,"free_bytes":12000000000,"kind":"external"},{"name":"N:","filesystem":"NTFS","total_bytes":80000000000,"free_bytes":10000000000,"kind":"network"}]'
 echo "== 移行（所有者の接続。サーバは移行を当てない）"
 # 終了コード 3 = DB の版がこの木と合わない。作り直さずに手順を示して止まる（design D14）
 migrate_rc=0; "$server" migrate || migrate_rc=$?

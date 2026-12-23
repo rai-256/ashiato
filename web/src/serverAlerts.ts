@@ -2,8 +2,18 @@
 import { msg } from "./messages";
 import { tokyoMinute } from "./OutageBand";
 
-/** 画面が知っている種類（領域はどれも `backup`）。 */
-const KINDS = ["backup_stale", "backup_chosen_unavailable", "backup_unreadable"] as const;
+/** 画面が知っている種類と、その種類が属する領域。 */
+const KINDS = ["backup_stale", "backup_chosen_unavailable", "backup_unreadable", "backup_off", "backup_off_long", "offsite_off", "offsite_off_long", "offsite_no_source"] as const;
+const DOMAINS: Record<(typeof KINDS)[number], "backup" | "offsite"> = {
+  backup_stale: "backup",
+  backup_chosen_unavailable: "backup",
+  backup_unreadable: "backup",
+  backup_off: "backup",
+  backup_off_long: "backup",
+  offsite_off: "offsite",
+  offsite_off_long: "offsite",
+  offsite_no_source: "offsite",
+};
 
 /** 帯に出すサーバの異常の 1 件。 */
 export type ServerAlertLine = { alertId: number; kind: (typeof KINDS)[number]; lastSuccessAt: string | null };
@@ -23,7 +33,7 @@ export function parseServerAlerts(body: unknown): ServerAlertLine[] | null {
     if (typeof a !== "object" || a === null) continue;
     const r = a as { alert_id?: unknown; domain?: unknown; kind?: unknown; last_success_at?: unknown };
     const kind = KINDS.find((k) => k === r.kind);
-    if (typeof r.alert_id !== "number" || r.domain !== "backup" || kind === undefined) continue;
+    if (typeof r.alert_id !== "number" || kind === undefined || r.domain !== DOMAINS[kind]) continue;
     const at = r.last_success_at;
     if (at !== null && (typeof at !== "string" || Number.isNaN(Date.parse(at)))) continue;
     lines.push({ alertId: r.alert_id, kind, lastSuccessAt: at });

@@ -20,7 +20,7 @@ pub const ACL_REFUSED: &str = "この置き場には権限を付けられない"
 const SAME_DRIVE_NOTICE: &str = "同じドライブです。ドライブの故障は守りません";
 /// `repair` は設定のファイルが無いときに走るので、前に選んでいた置き場を知らない。
 pub const REPAIR_NOTICE: &str =
-    "バックアップの置き場を選んでいた場合は、`backup-dir` で選び直してください";
+    "バックアップの置き場を選んでいた場合は、画面の設定のバックアップの節または `backup-dir` で選び直してください";
 
 /// Windows の場所の区切りごとの名前。名前の終わりの `.` と空白は Windows が落とすので落とす。
 /// `.`・`..` のような、点と空白だけの名前は `None`。
@@ -159,7 +159,7 @@ pub fn sets_acl_command(
     owner_sid: &str,
     creator: Option<&str>,
 ) -> SetupCommand {
-    replace_command(path, &sets_entries(layout, owner_sid), creator)
+    replace_command(layout, path, &sets_entries(layout, owner_sid), creator)
 }
 
 /// 印を書く（片付ける）間だけ、上がった利用者の書きを足す（継がない）。外すのは `sets_acl_command`。
@@ -172,7 +172,7 @@ pub fn sets_write_acl_command(
     let mut entries = sets_entries(layout, owner_sid).to_vec();
     // MODIFY | FILE_DELETE_CHILD（前の印を消して書き直す）
     entries.push((invoking_sid.to_owned(), 0x0013_01FF, 0));
-    replace_command(path, &entries, None)
+    replace_command(layout, path, &entries, None)
 }
 
 /// 主体・権限・子への継ぎ方。
@@ -193,10 +193,17 @@ fn sets_entries(layout: &Layout, owner_sid: &str) -> [Entry; 2] {
     ]
 }
 
-fn replace_command(path: &str, entries: &[Entry], creator: Option<&str>) -> SetupCommand {
+fn replace_command(
+    layout: &Layout,
+    path: &str,
+    entries: &[Entry],
+    creator: Option<&str>,
+) -> SetupCommand {
     // 管理者（Administrators）と SYSTEM
+    let service_sid = commands::service_sid(layout.server_service);
     let trusted_owners = ["S-1-5-32-544", "S-1-5-18"]
         .into_iter()
+        .chain(std::iter::once(service_sid.as_str()))
         .chain(creator)
         .map(quoted)
         .collect::<Vec<_>>()
@@ -746,13 +753,13 @@ mod tests {
         // 同じ 2 つの主体を、同じ権限（M = 0x1301bf・RX = 0x1200a9）で子へ継がせ、親からは受け継がない
         let apply = sets_acl_command(&layout, SETS, OWNER, None).line();
         assert!(apply.contains(&format!(
-            "::Replace('{SETS}', [string[]]@('{server}','{OWNER}'), [uint32[]]@(1245631,1179817), [uint32[]]@(3,3), [string[]]@('S-1-5-32-544','S-1-5-18'))"
+            "::Replace('{SETS}', [string[]]@('{server}','{OWNER}'), [uint32[]]@(1245631,1179817), [uint32[]]@(3,3), [string[]]@('S-1-5-32-544','S-1-5-18','{server}'))"
         )));
         assert!(apply.contains("PROTECTED_DACL_SECURITY_INFORMATION"));
         // 印を書く間だけ、上がった利用者の書き（子を消すを含み、継がない）を足す
         let write = sets_write_acl_command(&layout, SETS, OWNER, ADMIN).line();
         assert!(write.contains(&format!(
-            "[string[]]@('{server}','{OWNER}','{ADMIN}'), [uint32[]]@(1245631,1179817,1245695), [uint32[]]@(3,3,0), [string[]]@('S-1-5-32-544','S-1-5-18'))"
+            "[string[]]@('{server}','{OWNER}','{ADMIN}'), [uint32[]]@(1245631,1179817,1245695), [uint32[]]@(3,3,0), [string[]]@('S-1-5-32-544','S-1-5-18','{server}'))"
         )));
         // 場所の引用符は式を抜けない
         let quoted = sets_acl_command(&layout, "E:\\it's\u{2019}s", OWNER, None).line();
@@ -769,8 +776,9 @@ mod tests {
         // どの書き換えも持ち主を見る。この回に作った置き場だけは、作った管理者本人の持ち物も受ける
         let existing = sets_acl_command(&layout, SETS, OWNER, None).line();
         let created = sets_acl_command(&layout, SETS, OWNER, Some(ADMIN)).line();
+        let service = commands::service_sid(layout.server_service);
         assert!(created.contains(&format!(
-            "[string[]]@('S-1-5-32-544','S-1-5-18','{ADMIN}'))"
+            "[string[]]@('S-1-5-32-544','S-1-5-18','{service}','{ADMIN}'))"
         )));
         // リンクそのものを開き、リンクでなく、開いた先が渡した場所であることを見てから書き換える
         for required in [
@@ -786,6 +794,46 @@ mod tests {
         ] {
             assert!(existing.contains(required), "{required}");
         }
+    }
+
+    // Scenario: ほかの利用者が持ち主の置き場は、backup-dir で選ばない
+    #[test]
+    fn ch45_setup_trusted_owner_rejects_untrusted_and_accepts_server_service() {
+        let layout = release();
+        let command = sets_acl_command(&layout, SETS, OWNER, None).line();
+        let service = commands::service_sid(layout.server_service);
+
+        assert!(command.contains(&format!(
+            "[string[]]@('S-1-5-32-544','S-1-5-18','{service}'))"
+        )));
+        assert!(command.contains("Array.IndexOf(trustedOwners, sid) < 0"));
+        assert!(command.contains("OWNER_SECURITY_INFORMATION"));
+    }
+
+    #[test]
+    fn ch45_setup_repair_hint_mentions_backup_settings_panel() {
+        assert!(REPAIR_NOTICE.contains("画面の設定のバックアップの節"));
+    }
+
+    #[test]
+    fn ch45_setup_lifecycle_commands_never_mention_controls_json() {
+        let layout = release();
+        let mut lines = commands::repair_cleanup_commands(&layout)
+            .into_iter()
+            .map(|command| command.line())
+            .collect::<Vec<_>>();
+        lines.extend(
+            commands::uninstall_commands(&layout, std::path::Path::new(r"C:\setup.exe"))
+                .into_iter()
+                .map(|command| command.line()),
+        );
+        lines.push(commands::delayed_removal_script(
+            &layout,
+            std::path::Path::new(r"C:\ProgramData\ashiato\uninstall\setup.exe"),
+        ));
+
+        assert!(lines.iter().all(|line| !line.contains("controls.json")));
+        assert!(lines.iter().all(|line| !line.contains("controls-dev.json")));
     }
 
     #[test]

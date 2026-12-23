@@ -38,7 +38,7 @@ use super::plan::{
     clock_skip, count_kept, count_round, destination, estimate_bytes, has_room, japan_date,
     kept_chains, note_unread_places, order_mismatched, places_to_delete, previous_attempt,
     recount_jumps, retention_skip, ChosenProbe, ClockJump, Destination, Place, PlaceSets,
-    RetentionSkip, SetInfo, SetKind, SetName, DEFAULT_MARK,
+    RetentionSkip, SetInfo, SetKind, SetName, SetOrigin, DEFAULT_MARK,
 };
 use crate::purge_compaction::Clock;
 use crate::service::StopSignal;
@@ -318,6 +318,7 @@ impl BackupConfig {
         let offsite = crate::offsite::sender::SenderConfig {
             sets_dir: sets_dir.clone(),
             state_dir: state_root.clone(),
+            controls_file: super::controls::path(&state_dir, matches!(channel, Channel::Dev)),
             backup_status_file: PathBuf::new(),
             repository: get("ASHIATO_OFFSITE_URL"),
             rest_password: get("ASHIATO_OFFSITE_PASSWORD").unwrap_or_default(),
@@ -425,6 +426,11 @@ impl BackupConfig {
     /// 状態の記録（D27（仮））。
     pub fn status_file(&self) -> PathBuf {
         self.per_channel("status.json", "status-dev.json")
+    }
+
+    /// 予定と入切の記録。
+    pub fn controls_file(&self) -> PathBuf {
+        super::controls::path(&self.state_dir, matches!(self.channel, Channel::Dev))
     }
 
     /// いま書いている `.part` の場所を残すファイル（D54（仮））。
@@ -575,6 +581,9 @@ pub struct SetManifest {
     /// この組を取った置き場の印（既定の置き場は `default`）。
     #[serde(default = "default_mark")]
     pub place: String,
+    /// この組を始めた理由。古い目録は予定の回として扱う。
+    #[serde(default)]
+    pub origin: SetOrigin,
     #[serde(flatten)]
     pub files: FilesManifest,
 }
@@ -598,6 +607,7 @@ impl CompletedSet {
             taken_at: self.manifest.taken_at,
             // 組の名前でない依り先は組を指さないので、依り先なしと同じに扱う
             depends_on: self.manifest.depends_on.as_deref().and_then(SetName::parse),
+            origin: self.manifest.origin,
         }
     }
 }
@@ -706,6 +716,7 @@ fn metadata_only_set(set_dir: &Path, name: SetName) -> Option<CompletedSet> {
             depends_on: mark.depends_on,
             taken_at,
             db_manifest_sha256: String::new(),
+            origin: SetOrigin::Scheduled,
             place: mark.place,
             files: FilesManifest::default(),
         },
@@ -854,6 +865,14 @@ pub struct RetentionSkipped {
     pub reason: RetentionSkip,
 }
 
+/// 最後に走った保持だけの回（D5）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct RetentionOnly {
+    pub at: DateTime<Utc>,
+    pub deleted: u64,
+    pub reason: Option<RetentionSkip>,
+}
+
 /// 選んだ置き場で最初に取りにいった回。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChosenFirstAttempt {
@@ -878,6 +897,7 @@ pub struct StatusRecord {
     /// この通し番号より前の組には増分を積まない（戻した後の最初の組の番号。D11）。
     pub extend_floor: u64,
     pub retention_skipped: Option<RetentionSkipped>,
+    pub last_retention_only: Option<RetentionOnly>,
     /// 最後に取りにいった回（取れた回も失敗した回も）の始まりの時刻。時計の守りの前回（D18）。
     pub last_attempt: Option<DateTime<Utc>>,
     /// 時計が先へ進んだ回のうち、30 日を数え終えていないもの（D50（仮））。
@@ -978,6 +998,55 @@ pub async fn run_once(
     run_to(pool, config, destination, requested, clock).await
 }
 
+/// 拠点内を切っている間に、組を取らず保持だけを走らせる（D5）。
+/// 設定が読めないときは、入切が分からないため何もしない（D18）。
+pub async fn run_retention_only(config: &BackupConfig, started: DateTime<Utc>) -> io::Result<()> {
+    let controls = super::controls::read_or_default(&config.controls_file())?;
+    if controls.local.enabled {
+        return Ok(());
+    }
+
+    let mut status = read_status(config);
+    let owned = config.clone();
+    let scanned = blocking(move || scan_places(&owned)).await;
+    let doomed = retention(
+        config,
+        &mut status,
+        scanned,
+        config.destination(false).place,
+        started,
+        None,
+        true,
+    );
+    let reason = status
+        .retention_skipped
+        .as_ref()
+        .filter(|skipped| skipped.at == started)
+        .map(|skipped| skipped.reason);
+    let mut deleted = 0;
+    for (sets_dir, names) in doomed {
+        let count = names.len() as u64;
+        match blocking(move || delete_sets(&sets_dir, &names)).await {
+            Some(Ok(())) => deleted += count,
+            _ => tracing::warn!(kind = "backup_retention_failed", "古い組を消し切れない"),
+        }
+    }
+    status.last_retention_only = Some(RetentionOnly {
+        at: started,
+        deleted,
+        reason,
+    });
+    write_status(config, &status)?;
+    tracing::info!(
+        kind = "retention_only",
+        at = %started,
+        count = deleted,
+        reason = reason.map(RetentionSkip::as_str).unwrap_or("none"),
+        "保持だけの回"
+    );
+    Ok(())
+}
+
 /// 決めた置き場に 1 回の組を書き、状態の記録を書き直す。`requested` が増分でも、
 /// 同じ置き場の前の回に積めないとき（D11・D35（仮））は完全にする。
 /// どの回も時計の記録を書き（D50（仮））、取れた回と空きが足りなかった回は、続けて保持を走らせる（D12）。
@@ -987,6 +1056,26 @@ pub async fn run_to(
     config: &BackupConfig,
     destination: Destination,
     requested: SetKind,
+    clock: &Clock,
+) -> Result<CompletedSet, FailureReason> {
+    run_to_with_origin(
+        pool,
+        config,
+        destination,
+        requested,
+        SetOrigin::Scheduled,
+        clock,
+    )
+    .await
+}
+
+/// `run_to` の今すぐ版。由来が `Now` / `SendNow` の回は予定の失敗回数に入れない。
+pub async fn run_to_with_origin(
+    pool: &PgPool,
+    config: &BackupConfig,
+    destination: Destination,
+    requested: SetKind,
+    origin: SetOrigin,
     clock: &Clock,
 ) -> Result<CompletedSet, FailureReason> {
     let mut status = read_status(config);
@@ -1058,7 +1147,10 @@ pub async fn run_to(
     let holding = target.clone();
     let held = blocking(move || hold_mark(&holding)).await.flatten();
     let result = if held.is_some() {
-        take(pool, config, &target, requested, restored, &status, started).await
+        take(
+            pool, config, &target, requested, restored, &status, started, origin,
+        )
+        .await
     } else {
         Err(FailureReason::DbCopyFailed)
     };
@@ -1096,14 +1188,18 @@ pub async fn run_to(
                 at,
                 reason: *reason,
             });
-            let failures = status.failures_in(target.place);
-            failures.retain(|f| japan_date(*f) == japan_date(at));
-            failures.push(at);
+            if origin == SetOrigin::Scheduled {
+                let failures = status.failures_in(target.place);
+                failures.retain(|f| japan_date(*f) == japan_date(at));
+                failures.push(at);
+            }
             status.full_required |= *reason == FailureReason::VerifyFailed;
             tracing::warn!(kind = "backup", reason = reason.as_str(), "組を取れない");
         }
     }
-    note_attempt(&mut status, started, clock(), result.is_ok());
+    if origin == SetOrigin::Scheduled {
+        note_attempt(&mut status, started, clock(), result.is_ok());
+    }
     let taken = result.as_ref().ok().map(CompletedSet::info);
     let retain = matches!(result, Ok(_) | Err(FailureReason::NoSpace));
     // 置き場を読むことと記録を書くことは、応答の無いドライブで実行環境を塞がないよう別のスレッドで行う（code.md R47）
@@ -1374,6 +1470,7 @@ fn delete_sets(sets_dir: &Path, names: &[SetName]) -> io::Result<()> {
 
 /// 1 つの組を書く。失敗した回の置き場が印の合う置き場でなくなっていれば、書きかけを残さない
 /// （替わった先のフォルダに DB と原本の写しを置いていかない。code.md R34）。
+#[allow(clippy::too_many_arguments)]
 async fn take(
     pool: &PgPool,
     config: &BackupConfig,
@@ -1382,6 +1479,7 @@ async fn take(
     restored: bool,
     status: &StatusRecord,
     started: DateTime<Utc>,
+    origin: SetOrigin,
 ) -> Result<CompletedSet, FailureReason> {
     let mut written = None;
     let result = write_set(
@@ -1393,6 +1491,7 @@ async fn take(
         status,
         started,
         &mut written,
+        origin,
     )
     .await;
     if let (Err(_), Some(part)) = (&result, written) {
@@ -1418,6 +1517,7 @@ async fn write_set(
     status: &StatusRecord,
     started: DateTime<Utc>,
     written: &mut Option<PathBuf>,
+    origin: SetOrigin,
 ) -> Result<CompletedSet, FailureReason> {
     use FailureReason::{DbCopyFailed, ManifestUnwritable, MediaCopyFailed, VerifyFailed};
 
@@ -1770,6 +1870,7 @@ async fn write_set(
         taken_at,
         db_manifest_sha256,
         place: target.mark.clone(),
+        origin,
         files,
     };
     if let Some(key) = config.local_encryption.as_ref() {
