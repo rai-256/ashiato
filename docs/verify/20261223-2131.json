@@ -1,0 +1,216 @@
+{
+  "title": "確認バッチ 20261223-2131",
+  "subtitle": "ST27 AI（外部 AI・ローカル AI の 2 つの衛星）が、衛星向けの API から記録を読んで問いに答える",
+  "note": [
+    "選んだら一番下の「回答をコピー」を押して、セッションに貼り戻してください。通らなかったものは補足に「何が違ったか」を 1 行。",
+    "586: fresh: 通った / upgrade: 通った",
+    "起動: `./dist/verify-20261223-2131/run.sh` —— DB → サーバ（release、ビルド済み）→ 画面（build 済み）→ 偽データ（SEED=normal|max|empty）。Ctrl-C で全部止まる。",
+    "画面 `http://127.0.0.1:5180`（`WEB_PORT` で変えられる）/ API は `.env` の BIND（既定 `127.0.0.1:18787`）。port が使用中なら run.sh がその場で止まる。どの画面がどの URL かは `docs/screens.md`。",
+    "画面を開くと合言葉のログインが出る（`.env` の `WEB_PASSWORD`。`API_TOKEN` とは別の値）。読む・作り直すのは画面の合言葉でログインして（`tools/web-login.sh`）。API の合言葉は送るだけ。",
+    "スマホ・端末から届かせるなら `https://<手元の網のホスト名>:<port>`（`tailscale serve` の HTTPS。手順は `docs/network.md`）（`.env` の `ALLOWED_HOSTS`） ——  **IP ではなくホスト名**（`tailscale serve` はホスト名で振り分けるので、IP 宛は tailscale 自身が 404 を返す。実測 2026-09-16: 収集アプリが `error=server_404` を出し続けた）。",
+    "確認に使う 1 行（手順書の問いが「手順書の…を叩く」と書いているもの）—— 作り直し: `cookie=\"$(tools/web-login.sh http://127.0.0.1:18787)\"; curl -sS -H \"$cookie\" -H 'content-type: application/json' -X POST http://127.0.0.1:18787/stays/rebuild -d '{\"radius_m\":30}'`（戻すときは `100`。範囲外の値は 400 で、基準も滞在も変わらない）。 位置が変わっていないこと: `COMPOSE_PROJECT_NAME=ashiato-verify-20261223-2131 docker compose exec -T db psql -U ashiato -d ashiato -tAc \"select count(*), md5(string_agg(content_hash, ',' order by content_hash)) from core.event where logical_source='c01-location'\"`（作り直しの前後で同じ値）。",
+    "Android: `dist/verify-20261223-2131/app-debug.apk` を作った。エミュレータが無いので入れていない（手で入れる: `adb -s エミュレータ install -r dist/verify-20261223-2131/app-debug.apk`）。接続先は `~/.gradle/gradle.properties` の `ashiato.baseUrl`（`collector-android/README.md`）。",
+    "時計のずれの測り直し（`c01-clock`）: DB 1 個（ashiato-verify-20261223-0115）の直近 7 日の合計は `retry` = 0 件 / `hourly` = 0 件。hourly が 0 件なので比は出ない（数えた DB に本物の端末の測定が届いていない。偽データの DB では判定できない）",
+    "この回の DB（project `ashiato-verify-20261223-2131`）は、確認を終えても消えずに残る（次の回は別の DB に立つ。本体で消した記録も、この DB からは消えない）。消すなら: `COMPOSE_PROJECT_NAME=ashiato-verify-20261223-2131 docker compose down -v`（この回に電話が送った記録も消える）。design D13・deep.md Q6。",
+    "成果物: `dist/verify-20261223-2131/`（ashiato-server / web / app-debug.apk / run.sh）。ソースは verify ブランチの head。",
+    "使ってみる席: 回さなかった（確認バッチから席を呼ぶスイッチが切ってある）",
+    "録画: 撮っていない —— このバッチの Story（ST27）に録画のシナリオが無い"
+  ],
+  "questions": [
+    {
+      "id": "ST27-T12.1",
+      "topic": "ST27 12.1",
+      "kind": "check",
+      "question": "本人の Windows の PC（Q2 の答えの PC）で、確認バッチの準備で組んだ `ashiato-ai.exe` を置き、`ashiato-ai credential set` で「外部 AI」の資格情報を入れ、Claude Desktop の設定ファイルに `serve --server <本体の接続先>` を書いて起動し直す。Claude Desktop のツールの一覧に AI の衛星のツールが出て、`whoami` が外部 AI を返すこと（資格情報マネージャを、Claude Desktop が起動した AI の衛星から読めること。premises P8・design D3（仮））と、プロンプト `QS-1`〜`QS-10` を Claude Desktop から選べること（premises P9・design D10）と、ツールを 1 回呼んだ後に `calls.jsonl` が `serve` の出した手元のフォルダ（`%USERPROFILE%\\ashiato-ai\\`）に実際にあること（design D10。Claude Desktop がパッケージの形でも AppData の下へ移されていない）を確かめる。あわせて、Claude Desktop の設定ファイルが実際にどこにあったか（`%APPDATA%\\Claude\\` か、パッケージの `LocalCache\\Roaming\\Claude\\` か。premises P1）を書き留める。どちらかが成り立たなければ、その D の反転条件に進む",
+      "why": "ST27 の tasks.md「人間の確認待ち」。機械で代われない",
+      "context": "物理: device（本人の PC の Claude Desktop と Windows の利用者の資格情報マネージャは、CI と試験の機械では再現できない）",
+      "options": [
+        {
+          "label": "通った",
+          "detail": "手順どおりに確かめて、成り立った"
+        },
+        {
+          "label": "通らなかった",
+          "detail": "成り立たなかった。補足に何が違ったかを書く"
+        },
+        {
+          "label": "確認できない（まだ）",
+          "detail": "実データや期日が要る。持ち越しの一覧に残る（見られるようになったら操作盤で「次の確認に入れる」）"
+        }
+      ]
+    },
+    {
+      "id": "ST27-T12.2",
+      "topic": "ST27 12.2",
+      "kind": "check",
+      "question": "本人が Claude Desktop から QS-1〜QS-10 を 1 問ずつ投げ、答えを読んで 1〜5 で採点し、`record_rating` で `ratings.jsonl` に残す。あわせて、repo のある開発の PC（WSL。bash・curl・jq がある）から `tools/question-set.sh --server <本番の本体の接続先（私設網の https）>` を走らせて表を見て、点の低い問いの原因を「収集の不足」「承認していない」「渡し方」に分ける（NFR-14 の (a) と (b)。完了の判定「固定した 10 問を投げて、必要なデータ種が揃っているかが機械的に判定できる」）。採点の前後で、本番の衛星の読み出しの台帳の行の増え方（リクエストの行と記録の行）を数えて design の Risks に「10 問の量:」で始まる行として書く。まとめ方や上限のせいで答えられなかった問いがあれば、D6（仮）・D7の反転条件に進む",
+      "why": "ST27 の tasks.md「人間の確認待ち」。機械で代われない",
+      "context": "物理: realdata（10 問の答えの良し悪しと台帳の量は本人の 1 年分の記録と本人の判断にだけあり、試験の材料で再現できない）",
+      "options": [
+        {
+          "label": "通った",
+          "detail": "手順どおりに確かめて、成り立った"
+        },
+        {
+          "label": "通らなかった",
+          "detail": "成り立たなかった。補足に何が違ったかを書く"
+        },
+        {
+          "label": "確認できない（まだ）",
+          "detail": "実データや期日が要る。持ち越しの一覧に残る（見られるようになったら操作盤で「次の確認に入れる」）"
+        }
+      ]
+    },
+    {
+      "id": "ST27-T12.3",
+      "topic": "ST27 12.3",
+      "kind": "check",
+      "question": "本番の DB で、本体が位置から作った滞在（`s01-stay`・消していないもの）の最長の長さを数え、premises P10 の結果に書く。7 日を越える滞在があれば、design D8（仮）の反転条件に進む",
+      "why": "ST27 の tasks.md「人間の確認待ち」。機械で代われない",
+      "context": "物理: realdata（本番の滞在の長さは本人の DB にだけある）",
+      "options": [
+        {
+          "label": "通った",
+          "detail": "手順どおりに確かめて、成り立った"
+        },
+        {
+          "label": "通らなかった",
+          "detail": "成り立たなかった。補足に何が違ったかを書く"
+        },
+        {
+          "label": "確認できない（まだ）",
+          "detail": "実データや期日が要る。持ち越しの一覧に残る（見られるようになったら操作盤で「次の確認に入れる」）"
+        }
+      ]
+    },
+    {
+      "id": "ST27-D3",
+      "topic": "ST27 AI が決めたこと D3",
+      "kind": "check",
+      "question": "ST27: AI が仮に決めた「AI の衛星の資格情報をどこに置くか」→「Windows の資格情報マネージャに、本人が付けた名前（既定 default）ごとに置く。名前は置き場を分けるだけで役を決めない（Q4 の A）。AI のアプリの設定ファイルに書かない」。このままでよいか",
+      "why": "なぜ見てほしいか・見る所: 本人の PC で Claude Desktop から読めるか（tasks 12.1）",
+      "context": "AI が選んだ側: Windows の資格情報マネージャに、本人が付けた名前（既定 default）ごとに置く。名前は置き場を分けるだけで役を決めない（Q4 の A）。AI のアプリの設定ファイルに書かない（失わない理由: 設定ファイルの平文の写しが残らない。置き場を変えても資格情報を入れ直すだけで済む・乗っている決定: Q4）。AI のテストやレビューで正誤が決まらず、本人が見て判断できるものだけをここに出す",
+      "options": [
+        {
+          "label": "通った（このままでよい）",
+          "detail": "AI の決めたとおりでよい（台帳の仮を閉じる）"
+        },
+        {
+          "label": "通らなかった（直す）",
+          "detail": "違和感。補足に「D<n> を〜に」"
+        },
+        {
+          "label": "確認できない（まだ）",
+          "detail": "まだ見られない。仮のまま残り、次の確認バッチにも出る"
+        }
+      ]
+    },
+    {
+      "id": "ST27-D6",
+      "topic": "ST27 AI が決めたこと D6",
+      "kind": "check",
+      "question": "ST27: AI が仮に決めた「道具の形と、量の多い種類の期間の上限」→「写すツールとまとめるツールの 2 層。location・window・browser-history・app-usage・search-watch の生の記録は 7 日、PC と携帯のアプリとサイトのまとめは 31 日、ほかは 366 日まで」。このままでよいか",
+      "why": "なぜ見てほしいか・見る所: 確認バッチで 10 問を投げて答えられない問いがあるか（tasks 12.2）",
+      "context": "AI が選んだ側: 写すツールとまとめるツールの 2 層。location・window・browser-history・app-usage・search-watch の生の記録は 7 日、PC と携帯のアプリとサイトのまとめは 31 日、ほかは 366 日まで（失わない理由: 消せない台帳に 1 問ごとに数十万行が積み上がるのを避ける。道具は AI の衛星の中だけで作り直せる）。AI のテストやレビューで正誤が決まらず、本人が見て判断できるものだけをここに出す",
+      "options": [
+        {
+          "label": "通った（このままでよい）",
+          "detail": "AI の決めたとおりでよい（台帳の仮を閉じる）"
+        },
+        {
+          "label": "通らなかった（直す）",
+          "detail": "違和感。補足に「D<n> を〜に」"
+        },
+        {
+          "label": "確認できない（まだ）",
+          "detail": "まだ見られない。仮のまま残り、次の確認バッチにも出る"
+        }
+      ]
+    },
+    {
+      "id": "ST27-D11",
+      "topic": "ST27 AI が決めたこと D11",
+      "kind": "check",
+      "question": "ST27: AI が仮に決めた「NFR-14 の (a) をどこで判定するか」→「本体の内部の API GET /question-set（画面のログイン）と tools/question-set.sh。線は直近 365 日に 1 件以上。画面には足さない」。このままでよいか",
+      "why": "なぜ見てほしいか・見る所: QS-8 の全収集ソースの写し方と 365 日の線",
+      "context": "AI が選んだ側: 本体の内部の API GET /question-set（画面のログイン）と tools/question-set.sh。線は直近 365 日に 1 件以上。画面には足さない（失わない理由: 記録から毎回計算し直すので何も残さず消さない。線を変えても計算し直せば戻る）。AI のテストやレビューで正誤が決まらず、本人が見て判断できるものだけをここに出す",
+      "options": [
+        {
+          "label": "通った（このままでよい）",
+          "detail": "AI の決めたとおりでよい（台帳の仮を閉じる）"
+        },
+        {
+          "label": "通らなかった（直す）",
+          "detail": "違和感。補足に「D<n> を〜に」"
+        },
+        {
+          "label": "確認できない（まだ）",
+          "detail": "まだ見られない。仮のまま残り、次の確認バッチにも出る"
+        }
+      ]
+    },
+    {
+      "id": "ST27-D8",
+      "topic": "ST27 AI が決めたこと D8",
+      "kind": "check",
+      "question": "ST27: AI が仮に決めた「期間に重なる滞在を数えるために、読み始めをどれだけ前に広げるか」→「7 日前から読み、7 日以上前から続く滞在は数えていないと応答に書く」。このままでよいか",
+      "why": "なぜ見てほしいか・見る所: 本番の最長の滞在が 7 日を越えないか（tasks 12.3）",
+      "context": "AI が選んだ側: 7 日前から読み、7 日以上前から続く滞在は数えていないと応答に書く（失わない理由: 何も捨てず消さない。数え落としうることを応答に書くので、AI が黙って誤った合計を言わない）。AI のテストやレビューで正誤が決まらず、本人が見て判断できるものだけをここに出す",
+      "options": [
+        {
+          "label": "通った（このままでよい）",
+          "detail": "AI の決めたとおりでよい（台帳の仮を閉じる）"
+        },
+        {
+          "label": "通らなかった（直す）",
+          "detail": "違和感。補足に「D<n> を〜に」"
+        },
+        {
+          "label": "確認できない（まだ）",
+          "detail": "まだ見られない。仮のまま残り、次の確認バッチにも出る"
+        }
+      ]
+    },
+    {
+      "id": "ST27-D17",
+      "topic": "ST27 AI が決めたこと D17",
+      "kind": "check",
+      "question": "ST27: AI が仮に決めた「手元のログと採点を PC のどこに置くか」→「Windows では %USERPROFILE%\\ashiato-ai。AppData の下に置かない」。このままでよいか",
+      "why": "なぜ見てほしいか・見る所: 確認バッチで、実際にこのフォルダに書かれているか",
+      "context": "AI が選んだ側: Windows では %USERPROFILE%\\ashiato-ai。AppData の下に置かない（失わない理由: Claude Desktop の入れ直しで、過去の採点とログが消えない）。AI のテストやレビューで正誤が決まらず、本人が見て判断できるものだけをここに出す",
+      "options": [
+        {
+          "label": "通った（このままでよい）",
+          "detail": "AI の決めたとおりでよい（台帳の仮を閉じる）"
+        },
+        {
+          "label": "通らなかった（直す）",
+          "detail": "違和感。補足に「D<n> を〜に」"
+        },
+        {
+          "label": "確認できない（まだ）",
+          "detail": "まだ見られない。仮のまま残り、次の確認バッチにも出る"
+        }
+      ]
+    },
+    {
+      "id": "ST27-F",
+      "topic": "ST27 違和感",
+      "kind": "check",
+      "question": "ST27「AI（外部 AI・ローカル AI の 2 つの衛星）が、衛星向けの API から記録を読んで問いに答える」の説明（下）と、触った画面と動きは合っていたか。違和感は無かったか（あれば補足に「何が・どこで」）",
+      "why": "正しさは機械のテストが持つ。人間にしか分からないのは「使ってみてどうか」と、作られた製品の振る舞いが分かるかだけ",
+      "context": "合意したときから変わった仕様: design.md / proposal.md / specs/ai-access/spec.md / tasks.md\n合意を引き継いだ: D3, Q4（本人の答えと仮の決定を写した）\n仕様書の要点がいまの仕様とずれている（5 件。例: impact.evidence[E2]: quote が tools/check-unsafe-scope.sh:10 の近く（前後 10 行）に無い —— 読んだ実物から引く）\n記録だけ —— AI が決めたこと・答えで直したこと（5 件。本人の承認ではない。答えは要らない。この問いに「通った」と答えても、この一覧を承認したことにはならない。変えたいものがあれば、この問いを「通らなかった」にして補足に「D<n> を〜に」と書く）:\n- D2（仮）AI の衛星を公開の配布物とインストーラに入れるか →「別の crate にし、配布物とインストーラに入れない（本人の PC へは確認バッチの準備で渡す）」（失わない理由: 配布物の許諾の一覧と配布の道具が変わらず、後から入れても AI の衛星の振る舞いは変わらない）\n- D4（仮）MCP の部品（SDK）を依存に足すか →「足さず、AI の衛星が使う範囲の JSON-RPC を自前で書く」（失わない理由: 依存と脆弱性の検査の対象が増えない。SDK に差し替えても AI のアプリから見た振る舞いは変わらない）\n- D13（仮）AI の衛星の道具の形に版の約束をするか →「しない（公開の契約にしない）」（失わない理由: 道具を使うのは本人の AI だけで、AI は会話のたびに説明を読み直すので壊れる相手がいない）\n- D16（仮）続きの呼び出しで、AI に何を渡したかをどこまで残すか →「続きの行に、元の引数と何件目からかを残す。記録の中身は残さない」（失わない理由: 続きで渡した分も、どの呼び出しの何件目からかを後から引ける（残さなかった分は後から作れない）・乗っている決定: D7）\n- Q4 「ローカル AI の資格情報の取り違え」を推奨と違う答えにし、仕様をそれに合わせて直した（GO 資料は推奨の答えで書いた形で読んだ。出所: st27-ai-satellite/deep.md）\n確かめたこと・残るリスク（GO の合意で受けたもの。聞き直さない・答えは要らない）:\ncode-verify: 結論: 申告と実測が一致（手 7 の訂正 2 件はどちらも壊すと落ちた。新しい指摘 0 件）\n見た範囲: 手 7 のみ。`plan_fix.py pending` の 1.1・10.1 について、守る振る舞いをコード側で壊して新しい入口を走らせ（rc=1）、戻して `git status --porcelain`・`git diff` が壊す前と同じこと・rc=0 を確かめた\n見ていない範囲: 手 1〜6（この呼ばれ方では行わない）。1.1 の本物の資格情報マネージャでの実行と 10.1 の CI の Windows の job の実走（Windows の実機・GitHub Actions）\nsecurity-review: 結論: 指摘あり（review/code.md を読む）\n見た範囲: 端末・画面 → `GET /question-set`（`api_router` の `route_layer(access_log::middleware)` の内側。`crates/server/src/lib.rs:5323`・`access_log.rs:273-345`）→ 認証なし 401・API の合言葉 403・衛星の資格情報 403・ログインの印で 200（真偽だけで件数・時刻なし）（4）\n見ていない範囲: Windows の実機（資格情報マネージャの読み書き・`%USERPROFILE%\\ashiato-ai` の ACL）、Claude Desktop が `inputSchema` の外の引数を送るかどうか、BouncyCastle 1.85 の中身（版の上げだけを見た）\n[NOTE] 機械が承認した検証コマンドの訂正: 1.1: `bash -c 'scripts/quiet-run ct -- cargo test -p ashiato-winsvc && test \"$(grep -c \"fn st27_cred_\" crates/winsvc/src/credential.rs)\" -ge 1'` → `./tools/check-winsvc-credential-test.sh`（2026-12-22。plan-corrections.md）\n[NOTE] 機械が承認した検証コマンドの訂正: 10.1: `bash -c 'grep -q \"cargo test -p ashiato-winsvc --lib st27_cred_\" .github/workflows/ci.yml && grep -q \"cargo test -p ashiato-ai-satellite\" .github/workflows/ci.yml && grep -q \"ashiato-ai-satellite.*x86_64-pc-windows-gnu\\|x86_64-pc-windows-gnu.*ashiato-ai-satellite\" .github/workflows/ci.yml && grep -q \"crates/ai-satellite\" .github/workflows/ci.yml'` → `tools/check-st27-task-10.sh`（2026-12-23。plan-corrections.md）\n[NOTE] 機械が承認した検証コマンドの訂正: 11.1: `bash -c 'set -a; [ -f .env ] && . ./.env; set +a; cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && scripts/quiet-run all -- cargo test --workspace'` → `tools/check-workspace.sh`（2026-12-23。plan-corrections.md）\n[NOTE] 機械が承認した検証コマンドの訂正: 1.1: `./tools/check-winsvc-credential-test.sh` → `./tools/check-winsvc-credential.sh`（2026-12-23。plan-corrections.md）\n[NOTE] 機械が承認した検証コマンドの訂正: 10.1: `tools/check-st27-task-10.sh` → `tools/check-ci-ai-satellite.py`（2026-12-23。plan-corrections.md）\n残るリスク: 外部 AI に渡った記録は戻らない\n残るリスク: 分けて呼べば上限を越えた分も台帳に積む（IMP-01）\n残るリスク: 採点は PC を失うと戻らない（IMP-02）\n録画 ▶ 動画なし（この Story の録画のシナリオが無い）。起動して触って確かめる",
+      "options": [
+        {
+          "label": "通った",
+          "detail": "違和感なし"
+        },
+        {
+          "label": "通らなかった",
+          "detail": "違和感あり。補足に何が・どこで"
+        }
+      ],
+      "doc": "docs/briefs/verify-20261223-2131/ST27-spec.html"
+    }
+  ]
+}
