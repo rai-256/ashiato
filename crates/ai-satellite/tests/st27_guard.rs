@@ -1,0 +1,647 @@
+// SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-ashiato-play-services
+//! 指摘（review/code.md）で直した守りの試験。1 本ずつ、直しを外すと落ちる。
+#![allow(clippy::unwrap_used)]
+
+mod support;
+
+use ashiato_ai_satellite::{connect, connect_with_state_dir, SatelliteSession};
+use serde_json::{json, Value};
+use std::io::Write as _;
+use std::path::Path;
+use std::process::{Command, Output, Stdio};
+use support::{server, server_responses, TestServer};
+
+const CREDENTIAL: &str = "sat_TESTVALUE_GUARD_0001"; // gitleaks:allow
+
+fn me() -> Value {
+    json!({"satellite":{"id":"ashiato.ai-external","name":"外部 AI"},"api_versions":[]})
+}
+
+/// 1 回目に `me`、続けて `bodies` を順に返す本体。
+fn serving(bodies: Vec<Value>) -> TestServer {
+    let mut responses = vec![(me(), 200)];
+    responses.extend(bodies.into_iter().map(|body| (body, 200)));
+    server_responses(responses)
+}
+
+fn records(records: Vec<Value>) -> Value {
+    json!({"records":records,"next_cursor":null})
+}
+
+fn call(session: &mut SatelliteSession, name: &str, arguments: Value) -> Value {
+    session.dispatch(json!({
+        "jsonrpc":"2.0","id":1,"method":"tools/call",
+        "params":{"name":name,"arguments":arguments}
+    }))["result"]
+        .clone()
+}
+
+fn text(result: &Value) -> &str {
+    result["content"][0]["text"].as_str().unwrap()
+}
+
+fn calls(state: &Path) -> Vec<Value> {
+    std::fs::read_to_string(state.join("calls.jsonl"))
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect()
+}
+
+fn serve(server: &str, envs: &[(&str, &str)], input: &str) -> Output {
+    let dir = tempfile::tempdir().unwrap();
+    // Windows では置き場が PC に 1 つなので、試験ごとに名前を分ける
+    let name = format!("st27-guard-{}", envs.len());
+    ashiato_ai_satellite::credential_set(Some(dir.path()), &name, CREDENTIAL).unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_ashiato-ai"))
+        .args(["serve", "--server", server, "--credential-name", &name])
+        .arg("--config-dir")
+        .arg(dir.path())
+        .arg("--state-dir")
+        .arg(dir.path().join("state"))
+        .envs(envs.iter().copied())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let _ = child.stdin.take().unwrap().write_all(input.as_bytes());
+    let output = child.wait_with_output().unwrap();
+    ashiato_ai_satellite::credential_clear(Some(dir.path()), &name).unwrap();
+    output
+}
+
+// ---- 起動と資格情報
+
+#[test]
+fn st27_guard_serve_ignores_proxy_and_keeps_credential_off_stderr() {
+    // 閉じた番号のプロキシ。環境変数を読むと本体に届かず、起動に失敗する
+    let proxy = {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        format!("http://{}", listener.local_addr().unwrap())
+    };
+    let test_server = server(me(), 200);
+    let output = serve(
+        &test_server.url,
+        &[
+            ("HTTP_PROXY", &proxy),
+            ("http_proxy", &proxy),
+            ("ALL_PROXY", &proxy),
+            ("NO_PROXY", ""),
+            ("no_proxy", ""),
+        ],
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}\n",
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    assert!(stderr.contains("手元のフォルダ"), "{stderr}");
+    assert!(!stderr.contains(CREDENTIAL), "標準エラーに資格情報がある");
+    assert!(!String::from_utf8_lossy(&output.stdout).contains(CREDENTIAL));
+}
+
+#[test]
+fn st27_guard_empty_credential_is_rejected_and_keeps_the_old_value() {
+    let dir = tempfile::tempdir().unwrap();
+    let name = "st27-guard-empty";
+    ashiato_ai_satellite::credential_set(Some(dir.path()), name, CREDENTIAL).unwrap();
+    for input in ["", "\n", "  \t \n"] {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_ashiato-ai"))
+            .args(["credential", "set", "--credential-name", name])
+            .arg("--config-dir")
+            .arg(dir.path())
+            .stdin(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(input.as_bytes())
+            .unwrap();
+        assert!(!child.wait().unwrap().success(), "{input:?}");
+        assert_eq!(
+            ashiato_ai_satellite::credential_read(Some(dir.path()), name).unwrap(),
+            Some(CREDENTIAL.to_owned())
+        );
+    }
+    ashiato_ai_satellite::credential_clear(Some(dir.path()), name).unwrap();
+}
+
+// ---- JSON-RPC の配列
+
+#[test]
+fn st27_guard_batch_answers_follow_json_rpc() {
+    let test_server = server(me(), 200);
+    let mut session = connect(&test_server.url, CREDENTIAL).unwrap();
+    let ping = json!({"jsonrpc":"2.0","id":7,"method":"ping"});
+    let notification = json!({"jsonrpc":"2.0","method":"notifications/initialized"});
+
+    let answers = session.dispatch(json!([ping, notification, [ping], 1]));
+    let answers = answers.as_array().unwrap();
+    assert_eq!(answers.len(), 3);
+    assert_eq!(answers[0]["id"], 7);
+    for refused in &answers[1..] {
+        assert_eq!(refused["error"]["code"], -32600);
+        assert_eq!(refused["id"], Value::Null);
+    }
+    assert_eq!(session.dispatch(json!([]))["error"]["code"], -32600);
+    assert_eq!(session.dispatch(json!(1))["error"]["code"], -32600);
+    assert_eq!(session.dispatch(json!([notification])), Value::Null);
+}
+
+#[test]
+fn st27_guard_notification_only_batch_writes_no_line() {
+    let test_server = server(me(), 200);
+    let output = serve(
+        &test_server.url,
+        &[],
+        "[{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}]\n{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"ping\"}\n",
+    );
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let lines: Vec<_> = stdout.lines().collect();
+    assert_eq!(lines.len(), 1, "{stdout}");
+    assert_eq!(serde_json::from_str::<Value>(lines[0]).unwrap()["id"], 9);
+}
+
+// ---- 引数
+
+#[test]
+fn st27_guard_every_tool_answer_text_names_the_role() {
+    let test_server = serving(vec![records(vec![])]);
+    let mut session = connect(&test_server.url, CREDENTIAL).unwrap();
+    let ok = call(
+        &mut session,
+        "read_records",
+        json!({"kind":"stay","from":"2026-11-10"}),
+    );
+    assert_eq!(ok["isError"], false);
+    assert!(text(&ok).contains("外部 AI として読んだ"));
+    let error = call(&mut session, "read_records", json!({"kind":"stay"}));
+    assert_eq!(error["isError"], true);
+    assert!(text(&error).contains("外部 AI として読んだ"));
+}
+
+#[test]
+// Scenario: 決めた形でない引数は、本体にリクエストを出さずに断る
+fn st27_guard_malformed_arguments_are_refused_without_a_request() {
+    let test_server = server(me(), 200);
+    let state = tempfile::tempdir().unwrap();
+    let mut session = connect_with_state_dir(&test_server.url, CREDENTIAL, state.path()).unwrap();
+    for (name, arguments) in [
+        ("place_time", json!({"from":"2026-11-01","to":20261130})),
+        ("place_time", json!({"from":20261101})),
+        ("stay_places", json!({"from":"2026-11-01","to":{}})),
+        ("stay_places", json!({"from":"2026-11-01","next_page":1})),
+        ("place_periods", json!({"next_page":1})),
+        (
+            "read_records",
+            json!({"kind":"stay","from":"2026-11-01","next_page":["x"]}),
+        ),
+        (
+            "read_records",
+            json!({"kind":"stay","from":"2026-11-01","note":"x"}),
+        ),
+        ("read_records", json!({"kind":"stays","from":"2026-11-01"})),
+        ("day", json!({"from":"2026-11-01","to":"2026-11-02"})),
+        ("whoami", json!({"as":"local"})),
+        ("whoami", json!("x")),
+    ] {
+        let result = call(&mut session, name, arguments.clone());
+        assert_eq!(result["isError"], true, "{name} {arguments}");
+        // 本体へ出して届かなかったエラーではなく、出す前に断っている
+        let line = calls(state.path()).pop().unwrap();
+        assert_eq!(line["result"], "invalid_arguments", "{name} {arguments}");
+        assert_eq!(line["requests"], json!([]), "{name} {arguments}");
+    }
+    assert_eq!(test_server.requests.join().unwrap().len(), 1);
+}
+
+#[test]
+fn st27_guard_null_optional_arguments_are_treated_as_absent() {
+    let test_server = serving(vec![json!({"stays":[],"next_cursor":null})]);
+    let mut session = connect(&test_server.url, CREDENTIAL).unwrap();
+    let result = call(
+        &mut session,
+        "stay_places",
+        json!({"from":"2026-11-10","to":null,"next_page":null}),
+    );
+    assert_eq!(result["isError"], false);
+}
+
+#[test]
+fn st27_guard_period_limits_hold_at_the_exact_boundary() {
+    // (ツール, 種類, 上限の日数, 上限ちょうどで本体へ出すリクエストの数)
+    for (name, kind, days, requests) in [
+        ("read_records", Some("subjective"), 366, 1),
+        ("read_records", Some("location"), 7, 1),
+        ("stay_places", None, 366, 1),
+        ("place_time", None, 366, 2),
+        ("phone_app_time", None, 31, 1),
+        ("pc_app_time", None, 31, 1),
+        ("site_visits", None, 31, 1),
+    ] {
+        let empty = json!({"records":[],"stays":[],"next_cursor":null});
+        let test_server = serving(vec![empty; requests]);
+        let mut session = connect(&test_server.url, CREDENTIAL).unwrap();
+        let from = chrono::DateTime::parse_from_rfc3339("2025-01-01T00:00:00+09:00").unwrap();
+        let limit = from + chrono::Duration::days(days);
+        let arguments = |to: chrono::DateTime<chrono::FixedOffset>| {
+            let mut arguments = json!({"from":from.to_rfc3339(),"to":to.to_rfc3339()});
+            if let Some(kind) = kind {
+                arguments["kind"] = json!(kind);
+            }
+            arguments
+        };
+        let over = call(
+            &mut session,
+            name,
+            arguments(limit + chrono::Duration::seconds(1)),
+        );
+        assert_eq!(over["isError"], true, "{name}");
+        assert!(text(&over).contains(&days.to_string()), "{name}");
+        let exact = call(&mut session, name, arguments(limit));
+        assert_eq!(exact["isError"], false, "{name}: {exact}");
+        // 上限を越えた呼び出しは本体へ出していない
+        assert_eq!(test_server.requests.join().unwrap().len(), 1 + requests);
+    }
+}
+
+#[test]
+fn st27_guard_scores_outside_one_to_five_are_refused() {
+    let test_server = server(me(), 200);
+    let state = tempfile::tempdir().unwrap();
+    let mut session = connect_with_state_dir(&test_server.url, CREDENTIAL, state.path()).unwrap();
+    for (score, refused) in [(0, true), (1, false), (5, false), (6, true)] {
+        let result = call(
+            &mut session,
+            "record_rating",
+            json!({"question":"QS-1","answer":"x","score":score}),
+        );
+        assert_eq!(result["isError"], refused, "{score}");
+    }
+}
+
+#[test]
+fn st27_guard_schemas_explain_periods_and_list_every_kind() {
+    let list = ashiato_ai_satellite::mcp_dispatch(json!({
+        "jsonrpc":"2.0","id":1,"method":"tools/list"
+    }));
+    let tools = list["result"]["tools"].as_array().unwrap();
+    for tool in tools {
+        let properties = &tool["inputSchema"]["properties"];
+        for key in ["from", "to"] {
+            if properties.get(key).is_some() {
+                assert!(
+                    properties[key]["description"]
+                        .as_str()
+                        .is_some_and(|text| text.contains("YYYY-MM-DD")),
+                    "{} の {key}",
+                    tool["name"]
+                );
+            }
+        }
+        if let Some(to) = properties.get("to") {
+            let description = to["description"].as_str().unwrap();
+            assert!(description.contains("その日の終わりまで含む"));
+            assert!(description.contains("その時刻を含まない"));
+            assert!(tool["description"].as_str().unwrap().contains("日まで"));
+        }
+    }
+    // 種類の一覧は、本体の移行が入れる種類（欄だけの印を除く）と同じ
+    let migration = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../migrations/202612031200_satellite_kinds.sql"),
+    )
+    .unwrap();
+    let mut expected: Vec<_> = migration
+        .lines()
+        .filter(|line| line.trim_start().starts_with('(') && line.contains("false)"))
+        .map(|line| line.split('\'').nth(1).unwrap())
+        .collect();
+    expected.sort_unstable();
+    assert_eq!(expected.len(), 16);
+    let read_records = tools
+        .iter()
+        .find(|tool| tool["name"] == "read_records")
+        .unwrap();
+    let mut kinds: Vec<_> = read_records["inputSchema"]["properties"]["kind"]["enum"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|kind| kind.as_str().unwrap())
+        .collect();
+    kinds.sort_unstable();
+    assert_eq!(kinds, expected);
+}
+
+// ---- 手元のファイル
+
+#[test]
+// Scenario: AI が引数に書いた文は、断ってもログに残らない
+fn st27_guard_log_never_keeps_text_the_ai_wrote() {
+    const PROBE: &str = "PRIVATE-PROBE 自宅";
+    let test_server = server(me(), 200);
+    let state = tempfile::tempdir().unwrap();
+    let mut session = connect_with_state_dir(&test_server.url, CREDENTIAL, state.path()).unwrap();
+    let cases = [
+        (
+            "read_records",
+            json!({"kind":"location","from":"2026-11-05","answer":PROBE}),
+        ),
+        ("read_records", json!({"kind":PROBE,"from":"2026-11-05"})),
+        ("stay_places", json!({"from":PROBE})),
+        ("place_time", json!({"from":"2026-11-05","to":PROBE})),
+        (
+            "stay_places",
+            json!({"from":"2026-11-05","next_page":PROBE}),
+        ),
+        ("place_periods", json!({"next_page":PROBE})),
+        ("day", json!({"from":[PROBE]})),
+        (
+            "record_rating",
+            json!({"question":PROBE,"answer":PROBE,"score":3}),
+        ),
+        (PROBE, json!({"from":PROBE})),
+    ];
+    let count = cases.len();
+    for (name, arguments) in cases {
+        assert_eq!(call(&mut session, name, arguments)["isError"], true);
+    }
+    let raw = std::fs::read_to_string(state.path().join("calls.jsonl")).unwrap();
+    assert!(!raw.contains("PRIVATE-PROBE"), "{raw}");
+    let lines = calls(state.path());
+    assert_eq!(lines.len(), count);
+    // 確かめられた引数は残る
+    assert_eq!(
+        lines[0]["args"],
+        json!({"kind":"location","from":"2026-11-05"})
+    );
+    assert_eq!(lines[3]["args"], json!({"from":"2026-11-05"}));
+    assert_eq!(lines[count - 1]["tool"], "unknown");
+}
+
+#[test]
+fn st27_guard_rating_is_not_saved_when_the_call_log_is_unwritable() {
+    let test_server = server(me(), 200);
+    let state = tempfile::tempdir().unwrap();
+    std::fs::create_dir(state.path().join("calls.jsonl")).unwrap();
+    let mut session = connect_with_state_dir(&test_server.url, CREDENTIAL, state.path()).unwrap();
+    let result = call(
+        &mut session,
+        "record_rating",
+        json!({"question":"QS-1","answer":"x","score":3}),
+    );
+    assert_eq!(result["isError"], true);
+    let saved = std::fs::read_to_string(state.path().join("ratings.jsonl")).unwrap_or_default();
+    assert_eq!(saved, "", "エラーを返したのに採点が残った");
+}
+
+#[cfg(unix)]
+#[test]
+fn st27_guard_loose_state_permissions_are_tightened() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let root = tempfile::tempdir().unwrap();
+    let state = root.path().join("state");
+    std::fs::create_dir(&state).unwrap();
+    let files = [state.join("calls.jsonl"), state.join("ratings.jsonl")];
+    for file in &files {
+        std::fs::write(file, "").unwrap();
+        std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o644)).unwrap();
+    }
+    std::fs::set_permissions(&state, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let test_server = server(me(), 200);
+    let mut session = connect_with_state_dir(&test_server.url, CREDENTIAL, &state).unwrap();
+    let result = call(
+        &mut session,
+        "record_rating",
+        json!({"question":"QS-1","answer":"x","score":3}),
+    );
+    assert_eq!(result["isError"], false);
+    let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode(&state), 0o700);
+    for file in &files {
+        assert_eq!(mode(file), 0o600, "{}", file.display());
+    }
+}
+
+// ---- まとめるツール
+
+fn stay(id: &str, from: &str, to: &str) -> Value {
+    json!({"id":id,"logical_source":"s01-stay","event_time":from,"end_time":null,"payload":{"end":to}})
+}
+
+#[test]
+// Scenario: 登録していない場所は場所ごとに分け、場所の分からない滞在は場所の行に入れない
+fn st27_guard_unnamed_places_stay_apart_and_unplaced_stays_are_not_a_place() {
+    let test_server = serving(vec![
+        records(vec![
+            stay("a", "2026-11-10T00:00:00Z", "2026-11-10T05:00:00Z"),
+            stay("b", "2026-11-10T05:00:00Z", "2026-11-10T08:00:00Z"),
+            stay("no-point", "2026-11-10T08:00:00Z", "2026-11-10T09:00:00Z"),
+            stay("no-answer", "2026-11-10T09:00:00Z", "2026-11-10T09:30:00Z"),
+        ]),
+        json!({"stays":[
+            {"stay_id":"a","place_kind":"unnamed","place_id":"p-a","place_name":null},
+            {"stay_id":"b","place_kind":"unnamed","place_id":"p-b","place_name":null},
+            {"stay_id":"no-point","place_kind":null,"place_id":null,"place_name":null}
+        ],"next_cursor":null}),
+    ]);
+    let mut session = connect(&test_server.url, CREDENTIAL).unwrap();
+    let result = call(&mut session, "place_time", json!({"from":"2026-11-10"}));
+    let data = &result["structuredContent"]["data"];
+    assert_eq!(
+        data["places"],
+        json!([
+            {"place_name":"名前のない場所","place_kind":"unnamed","place_id":"p-a","minutes":300,"days":1},
+            {"place_name":"名前のない場所","place_kind":"unnamed","place_id":"p-b","minutes":180,"days":1}
+        ])
+    );
+    assert_eq!(data["unplaced"], json!({"minutes":90,"days":1}));
+    assert_eq!(data["not_approved"], json!([]));
+}
+
+#[test]
+// Scenario: 場所だけが承認されていないとき、滞在の時間を場所の行の外で返す
+fn st27_guard_unapproved_place_still_returns_the_time() {
+    let test_server = server_responses(vec![
+        (me(), 200),
+        (
+            records(vec![stay(
+                "a",
+                "2026-11-10T01:00:00Z",
+                "2026-11-10T02:00:00Z",
+            )]),
+            200,
+        ),
+        (json!({"error":"not_approved"}), 403),
+    ]);
+    let mut session = connect(&test_server.url, CREDENTIAL).unwrap();
+    let result = call(&mut session, "place_time", json!({"from":"2026-11-10"}));
+    assert_eq!(result["isError"], false);
+    let data = &result["structuredContent"]["data"];
+    assert_eq!(data["places"], json!([]));
+    assert_eq!(data["unplaced"], json!({"minutes":60,"days":1}));
+    assert_eq!(data["not_approved"], json!(["place"]));
+}
+
+fn window(at: &str, payload: Value) -> Value {
+    json!({"id":at,"logical_source":"c02-window","event_time":at,"payload":payload})
+}
+
+#[test]
+// Scenario: 前の日からの離席から戻った分も、その日の PC の時間に数える
+fn st27_guard_pc_time_counts_the_return_from_an_overnight_idle() {
+    // 日本時間 11-09 23:30 にエディタ、23:50 に離席、11-10 08:00 に戻り、08:40 に別のアプリ
+    let test_server = serving(vec![records(vec![
+        window(
+            "2026-11-09T14:30:00Z",
+            json!({"kind":"foreground","app_name":"エディタ"}),
+        ),
+        window(
+            "2026-11-09T14:50:00Z",
+            json!({"kind":"idle","transition":"enter"}),
+        ),
+        window(
+            "2026-11-09T14:50:00Z",
+            json!({"kind":"idle","transition":"leave","range_end":"2026-11-09T23:00:00Z"}),
+        ),
+        window(
+            "2026-11-09T23:40:00Z",
+            json!({"kind":"foreground","app_name":"B"}),
+        ),
+    ])]);
+    let mut session = connect(&test_server.url, CREDENTIAL).unwrap();
+    let result = call(&mut session, "pc_app_time", json!({"from":"2026-11-10"}));
+    let data = &result["structuredContent"]["data"];
+    assert_eq!(data["apps"], json!([{"app_name":"エディタ","minutes":40}]));
+    assert!(data["note"].as_str().unwrap().contains("24 時間以上前"));
+    let requests = test_server.requests.join().unwrap();
+    assert!(
+        requests[1]
+            .path
+            .contains("from=2026-11-09T00%3A00%3A00%2B09%3A00"),
+        "{}",
+        requests[1].path
+    );
+}
+
+#[test]
+// 60 分の上限は、期間の始まりではなく区間の始まりから数える
+fn st27_guard_pc_time_caps_from_the_real_start_of_the_segment() {
+    let test_server = serving(vec![records(vec![
+        window(
+            "2026-11-09T14:30:00Z",
+            json!({"kind":"foreground","app_name":"A"}),
+        ),
+        window(
+            "2026-11-09T18:00:00Z",
+            json!({"kind":"foreground","app_name":"B"}),
+        ),
+    ])]);
+    let mut session = connect(&test_server.url, CREDENTIAL).unwrap();
+    let result = call(&mut session, "pc_app_time", json!({"from":"2026-11-10"}));
+    assert_eq!(
+        result["structuredContent"]["data"]["apps"],
+        json!([{"app_name":"A","minutes":30}])
+    );
+}
+
+#[test]
+fn st27_guard_day_marks_every_truncated_list() {
+    let at = |n: usize| format!("2026-11-10T{:02}:{:02}:00Z", n / 60, n % 60);
+    let stays: Vec<_> = (0..201)
+        .map(|n| stay(&format!("s{n}"), &at(n), &at(n + 1)))
+        .collect();
+    let places: Vec<_> = (0..201)
+        .map(|n| json!({"stay_id":format!("s{n}"),"place_kind":"registered","place_id":format!("p{n}"),"place_name":format!("場所{n}")}))
+        .collect();
+    let phone: Vec<_> = (0..201)
+        .map(|n| json!({"id":n,"logical_source":"c01-app-usage-rollup","event_time":"2026-11-10T15:00:00Z","payload":{"granularity":"daily","package":format!("a{n}"),"begin":"2026-11-09T15:00:00Z","total_foreground_ms":60_000}}))
+        .collect();
+    let pc: Vec<_> = (0..202)
+        .map(|n| {
+            window(
+                &at(n),
+                json!({"kind":"foreground","app_name":format!("w{n}")}),
+            )
+        })
+        .collect();
+    let sites: Vec<_> = (0..201)
+        .map(|n| json!({"id":n,"logical_source":"c02-browser-history","event_time":at(0),"payload":{"kind":"visit","url":format!("https://h{n}.example/")}}))
+        .collect();
+    let mut bodies = vec![
+        records(stays),
+        json!({"stays":places,"next_cursor":null}),
+        records(phone),
+        records(pc),
+        records(sites),
+    ];
+    bodies.extend(vec![records(vec![]); 10]);
+    let test_server = serving(bodies);
+    let mut session = connect(&test_server.url, CREDENTIAL).unwrap();
+    let result = call(&mut session, "day", json!({"from":"2026-11-10"}));
+    let data = &result["structuredContent"]["data"];
+    for list in ["places", "phone_apps", "pc_apps", "sites"] {
+        assert_eq!(data[list].as_array().unwrap().len(), 200, "{list}");
+        assert_eq!(
+            data[format!("{list}_next_page")]["remaining"],
+            true,
+            "{list}"
+        );
+    }
+}
+
+#[test]
+// Scenario: 場所ごとの期間が 200 件を越えると、続きのトークンで残りを返す
+fn st27_guard_place_periods_pages_by_two_hundred() {
+    let place = |n: usize| json!({"place_kind":"unnamed","place_id":format!("p{n:03}"),"place_name":null,"first_day":"2026-11-05","last_day":"2026-11-05","minutes":1});
+    let all = json!({"since":"2026-11-05","places":(0..450).map(place).collect::<Vec<_>>()});
+    // 2 回目の前に、1 回目の最後の場所（p199）が消える
+    let without_last = json!({"since":"2026-11-05","places":(0..450).filter(|n| *n != 199).map(place).collect::<Vec<_>>()});
+    let test_server = serving(vec![all, without_last.clone(), without_last]);
+    let state = tempfile::tempdir().unwrap();
+    let mut session = connect_with_state_dir(&test_server.url, CREDENTIAL, state.path()).unwrap();
+    let mut ids = Vec::new();
+    let mut sizes = Vec::new();
+    let mut arguments = json!({});
+    loop {
+        let result = call(&mut session, "place_periods", arguments);
+        let data = &result["structuredContent"]["data"];
+        let page = data["places"].as_array().unwrap();
+        sizes.push(page.len());
+        ids.extend(
+            page.iter()
+                .map(|place| place["place_id"].as_str().unwrap().to_owned()),
+        );
+        match data.get("next_page") {
+            Some(next) => arguments = json!({"next_page":next}),
+            None => break,
+        }
+    }
+    assert_eq!(sizes, [200, 200, 50]);
+    let expected: Vec<_> = (0..450).map(|n| format!("p{n:03}")).collect();
+    assert_eq!(ids, expected);
+    // 続きのたびに本体へ聞き直す
+    assert_eq!(test_server.requests.join().unwrap().len(), 4);
+    let offsets: Vec<_> = calls(state.path())
+        .iter()
+        .map(|line| line["args"]["offset"].clone())
+        .collect();
+    assert_eq!(offsets, [Value::Null, json!(200), json!(400)]);
+}
+
+#[test]
+fn st27_guard_place_periods_refuses_a_token_of_another_tool() {
+    let stays: Vec<_> = (0..201)
+        .map(|n| json!({"stay_id":format!("s{n}"),"place_id":"p","place_name":"x"}))
+        .collect();
+    let test_server = serving(vec![json!({"stays":stays,"next_cursor":null})]);
+    let mut session = connect(&test_server.url, CREDENTIAL).unwrap();
+    let first = call(&mut session, "stay_places", json!({"from":"2026-11-10"}));
+    let token = &first["structuredContent"]["data"]["next_page"];
+    assert!(token.is_string());
+    let result = call(&mut session, "place_periods", json!({"next_page":token}));
+    assert_eq!(result["isError"], true);
+    assert_eq!(test_server.requests.join().unwrap().len(), 2);
+}

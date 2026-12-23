@@ -25,3 +25,19 @@
 - 理由: 全体の試験には拠点外（ST31）の試験用 rest-server が要り、元のコマンドは起こさないので、手元の検証では st31_ の試験が必ず落ちる（CI は rust の job が別の段で起こす）。共通の準備（verify-env.sh）に置くと、どの Task・change の検証でも起きるので、この検査の間だけ起こして片付ける台本にした。見るもの（fmt・clippy・cargo test --workspace）は同じ
 - 実証: evidence.jsonl の 2026-12-22T22:52:01+00:00（FAIL、rc=101、ログ .superpowers/sdd/logs/20261223-075201-evidence-11.1-0-2634e4-v447s2jlu.log、HEAD 92357a3）
 - 承認: machine: evidence.jsonl 2026-12-22T23:21:01+00:00 PASS
+
+## 2026-12-23 1.1
+
+- 旧: `./tools/check-winsvc-credential-test.sh`
+- 新: `./tools/check-winsvc-credential.sh`
+- 理由: 旧い台本は Linux では組み立てだけで、資格情報を消す処理を壊しても落ちなかった（correction-review.md 1.1・review/code.md R26）。Linux では成功にしない形に直し、同じ credential.rs を OS の口の代わりの上で走らせて書く・読む・消すを見る台本に替える。本物の資格情報マネージャでの実行は CI の Windows の job（10.1）
+- 実証: evidence.jsonl の 2026-12-23T04:17:28+00:00（FAIL、rc=101、ログ .superpowers/sdd/logs/20261223-131728-evidence-1.1-0-f565b4-v1cache_1.log、HEAD b518964）
+- 承認: machine: evidence.jsonl 2026-12-23T04:18:10+00:00 PASS
+
+## 2026-12-23 10.1
+
+- 旧: `tools/check-st27-task-10.sh`
+- 新: `tools/check-ci-ai-satellite.py`
+- 理由: 旧い台本は ci.yml の run の塊と旗の書き方を読めず必ず落ちる（review/code.md R25・R37）。job ごとに run の行を読み、旗の正規表現を 2 つの crate のパスに当てる台本に替える
+- 実証: evidence.jsonl の 2026-12-23T04:17:48+00:00（FAIL、rc=1、ログ .superpowers/sdd/logs/20261223-131748-evidence-10.1-0-9d78ed-vm699_ry_.log、HEAD b518964）
+- 承認: machine: evidence.jsonl 2026-12-23T04:18:24+00:00 PASS

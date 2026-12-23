@@ -30,6 +30,16 @@ if printf '%s\n' "$question_set_output" | grep -F -- "$WEB_PASSWORD" >/dev/null;
   exit 1
 fi
 echo 'OK question-set'
+# パスワードを平文で外へ送る接続先は、読む前に断る（review/code.md R42）
+for unsafe_server in http://ashiato.example.test:8080 ashiato.example.test:8080 \
+  'http://localhost:x@ashiato.example.test' http://127.0.0.1.example.test; do
+  if refused=$(tools/question-set.sh --server "$unsafe_server" </dev/null 2>&1); then
+    echo "question-set が平文の接続先を受けた: $unsafe_server" >&2
+    exit 1
+  fi
+  grep -F '接続先が暗号化されていません' <<<"$refused" >/dev/null
+done
+echo 'OK question-set は平文の接続先を断る'
 
 echo '== ST27. 画面ログインで AI の資格情報を発行し、本物の ashiato-ai を起こす'
 satellite_json=$(curl -sSf -H "$login_header" "http://$BIND/satellites")
@@ -113,7 +123,7 @@ test "$(jq -s '[.[] | select(.id >= 1 and .id <= 10 and .result.isError != true)
 echo 'OK local no errors'
 jq -e 'select(.id == 2 and (.result.structuredContent.data.records | length) == 1 and .result.structuredContent.data.records[0].payload.note == "ST27 subjective smoke")' "$AI_OUTPUT" >/dev/null
 echo 'OK subjective'
-jq -e 'select(.id == 5 and .result.isError == false and .result.structuredContent.data.places == [{"place_name":"ST27 Office","minutes":60,"days":1}])' "$AI_OUTPUT" >/dev/null
+jq -e --arg place "$PLACE_ID" 'select(.id == 5 and .result.isError == false and .result.structuredContent.data.places == [{"place_name":"ST27 Office","place_kind":"registered","place_id":$place,"minutes":60,"days":1}])' "$AI_OUTPUT" >/dev/null
 docker compose exec -T db psql -tA -q -U ashiato -d ashiato -c \
   "SELECT count(*) FROM core.event WHERE logical_source = 's01-place' AND payload->>'name' = 'ST27 Office' AND deleted_at IS NULL;" | grep -qx '1'
 echo 'OK place'

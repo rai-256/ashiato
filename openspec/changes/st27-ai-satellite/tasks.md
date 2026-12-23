@@ -34,11 +34,12 @@
 
 - [x] 1.1 `crates/winsvc/src/credential.rs` に、名前（target）を受け取る `write_generic(target, value)`・`read_generic(target) -> Result<Option<String>, String>`・`delete_generic(target)` を足し、`write_offsite_key`・`read_offsite_key` はそれを `"ashiato/offsite-key"` で呼ぶ形にする（拠点外の鍵の振る舞いは変えない）。`delete_generic` は項目が無いとき `Ok(())`。
   Windows でだけ走る試験（`#[cfg(windows)]`。名前は `st27_cred_` で始める）: 試験だけの名前（`ashiato-ai/test-<乱数>`）で書く → 読む → 消す → 読むと `None`。CI の Windows の job で走る（Task 10）。
-  検証: `./tools/check-winsvc-credential-test.sh` rc=0（`st27_cred_` は Linux では走らない。走るのは CI の Windows の job（Task 10））/
+  検証: `./tools/check-winsvc-credential.sh` rc=0（`st27_cred_` は Linux では走らない。走るのは CI の Windows の job（Task 10））/
   `cargo clippy -p ashiato-winsvc --all-targets --target x86_64-pc-windows-gnu -- -D warnings` rc=0 /
   `tools/check-unsafe-scope.sh` rc=0
 
   （訂正 2026-12-22: 検証の入口を「bash -c 'scripts/quiet-run ct -- cargo test -p ashiato-winsvc && test "$(grep -c "fn st27_cred_" crates/winsvc/src/credential.rs)" -ge 1'」から上の入口に。受け入れ条件は変えない。理由: winsvc crate は lib.rs 全体が cfg(windows) のため Linux の本文コマンドでは Windows 限定試験が 0 本になり、verify-run が FAIL と判定する。台本は Windows では実行し、Linux では同じ Windows test binary を compile-only で確認する。 実証: evidence.jsonl 2026-12-22T10:11:08+00:00 FAIL。承認: machine: evidence.jsonl 2026-12-22T10:11:25+00:00 PASS。記録: plan-corrections.md）
+  （訂正 2026-12-23: 検証の入口を「./tools/check-winsvc-credential-test.sh」から上の入口に。受け入れ条件は変えない。理由: 旧い台本は Linux では組み立てだけで、資格情報を消す処理を壊しても落ちなかった（correction-review.md 1.1・review/code.md R26）。Linux では成功にしない形に直し、同じ credential.rs を OS の口の代わりの上で走らせて書く・読む・消すを見る台本に替える。本物の資格情報マネージャでの実行は CI の Windows の job（10.1） 実証: evidence.jsonl 2026-12-23T04:17:28+00:00 FAIL。承認: machine: evidence.jsonl 2026-12-23T04:18:10+00:00 PASS。記録: plan-corrections.md）
 ## Task 2: AI の衛星の crate・コマンド・資格情報の置き場・接続先の検査（D2（仮）・D3（仮）・D15）
 
 - [x] 2.1 `crates/ai-satellite` を workspace に足す（`Cargo.toml` の `members`。許諾と lint は workspace を継ぐ。ファイルの先頭に SPDX の見出し）。依存は `anyhow`・`serde`・`serde_json`・`chrono`・`ureq`（collector-windows と同じ機能の組）と、`cfg(windows)` で `ashiato-winsvc`。`ashiato-server` に依存しない（dev-dependencies も）。
@@ -118,10 +119,11 @@
 ## Task 10: CI の Windows の job で、資格情報マネージャと AI の衛星の単体を走らせる（D3（仮））
 
 - [x] 10.1 `.github/workflows/ci.yml` の `collector-windows-runtime` の job に `cargo test -p ashiato-winsvc --lib st27_cred_` と `cargo test -p ashiato-ai-satellite`（走った本数が 1 以上であることも確かめる。既存の step の書き方に揃える）を足し、`collector-windows` の job の Windows 向けのクロスの clippy に `-p ashiato-ai-satellite` を足す。job を走らせる旗（`windows`）の対象のパスに `crates/ai-satellite/**` と `crates/winsvc/**` を入れる。
-  検証: `tools/check-st27-task-10.sh` rc=0 /
+  検証: `tools/check-ci-ai-satellite.py` rc=0 /
   `cargo clippy -p ashiato-ai-satellite -p ashiato-winsvc --all-targets --target x86_64-pc-windows-gnu -- -D warnings` rc=0
 
   （訂正 2026-12-23: 検証の入口を「bash -c 'grep -q "cargo test -p ashiato-winsvc --lib st27_cred_" .github/workflows/ci.yml && grep -q "cargo test -p ashiato-ai-satellite" .github/workflows/ci.yml && grep -q "ashiato-ai-satellite.*x86_64-pc-windows-gnu\|x86_64-pc-windows-gnu.*ashiato-ai-satellite" .github/workflows/ci.yml && grep -q "crates/ai-satellite" .github/workflows/ci.yml'」から上の入口に。受け入れ条件は変えない。理由: 静的な CI 配線検査なのに、コマンド文字列中の cargo test を共通の実行本数判定が誤検出して rc=0 を FAIL にするため、同じ4条件をリポジトリ内の検査台本へ移す 実証: evidence.jsonl 2026-12-22T17:51:00+00:00 FAIL。承認: machine: evidence.jsonl 2026-12-22T17:51:15+00:00 PASS。記録: plan-corrections.md）
+  （訂正 2026-12-23: 検証の入口を「tools/check-st27-task-10.sh」から上の入口に。受け入れ条件は変えない。理由: 旧い台本は ci.yml の run の塊と旗の書き方を読めず必ず落ちる（review/code.md R25・R37）。job ごとに run の行を読み、旗の正規表現を 2 つの crate のパスに当てる台本に替える 実証: evidence.jsonl 2026-12-23T04:17:48+00:00 FAIL。承認: machine: evidence.jsonl 2026-12-23T04:18:24+00:00 PASS。記録: plan-corrections.md）
 ## Task 11: 全体
 
 - [x] 11.1 `cargo fmt --all -- --check`・`cargo clippy --workspace --all-targets -- -D warnings`・`cargo test --workspace`・契約と境界と許諾と SPDX の検査・Scenario の突き合わせ・縦串

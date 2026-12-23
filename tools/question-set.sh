@@ -29,6 +29,16 @@ if [[ -z $server ]]; then
   [[ $server == http://* || $server == https://* ]] || server="http://$server"
 fi
 server=${server%/}
+# パスワードとログインの印を平文で外へ送らない（ashiato-ai の接続先の検査と同じ規則。design D15）。
+# 形を丸ごと照らすので、`http://localhost:x@外` や `http://127.0.0.1.外` は通らない。スキームの無い値も curl が http で送るので断る。
+direct=()
+if [[ $server =~ ^http://(127\.0\.0\.1|localhost|\[::1\])(:[0-9]+)?$ ]]; then
+  # 環境変数のプロキシへ平文で渡さない
+  direct=(--noproxy '*')
+elif [[ $server != https://* ]]; then
+  echo '接続先が暗号化されていません。http:// は 127.0.0.1・localhost・[::1] にだけ使えます。ほかは https:// で指定してください' >&2
+  exit 2
+fi
 # 環境変数からパスワードを読まず、もし親が持っていても子プロセスへ渡さない。
 unset WEB_PASSWORD
 
@@ -47,7 +57,7 @@ cookie_file="$tmp_dir/cookie-header"
 cleanup() {
   if [[ -s $cookie_file ]]; then
     # 印は終わりに取り消す。取り消せなくても表は出ているので、終了コードは変えずに知らせる
-    curl -sS -f -o /dev/null -X DELETE -H "@$cookie_file" "$server/session" ||
+    curl "${direct[@]}" -sS -f -o /dev/null -X DELETE -H "@$cookie_file" "$server/session" ||
       echo 'ログアウトできませんでした（ログインの印は期限まで残ります）' >&2
   fi
   rm -rf "$tmp_dir"
@@ -57,7 +67,7 @@ trap cleanup EXIT
 # jq はパスワードを標準入力から読み、curl には一時ファイルを `@` で渡す。
 printf '%s\n' "$password" | jq -Rnc '{password: input}' >"$tmp_dir/login.json"
 headers="$tmp_dir/headers"
-status=$(curl -sS -D "$headers" -o /dev/null -w '%{http_code}' \
+status=$(curl "${direct[@]}" -sS -D "$headers" -o /dev/null -w '%{http_code}' \
   -H 'content-type: application/json' -X POST "$server/session" \
   --data-binary "@$tmp_dir/login.json") || {
   echo "画面に接続できません: $server" >&2
@@ -78,7 +88,7 @@ done <"$headers"
 printf 'cookie: %s\n' "$cookie" >"$cookie_file"
 
 body="$tmp_dir/question-set.json"
-curl -sS -f -H "@$cookie_file" "$server/question-set" -o "$body"
+curl "${direct[@]}" -sS -f -H "@$cookie_file" "$server/question-set" -o "$body"
 
 printf '%s\n' '問いの収集状況（直近365日）'
 jq -r '.questions[] |

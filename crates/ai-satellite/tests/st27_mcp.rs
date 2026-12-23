@@ -1834,7 +1834,7 @@ fn st27_sum_place_time_has_overlap_note() {
             200,
         ),
         (
-            serde_json::json!({"stays":[{"stay_id":stay_id,"place_id":"home","place_name":"自宅"}],"next_cursor":null}),
+            serde_json::json!({"stays":[{"stay_id":stay_id,"place_kind":"registered","place_id":"home","place_name":"自宅"}],"next_cursor":null}),
             200,
         ),
     ]);
@@ -1871,7 +1871,7 @@ fn st27_sum_day_includes_stays() {
             200,
         ),
         (
-            serde_json::json!({"stays":[{"stay_id":stay_id,"place_id":"home","place_name":"自宅"}],"next_cursor":null}),
+            serde_json::json!({"stays":[{"stay_id":stay_id,"place_kind":"registered","place_id":"home","place_name":"自宅"}],"next_cursor":null}),
             200,
         ),
         (empty("app"), 200),
@@ -1942,8 +1942,8 @@ fn st27_sum_place_time_is_available() {
         ),
         (
             serde_json::json!({"stays":[
-                {"stay_id":stay_id,"place_id":"home","place_name":"自宅"},
-                {"stay_id":cafe_id,"place_id":"cafe","place_name":"カフェ"}
+                {"stay_id":stay_id,"place_kind":"registered","place_id":"home","place_name":"自宅"},
+                {"stay_id":cafe_id,"place_kind":"registered","place_id":"cafe","place_name":"カフェ"}
             ],"next_cursor":null}),
             200,
         ),
@@ -1957,8 +1957,8 @@ fn st27_sum_place_time_is_available() {
     assert_eq!(
         result["result"]["structuredContent"]["data"]["places"],
         serde_json::json!([
-            {"place_name":"自宅","minutes":420,"days":1},
-            {"place_name":"カフェ","minutes":60,"days":1}
+            {"place_name":"自宅","place_kind":"registered","place_id":"home","minutes":420,"days":1},
+            {"place_name":"カフェ","place_kind":"registered","place_id":"cafe","minutes":60,"days":1}
         ])
     );
     let requests = test_server.requests.join().unwrap();
@@ -2280,7 +2280,7 @@ fn st27_sum_day_reports_unapproved_material() {
             200,
         ),
         (
-            serde_json::json!({"stays":[{"stay_id":stay_id,"place_id":"home","place_name":"自宅"}],"next_cursor":null}),
+            serde_json::json!({"stays":[{"stay_id":stay_id,"place_kind":"registered","place_id":"home","place_name":"自宅"}],"next_cursor":null}),
             200,
         ),
         (empty.clone(), 200),
@@ -2314,7 +2314,7 @@ fn st27_sum_day_reports_unapproved_material() {
     assert!(result["result"]["structuredContent"]["data"]["subjective"]["records"].is_null());
     assert_eq!(
         result["result"]["structuredContent"]["data"]["places"],
-        serde_json::json!([{"place_name":"自宅","minutes":60,"days":1}])
+        serde_json::json!([{"place_name":"自宅","place_kind":"registered","place_id":"home","minutes":60,"days":1}])
     );
     assert_eq!(
         result["result"]["structuredContent"]["data"]["material_counts"]["search-watch"],

@@ -6,6 +6,7 @@ use std::path::PathBuf;
 
 fn main() {
     if let Err(error) = run(std::env::args().skip(1).collect()) {
+        // log-ok: command errors never include the credential value; the credential is only passed by reference.
         eprintln!("{error:#}");
         let is_serve = std::env::args().nth(1).as_deref() == Some("serve");
         std::process::exit(if is_serve { 2 } else { 1 });

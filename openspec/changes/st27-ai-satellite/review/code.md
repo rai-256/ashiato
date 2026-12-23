@@ -295,6 +295,7 @@
   - ci.yml 自体は 10.1 の中身を持っている（:310・:368・:373・:103）。落ちているのは検証のほう
 - kind: technical
 - 提案: step は `run:` の塊ごとに（`yq` か、`run: |` の続きの行も含めて）読み、旗は `has '…'` の正規表現を取り出して、`crates/ai-satellite/src/lib.rs` と `crates/winsvc/src/credential.rs` に当てる。直したら、ci.yml:103 を狭める壊し方で rc≠0 になることを確かめる。そのうえで `plan_fix` の訂正として通し、correction-review に「落ちた」を残す（R26 も同じ扱い）。
+- 処置: fixed 10.1
 
 ## R26. 1.1 の検証は前回から変わっておらず、資格情報を消す処理を壊しても rc=0 のまま。`plan_fix.py check` は 1.1 と 10.1 で落ちる
 - 成果物: tools/check-winsvc-credential-test.sh:7（Linux では `--no-run`）/ crates/winsvc/src/credential.rs:81 / openspec/changes/st27-ai-satellite/correction-review.md
@@ -302,6 +303,7 @@
   `python3 scripts/plan_fix.py check openspec/changes/st27-ai-satellite` は rc=1 で、`[FAIL] 1.1 …: 壊しても新しいコマンドが落ちなかった` と `[FAIL] 10.1 …` を出した。`deep-answers-4.txt` の「R3・R4」の行は、壊すと落ちる検証に直して plan_fix で差し替えると決めている。1.1 は手付かずのままで、10.1 は台本を差し替えずに中身だけを書き換えている（R25）。どちらも、merge gate を通らない
 - kind: premise
 - 提案: 1.1 の完了の証跡を、CI の Windows の job で `st27_cred_` が 1 本以上走った結果に結ぶ。手元で振る舞いを確かめたいなら、`wine` で `.exe` を走らせる。Linux の台本は「組み立ての確認」と名前と出力で明示し、振る舞いの検証とは呼ばない。plan_fix で訂正を出し直し、壊して落ちる結果を correction-review に残す。
+- 処置: fixed 1.1
 
 ## R27. settle の答え R8（資格情報を標準エラーに出さない検査）が入っておらず、bin で資格情報を `eprintln!` しても検査も試験も通る
 - 成果物: tools/check-log-private.sh:269（`"/src/bin/" in p` で除外）/ crates/ai-satellite/src/bin/ashiato-ai.rs:38-41 / crates/ai-satellite/src/lib.rs:1455（標準エラーへの `writeln!`）
@@ -313,6 +315,7 @@
   3 つとも入っていない
 - kind: technical
 - 提案: 答えのとおりに入れる（運用上要る出力は `// log-ok:` で 1 か所ずつ許す）。入れたら、上と同じ `eprintln!` の壊し方で、検査と試験の両方が落ちることを確かめる。
+- 処置: fixed 2.1
 
 ## R28. settle の答え R9（Cookie を付けずに 403 を見る）が入っておらず、2 つの試験は今もログインの Cookie を付けて送る
 - 成果物: crates/server/src/st27_question_set_tests.rs:78-84（`Ctx::get` は必ず `cookie` を付ける）・:219-229（`st27_question_set_rejects_satellite_credential`）・:232-252（`st27_question_set_rejects_missing_cookie_and_api_key` の後半）
@@ -323,6 +326,7 @@
   spec の WHEN（Cookie 無し）の経路は、どの試験も観測していない
 - kind: technical
 - 提案: 答えのとおり、この 2 本だけを Cookie 無しの要求に直す（ローカル AI は `World::builtin("ashiato.ai-local")` の作り方に揃える）。
+- 処置: fixed 7.1
 
 ## R29. 指摘の直し 8 つに試験が無く、外しても全部の試験が通る（答えは「直しを外すと落ちる試験を 1 本ずつ足す」）
 - 成果物: crates/ai-satellite/src/lib.rs:322・:590・:692・:492・:628・:1431・:1107・:1426 / crates/ai-satellite/src/bin/ashiato-ai.rs:29 / crates/ai-satellite/tests/st27_mcp.rs・st27_cli.rs
@@ -339,6 +343,7 @@
   `deep-answers-4.txt` は、R14・R20・R21・R22・R23・R24 に「直しを外すと落ちる試験を 1 本ずつ」、R11 に「権限が直ることを stat で見る試験」を足すと決めている。R1（処置 fixed D5）の前回の提案も、「`content[].text` に役があることを見る試験」だった
 - kind: technical
 - 提案: 上の壊し方のそれぞれで落ちる試験を足す（プロキシの環境変数を立てて試験用のサーバに直接届くこと、配列で応答の配列が返ること、`calls.jsonl` が書けないとき `ratings.jsonl` が増えないこと、umask の広い状態で作った後の stat、`content[0].text` の役の文字、`place` だけ 403 のときの `place_time` の行と `not_approved`、201 行で `day` の `*_next_page`、空の入力の `credential set` が rc≠0 で元の値が残ること）。
+- 処置: fixed 6.1
 
 ## R30. 前回 R5 の境い目の値は、今も書き換えると全部の試験が通る
 - 成果物: crates/ai-satellite/src/lib.rs:63（`_ => 366`）・:675（`1..=5`）/ crates/server/src/question_set.rs:93（外部 AI の `a.revoked_at IS NULL`）/ crates/server/src/st27_question_set_tests.rs:361-377
@@ -353,12 +358,14 @@
   - 366 日ちょうどは通り、366 日 + 1 秒は本体へ出さずに断る
   - 点 0 を断る
   - 外部 AI の承認を取り消すと `external_ai` が偽になる
+- 処置: fixed D6 仮
 
 ## R31. 空の配列と通知だけの配列に、応答として `[]` を書き出す
 - 成果物: crates/ai-satellite/src/lib.rs:590-599（配列の受け付け）・:1474（`if !response.is_null()` だけで書き出す）
 - 根拠: 一時の試験で `SatelliteSession::dispatch` を呼んだ。`[]` は `[]` を、`[{"jsonrpc":"2.0","method":"notifications/initialized"}]` も `[]` を、入れ子の `[[{…"ping"}]]` は `[[{"id":1,…}]]` を返した。`target/debug/ashiato-ai serve` を偽の本体（`me` だけを返す）に向けて、`[]`・通知だけの配列・`ping` の 3 行を流した。標準出力は `[]`・`[]`・`{"id":9,…}` で、rc=0 だった（serve の繰り返しは null だけを飛ばす。lib.rs:1474）。JSON-RPC 2.0 は、空の配列には Invalid Request を 1 つ返し、通知だけの配列には何も返さない、と決めている。厳しい相手は `id` の無い `[]` を読めないおそれがある（Claude Desktop で配列を送るかは見ていない）
 - kind: technical
 - 提案: 空の配列は `-32600` を 1 つ返す。応答の配列が空なら何も書かない。要素が配列なら `-32600` を返す。R29 の配列の試験に、この 3 つを含める。
+- 処置: fixed 3.1
 
 
 ## R32. 登録した場所に当たらない滞在を、`place` が承認済みでも「名前のない場所」の 1 行にまとめて返す（spec にも試験にも無い）
@@ -366,6 +373,7 @@
 - 根拠: 前回の HEAD では、場所に当たらない滞在は `continue` で飛ばしていた（688c744b8 の lib.rs:1069-1072）。R20 の直しで、`place` が未承認のときだけでなく、いつでも「名前のない場所」へ足す形になった。作業木に一時的な試験を置いて確かめ、元へ戻した。試験の材料は、`place` 承認済みで `stay-places` が空、`s01-stay` の滞在 1 件（2 時間）。`place_time` の応答は `{"places":[{"days":1,"minutes":120,"place_name":"名前のない場所"}],"not_approved":[]}` だった。どこにも登録していない滞在が全部 1 つの「場所」として合計され、`not_approved` は空なので、AI は「名前のない場所」という 1 か所に居たと読みうる。`grep -rn 名前のない場所` は specs・design・tests のどれにも当たらない。R29 の M10（:1107 を消す）が通ったように、この経路を固定する試験も無い
 - kind: technical
 - 提案: 「名前のない場所」へ足すのは `place` が未承認のときだけにし、承認済みで当たらない滞在は今までどおり数えない。両方を残すなら、場所に当たらない滞在の扱いを spec の `place_time`・`day` の文と Scenario に書き、試験で固定する。
+- 処置: fixed D8 仮
 
 ## code-verify の結論
 - 結論: 不一致（2 件。R25・R26）。ほかに、settle の答えが入っていないもの・直しに試験の無いもの・直しで入った spec に無い振る舞いが 6 件ある（R27〜R32）。前回の R6・R7・R12・R13・R15・R18 と、Task 13・14 の守りは、実測で解消を確かめた
@@ -392,6 +400,7 @@
 - 根拠: `log_call` が `record_rating` 以外の引数を `args.clone()` でそのまま書く（`crates/ai-satellite/src/lib.rs:727-737`）。ツールの側も、`inputSchema` の `additionalProperties:false` の外にある欄を断らない（`read_records` は `kind`・`from`・`to`・`next_page` だけを読む。`lib.rs:800-812`）。使い捨ての crate（`/tmp/st27sec`）で、偽の本体に `connect_with_state_dir` してから `dispatch` を 2 回呼んだ: `read_records` に `{"kind":"location","from":"2026-11-05","answer":"PRIVATE-PROBE 自宅に一番長く居た"}` を渡すと `isError=false` が返り、`calls.jsonl` に `"args":{"answer":"PRIVATE-PROBE 自宅に一番長く居た",…}` が書かれた。`stay_places` の `from` に `"PRIVATE-PROBE2 渋谷のカフェ"` を渡すと `invalid_arguments` で断られたが、その文も `"args":{"from":"PRIVATE-PROBE2 渋谷のカフェ"}` として書かれた。AI は読んだ記録（場所の名前・本文）を会話に持っているので、spec の「ログに、記録の中身・場所の名前・まとめた値…を書かない」（`specs/ai-access/spec.md:366`）を、AI の書き方しだいで破れる。`record_rating` で答えの文をわざわざ落としている（`lib.rs:733-735`）のに、ほかのツールでは同じ文が残る。このファイルは本体の削除が届かない写しになる（確かさ 4）
 - kind: technical
 - 提案: `log_call` で、ツールごとにスキーマにある欄（`kind`・`from`・`to`・`next_page` の offset）だけを拾って書く。`from`・`to` は `normalize_period` を通った値だけを書き、通らなかったときは書かない。あわせて、スキーマの外の欄が来たら `invalid_arguments` で断る。`PRIVATE-PROBE` を外の欄と `from` に入れて `calls.jsonl` に出ないことを見る試験を足す
+- 処置: fixed D9
 
 ## /code-review（8e95245..7c49f87）
 
@@ -402,51 +411,60 @@
 - 根拠: The AI calls `read_records` with `{"kind":"location","from":"2026-11-05","answer":"自宅に一番長く居た"}`, or `stay_places` with `from` set to a place name. The text is appended verbatim to the append-only log. The spec says the log must never contain record contents or place names, and deleting records on the server does not remove this copy.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed D9
 
 ## R35. PC app time is under-counted at the start of the period, and the response does not say so. `pc_app_time` (also used by `day`) reads window records only from `from`. It therefore misses a foreground app that started before `from`, and an idle `leave` record, whose event time is the start of the idle. Fix: read from before `from` and clip to the period as `place_time` does, or at least state the limitation in the note.
 - 成果物: crates/ai-satellite/src/lib.rs:1230
 - 根拠: The PC goes idle at 23:50 with an editor in front, and the user returns at 08:00 to the same window and works until 09:00. The `leave` record has event_time 23:50 the previous day and the collector emits no new foreground record. `day` for that date therefore omits the 08:00-09:00 editor time.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed D6 仮
 
 ## R36. `place_periods` can return an unlimited number of rows to the AI. It passes the server body straight through, and that endpoint is not paged and includes every unnamed place over the whole history. The spec caps every tool response at 200 rows with a continuation. Fix: cap the rows at `PAGE_SIZE` and return a continuation token or a remaining marker.
 - 成果物: crates/ai-satellite/src/lib.rs:1028
 - 根拠: A user with years of history has 600 registered and unnamed places. One `place_periods` call sends all 600 rows to the external AI provider with no `next_page`, which breaks the 200-row limit and uses up the AI quota.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed D6 仮
 
 ## R37. The Task 10 verification script always fails on the current tree (it exits 1 when run). It greps for lines matching `^[[:space:]]+run:`, but the workflow uses `- run:` and multi-line `run: |` blocks. It also looks for a `filters:` key that `ci.yml` does not have. Fix: parse the run blocks including their continuation lines, and test the paths against the regex in the `has '...'` line that sets `windows`.
 - 成果物: tools/check-st27-task-10.sh:6
 - 根拠: Running `tools/check-st27-task-10.sh`, the verification command in tasks.md 10.1, returns rc=1 even though `ci.yml` contains the required steps. Task 10.1 can never be re-verified, and a real regression in the CI wiring looks the same as today's failure.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed 10.1
 
 ## R38. A JSON-RPC batch holding only notifications, or an empty batch, gets `[]` written to stdout. `dispatch` always returns an array for array input, and `serve` suppresses only `null`. JSON-RPC requires no response for a notification-only batch and a single `-32600` error for an empty one. Fix: return `Null` when no responses remain, and an Invalid Request error for an empty array.
 - 成果物: crates/ai-satellite/src/lib.rs:591
 - 根拠: A client on protocol 2025-03-26 sends `[{"jsonrpc":"2.0","method":"notifications/initialized"}]`. The server prints `[]`, an invalid message that a strict client may treat as a protocol error and disconnect on.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed 3.1
 
 ## R39. Stays that match no place appear as `名前のない場所` even when `place` is approved, and different unnamed places get identical labels. `place_time` uses this fallback for every missing or null name and returns neither `place_kind` nor an id. Fix: use the missing-stay fallback only when `place` is not approved, and return `place_kind` or an identifier so the rows can be told apart.
 - 成果物: crates/ai-satellite/src/lib.rs:1140
 - 根拠: A user spends 5 hours at one unregistered location and 3 hours at another. `place_time` returns two rows that are both named `名前のない場所`, with `not_approved` empty. The AI can add them up or describe them as one place, which gives a wrong answer to QS-1.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed D8 仮
 
 ## R40. A `to` or `next_page` of the wrong type is silently ignored instead of being rejected. `args["to"].as_str()` turns a number or object into `None`, so the period falls back to one day. The same pattern is in `stay_places` (line 929) and `period_with_limit` (line 1037). Fix: return `invalid_arguments` when the key is present, not null and not a string.
 - 成果物: crates/ai-satellite/src/lib.rs:808
 - 根拠: The AI calls `place_time` with `{"from":"2026-11-01","to":20261130}`. It gets a successful result covering only 2026-11-01 and presents it as the total for November.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed 4.1
 
 ## R41. The AI is never told how to write a period or which record kinds exist, so it can get silently wrong totals. The schemas in `mcp_tools` declare `from`, `to` and `kind` as bare strings. They do not say that a date-only `to` includes that whole day, while a timestamp `to` is exclusive. Fix: add descriptions covering the formats, the inclusive date and the period limits, and an enum of kinds.
 - 成果物: crates/ai-satellite/src/lib.rs:127
 - 根拠: Asked about November, the AI uses the common exclusive form `{"from":"2026-11-01","to":"2026-12-01"}` with `place_time`. `normalize_period` extends the end to 2026-12-02, so all of December 1 is added to the November total without any notice.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed D6 仮
 
 ## R42. [security] The web password and login cookie can be sent unencrypted to another machine without a warning. The script accepts any `http://` value for `--server`, and adds `http://` to any `BIND` host, then posts the password there. The `ashiato-ai` program in the same change refuses this case. Fix: reject `http://` unless the host is loopback.
 - 成果物: tools/question-set.sh:60
 - 根拠: The operator runs `tools/question-set.sh --server http://ashiato.example.test:8080` instead of the https address. The script posts the login password in clear text, and anyone on the network path can read it and the session cookie.（確かさ 2）
 - kind: technical
 - 提案: （/code-review は提案を持たない。settle が直し方を決める）
+- 処置: fixed 9.1

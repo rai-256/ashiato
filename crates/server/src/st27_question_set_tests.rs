@@ -97,6 +97,24 @@ impl Ctx {
         )
     }
 
+    async fn get_without_cookie(&self, headers: &[(&str, &str)]) -> (StatusCode, Value) {
+        let mut request = Request::builder().method(Method::GET).uri("/question-set");
+        for (name, value) in headers {
+            request = request.header(*name, *value);
+        }
+        let response = crate::router(self.app.clone())
+            .oneshot(request.body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        let status = response.status();
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        (
+            status,
+            serde_json::from_slice(&body)
+                .unwrap_or_else(|_| json!(String::from_utf8_lossy(&body).to_string())),
+        )
+    }
+
     async fn source(&self, prefix: &str, kind: &str) -> String {
         let source = testdb::source(&self.pool, prefix, 21_600).await;
         sqlx::query("UPDATE core.source SET kind_id = (SELECT id FROM core.data_kind WHERE name = $2) WHERE logical_source = $1")
@@ -221,10 +239,11 @@ async fn st27_question_set_rejects_satellite_credential() {
     let (satellite, identifier) = seed_satellite(&c.pool).await;
     let (_, credential) = seed_credential(&c.pool, satellite, &identifier, Utc::now()).await;
     let (status, body) = c
-        .get(&[("authorization", &format!("Bearer {credential}"))])
+        .get_without_cookie(&[("authorization", &format!("Bearer {credential}"))])
         .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
     assert!(!body.to_string().contains("QS-"));
+    assert_eq!(body, json!("forbidden"));
 }
 
 // Scenario: ログインの印の無いリクエストと API キーでは、揃っているかのエンドポイントは通らない
@@ -243,10 +262,11 @@ async fn st27_question_set_rejects_missing_cookie_and_api_key() {
         .unwrap();
     assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
     let (status, body) = c
-        .get(&[("authorization", &format!("Bearer {API_TOKEN}"))])
+        .get_without_cookie(&[("authorization", &format!("Bearer {API_TOKEN}"))])
         .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
     assert!(!body.to_string().contains("QS-"));
+    assert_eq!(body, json!("forbidden"));
 }
 
 // Scenario: 揃っているかのエンドポイントを読むと、読み出しの記録に残る
@@ -359,20 +379,25 @@ async fn st27_question_set_reassignment_follows_current_source_kind() {
 
 #[tokio::test]
 async fn st27_question_set_revoked_approval_is_false() {
-    let c = Ctx::new().await;
-    sqlx::query(
-        "UPDATE core.satellite_approval a SET revoked_at=now(), revoked_reason='person'
-           FROM core.satellite s, core.data_kind k
-          WHERE a.satellite_id=s.id AND a.kind_id=k.id
-            AND s.identifier='ashiato.ai-local' AND k.name='stay'
-            AND a.direction='read' AND a.revoked_at IS NULL",
-    )
-    .execute(&c.pool)
-    .await
-    .unwrap();
-    let (_, body) = c.get(&[]).await;
-    assert_eq!(
-        body["questions"][0]["kinds"][0]["approved"]["local_ai"],
-        false
-    );
+    for (revoked, field, other) in [
+        ("ashiato.ai-local", "local_ai", "external_ai"),
+        ("ashiato.ai-external", "external_ai", "local_ai"),
+    ] {
+        let c = Ctx::new().await;
+        sqlx::query(
+            "UPDATE core.satellite_approval a SET revoked_at=now(), revoked_reason='person'
+               FROM core.satellite s, core.data_kind k
+              WHERE a.satellite_id=s.id AND a.kind_id=k.id
+                AND s.identifier=$1 AND k.name='stay'
+                AND a.direction='read' AND a.revoked_at IS NULL",
+        )
+        .bind(revoked)
+        .execute(&c.pool)
+        .await
+        .unwrap();
+        let (_, body) = c.get(&[]).await;
+        let approved = &body["questions"][0]["kinds"][0]["approved"];
+        assert_eq!(approved[field], false, "{revoked}");
+        assert_eq!(approved[other], true, "{revoked}");
+    }
 }
