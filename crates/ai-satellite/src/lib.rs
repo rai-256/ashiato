@@ -1228,9 +1228,15 @@ impl SatelliteSession {
         let start = DateTime::parse_from_rfc3339(&from)?;
         let finish = DateTime::parse_from_rfc3339(&to)?;
         let mut records = self.records("window", &from, &to)?;
-        records.sort_by_key(|r| r["event_time"].as_str().unwrap_or_default().to_owned());
+        // 離席の enter と leave は出来事の時刻が同じ（どちらも離席の始まり）なので、同じ時刻では enter を先に見る
+        records.sort_by_key(|r| {
+            let leave = r["payload"]["transition"].as_str() == Some("leave");
+            (
+                r["event_time"].as_str().unwrap_or_default().to_owned(),
+                leave,
+            )
+        });
         let mut totals: BTreeMap<String, i64> = BTreeMap::new();
-        let mut active: Option<(String, DateTime<FixedOffset>)> = None;
         let mut add_segment =
             |name: &str, begin: DateTime<FixedOffset>, end: DateTime<FixedOffset>| {
                 let begin = begin.max(start);
@@ -1239,6 +1245,8 @@ impl SatelliteSession {
                     *totals.entry(name.to_owned()).or_default() += (end - begin).num_milliseconds();
                 }
             };
+        // 直前の前景のアプリと、数え始めた時刻（離席の間は None）
+        let mut active: Option<(String, Option<DateTime<FixedOffset>>)> = None;
         for record in &records {
             if record["logical_source"] != "c02-window" {
                 continue;
@@ -1246,37 +1254,33 @@ impl SatelliteSession {
             let Some(at) = parse_time(record["event_time"].as_str()) else {
                 continue;
             };
-            match record["payload"]["kind"].as_str() {
-                Some("foreground") => {
-                    if let Some((name, begin)) = active.take() {
-                        add_segment(&name, begin, at);
-                    }
-                    let name = record["payload"]["app_name"]
+            let payload = &record["payload"];
+            let kind = payload["kind"].as_str().unwrap_or_default();
+            if !matches!(kind, "foreground" | "idle" | "powered-off" | "excluded") {
+                continue;
+            }
+            if let Some((name, begin)) = active.as_mut() {
+                if let Some(begin) = begin.take() {
+                    add_segment(name, begin, at);
+                }
+            }
+            match kind {
+                "foreground" => {
+                    let name = payload["app_name"]
                         .as_str()
-                        .or_else(|| record["payload"]["process_name"].as_str())
+                        .or_else(|| payload["process_name"].as_str())
                         .unwrap_or("不明なアプリ");
-                    active = Some((name.to_owned(), at));
+                    active = Some((name.to_owned(), Some(at)));
                 }
-                Some("idle") if record["payload"]["transition"].as_str() == Some("enter") => {
-                    if let Some((name, begin)) = active.as_ref() {
-                        add_segment(name, *begin, at);
-                    }
-                    active = active.map(|(name, _)| (name, at));
-                }
-                Some("idle") if record["payload"]["transition"].as_str() == Some("leave") => {
-                    if let Some((name, _)) = active.as_ref() {
-                        active = Some((name.clone(), at));
+                // 戻った時刻は leave の `range_end`（出来事の時刻は離席の始まり）。前景が変わっていなければ
+                // 収集アプリは新しい前景を出さないので、直前のアプリをここから数え直す
+                "idle" if payload["transition"].as_str() == Some("leave") => {
+                    if let Some((_, begin)) = active.as_mut() {
+                        *begin = parse_time(payload["range_end"].as_str());
                     }
                 }
-                Some("idle") => {
-                    if let Some((name, begin)) = active.take() {
-                        add_segment(&name, begin, at);
-                    }
-                }
-                Some("powered-off" | "excluded") => {
-                    active = None;
-                }
-                _ => {}
+                "idle" => {}
+                _ => active = None,
             }
         }
         let mut rows: Vec<_> = totals

@@ -2033,6 +2033,101 @@ fn st27_sum_pc_app_time_is_available() {
     assert_eq!(apps[1], serde_json::json!({"app_name":"B","minutes":15}));
 }
 
+/// `c02-window` の記録だけを返す本体の上で `pc_app_time` を 1 回呼び、アプリの行を返す。
+fn pc_apps(records: serde_json::Value) -> serde_json::Value {
+    let me = serde_json::json!({"satellite":{"id":"ashiato.ai-external","name":"外部 AI"},"api_versions":[]});
+    let test_server = server_responses(vec![
+        (me, 200),
+        (
+            serde_json::json!({"records":records,"next_cursor":null}),
+            200,
+        ),
+    ]);
+    let mut session =
+        ashiato_ai_satellite::connect(&test_server.url, "sat_TESTVALUE_pc_apps").unwrap();
+    let result = session.dispatch(serde_json::json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"pc_app_time","arguments":{"from":"2026-11-10"}}}));
+    result["result"]["structuredContent"]["data"]["apps"].clone()
+}
+
+#[test]
+// 収集アプリは、離席から同じ窓に戻ると新しい前景を出さない。leave の出来事の時刻は離席の始まりで、戻った時刻は range_end
+fn st27_sum_pc_app_time_resumes_after_idle() {
+    let apps = pc_apps(serde_json::json!([
+        {"id":"a","logical_source":"c02-window","event_time":"2026-11-10T00:00:00Z","payload":{"kind":"foreground","app_name":"エディタ"}},
+        {"id":"leave","logical_source":"c02-window","event_time":"2026-11-10T00:10:00Z","payload":{"kind":"idle","transition":"leave","range_end":"2026-11-10T00:25:00Z"}},
+        {"id":"enter","logical_source":"c02-window","event_time":"2026-11-10T00:10:00Z","payload":{"kind":"idle","transition":"enter"}},
+        {"id":"b","logical_source":"c02-window","event_time":"2026-11-10T01:00:00Z","payload":{"kind":"foreground","app_name":"B"}}
+    ]));
+    // 10 分 + 35 分。離席の 15 分は数えない
+    assert_eq!(
+        apps,
+        serde_json::json!([{"app_name":"エディタ","minutes":45}])
+    );
+}
+
+#[test]
+// 離席のまま（leave が無い）次の前景が来ても、離席の間は数えない
+fn st27_sum_pc_app_time_does_not_count_open_idle() {
+    let apps = pc_apps(serde_json::json!([
+        {"id":"a","logical_source":"c02-window","event_time":"2026-11-10T00:00:00Z","payload":{"kind":"foreground","app_name":"A"}},
+        {"id":"enter","logical_source":"c02-window","event_time":"2026-11-10T00:10:00Z","payload":{"kind":"idle","transition":"enter"}},
+        {"id":"b","logical_source":"c02-window","event_time":"2026-11-10T00:40:00Z","payload":{"kind":"foreground","app_name":"B"}}
+    ]));
+    assert_eq!(apps, serde_json::json!([{"app_name":"A","minutes":10}]));
+}
+
+#[test]
+// 電源の切れ・収集から外した窓の記録までは数える
+fn st27_sum_pc_app_time_counts_until_power_off_or_excluded() {
+    for kind in ["powered-off", "excluded"] {
+        let apps = pc_apps(serde_json::json!([
+            {"id":"a","logical_source":"c02-window","event_time":"2026-11-10T00:00:00Z","payload":{"kind":"foreground","app_name":"A"}},
+            {"id":"end","logical_source":"c02-window","event_time":"2026-11-10T00:30:00Z","payload":{"kind":kind}},
+            {"id":"b","logical_source":"c02-window","event_time":"2026-11-10T00:50:00Z","payload":{"kind":"foreground","app_name":"B"}}
+        ]));
+        assert_eq!(
+            apps,
+            serde_json::json!([{"app_name":"A","minutes":30}]),
+            "{kind}"
+        );
+    }
+}
+
+#[test]
+// 本体が作る滞在は end_time の列が空で、終わりを payload.end に持つ
+fn st27_sum_place_time_reads_the_end_the_server_writes() {
+    let me = serde_json::json!({"satellite":{"id":"ashiato.ai-external","name":"外部 AI"},"api_versions":[]});
+    let stay_id = "00000000-0000-0000-0000-000000000021";
+    let test_server = server_responses(vec![
+        (me, 200),
+        (
+            serde_json::json!({"records":[{"id":stay_id,"logical_source":"s01-stay","event_time":"2026-11-10T00:00:00Z","end_time":null,"payload":{"end":"2026-11-10T08:00:00Z"}}],"next_cursor":null}),
+            200,
+        ),
+        (
+            serde_json::json!({"stays":[{"stay_id":stay_id,"place_id":"work","place_name":"職場"}],"next_cursor":null}),
+            200,
+        ),
+    ]);
+    let mut session =
+        ashiato_ai_satellite::connect(&test_server.url, "sat_TESTVALUE_sum_end").unwrap();
+    let result = session.dispatch(serde_json::json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"place_time","arguments":{"from":"2026-11-10"}}}));
+    let places = &result["result"]["structuredContent"]["data"]["places"];
+    assert_eq!(places[0]["place_name"], "職場");
+    assert_eq!(places[0]["minutes"], 480);
+}
+
+#[test]
+// 日付の `to` はその日の終わりまで（「9 月 1 日から 7 日」で 7 日が抜けない。同じ日を 2 つ渡せば 1 日）
+fn st27_sum_period_includes_the_last_day() {
+    let (from, to) =
+        ashiato_ai_satellite::normalize_period("2026-09-01", Some("2026-09-07")).unwrap();
+    assert_eq!(from, "2026-09-01T00:00:00+09:00");
+    assert_eq!(to, "2026-09-08T00:00:00+09:00");
+    let (_, to) = ashiato_ai_satellite::normalize_period("2026-09-01", Some("2026-09-01")).unwrap();
+    assert_eq!(to, "2026-09-02T00:00:00+09:00");
+}
+
 #[test]
 // Scenario: 時計のずれの記録は、前景の区間を切らない
 fn st27_sum_pc_app_time_handles_clock_skew() {

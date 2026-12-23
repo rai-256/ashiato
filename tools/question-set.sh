@@ -41,10 +41,14 @@ else
 fi
 
 tmp_dir=$(mktemp -d)
-cookie_file="$tmp_dir/cookies"
+# ログインの印は curl の引数に載せず（プロセスの一覧から読める）、ヘッダの行としてこのファイルから渡す。
+# `-b <ファイル>` は `名前=値` だけの行を読まず、印の無い要求になる。
+cookie_file="$tmp_dir/cookie-header"
 cleanup() {
   if [[ -s $cookie_file ]]; then
-    curl -sS -o /dev/null -X DELETE -b "$cookie_file" "$server/session" || true
+    # 印は終わりに取り消す。取り消せなくても表は出ているので、終了コードは変えずに知らせる
+    curl -sS -f -o /dev/null -X DELETE -H "@$cookie_file" "$server/session" ||
+      echo 'ログアウトできませんでした（ログインの印は期限まで残ります）' >&2
   fi
   rm -rf "$tmp_dir"
 }
@@ -71,10 +75,10 @@ while IFS= read -r header; do
   esac
 done <"$headers"
 [[ -n $cookie ]] || { echo 'ログインの印がありません' >&2; exit 1; }
-printf '%s\n' "$cookie" >"$cookie_file"
+printf 'cookie: %s\n' "$cookie" >"$cookie_file"
 
 body="$tmp_dir/question-set.json"
-curl -sS -f -b "$cookie_file" "$server/question-set" -o "$body"
+curl -sS -f -H "@$cookie_file" "$server/question-set" -o "$body"
 
 printf '%s\n' '問いの収集状況（直近365日）'
 jq -r '.questions[] |
