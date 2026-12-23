@@ -111,3 +111,34 @@
 - 確かめた範囲: tasks の 11 項目の検証コマンドを全部実行した（`check-workspace.sh` 953 秒・`smoke.sh`・検査 8 本と `check_scenarios.py`・windows-gnu の clippy 3 本・`check-openapi`・`check-satellite-contract`・`check-vulns`）。Scenario 88 本（ai-access 61・satellite-platform 10・data-sensitivity 17）の印を grep で確かめた。そのうち ST27 が足した 64 本は、試験の本文を読むか壊して落ちることで観測を確かめた（`st27_mcp.rs` は壊す試験と、壊していない Scenario の試験の assert を読んだ）。期待値を python で計算し直した。ai-satellite と question_set を 50 通りに壊した（39 件は落ちた。11 件は通り、その内訳は R5 の 7 件・R8 の 2 件・等価な壊し方 2 件）。`ashiato-ai` を偽の本体につないで役の欄を見た。手 6 の一時的な試験を 2 つ走らせた（400 日前の場所・Cookie の無い要求）。`check-log-private.sh` の外側を壊して確かめた。手 7 の 3 件の訂正を壊して確かめた（1.1・10.1 は落ちなかった。11.1 は落ちた）
 - 見ていない範囲: Windows の実機（資格情報マネージャの往復・CI の Windows の job。この枝は push されておらず CI が 0 回）。Claude Desktop での見え方と P8・P9（12.1）。本番の DB（12.2・12.3）。この枝が ST31 の試験 `crates/server/src/offsite/sender.rs:2671・2823` の restore を `<id>:<path>` に変えたことの妥当性（commit 9dbfd1983 に理由が無い。戻して元の失敗を見ることはしていない）。`check-secrets.sh`（gitleaks の既定の規則）と `check-satellite-boundary.sh`（`crates/server/src` だけを見る）は、ai-satellite の側で壊していない。壊し方 M15（`s01-stay` の絞りを外す）と M16（`c01-app-usage-rollup` の絞りを外す）は通ったが、場所の引き当てと `granularity` の絞りが同じ行を先に弾くので、壊しても振る舞いが変わらないとみなして指摘にしていない
 - 範囲判定: 初回の全量
+
+## security review（8e95245..688c744）
+
+見た経路:
+- 端末 → 本体 `GET /question-set`（`crates/server/src/lib.rs:5323` で `api_router` に足した）→ 画面のログインの層 → 種類ごとの真偽だけを返す。Cookie 無しは 401、API キーと衛星の資格情報は 403（4）
+- AI のアプリ → `ashiato-ai serve` の標準入力（JSON-RPC）→ `get_json`（`crates/ai-satellite/src/lib.rs:331`）→ 本体 `/satellite/v1/*` に Bearer を付けて送る。ネットワークでは待ち受けない（3）
+- `--server` → `validate_server_url`（`lib.rs:1396`）→ ureq。`http://127.0.0.1@evil` `#@` `localhost.evil` は弾く。`http://[::1]x.evil.example/` と `http://evil.example\@127.0.0.1/` は検査を通るが、ureq はそれぞれ `[::1]` に繋ぐか invalid uri で止まり、外の機械には届かない（4）
+- 本体からのリダイレクト → ureq 3.4.1 の既定は `RedirectAuthHeaders::Never`（`ureq-3.4.1/src/config.rs:895`）なので、リダイレクト先には資格情報が付かない（2）
+- `credential set/clear --credential-name` → `validate_credential_name`（`lib.rs:1421`。`[a-z0-9-]{1,32}`）→ Windows では `ashiato-ai/<名前>`（`lib.rs:1472`）。拠点外の鍵 `ashiato/offsite-key` にも、`../` で別のパスにも届かない（3）
+- MCP の引数 `next_page` → 発行済みの 16 件と一致しないものは `StalePage`（`lib.rs:769`）。偽の続きの token で期間・種類の上限を越えられない（3）
+- `record_rating` → `ratings.jsonl`（AI の答えの文を含む）と `calls.jsonl` → `append_state_line`（`lib.rs:646`）（4。R11）
+- `tools/question-set.sh` → `POST /session`（パスワードは一時ファイルから `@` で渡す）→ `curl -H "cookie: …" /question-set`（4。R12）
+- 依存: `Cargo.lock` の差分に足されたのは `ashiato-ai-satellite` 自身だけ（`rpassword`・`ureq` はもう lock にある版）（4）
+
+安全の決め手: `/question-set` は `api_router` の中にあり、画面のログインの層を必ず通る —— 確かさ 4。`scripts/quiet-run st27sec -- cargo test -p ashiato-server st27_` で 16 passed。そのうち `st27_question_set_rejects_missing_cookie_and_api_key`（Cookie 無しは 401、API キーは 403）・`st27_question_set_rejects_satellite_credential`・`st27_ai_reads_question_set_is_forbidden`（AI の資格情報は 403）が通った（R9 のとおり、403 の 2 本は Cookie も付けて送っている。Cookie 無しの 401 は R9 と関係なく成り立つ）
+見ていない範囲: Windows の実機で `%USERPROFILE%\ashiato-ai\` に付く ACL と、資格情報マネージャの `CRED_PERSIST_LOCAL_MACHINE` で他の Windows のアカウントから読めるかどうか（この枝の CI は 0 回）。Claude Desktop が `calls.jsonl` の引数に何を入れるか（引数をそのまま書くので、AI が会話の文を引数に入れると手元に残る）。https の接続先に付く証明書の検証（`PlatformVerifier`）は、実際の握手では確かめていない
+
+## R11. Windows でない機械では、AI の答えの文を持つ `ratings.jsonl` と手元のフォルダを、他のアカウントから読める権限で作る
+- 成果物: crates/ai-satellite/src/lib.rs:646-664（`append_state_line`）/ lib.rs:1375（`default_state_dir`）
+- 根拠: `append_state_line` は `create_dir_all` と `OpenOptions::new().create(true).append(true)` で、mode を指定していない。同じ crate の資格情報のファイルは `0600` で作り、それより広ければ読まない（`lib.rs:1462`・`lib.rs:1486`）。手元のフォルダにはその守りが無い。一時の crate から `connect_with_state_dir` で偽の本体（loopback）に繋いで `record_rating` を 1 回呼び、umask `0002` のもとで stat を取った: フォルダ `775`、`ratings.jsonl` `664`、`calls.jsonl` `664`。`ratings.jsonl` の中身は `{"answer":"カフェ（北口）に 120 時間",…}`。umask が `022` の普通の機械でも `644`/`755` になる。design D10 は「答えは記録の中身を含みうるので外へ出さない（価値観 2）」を理由に手元に置くと決めている。だから同じ機械の他のアカウントに読めるのは、その理由と食い違う。本体で記録を消しても、答えの文はこのファイルに残る（確かさ 4）
+- kind: technical
+- loss: exported
+- 提案: Windows でない機械では、手元のフォルダを `0700`、`calls.jsonl`・`ratings.jsonl` を `0600` で作る（`OpenOptionsExt::mode`。フォルダが前から広い権限なら資格情報と同じく止める）。stat を見る試験を `st27_local_` に足す。
+
+## R12. `tools/question-set.sh` は画面のログインの印を curl の引数に置き、ログアウトもしないので、プロセスの一覧からその印を拾える
+- 成果物: tools/question-set.sh:73（`curl -sS -f -H "cookie: $cookie" "$server/question-set"`）
+- 根拠: パスワードは引数・環境変数に載せないように組んである（`tools/question-set.sh:4`・`:46`）。ところが、ログインで受け取った印は `-H` の引数で渡している。偽の本体（`POST /session` で `Set-Cookie: ashiato_session=SECRETCOOKIE123` を返し、`GET` で 3 秒待つ）に向けて走らせ、その間に `ps -eo user,args` を取ると `curl -sS -f -H cookie: ashiato_session=SECRETCOOKIE123 http://127.0.0.1:18727/question-set …` が出た。`/proc/<pid>/cmdline` は既定で同じ機械の他のアカウントにも見える。台本は最後に `DELETE /session`（`crates/server/src/web_session.rs:1699`。`revoked_at` を付ける）を呼ばない。だから拾われた印は、期限が来るまで画面の全部（記録の中身すべて）を読める（確かさ 4）
+- kind: technical
+- loss: exported
+- 提案: 印は一時フォルダ（`mktemp -d`。0700）の cookie のファイルに書き、curl には `-b <ファイル>` で渡す（または `-H @<ファイル>`）。`trap` の後始末で `DELETE /session` を呼んで取り消す。smoke の ST27 の節で、走っている間の `ps` に印が出ないことを見る。
+
