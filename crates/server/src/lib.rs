@@ -2543,13 +2543,11 @@ async fn ingest_request(
     // 位置の記録か（基準を読む）は 1 回だけ求め、後着の片付けと印で分け合う（ST24 / code.md R14）。
     // 書庫の格納（`Settle::Later`）では求めない —— 後着の片付けも時間帯の印も、格納の直後に書庫の見回り
     // （`mark_archive_arrivals`）がまとめて付ける（design D20（仮）の書庫の置き場）。1 件ごとに基準を読み錠を取らない（code.md R20）
-    let located = if row.is_some() && settle == Settle::InTx {
-        stay_store::is_located_arrival(&mut tx, &req)
+    let located = row.is_some()
+        && settle == Settle::InTx
+        && stay_store::is_located_arrival(&mut tx, &req)
             .await
-            .map_err(|e| internal_at("ingest.located", e))?
-    } else {
-        false
-    };
+            .map_err(|e| internal_at("ingest.located", e))?;
     if row.is_some() && settle == Settle::InTx {
         stay_store::settle_arrival(&mut tx, &req, located)
             .await

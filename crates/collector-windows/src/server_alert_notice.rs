@@ -1,371 +1,3 @@
-#[cfg(test)]
-mod tests {
-    #![allow(clippy::unwrap_used)]
-    use super::*;
-
-    fn item(id: i64, kind: &str, last_success_at: Option<&str>) -> ServerAlert {
-        ServerAlert {
-            alert_id: id,
-            domain: "backup".into(),
-            kind: kind.into(),
-            since: "2026-12-08T17:00:00Z".parse().unwrap(),
-            last_success_at: last_success_at.map(|s| s.parse().unwrap()),
-        }
-    }
-
-    fn ready(alerts: Vec<ServerAlert>) -> ServerAlertResult {
-        ServerAlertResult::Ready(alerts)
-    }
-    fn fixture(name: &str) -> ServerAlertResult {
-        let body = match name {
-            "chosen-unavailable" => include_str!(
-                "../../server/tests/fixtures/server-alerts/ch39-chosen-unavailable.json"
-            ),
-            "stale-never" => {
-                include_str!("../../server/tests/fixtures/server-alerts/ch39-stale-never.json")
-            }
-            "stale" => include_str!("../../server/tests/fixtures/server-alerts/ch39-stale.json"),
-            "unknown" => {
-                include_str!("../../server/tests/fixtures/server-alerts/ch39-unknown.json")
-            }
-            "unreadable" => {
-                include_str!("../../server/tests/fixtures/server-alerts/ch39-unreadable.json")
-            }
-            _ => panic!("unknown fixture: {name}"),
-        };
-        parse_reply(&Reply {
-            status: 200,
-            body: body.to_owned(),
-            headers: Default::default(),
-        })
-    }
-    fn fixture_alert(name: &str) -> ServerAlert {
-        match fixture(name) {
-            ServerAlertResult::Ready(mut alerts) => alerts.remove(0),
-            result => panic!("fixture was not ready: {result:?}"),
-        }
-    }
-    fn sound(action: &NoticeAction) -> Option<bool> {
-        match action {
-            NoticeAction::Show { sound, .. } => Some(*sound),
-            _ => None,
-        }
-    }
-    fn shown(action: &NoticeAction) -> &[ServerAlert] {
-        match action {
-            NoticeAction::Show { alerts, .. } => alerts,
-            _ => &[],
-        }
-    }
-    fn state(id: i64, kind: AlertKind) -> NoticeState {
-        NoticeState {
-            sounded: [(id, kind)].into_iter().collect(),
-            shown: true,
-        }
-    }
-
-    // Scenario: 新しいサーバの異常で音つきの通知が 1 通出る
-    #[test]
-    fn ch39_notice_new_alert_sounds_once() {
-        let d = decide(
-            &NoticeState::default(),
-            &ready(vec![fixture_alert("stale")]),
-        );
-        assert_eq!(sound(&d.action), Some(true));
-        assert_eq!(shown(&d.action).len(), 1);
-    }
-    // Scenario: 続くサーバの異常では音を鳴らさずに通知が残る
-    #[test]
-    fn ch39_notice_same_alert_is_silent() {
-        let d = decide(
-            &state(1, AlertKind::Stale),
-            &ready(vec![item(1, "backup_stale", None)]),
-        );
-        assert_eq!(sound(&d.action), Some(false));
-    }
-    // Scenario: 種類が重くなるとサーバの異常の通知がもう 1 回鳴る
-    #[test]
-    fn ch39_notice_heavier_kind_sounds_again() {
-        let d = decide(
-            &state(1, AlertKind::ChosenUnavailable),
-            &ready(vec![item(1, "backup_stale", None)]),
-        );
-        assert_eq!(sound(&d.action), Some(true));
-    }
-    // Scenario: 種類が軽くなるとサーバの異常の通知は音を鳴らさずに差し替わる
-    #[test]
-    fn ch39_notice_lighter_kind_is_silent() {
-        let d = decide(
-            &state(1, AlertKind::Stale),
-            &ready(vec![item(1, "backup_chosen_unavailable", None)]),
-        );
-        assert_eq!(sound(&d.action), Some(false));
-    }
-    // Scenario: 軽くなった後にまた重くなっても、鳴らした種類より重くなければ鳴らない
-    #[test]
-    fn ch39_notice_return_to_sounded_kind_is_silent() {
-        let s = decide(
-            &state(1, AlertKind::Stale),
-            &ready(vec![item(1, "backup_chosen_unavailable", None)]),
-        )
-        .next;
-        let d = decide(&s, &ready(vec![item(1, "backup_stale", None)]));
-        assert_eq!(sound(&d.action), Some(false));
-    }
-    // Scenario: サーバの異常が直ると通知が黙って消える
-    #[test]
-    fn ch39_notice_recovery_dismisses() {
-        assert_eq!(
-            decide(&state(1, AlertKind::Stale), &ready(vec![])).action,
-            NoticeAction::Dismiss
-        );
-    }
-    // Scenario: サーバに届かない間はサーバの異常の通知が変わらない
-    #[test]
-    fn ch39_notice_unreachable_is_nothing() {
-        let s = state(1, AlertKind::Stale);
-        assert_eq!(
-            decide(&s, &ServerAlertResult::Unreachable).action,
-            NoticeAction::Nothing
-        );
-    }
-    // Scenario: 判定を待っている間はサーバの異常の通知が変わらない
-    #[test]
-    fn ch39_notice_pending_is_nothing() {
-        let s = state(1, AlertKind::Stale);
-        assert_eq!(
-            decide(&s, &ServerAlertResult::Pending).action,
-            NoticeAction::Nothing
-        );
-    }
-    // Scenario: 知らない種類の 1 件は飛ばす
-    #[test]
-    fn ch39_notice_unknown_alert_is_ignored() {
-        let result = fixture("unknown");
-        assert_eq!(
-            decide(&NoticeState::default(), &result).action,
-            NoticeAction::Nothing
-        );
-    }
-
-    #[test]
-    fn ch39_notice_unknown_alert_does_not_forget_sounded_alert() {
-        let previous = state(105, AlertKind::Stale);
-        let unknown = fixture("unknown");
-        let after_unknown = decide(&previous, &unknown).next;
-        let returned = decide(
-            &after_unknown,
-            &ready(vec![item(105, "backup_stale", None)]),
-        );
-        assert_eq!(sound(&returned.action), Some(false));
-        assert_eq!(returned.next.sounded, previous.sounded);
-    }
-    // Scenario: 一度も取れていなければ文面にそう出る
-    #[test]
-    fn ch39_notice_never_succeeded_has_never_text() {
-        let b = body(&fixture_alert("stale-never"));
-        assert!(b.contains("まだ一度も取れていません"));
-    }
-    // Scenario: サーバの異常の通知に記録の値と置き場の場所が載らない
-    #[test]
-    fn ch39_notice_text_has_no_private_backup_details() {
-        let b = body(&fixture_alert("chosen-unavailable"));
-        assert!(!b.contains("C:\\"));
-        assert!(!b.contains("record"));
-    }
-    // Scenario: 起動し直しても同じサーバの異常では鳴らない
-    #[test]
-    fn ch39_notice_store_survives_restart() {
-        let dir = tempfile::tempdir().unwrap();
-        let store = NoticeStore::new(dir.path());
-        store.save(&state(1, AlertKind::Stale)).unwrap();
-        let d = decide(&store.load(), &ready(vec![item(1, "backup_stale", None)]));
-        assert_eq!(sound(&d.action), Some(false));
-    }
-    // Scenario: 同じサーバの異常でも端末ごとに 1 回鳴る
-    #[test]
-    fn ch39_notice_state_is_device_local() {
-        let a = decide(
-            &NoticeState::default(),
-            &ready(vec![item(1, "backup_stale", None)]),
-        );
-        let b = decide(
-            &NoticeState::default(),
-            &ready(vec![item(1, "backup_stale", None)]),
-        );
-        assert_eq!(sound(&a.action), Some(true));
-        assert_eq!(sound(&b.action), Some(true));
-    }
-    // Scenario: 選んだ置き場に届かない通知は選んだ置き場の時刻と既定の置き場のことを出す
-    #[test]
-    fn ch39_notice_chosen_unavailable_text() {
-        // 材料の last_success_at は 2026-12-08T17:00:00Z。端末の時刻帯の `M/D HH:mm`（spec。ゼロで詰めない）
-        let alert = fixture_alert("chosen-unavailable");
-        let tokyo = chrono::FixedOffset::east_opt(9 * 3600).unwrap();
-        assert_eq!(
-            body_in(&alert, &tokyo),
-            "選んだ置き場に最後に取れたのは 12/9 02:00 です。いまは既定の置き場にだけ取っています"
-        );
-        assert_eq!(
-            body_in(&alert, &Utc),
-            "選んだ置き場に最後に取れたのは 12/8 17:00 です。いまは既定の置き場にだけ取っています"
-        );
-    }
-    // Scenario: 状態を読めない通知は時刻を出さない
-    #[test]
-    fn ch39_notice_unreadable_text() {
-        assert_eq!(
-            body(&fixture_alert("unreadable")),
-            "サーバのバックアップの設定か状態の記録を確かめてください"
-        );
-    }
-    // Scenario: 取れていないから状態を読めないに変わっても鳴らない
-    #[test]
-    fn ch39_notice_stale_to_unreadable_is_silent() {
-        let d = decide(
-            &state(104, AlertKind::Stale),
-            &ready(vec![fixture_alert("unreadable")]),
-        );
-        assert_eq!(sound(&d.action), Some(false));
-    }
-    // Scenario: 選んだ置き場に届かないから状態を読めないに変わるともう 1 回鳴る
-    #[test]
-    fn ch39_notice_chosen_to_unreadable_sounds() {
-        let d = decide(
-            &state(104, AlertKind::ChosenUnavailable),
-            &ready(vec![fixture_alert("unreadable")]),
-        );
-        assert_eq!(sound(&d.action), Some(true));
-    }
-    // Scenario: 前の版のサーバで一覧が読めなくても通知は変わらない
-    #[test]
-    fn ch39_notice_old_server_is_unchanged() {
-        let s = state(1, AlertKind::Stale);
-        let reply = Reply {
-            status: 404,
-            body: String::new(),
-            headers: Default::default(),
-        };
-        assert_eq!(decide(&s, &parse_reply(&reply)).next, s);
-    }
-    // Scenario: 出せなかったサーバの異常の通知は次の契機で音つきで出る
-    #[test]
-    fn ch39_notice_failed_delivery_does_not_advance_state() {
-        #[derive(Debug)]
-        struct FailingToaster;
-        impl ServerAlertToaster for FailingToaster {
-            fn show_backup(&self, _: &str, _: bool) -> anyhow::Result<()> {
-                anyhow::bail!("toast unavailable")
-            }
-            fn dismiss_backup(&self) -> anyhow::Result<()> {
-                anyhow::bail!("toast unavailable")
-            }
-        }
-
-        let dir = tempfile::tempdir().unwrap();
-        let store = NoticeStore::new(dir.path());
-        let d = decide(
-            &NoticeState::default(),
-            &ready(vec![item(1, "backup_stale", None)]),
-        );
-        let mut logs = Vec::new();
-        apply_decision(&d, &FailingToaster, &store, &mut |line| logs.push(line));
-        assert!(store.load().sounded.is_empty());
-        assert_eq!(
-            sound(&decide(&store.load(), &ready(vec![item(1, "backup_stale", None)])).action),
-            Some(true)
-        );
-        assert_eq!(logs.len(), 1);
-    }
-
-    #[test]
-    fn ch39_notice_save_failure_is_logged_without_private_error() {
-        #[derive(Debug)]
-        struct WorkingToaster;
-        impl ServerAlertToaster for WorkingToaster {
-            fn show_backup(&self, _: &str, _: bool) -> anyhow::Result<()> {
-                Ok(())
-            }
-            fn dismiss_backup(&self) -> anyhow::Result<()> {
-                Ok(())
-            }
-        }
-
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::create_dir(dir.path().join("server-alert-notice.json")).unwrap();
-        let store = NoticeStore::new(dir.path());
-        let d = decide(
-            &NoticeState::default(),
-            &ready(vec![item(1, "backup_stale", None)]),
-        );
-        let mut logs = Vec::new();
-        apply_decision(&d, &WorkingToaster, &store, &mut |line| logs.push(line));
-        assert_eq!(logs.len(), 1);
-        assert!(logs[0].contains("kind=server_alert_notice_state_unwritable"));
-        assert!(!logs[0].contains("server-alert-notice.json"));
-    }
-
-    #[test]
-    fn ch39_notice_title_uses_heaviest_alert() {
-        let xml = toast_xml(
-            &[
-                item(1, "backup_chosen_unavailable", None),
-                item(2, "backup_stale", None),
-            ],
-            true,
-        );
-        assert!(xml.contains(&format!("<text>{TITLE_STALE}</text>")));
-    }
-
-    #[test]
-    fn ch39_notice_fixture_is_readable_without_copying_shape() {
-        assert!(matches!(fixture("stale"), ServerAlertResult::Ready(_)));
-    }
-
-    // Scenario: 切ってから 7 日を超えると、PC にも通知が 1 回出る
-    #[test]
-    fn ch45_notice_offsite_off_long_sounds_once() {
-        let mut short = item(1, "offsite_off", None);
-        short.domain = "offsite".into();
-        let before = decide(&NoticeState::default(), &ready(vec![short]));
-        assert_eq!(before.action, NoticeAction::Nothing);
-        let mut long = item(1, "offsite_off_long", None);
-        long.domain = "offsite".into();
-        let after = decide(&before.next, &ready(vec![long]));
-        assert_eq!(sound(&after.action), Some(true));
-        assert_eq!(
-            title(&item(1, "offsite_off_long", None)),
-            "拠点外へのバックアップを切っています"
-        );
-    }
-
-    // Scenario: PC の収集アプリが止まっていれば、見張りが切っていることを 7 日を超えてから知らせる
-    #[test]
-    fn ch45_notice_backup_off_long_sounds_after_short_kind_was_ignored() {
-        let before = decide(
-            &NoticeState::default(),
-            &ready(vec![item(1, "backup_off", None)]),
-        );
-        assert_eq!(before.action, NoticeAction::Nothing);
-        let after = decide(&before.next, &ready(vec![item(1, "backup_off_long", None)]));
-        assert_eq!(sound(&after.action), Some(true));
-        assert_eq!(
-            title(&item(1, "backup_off_long", None)),
-            "拠点内のバックアップを切っています"
-        );
-    }
-
-    // Scenario: 拠点外へ送る写しが無いことは、通知に出さない
-    #[test]
-    fn ch45_notice_offsite_no_source_is_ignored() {
-        let d = decide(
-            &NoticeState::default(),
-            &ready(vec![item(1, "offsite_no_source", None)]),
-        );
-        assert_eq!(d.action, NoticeAction::Nothing);
-        assert!(d.next.sounded.is_empty());
-    }
-}
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -770,5 +402,374 @@ impl ServerAlertPoller {
 impl Drop for ServerAlertPoller {
     fn drop(&mut self) {
         self.wait();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    fn item(id: i64, kind: &str, last_success_at: Option<&str>) -> ServerAlert {
+        ServerAlert {
+            alert_id: id,
+            domain: "backup".into(),
+            kind: kind.into(),
+            since: "2026-12-08T17:00:00Z".parse().unwrap(),
+            last_success_at: last_success_at.map(|s| s.parse().unwrap()),
+        }
+    }
+
+    fn ready(alerts: Vec<ServerAlert>) -> ServerAlertResult {
+        ServerAlertResult::Ready(alerts)
+    }
+    fn fixture(name: &str) -> ServerAlertResult {
+        let body = match name {
+            "chosen-unavailable" => include_str!(
+                "../../server/tests/fixtures/server-alerts/ch39-chosen-unavailable.json"
+            ),
+            "stale-never" => {
+                include_str!("../../server/tests/fixtures/server-alerts/ch39-stale-never.json")
+            }
+            "stale" => include_str!("../../server/tests/fixtures/server-alerts/ch39-stale.json"),
+            "unknown" => {
+                include_str!("../../server/tests/fixtures/server-alerts/ch39-unknown.json")
+            }
+            "unreadable" => {
+                include_str!("../../server/tests/fixtures/server-alerts/ch39-unreadable.json")
+            }
+            _ => panic!("unknown fixture: {name}"),
+        };
+        parse_reply(&Reply {
+            status: 200,
+            body: body.to_owned(),
+            headers: Default::default(),
+        })
+    }
+    fn fixture_alert(name: &str) -> ServerAlert {
+        match fixture(name) {
+            ServerAlertResult::Ready(mut alerts) => alerts.remove(0),
+            result => panic!("fixture was not ready: {result:?}"),
+        }
+    }
+    fn sound(action: &NoticeAction) -> Option<bool> {
+        match action {
+            NoticeAction::Show { sound, .. } => Some(*sound),
+            _ => None,
+        }
+    }
+    fn shown(action: &NoticeAction) -> &[ServerAlert] {
+        match action {
+            NoticeAction::Show { alerts, .. } => alerts,
+            _ => &[],
+        }
+    }
+    fn state(id: i64, kind: AlertKind) -> NoticeState {
+        NoticeState {
+            sounded: [(id, kind)].into_iter().collect(),
+            shown: true,
+        }
+    }
+
+    // Scenario: 新しいサーバの異常で音つきの通知が 1 通出る
+    #[test]
+    fn ch39_notice_new_alert_sounds_once() {
+        let d = decide(
+            &NoticeState::default(),
+            &ready(vec![fixture_alert("stale")]),
+        );
+        assert_eq!(sound(&d.action), Some(true));
+        assert_eq!(shown(&d.action).len(), 1);
+    }
+    // Scenario: 続くサーバの異常では音を鳴らさずに通知が残る
+    #[test]
+    fn ch39_notice_same_alert_is_silent() {
+        let d = decide(
+            &state(1, AlertKind::Stale),
+            &ready(vec![item(1, "backup_stale", None)]),
+        );
+        assert_eq!(sound(&d.action), Some(false));
+    }
+    // Scenario: 種類が重くなるとサーバの異常の通知がもう 1 回鳴る
+    #[test]
+    fn ch39_notice_heavier_kind_sounds_again() {
+        let d = decide(
+            &state(1, AlertKind::ChosenUnavailable),
+            &ready(vec![item(1, "backup_stale", None)]),
+        );
+        assert_eq!(sound(&d.action), Some(true));
+    }
+    // Scenario: 種類が軽くなるとサーバの異常の通知は音を鳴らさずに差し替わる
+    #[test]
+    fn ch39_notice_lighter_kind_is_silent() {
+        let d = decide(
+            &state(1, AlertKind::Stale),
+            &ready(vec![item(1, "backup_chosen_unavailable", None)]),
+        );
+        assert_eq!(sound(&d.action), Some(false));
+    }
+    // Scenario: 軽くなった後にまた重くなっても、鳴らした種類より重くなければ鳴らない
+    #[test]
+    fn ch39_notice_return_to_sounded_kind_is_silent() {
+        let s = decide(
+            &state(1, AlertKind::Stale),
+            &ready(vec![item(1, "backup_chosen_unavailable", None)]),
+        )
+        .next;
+        let d = decide(&s, &ready(vec![item(1, "backup_stale", None)]));
+        assert_eq!(sound(&d.action), Some(false));
+    }
+    // Scenario: サーバの異常が直ると通知が黙って消える
+    #[test]
+    fn ch39_notice_recovery_dismisses() {
+        assert_eq!(
+            decide(&state(1, AlertKind::Stale), &ready(vec![])).action,
+            NoticeAction::Dismiss
+        );
+    }
+    // Scenario: サーバに届かない間はサーバの異常の通知が変わらない
+    #[test]
+    fn ch39_notice_unreachable_is_nothing() {
+        let s = state(1, AlertKind::Stale);
+        assert_eq!(
+            decide(&s, &ServerAlertResult::Unreachable).action,
+            NoticeAction::Nothing
+        );
+    }
+    // Scenario: 判定を待っている間はサーバの異常の通知が変わらない
+    #[test]
+    fn ch39_notice_pending_is_nothing() {
+        let s = state(1, AlertKind::Stale);
+        assert_eq!(
+            decide(&s, &ServerAlertResult::Pending).action,
+            NoticeAction::Nothing
+        );
+    }
+    // Scenario: 知らない種類の 1 件は飛ばす
+    #[test]
+    fn ch39_notice_unknown_alert_is_ignored() {
+        let result = fixture("unknown");
+        assert_eq!(
+            decide(&NoticeState::default(), &result).action,
+            NoticeAction::Nothing
+        );
+    }
+
+    #[test]
+    fn ch39_notice_unknown_alert_does_not_forget_sounded_alert() {
+        let previous = state(105, AlertKind::Stale);
+        let unknown = fixture("unknown");
+        let after_unknown = decide(&previous, &unknown).next;
+        let returned = decide(
+            &after_unknown,
+            &ready(vec![item(105, "backup_stale", None)]),
+        );
+        assert_eq!(sound(&returned.action), Some(false));
+        assert_eq!(returned.next.sounded, previous.sounded);
+    }
+    // Scenario: 一度も取れていなければ文面にそう出る
+    #[test]
+    fn ch39_notice_never_succeeded_has_never_text() {
+        let b = body(&fixture_alert("stale-never"));
+        assert!(b.contains("まだ一度も取れていません"));
+    }
+    // Scenario: サーバの異常の通知に記録の値と置き場の場所が載らない
+    #[test]
+    fn ch39_notice_text_has_no_private_backup_details() {
+        let b = body(&fixture_alert("chosen-unavailable"));
+        assert!(!b.contains("C:\\"));
+        assert!(!b.contains("record"));
+    }
+    // Scenario: 起動し直しても同じサーバの異常では鳴らない
+    #[test]
+    fn ch39_notice_store_survives_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = NoticeStore::new(dir.path());
+        store.save(&state(1, AlertKind::Stale)).unwrap();
+        let d = decide(&store.load(), &ready(vec![item(1, "backup_stale", None)]));
+        assert_eq!(sound(&d.action), Some(false));
+    }
+    // Scenario: 同じサーバの異常でも端末ごとに 1 回鳴る
+    #[test]
+    fn ch39_notice_state_is_device_local() {
+        let a = decide(
+            &NoticeState::default(),
+            &ready(vec![item(1, "backup_stale", None)]),
+        );
+        let b = decide(
+            &NoticeState::default(),
+            &ready(vec![item(1, "backup_stale", None)]),
+        );
+        assert_eq!(sound(&a.action), Some(true));
+        assert_eq!(sound(&b.action), Some(true));
+    }
+    // Scenario: 選んだ置き場に届かない通知は選んだ置き場の時刻と既定の置き場のことを出す
+    #[test]
+    fn ch39_notice_chosen_unavailable_text() {
+        // 材料の last_success_at は 2026-12-08T17:00:00Z。端末の時刻帯の `M/D HH:mm`（spec。ゼロで詰めない）
+        let alert = fixture_alert("chosen-unavailable");
+        let tokyo = chrono::FixedOffset::east_opt(9 * 3600).unwrap();
+        assert_eq!(
+            body_in(&alert, &tokyo),
+            "選んだ置き場に最後に取れたのは 12/9 02:00 です。いまは既定の置き場にだけ取っています"
+        );
+        assert_eq!(
+            body_in(&alert, &Utc),
+            "選んだ置き場に最後に取れたのは 12/8 17:00 です。いまは既定の置き場にだけ取っています"
+        );
+    }
+    // Scenario: 状態を読めない通知は時刻を出さない
+    #[test]
+    fn ch39_notice_unreadable_text() {
+        assert_eq!(
+            body(&fixture_alert("unreadable")),
+            "サーバのバックアップの設定か状態の記録を確かめてください"
+        );
+    }
+    // Scenario: 取れていないから状態を読めないに変わっても鳴らない
+    #[test]
+    fn ch39_notice_stale_to_unreadable_is_silent() {
+        let d = decide(
+            &state(104, AlertKind::Stale),
+            &ready(vec![fixture_alert("unreadable")]),
+        );
+        assert_eq!(sound(&d.action), Some(false));
+    }
+    // Scenario: 選んだ置き場に届かないから状態を読めないに変わるともう 1 回鳴る
+    #[test]
+    fn ch39_notice_chosen_to_unreadable_sounds() {
+        let d = decide(
+            &state(104, AlertKind::ChosenUnavailable),
+            &ready(vec![fixture_alert("unreadable")]),
+        );
+        assert_eq!(sound(&d.action), Some(true));
+    }
+    // Scenario: 前の版のサーバで一覧が読めなくても通知は変わらない
+    #[test]
+    fn ch39_notice_old_server_is_unchanged() {
+        let s = state(1, AlertKind::Stale);
+        let reply = Reply {
+            status: 404,
+            body: String::new(),
+            headers: Default::default(),
+        };
+        assert_eq!(decide(&s, &parse_reply(&reply)).next, s);
+    }
+    // Scenario: 出せなかったサーバの異常の通知は次の契機で音つきで出る
+    #[test]
+    fn ch39_notice_failed_delivery_does_not_advance_state() {
+        #[derive(Debug)]
+        struct FailingToaster;
+        impl ServerAlertToaster for FailingToaster {
+            fn show_backup(&self, _: &str, _: bool) -> anyhow::Result<()> {
+                anyhow::bail!("toast unavailable")
+            }
+            fn dismiss_backup(&self) -> anyhow::Result<()> {
+                anyhow::bail!("toast unavailable")
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let store = NoticeStore::new(dir.path());
+        let d = decide(
+            &NoticeState::default(),
+            &ready(vec![item(1, "backup_stale", None)]),
+        );
+        let mut logs = Vec::new();
+        apply_decision(&d, &FailingToaster, &store, &mut |line| logs.push(line));
+        assert!(store.load().sounded.is_empty());
+        assert_eq!(
+            sound(&decide(&store.load(), &ready(vec![item(1, "backup_stale", None)])).action),
+            Some(true)
+        );
+        assert_eq!(logs.len(), 1);
+    }
+
+    #[test]
+    fn ch39_notice_save_failure_is_logged_without_private_error() {
+        #[derive(Debug)]
+        struct WorkingToaster;
+        impl ServerAlertToaster for WorkingToaster {
+            fn show_backup(&self, _: &str, _: bool) -> anyhow::Result<()> {
+                Ok(())
+            }
+            fn dismiss_backup(&self) -> anyhow::Result<()> {
+                Ok(())
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("server-alert-notice.json")).unwrap();
+        let store = NoticeStore::new(dir.path());
+        let d = decide(
+            &NoticeState::default(),
+            &ready(vec![item(1, "backup_stale", None)]),
+        );
+        let mut logs = Vec::new();
+        apply_decision(&d, &WorkingToaster, &store, &mut |line| logs.push(line));
+        assert_eq!(logs.len(), 1);
+        assert!(logs[0].contains("kind=server_alert_notice_state_unwritable"));
+        assert!(!logs[0].contains("server-alert-notice.json"));
+    }
+
+    #[test]
+    fn ch39_notice_title_uses_heaviest_alert() {
+        let xml = toast_xml(
+            &[
+                item(1, "backup_chosen_unavailable", None),
+                item(2, "backup_stale", None),
+            ],
+            true,
+        );
+        assert!(xml.contains(&format!("<text>{TITLE_STALE}</text>")));
+    }
+
+    #[test]
+    fn ch39_notice_fixture_is_readable_without_copying_shape() {
+        assert!(matches!(fixture("stale"), ServerAlertResult::Ready(_)));
+    }
+
+    // Scenario: 切ってから 7 日を超えると、PC にも通知が 1 回出る
+    #[test]
+    fn ch45_notice_offsite_off_long_sounds_once() {
+        let mut short = item(1, "offsite_off", None);
+        short.domain = "offsite".into();
+        let before = decide(&NoticeState::default(), &ready(vec![short]));
+        assert_eq!(before.action, NoticeAction::Nothing);
+        let mut long = item(1, "offsite_off_long", None);
+        long.domain = "offsite".into();
+        let after = decide(&before.next, &ready(vec![long]));
+        assert_eq!(sound(&after.action), Some(true));
+        assert_eq!(
+            title(&item(1, "offsite_off_long", None)),
+            "拠点外へのバックアップを切っています"
+        );
+    }
+
+    // Scenario: PC の収集アプリが止まっていれば、見張りが切っていることを 7 日を超えてから知らせる
+    #[test]
+    fn ch45_notice_backup_off_long_sounds_after_short_kind_was_ignored() {
+        let before = decide(
+            &NoticeState::default(),
+            &ready(vec![item(1, "backup_off", None)]),
+        );
+        assert_eq!(before.action, NoticeAction::Nothing);
+        let after = decide(&before.next, &ready(vec![item(1, "backup_off_long", None)]));
+        assert_eq!(sound(&after.action), Some(true));
+        assert_eq!(
+            title(&item(1, "backup_off_long", None)),
+            "拠点内のバックアップを切っています"
+        );
+    }
+
+    // Scenario: 拠点外へ送る写しが無いことは、通知に出さない
+    #[test]
+    fn ch45_notice_offsite_no_source_is_ignored() {
+        let d = decide(
+            &NoticeState::default(),
+            &ready(vec![item(1, "offsite_no_source", None)]),
+        );
+        assert_eq!(d.action, NoticeAction::Nothing);
+        assert!(d.next.sounded.is_empty());
     }
 }
