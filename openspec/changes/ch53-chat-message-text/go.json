@@ -1,0 +1,2103 @@
+{
+ "format": 2,
+ "purpose": "携帯と PC に届いた Discord・LINE・X のメッセージが、自動で記録に残る。本人が承認すれば、AI などの衛星が「あの時、誰と何を話してたか」を記録から読める。",
+ "model": {
+  "kind": "diagram",
+  "caption": "この change が一周させるもの",
+  "text": "携帯の通知 ─┐\n            ├→ Discord・LINE・X だけ読む → 種類「会話」で残す → 承認した衛星・AI\nPC の通知  ─┘        │\n                      └ ほかの通知は何も残さない"
+ },
+ "before_after": [
+  {
+   "area": "会話の記録",
+   "before": "1 件も無い",
+   "after": "通知に出た発言が、発言者・会話の名前・本文つきで残る（分けられるものは）"
+  },
+  {
+   "area": "携帯の許可",
+   "before": "通知へのアクセスは求めない",
+   "after": "更新の後に開くと 1 度だけ説明が出る。許可が無い間は、常駐の通知に操作が出る"
+  },
+  {
+   "area": "PC の除外の登録",
+   "before": "窓とブラウザ履歴に効く",
+   "after": "メッセージの通知にも効く"
+  },
+  {
+   "area": "衛星の承認の画面",
+   "before": "種類は 17",
+   "after": "「会話」が増えて 18。相手の発言と、後で入る通話も含むと出る"
+  },
+  {
+   "area": "途切れの知らせ",
+   "before": "今ある収集のソースだけ",
+   "after": "携帯と PC のメッセージの通知も対象になる"
+  }
+ ],
+ "highlights": [
+  "phone.5",
+  "target.4",
+  "share.3",
+  "dup.4",
+  "share.5",
+  "exclude.4"
+ ],
+ "features": [
+  {
+   "id": "phone",
+   "title": "携帯の通知から保存する",
+   "summary": "許可を 1 度すれば、通知に出た発言が 1 件ずつ残る",
+   "tldr": "通知へのアクセスを 1 度許可すると、以後は操作なしで発言が 1 件ずつ残る。",
+   "gist": [
+    "更新の後に収集アプリを開くと、説明が 1 度だけ出て、許可の設定画面へ進める。",
+    "端末の再起動やアプリの更新の後も、開き直さずに保存が続く。",
+    "断っても、位置やアプリ利用などほかの収集は続く。"
+   ],
+   "no_picture": "「作るもの」の図の左上と同じになる",
+   "points": [
+    {
+     "id": "phone.1",
+     "kind": "normal",
+     "text": "会話の形の通知は発言 1 件を 1 件の記録にし、発言者・会話の名前・本文・発言の時刻を分けて持つ。",
+     "refs": {
+      "requirements": [
+       "携帯の通知から Discord・LINE・X のメッセージの文字を保存する"
+      ],
+      "scenarios": [
+       "携帯で 1 つの通知に入った 3 件の発言は 3 件の記録になる"
+      ]
+     }
+    },
+    {
+     "id": "phone.2",
+     "kind": "normal",
+     "text": "収集のサービスが止まっている間に届いた通知も端末の中に書き、動き出したときに送る。",
+     "refs": {
+      "requirements": [
+       "携帯は、収集のサービスが動いていなくても通知を保存し、再起動と更新の後に受信を再開する"
+      ],
+      "scenarios": [
+       "携帯で収集のサービスが止まっている間の通知も失われない"
+      ]
+     }
+    },
+    {
+     "id": "phone.3",
+     "kind": "normal",
+     "text": "自動の説明は 1 度だけ。許可が無い間は、常駐の通知の「メッセージの保存を許可」から同じ説明を開ける。",
+     "refs": {
+      "requirements": [
+       "携帯は通知へのアクセスを 1 度だけ自動で求め、許可が無い間は常駐の通知からたどれる"
+      ],
+      "scenarios": [
+       "更新で入った本人にも、開いたときに 1 度だけ説明が出る"
+      ]
+     }
+    },
+    {
+     "id": "phone.4",
+     "kind": "exception",
+     "text": "会話の形でない通知は、通知 1 件を 1 件の記録にする。時刻は通知が出た時刻になる。",
+     "refs": {
+      "requirements": [
+       "携帯の通知から Discord・LINE・X のメッセージの文字を保存する"
+      ],
+      "scenarios": [
+       "携帯で会話の形でない通知は、文字の欄を全部持つ 1 件になる"
+      ]
+     }
+    },
+    {
+     "id": "phone.5",
+     "kind": "caution",
+     "text": "通知に出ない発言は入らない。通知を切った会話、開いて読んでいる会話、自分が別の端末で送った発言がこれに当たる。過去の分と自分の発言は、書き出しファイルを読む続きの change CH55 で足す。",
+     "refs": {
+      "requirements": [
+       "携帯の通知から Discord・LINE・X のメッセージの文字を保存する"
+      ],
+      "decisions": [
+       "Q1"
+      ]
+     },
+     "tags": [
+      "直感注意"
+     ],
+     "examples": [
+      {
+       "wrong": "許可した後は、会話の両側が全部残る",
+       "right": "通知に出た相手の発言が残る。自分の発言は、通知から返信したものくらい"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "pc",
+   "title": "PC の通知から保存する",
+   "summary": "通知センターに残っている間に読み、1 件ずつ残す",
+   "tldr": "PC の収集アプリが通知センターを数秒おきに見て、新しい通知を 1 件ずつ残す。",
+   "gist": [
+    "PC で Discord を使っている間は携帯に通知が出ないという報告があり、両方で取る。",
+    "本人の PC では、別のプログラムから Discord のチャンネルの通知を読めた。",
+    "収集アプリ自身から読めるかは、実装の最初に確かめる。"
+   ],
+   "no_picture": "「作るもの」の図の左下と同じになる",
+   "points": [
+    {
+     "id": "pc.1",
+     "kind": "normal",
+     "text": "Discord のチャンネルの通知は、題名を発言者と会話の名前に分ける。分けられない通知は題名のまま残す。",
+     "refs": {
+      "requirements": [
+       "PC の通知センターから Discord・LINE・X のメッセージの文字を保存する"
+      ],
+      "scenarios": [
+       "PC で Discord のチャンネルの通知が、発言者と会話の名前と本文に分かれて残る",
+       "PC で題名から発言者を分けられない通知は、題名のまま残る"
+      ]
+     }
+    },
+    {
+     "id": "pc.2",
+     "kind": "normal",
+     "text": "5 秒ごとに変化を確かめ、変化が無くても 60 秒ごとに読む。CPU の増分が 1 コアの 1% を超えたら、間隔を 10 秒に延ばす。",
+     "refs": {
+      "requirements": [
+       "PC の通知センターから Discord・LINE・X のメッセージの文字を保存する"
+      ],
+      "decisions": [
+       "D9"
+      ]
+     }
+    },
+    {
+     "id": "pc.3",
+     "kind": "caution",
+     "text": "時刻は Windows が通知を受け取った時刻で、発言の時刻ではない。記録にもそう分かる欄を持つ。",
+     "refs": {
+      "requirements": [
+       "PC の通知センターから Discord・LINE・X のメッセージの文字を保存する"
+      ],
+      "scenarios": [
+       "PC の記録の時刻は、通知を受け取った時刻であることが分かる"
+      ]
+     }
+    },
+    {
+     "id": "pc.4",
+     "kind": "caution",
+     "text": "読む前に消えた通知は残らない。Windows の LINE は、LINE の通知の設定が「Windows」でないと通知センターに残らず、本人の PC では取れない見込み。",
+     "refs": {
+      "requirements": [
+       "PC の通知センターから Discord・LINE・X のメッセージの文字を保存する"
+      ],
+      "decisions": [
+       "D9"
+      ]
+     },
+     "tags": [
+      "直感注意"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "target",
+   "title": "どの通知を残すか",
+   "summary": "3 サービスの通知は全部残し、ほかの通知はどこにも残さない",
+   "tldr": "Discord・LINE・X の通知は全部残し、ほかの通知は件数も残さない。",
+   "gist": [
+    "OS の許可は全アプリの通知が見える広いもの。収集アプリが読んだ時点で対象の外を捨てる。",
+    "着信やいいねなど、メッセージでなさそうな通知も捨てずに印を付ける。"
+   ],
+   "picture": {
+    "caption": "届いた通知の行き先",
+    "svg": "<svg viewBox=\"0 0 560 170\" role=\"img\" aria-label=\"対象の外の通知は捨てる。対象の通知は、メッセージ・違う・分からないの印を付けて全部残す\"><rect x=\"0\" y=\"60\" width=\"120\" height=\"50\" rx=\"8\" fill=\"var(--surface)\" stroke=\"var(--line)\"/><text x=\"60\" y=\"89\" text-anchor=\"middle\" font-size=\"12\" fill=\"var(--ink)\">届いた通知</text><rect x=\"190\" y=\"8\" width=\"170\" height=\"44\" rx=\"8\" fill=\"var(--surface)\" stroke=\"var(--line)\"/><text x=\"275\" y=\"34\" text-anchor=\"middle\" font-size=\"12\" fill=\"var(--ink)\">銀行・決済など</text><rect x=\"190\" y=\"104\" width=\"170\" height=\"50\" rx=\"8\" fill=\"var(--surface)\" stroke=\"var(--line)\"/><text x=\"275\" y=\"133\" text-anchor=\"middle\" font-size=\"12\" fill=\"var(--ink)\">Discord・LINE・X</text><rect x=\"420\" y=\"8\" width=\"140\" height=\"44\" rx=\"8\" fill=\"var(--sunk)\" stroke=\"var(--line)\"/><text x=\"490\" y=\"34\" text-anchor=\"middle\" font-size=\"12\" fill=\"var(--ink-2)\">何も残さない</text><rect x=\"420\" y=\"96\" width=\"140\" height=\"66\" rx=\"8\" fill=\"var(--pick-soft)\" stroke=\"var(--pick)\"/><text x=\"490\" y=\"117\" text-anchor=\"middle\" font-size=\"12\" fill=\"var(--ink)\">全部残す</text><text x=\"490\" y=\"133\" text-anchor=\"middle\" font-size=\"12\" fill=\"var(--ink)\">印: メッセージ／</text><text x=\"490\" y=\"149\" text-anchor=\"middle\" font-size=\"12\" fill=\"var(--ink)\">違う／分からない</text><path d=\"M122 74 L186 34\" stroke=\"var(--ink-3)\" stroke-width=\"2\" fill=\"none\" marker-end=\"url(#as)\"/><path d=\"M122 96 L186 126\" stroke=\"var(--pick)\" stroke-width=\"2\" fill=\"none\" marker-end=\"url(#aa)\"/><path d=\"M362 30 L416 30\" stroke=\"var(--ink-3)\" stroke-width=\"2\" fill=\"none\" marker-end=\"url(#as)\"/><path d=\"M362 129 L416 129\" stroke=\"var(--pick)\" stroke-width=\"2\" fill=\"none\" marker-end=\"url(#aa)\"/></svg>"
+   },
+   "points": [
+    {
+     "id": "target.1",
+     "kind": "normal",
+     "text": "対象は 3 つのアプリと、ブラウザの通知のうち差出人のサイトが `discord.com`・`x.com`・`twitter.com`・`line.me`（下位ドメインを含む）と分かるもの。",
+     "refs": {
+      "requirements": [
+       "携帯は対象の外の通知を残さない",
+       "PC は対象の外の通知を残さない"
+      ],
+      "scenarios": [
+       "携帯で差出人が X と分かるブラウザの通知は保存される"
+      ]
+     }
+    },
+    {
+     "id": "target.2",
+     "kind": "normal",
+     "text": "対象の外の通知は題名・本文・アプリの名前・件数のどれも、記録・ログ・生存信号に残さない。",
+     "refs": {
+      "requirements": [
+       "携帯は対象の外の通知を残さない",
+       "PC は対象の外の通知を残さない"
+      ],
+      "scenarios": [
+       "携帯で対象の外のアプリの通知はどこにも残らない",
+       "PC で対象の外のアプリの通知はどこにも残らない"
+      ]
+     },
+     "tags": [
+      "Privacy"
+     ]
+    },
+    {
+     "id": "target.3",
+     "kind": "exception",
+     "text": "差出人のサイトが分からないブラウザの通知は残さない。本文にサイトの名前があるだけでは対象にしない。",
+     "refs": {
+      "requirements": [
+       "PC は対象の外の通知を残さない"
+      ],
+      "scenarios": [
+       "PC で差出人のサイトが分からないブラウザの通知は残らない"
+      ]
+     }
+    },
+    {
+     "id": "target.4",
+     "kind": "caution",
+     "text": "Discord や LINE に届いた認証番号・公式アカウントの通知・着信・いいねも残る。「違う」「分からない」の印が付き、読む側が分けられる。",
+     "refs": {
+      "requirements": [
+       "携帯は対象のアプリのメッセージでなさそうな通知も捨てず、見分けの印を付ける",
+       "PC は対象のアプリのメッセージでなさそうな通知も捨てず、見分けの印を付ける"
+      ],
+      "scenarios": [
+       "携帯で着信の通知も「違う」の印で残る",
+       "PC で形の分からない通知は「分からない」の印で残る"
+      ],
+      "decisions": [
+       "D6"
+      ]
+     },
+     "tags": [
+      "直感注意",
+      "Privacy"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "dup",
+   "title": "同じ発言を重ねない",
+   "summary": "読み直しても増えず、連投は件数のまま残る",
+   "tldr": "同じ通知を何度読んでも 1 件。同じ文の連投は件数のまま残る。",
+   "gist": [
+    "収集アプリや端末の再起動の後に読み直しても、記録は増えない。",
+    "相手が取り消した発言も、先に保存した記録は残る。"
+   ],
+   "picture": {
+    "caption": "同じ通知を読み直したとき・連投のとき",
+    "note": "文と時刻は説明用です。",
+    "svg": "<svg viewBox=\"0 0 560 130\" role=\"img\" aria-label=\"読み直した同じ発言は 1 件のまま、連投の 2 件は 2 件残る\"><rect x=\"0\" y=\"8\" width=\"210\" height=\"44\" rx=\"8\" fill=\"var(--surface)\" stroke=\"var(--line)\"/><text x=\"105\" y=\"34\" text-anchor=\"middle\" font-size=\"12\" fill=\"var(--ink)\">「10 時に駅で」を 2 回読む</text><path d=\"M212 30 L286 30\" stroke=\"var(--pick)\" stroke-width=\"2\" fill=\"none\" marker-end=\"url(#aa)\"/><rect x=\"290\" y=\"8\" width=\"190\" height=\"44\" rx=\"8\" fill=\"var(--pick-soft)\" stroke=\"var(--pick)\"/><text x=\"385\" y=\"34\" text-anchor=\"middle\" font-size=\"12\" fill=\"var(--ink)\">1 件のまま</text><rect x=\"0\" y=\"74\" width=\"210\" height=\"44\" rx=\"8\" fill=\"var(--surface)\" stroke=\"var(--line)\"/><text x=\"105\" y=\"100\" text-anchor=\"middle\" font-size=\"12\" fill=\"var(--ink)\">「うん」「うん」と 2 通届く</text><path d=\"M212 96 L286 96\" stroke=\"var(--pick)\" stroke-width=\"2\" fill=\"none\" marker-end=\"url(#aa)\"/><rect x=\"290\" y=\"74\" width=\"190\" height=\"44\" rx=\"8\" fill=\"var(--pick-soft)\" stroke=\"var(--pick)\"/><text x=\"385\" y=\"100\" text-anchor=\"middle\" font-size=\"12\" fill=\"var(--ink)\">2 件残る</text></svg>"
+   },
+   "points": [
+    {
+     "id": "dup.1",
+     "kind": "normal",
+     "text": "読んだ控えが失われても、サーバが同じ記録と見分けるので増えない。",
+     "refs": {
+      "requirements": [
+       "携帯は同じ発言を重ねて保存せず、連投は件数のまま残す",
+       "PC は同じ通知を重ねて保存せず、連投は件数のまま残す"
+      ],
+      "scenarios": [
+       "携帯で読んだ発言の控えが失われても、格納される記録は増えない",
+       "PC で読んだ通知の控えが失われても、格納される記録は増えない"
+      ]
+     }
+    },
+    {
+     "id": "dup.2",
+     "kind": "normal",
+     "text": "時刻・発言者・本文が同じ連投は、何件目かを区別して件数だけ残す。",
+     "refs": {
+      "requirements": [
+       "携帯は同じ発言を重ねて保存せず、連投は件数のまま残す",
+       "PC は同じ通知を重ねて保存せず、連投は件数のまま残す"
+      ],
+      "scenarios": [
+       "携帯で同じ時刻の同じ文の連投は件数のまま残る"
+      ]
+     }
+    },
+    {
+     "id": "dup.3",
+     "kind": "caution",
+     "text": "相手が取り消した・編集した発言も消えない。編集後の文が通知で届けば、別の記録になる。",
+     "refs": {
+      "requirements": [
+       "携帯は同じ発言を重ねて保存せず、連投は件数のまま残す"
+      ],
+      "scenarios": [
+       "携帯で取り消された発言の記録は残る",
+       "携帯で編集された発言は別の記録になる"
+      ]
+     },
+     "tags": [
+      "直感注意"
+     ]
+    },
+    {
+     "id": "dup.4",
+     "kind": "caution",
+     "text": "携帯と PC の両方に出た発言は、この change では 2 件に見える。1 件に見せるのは続きの change CH55。",
+     "refs": {
+      "requirements": [
+       "PC は同じ通知を重ねて保存せず、連投は件数のまま残す"
+      ],
+      "decisions": [
+       "Q1"
+      ]
+     },
+     "tags": [
+      "直感注意"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "exclude",
+   "title": "PC の除外の登録",
+   "summary": "除外に当たる通知は本文を残さず、件数だけ残す",
+   "tldr": "PC で除外に登録したアプリや題名に当たる通知は、件数だけを残す。",
+   "gist": [
+    "除外の登録は、PC の収集アプリに記録させないアプリ・題名・URL を書く設定。",
+    "いま本人の PC に登録は無い。違いが出るのは、これから登録したとき。"
+   ],
+   "picture": {
+    "caption": "「旅行」を題名の除外に登録したとき",
+    "note": "会話の名前と文は説明用です。",
+    "svg": "<svg viewBox=\"0 0 560 150\" role=\"img\" aria-label=\"題名に旅行を含む通知は件数だけが残り、本文だけに旅行を含む通知は保存される。携帯の通知からはどちらも残る\"><text x=\"0\" y=\"16\" font-size=\"12\" fill=\"var(--ink-2)\">PC に出た通知</text><text x=\"250\" y=\"16\" font-size=\"12\" fill=\"var(--ink-2)\">PC の通知から</text><text x=\"420\" y=\"16\" font-size=\"12\" fill=\"var(--ink-2)\">携帯の通知から</text><rect x=\"0\" y=\"26\" width=\"220\" height=\"44\" rx=\"8\" fill=\"var(--surface)\" stroke=\"var(--line)\"/><text x=\"110\" y=\"52\" text-anchor=\"middle\" font-size=\"12\" fill=\"var(--ink)\">題名「A (#旅行, 雑談)」</text><rect x=\"250\" y=\"26\" width=\"140\" height=\"44\" rx=\"8\" fill=\"var(--warn-bg)\" stroke=\"var(--warn)\"/><text x=\"320\" y=\"52\" text-anchor=\"middle\" font-size=\"12\" fill=\"var(--warn)\">件数だけ残る</text><rect x=\"420\" y=\"26\" width=\"130\" height=\"44\" rx=\"8\" fill=\"var(--pick-soft)\" stroke=\"var(--pick)\"/><text x=\"485\" y=\"52\" text-anchor=\"middle\" font-size=\"12\" fill=\"var(--ink)\">本文も残る</text><rect x=\"0\" y=\"92\" width=\"220\" height=\"44\" rx=\"8\" fill=\"var(--surface)\" stroke=\"var(--line)\"/><text x=\"110\" y=\"110\" text-anchor=\"middle\" font-size=\"12\" fill=\"var(--ink)\">題名「A (#雑談, 全般)」</text><text x=\"110\" y=\"126\" text-anchor=\"middle\" font-size=\"12\" fill=\"var(--ink)\">本文「旅行の話」</text><rect x=\"250\" y=\"92\" width=\"140\" height=\"44\" rx=\"8\" fill=\"var(--pick-soft)\" stroke=\"var(--pick)\"/><text x=\"320\" y=\"118\" text-anchor=\"middle\" font-size=\"12\" fill=\"var(--ink)\">本文も残る</text><rect x=\"420\" y=\"92\" width=\"130\" height=\"44\" rx=\"8\" fill=\"var(--pick-soft)\" stroke=\"var(--pick)\"/><text x=\"485\" y=\"118\" text-anchor=\"middle\" font-size=\"12\" fill=\"var(--ink)\">本文も残る</text></svg>"
+   },
+   "points": [
+    {
+     "id": "exclude.1",
+     "kind": "normal",
+     "text": "アプリの登録は通知を出したアプリと、題名の登録は通知の題名と、URL の登録は差出人のサイトと照らし合わせる。本文とは照らし合わせない。",
+     "refs": {
+      "requirements": [
+       "PC の除外の登録はメッセージの通知にも効き、当たった通知は件数だけを残す"
+      ],
+      "scenarios": [
+       "PC で題名の登録に当たる通知は本文を残さない",
+       "PC で本文にだけ登録の語がある通知は除外されない"
+      ],
+      "decisions": [
+       "Q2"
+      ]
+     }
+    },
+    {
+     "id": "exclude.2",
+     "kind": "exception",
+     "text": "登録を足しても、保存済みの記録は消えない。登録を外すと、通知センターに残っている分は保存される。",
+     "refs": {
+      "requirements": [
+       "PC の除外の登録はメッセージの通知にも効き、当たった通知は件数だけを残す"
+      ],
+      "scenarios": [
+       "PC で除外の登録を足しても、保存済みの記録は残る",
+       "PC で除外の登録を外すと、残っている通知が保存される"
+      ]
+     }
+    },
+    {
+     "id": "exclude.3",
+     "kind": "exception",
+     "text": "登録のファイルが壊れている間は 1 件も保存せず、読めない状態として報告する。",
+     "refs": {
+      "requirements": [
+       "PC の除外の登録はメッセージの通知にも効き、当たった通知は件数だけを残す"
+      ],
+      "scenarios": [
+       "PC で除外の登録が壊れている間は通知を保存しない",
+       "PC で除外の登録が壊れていることが生存信号に載る"
+      ]
+     }
+    },
+    {
+     "id": "exclude.4",
+     "kind": "caution",
+     "text": "携帯に除外の設定は無く、同じ会話は携帯の通知から残る。サーバの名前で登録しても、題名にその名前が無い通知には当たらない。",
+     "refs": {
+      "requirements": [
+       "PC の除外の登録はメッセージの通知にも効き、当たった通知は件数だけを残す"
+      ],
+      "decisions": [
+       "Q2"
+      ]
+     },
+     "tags": [
+      "直感注意",
+      "Privacy"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "health",
+   "title": "読めていないことが分かる",
+   "summary": "読めない理由を報告し、読めなかった期間を記録に残す",
+   "tldr": "許可が無い・読めない状態は途切れとして知らされ、読めなかった期間も残る。",
+   "gist": [
+    "メッセージが来ないだけの日は、途切れにしない。",
+    "5 分を超えて読めなかった期間は、始まり・終わり・理由だけの記録に残す。"
+   ],
+   "words": [
+    {
+     "term": "生存信号",
+     "def": "収集アプリが 6 時間ごとに送る、収集できているかの報告"
+    },
+    {
+     "term": "途切れ",
+     "def": "18 時間を超えて収集できていないとサーバが判定し、通知と画面で知らせる状態"
+    }
+   ],
+   "no_picture": "条件と結果の組なので、下の表で示す",
+   "figure": {
+    "kind": "table",
+    "caption": "状態ごとに、どう見えるか",
+    "head": [
+     "状態",
+     "生存信号",
+     "途切れの知らせ"
+    ],
+    "rows": [
+     [
+      "読めていて、メッセージが 0 件",
+      "取得できる",
+      "出ない"
+     ],
+     [
+      "許可が無い",
+      "取得できない（許可）",
+      "18 時間を超えると出る"
+     ],
+     [
+      "許可はあるのに読めない",
+      "取得できない（別の理由）",
+      "18 時間を超えると出る"
+     ]
+    ]
+   },
+   "points": [
+    {
+     "id": "health.1",
+     "kind": "normal",
+     "text": "許可の有無だけでなく、実際に読めたかで報告する。PC は一覧がずっと空なら、自分の通知を音も表示も無しで出して、見えるかを確かめる。",
+     "refs": {
+      "requirements": [
+       "携帯のメッセージのソースは、実際に通知を読めるかを生存信号で報告する",
+       "PC のメッセージのソースは、実際に通知を読めるかを生存信号で報告する"
+      ],
+      "scenarios": [
+       "携帯で許可があるのに通知が渡されない状態は、許可が無い状態と区別される",
+       "PC で許可があるのに一覧が空のままなら、取得できないとして報告される"
+      ]
+     }
+    },
+    {
+     "id": "health.2",
+     "kind": "normal",
+     "text": "途切れの判定には、記録の件数ではなく生存信号でも生きていると数える今の規則を使う。",
+     "refs": {
+      "requirements": [
+       "途切れは最後に生きていた時刻から想定間隔の 3 倍で判定する"
+      ],
+      "scenarios": [
+       "メッセージが何日も来なくても、読めていれば途切れにならない",
+       "通知を読めない状態が続くと、メッセージのソースは途切れになる"
+      ]
+     }
+    },
+    {
+     "id": "health.3",
+     "kind": "normal",
+     "text": "収集が止まっていた期間と、通知の一覧が上限まで溜まって古い分が押し出されたかもしれない期間を残す。会話の中身は持たない。",
+     "refs": {
+      "requirements": [
+       "携帯はメッセージを取りこぼした可能性のある期間を残す",
+       "PC はメッセージを取りこぼした可能性のある期間を残す"
+      ],
+      "scenarios": [
+       "携帯で読めなかった期間が 1 件残る",
+       "PC で通知が上限まで溜まっていた期間が残る"
+      ]
+     }
+    },
+    {
+     "id": "health.4",
+     "kind": "caution",
+     "text": "取りこぼした期間は稼働状況の画面には出ない。PC を毎晩切るだけでも残る期間なので、日の状態を変えない。",
+     "refs": {
+      "requirements": [
+       "ソース × 日 の状態は 8 つのいずれかに決まる",
+       "取りこぼしの主張と時計の測定は稼働状況の記録として数えない"
+      ],
+      "scenarios": [
+       "メッセージの取りこぼした可能性のある期間が重なるだけの日は、動いていた・記録なしになる"
+      ],
+      "decisions": [
+       "D15"
+      ]
+     },
+     "tags": [
+      "直感注意"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "share",
+   "title": "衛星と AI に渡す",
+   "summary": "「会話」を承認した衛星にだけ渡り、相手の発言も含む",
+   "tldr": "本人が「会話」を承認した衛星にだけ渡る。承認すると相手の発言も渡る。",
+   "gist": [
+    "種類「会話」は、外部 AI にもローカル AI にも承認していない状態で始まる。",
+    "承認は種類ごとに 1 回。後で入る PC の通話の記録も、同じ承認で渡る。"
+   ],
+   "words": [
+    {
+     "term": "衛星",
+     "def": "本体の API で記録を読む別のアプリ。AI もその 1 つ"
+    }
+   ],
+   "picture": {
+    "caption": "「会話」の承認と、渡る範囲",
+    "svg": "<svg viewBox=\"0 0 560 150\" role=\"img\" aria-label=\"承認の前は 403 で断り、承認の後は相手の発言も渡る。取り消しても渡った分は戻らない\"><rect x=\"0\" y=\"50\" width=\"120\" height=\"50\" rx=\"8\" fill=\"var(--sunk)\" stroke=\"var(--line)\"/><text x=\"60\" y=\"71\" text-anchor=\"middle\" font-size=\"12\" fill=\"var(--ink-2)\">承認していない</text><text x=\"60\" y=\"87\" text-anchor=\"middle\" font-size=\"12\" fill=\"var(--ink-2)\">403 で断る</text><path d=\"M122 75 L186 75\" stroke=\"var(--pick)\" stroke-width=\"2\" fill=\"none\" marker-end=\"url(#aa)\"/><text x=\"128\" y=\"66\" font-size=\"12\" fill=\"var(--ink-2)\">承認</text><rect x=\"190\" y=\"40\" width=\"170\" height=\"70\" rx=\"8\" fill=\"var(--pick-soft)\" stroke=\"var(--pick)\"/><text x=\"275\" y=\"63\" text-anchor=\"middle\" font-size=\"12\" fill=\"var(--ink)\">文字を全部渡す</text><text x=\"275\" y=\"79\" text-anchor=\"middle\" font-size=\"12\" fill=\"var(--ink)\">（相手の発言も。</text><text x=\"275\" y=\"95\" text-anchor=\"middle\" font-size=\"12\" fill=\"var(--ink)\">後で入る通話も）</text><path d=\"M362 75 L406 75\" stroke=\"var(--warn)\" stroke-width=\"2\" fill=\"none\" marker-end=\"url(#aw)\"/><text x=\"362\" y=\"66\" font-size=\"12\" fill=\"var(--warn)\">取消</text><rect x=\"410\" y=\"40\" width=\"150\" height=\"70\" rx=\"8\" fill=\"var(--warn-bg)\" stroke=\"var(--warn)\"/><text x=\"485\" y=\"63\" text-anchor=\"middle\" font-size=\"12\" fill=\"var(--warn)\">次から渡さない。</text><text x=\"485\" y=\"79\" text-anchor=\"middle\" font-size=\"12\" fill=\"var(--warn)\">渡った分は</text><text x=\"485\" y=\"95\" text-anchor=\"middle\" font-size=\"12\" fill=\"var(--warn)\">外に残る</text></svg>"
+   },
+   "points": [
+    {
+     "id": "share.1",
+     "kind": "normal",
+     "text": "種類は 17 から 18 になる。既にある種類の名前と承認の状態は変わらない。携帯と PC のメッセージはどちらも「会話」に入る。",
+     "refs": {
+      "requirements": [
+       "承認の単位になる種類を登録簿に持ち、種類の名前は変えない",
+       "承認の単位になる種類を登録簿に 17 持ち、種類の名前は変えない",
+       "すべての論理ソースはどれか 1 つの種類に属し、知らない名前のソースは未分類に入る",
+       "外部 AI とローカル AI は、最初の承認を 1 回だけ持つ"
+      ],
+      "scenarios": [
+       "会話の種類が足された後も、2 つの AI の会話は承認していない状態で始まる"
+      ]
+     }
+    },
+    {
+     "id": "share.2",
+     "kind": "normal",
+     "text": "承認の画面に「相手の発言も含みます。今後入る通話の記録も、この種類に含まれます」と出す。",
+     "refs": {
+      "requirements": [
+       "会話を承認する画面に、相手の発言と今後の通話の記録も含むことを出す",
+       "設定画面の衛星の欄で、宣言された種類を読む・書くで承認でき、取り消しても戻らないことが出る"
+      ],
+      "scenarios": [
+       "会話の承認の確認にも、含まれる記録の説明が出る"
+      ]
+     }
+    },
+    {
+     "id": "share.3",
+     "kind": "caution",
+     "text": "承認を取り消しても、それまでに衛星へ渡った発言は戻らない。",
+     "refs": {
+      "requirements": [
+       "会話の種類は、本人が承認するまでどの衛星にも渡らない"
+      ],
+      "scenarios": [
+       "会話を承認した衛星は、携帯と PC のメッセージを読める"
+      ]
+     },
+     "tags": [
+      "変更困難",
+      "Privacy"
+     ]
+    },
+    {
+     "id": "share.4",
+     "kind": "caution",
+     "text": "消した滞在の時間の発言は、座標や地図の URL を含む本文だけが除かれ、ほかの本文は渡る。",
+     "refs": {
+      "requirements": [
+       "消した滞在の時間に入る記録から、座標をソースを問わず除く"
+      ],
+      "scenarios": [
+       "消した滞在の時間のメッセージは、座標の無い本文を渡す",
+       "消した滞在の時間のメッセージは、地図の URL を含む本文を渡さない"
+      ]
+     },
+     "tags": [
+      "直感注意",
+      "Privacy"
+     ]
+    },
+    {
+     "id": "share.5",
+     "kind": "caution",
+     "text": "会話の記録を 1 件ずつ消す操作は作らない。「衛星に出さない」の印は API で 1 件ずつ付けられるが、付ける画面は無い（IMP-03）。",
+     "refs": {
+      "requirements": [
+       "会話の種類は、本人が承認するまでどの衛星にも渡らない"
+      ],
+      "scenarios": [
+       "「出さない」の印を付けたメッセージは、会話を承認した衛星にも渡らない"
+      ],
+      "decisions": [
+       "D17"
+      ]
+     },
+     "tags": [
+      "直感注意"
+     ]
+    }
+   ]
+  }
+ ],
+ "out_of_scope": [
+  {
+   "text": "書き出しファイル（Discord のデータパッケージ・LINE のトーク履歴・X のアーカイブ）の取り込みと、携帯と PC に出た同じ発言のまとめ（続きの change CH55）",
+   "refs": {
+    "decisions": [
+     "Q1"
+    ]
+   }
+  },
+  {
+   "text": "音声・画像・スタンプの中身、メッセージの送信、Discord の利用者アカウントの自動操作（依頼で作らないと決めたもの）",
+   "refs": {}
+  },
+  {
+   "text": "1 日の画面への会話の表示と、携帯の除外の設定",
+   "refs": {}
+  }
+ ],
+ "open": [
+  {
+   "id": "open.1",
+   "text": "spec の「対象の外の通知を残さない」（携帯・PC）の出所が design D21 を指すが、design は D20 までしか無い。ログに発言を出さない決定は D20 にあり、番号の書き間違いと見られる。振る舞いは変わらない。",
+   "tags": [
+    "未解決"
+   ],
+   "refs": {
+    "requirements": [
+     "携帯は対象の外の通知を残さない",
+     "PC は対象の外の通知を残さない"
+    ],
+    "decisions": [
+     "D20"
+    ]
+   }
+  }
+ ],
+ "since_last": [
+  {
+   "text": "仕様への合意はまだ受けていない（前の回は未回答）。仕様の中身は、問いと一緒に渡した版から変わっていない。本人の答えは Q1・Q2 とも推奨と同じだった。書き出しファイルの取り込みと同じ発言のまとめは、続きの change CH55 として登録した。",
+   "refs": {
+    "decisions": [
+     "Q1",
+     "Q2"
+    ]
+   }
+  }
+ ],
+ "delegated": [
+  {
+   "text": "PC が通知を読む間隔（5 秒ごとの確かめと、60 秒ごとの読み取り）",
+   "refs": {
+    "decisions": [
+     "D9"
+    ]
+   }
+  }
+ ],
+ "terms": [
+  {
+   "term": "衛星",
+   "def": "本体の API で記録を読む別のアプリ。AI もその 1 つ"
+  },
+  {
+   "term": "生存信号",
+   "def": "収集アプリが 6 時間ごとに送る、収集できているかの報告"
+  },
+  {
+   "term": "稼働状況",
+   "def": "ソースごと・日ごとに、収集できていたかを見せる画面"
+  }
+ ],
+ "uses": [
+  {
+   "id": "U1",
+   "title": "待ち合わせの約束を思い出す",
+   "trigger": "週末の夜、先月の旅行の集合場所を誰とどう決めたかを思い出せない。Discord を遡るのは手間がかかる。",
+   "steps": [
+    {
+     "do": "先に、携帯で通知へのアクセスを 1 度許可しておく",
+     "see": "以後は操作なしで、届いた発言が残る"
+    },
+    {
+     "do": "設定画面で、使う衛星の「会話」を承認する",
+     "see": "「相手の発言も含みます。今後入る通話の記録も、この種類に含まれます」の説明"
+    },
+    {
+     "do": "その衛星で、旅行の前の日の「会話」を読む（AI の衛星が入れば、言葉で聞く）",
+     "see": "発言者「A」・会話の名前「旅行」・本文「10 時に駅で」・時刻"
+    }
+   ],
+   "outcome": "だれと、いつ、何を決めたかが分かる。自分の返事は、続きの change CH55 まで入っていないことが多い",
+   "without": "会話の記録が無いので、AI は答えられず、自分でアプリを遡ることになる",
+   "refs": {
+    "requirements": [
+     "携帯の通知から Discord・LINE・X のメッセージの文字を保存する",
+     "会話の種類は、本人が承認するまでどの衛星にも渡らない",
+     "会話を承認する画面に、相手の発言と今後の通話の記録も含むことを出す"
+    ]
+   }
+  }
+ ],
+ "walkthroughs": [
+  {
+   "id": "W1",
+   "title": "同じ会話が、携帯と PC でどう残るか",
+   "feature": "phone",
+   "scene": "本人が夜に PC で Discord を開いたまま、友人 A と旅行の相談をしている。後で AI に内容を聞きたい。",
+   "values": "illustrative",
+   "figure": {
+    "kind": "table",
+    "form": "decision",
+    "caption": "届き方ごとに残るもの",
+    "head": [
+     "発言",
+     "どこに出たか",
+     "残る記録"
+    ],
+    "rows": [
+     [
+      "A「10 時に駅で」",
+      "PC の通知だけ",
+      "1 件"
+     ],
+     [
+      "A「切符は買った」",
+      "携帯と PC の通知",
+      "2 件（携帯で 1、PC で 1）"
+     ],
+     [
+      "A「うん」（その会話を開いて読んでいた）",
+      "通知は出ない",
+      "0 件"
+     ],
+     [
+      "自分「了解」",
+      "通知は出ない",
+      "0 件"
+     ]
+    ]
+   },
+   "cases": [
+    {
+     "label": "通知に出た相手の発言",
+     "outcome": "ok",
+     "result": "発言が残り、承認した衛星が読める"
+    },
+    {
+     "label": "携帯と PC の両方に出た",
+     "outcome": "neutral",
+     "result": "続きの change CH55 までは 2 件に見える"
+    },
+    {
+     "label": "開いて読んでいた・自分が送った",
+     "outcome": "problem",
+     "result": "通知に出ないので残らない"
+    }
+   ],
+   "why": "残すのは通知に出た文字だけで、アプリの中の会話は読まない。携帯と PC は別のソースとして全部残し、まとめるのは読むときにするため。",
+   "conditions": {
+    "occurs_when": [
+     "通知を切った会話、開いて読んでいる会話、自分の発言"
+    ],
+    "not_when": [
+     "通知センターに出て、読むまで残っている"
+    ]
+   },
+   "exceptions": [
+    {
+     "text": "説明用の値。開いている会話の通知が出ないことは、実機では確かめていない",
+     "refs": {
+      "decisions": [
+       "Q1"
+      ]
+     }
+    }
+   ],
+   "decisions": [],
+   "refs": {
+    "requirements": [
+     "携帯の通知から Discord・LINE・X のメッセージの文字を保存する",
+     "PC の通知センターから Discord・LINE・X のメッセージの文字を保存する"
+    ],
+    "decisions": [
+     "Q1"
+    ]
+   }
+  },
+  {
+   "id": "W2",
+   "title": "携帯の許可を後回しにしたとき",
+   "feature": "health",
+   "scene": "本人が携帯の収集アプリを更新し、説明で「あとで」を選んだまま使い続ける。",
+   "values": "illustrative",
+   "figure": {
+    "kind": "table",
+    "form": "sequence",
+    "caption": "許可しない間に起きること",
+    "head": [
+     "時刻",
+     "起きること"
+    ],
+    "rows": [
+     [
+      "1 日目 9:00",
+      "更新。許可が無いことを伝える生存信号が届き、収集の開始日が 1 日目になる"
+     ],
+     [
+      "1 日目 18:00 を過ぎた後",
+      "次の問い合わせで、途切れの通知が音つきで 1 回出る"
+     ],
+     [
+      "以後",
+      "許可するまで、音なしで一覧と画面の帯に残る"
+     ]
+    ]
+   },
+   "cases": [
+    {
+     "label": "許可しない",
+     "outcome": "problem",
+     "result": "「携帯のメッセージの通知」が途切れの一覧に残り続ける"
+    },
+    {
+     "label": "常駐の通知から許可した",
+     "outcome": "ok",
+     "result": "読めるようになり、一覧から消える"
+    }
+   ],
+   "why": "許可が抜けたことに気づけるように、読めない状態の生存信号を生きていた時刻に数えない。使わないと決めた場合との区別は無い。",
+   "conditions": {
+    "occurs_when": [
+     "許可が無いまま、開始日の 0 時から 18 時間を超えた"
+    ],
+    "not_when": [
+     "許可して、読めている"
+    ]
+   },
+   "exceptions": [
+    {
+     "text": "位置やアプリ利用など、ほかの収集は続く",
+     "refs": {
+      "scenarios": [
+       "通知へのアクセスを断っても位置とアプリ利用は集まる"
+      ]
+     }
+    }
+   ],
+   "decisions": [
+    "IMP-02"
+   ],
+   "refs": {
+    "requirements": [
+     "途切れは最後に生きていた時刻から想定間隔の 3 倍で判定する",
+     "携帯のメッセージのソースは、実際に通知を読めるかを生存信号で報告する",
+     "携帯は通知へのアクセスを 1 度だけ自動で求め、許可が無い間は常駐の通知からたどれる"
+    ]
+   }
+  }
+ ],
+ "impact": {
+  "overview": "携帯と PC の通知に出た Discord・LINE・X の文字が、自動で記録に残るようになる。PC で読めると確かめたのは Discord のチャンネルの通知だけで、PC の LINE は取れない見込み、ほかの組は未確認。通知に出ない発言と過去の分は入らない。本人が「会話」を承認した衛星だけが読め、承認すると相手の発言も渡る。今できている操作で、できなくなるものはこの分析では見つけていない。",
+  "problem": "本人が AI に「あの時、誰と何を話してた？」と聞いても、会話の記録が 1 件も無いので答えられない。通知センターから消えた通知は後から読めず、受信を始めるまでの相手の発言は残らない。",
+  "depth": "full",
+  "depth_why": "残さない規則・途切れの判定・衛星に渡す規則を変え、既存の Requirement 6 本を書き直すため",
+  "memory": [
+   {
+    "kind": "data_flow",
+    "text": "携帯と PC の通知の文字（相手の発言を含む）が自宅 PC のサーバに入り（バックアップの写しにも入る）、「会話」を承認した衛星へ渡る。外部 AI を承認すると、相手の発言が社外の AI に渡る",
+    "why": "相手の書いた文字を、本人の承認だけで外へ出すことになる",
+    "refs": {
+     "requirements": [
+      "会話の種類は、本人が承認するまでどの衛星にも渡らない"
+     ]
+    }
+   },
+   {
+    "kind": "data_flow",
+    "text": "携帯の収集アプリは全アプリの通知を見られる許可を持つ。残すのは Discord・LINE・X だけで、ほかは読んだ時点で捨てる",
+    "why": "許可の広さと、残す範囲が違う",
+    "refs": {
+     "requirements": [
+      "携帯は対象の外の通知を残さない"
+     ]
+    }
+   },
+   {
+    "kind": "one_way_door",
+    "text": "衛星へ渡った発言は、承認を取り消しても戻らない。通話の記録も後で同じ種類に入り、承認し直さずに渡る",
+    "why": "渡った先の写しは本体から消せない",
+    "refs": {
+     "requirements": [
+      "会話の種類は、本人が承認するまでどの衛星にも渡らない",
+      "会話を承認する画面に、相手の発言と今後の通話の記録も含むことを出す"
+     ]
+    }
+   },
+   {
+    "kind": "one_way_door",
+    "text": "残した発言を本体から消す操作は作らない。相手の発言や認証番号の通知も残り続け、本人が書き出したファイルにも入る",
+    "why": "消せるようにするには、別の変更が要る",
+    "refs": {
+     "decisions": [
+      "D17"
+     ]
+    }
+   },
+   {
+    "kind": "one_way_door",
+    "text": "種類の名前 `conversation` と、保存した記録の形は後から変えられない",
+    "why": "衛星が名前で種類を指し、格納した記録は書き換えられない",
+    "refs": {
+     "requirements": [
+      "承認の単位になる種類を登録簿に持ち、種類の名前は変えない"
+     ],
+     "decisions": [
+      "D1",
+      "D4"
+     ]
+    }
+   },
+   {
+    "kind": "one_way_door",
+    "text": "PC の除外に当たった通知の本文は、後から取り直せない",
+    "why": "件数だけを残すため",
+    "refs": {
+     "requirements": [
+      "PC の除外の登録はメッセージの通知にも効き、当たった通知は件数だけを残す"
+     ],
+     "decisions": [
+      "Q2"
+     ]
+    }
+   }
+  ],
+  "targets": [
+   {
+    "id": "T1",
+    "kind": "data",
+    "name": "種類「会話」と論理ソース 2 本（携帯・PC のメッセージの通知）",
+    "change": "種類が 17 から 18、論理ソースが 27 から 29 に増える",
+    "searched": "`c02-window`・`c01-app-usage` を固定の一覧に持つ場所を crates・web・tools で検索し、メッセージの 2 本が要る一覧かを見た",
+    "refs": {
+     "requirements": [
+      "承認の単位になる種類を登録簿に持ち、種類の名前は変えない",
+      "すべての論理ソースはどれか 1 つの種類に属し、知らない名前のソースは未分類に入る"
+     ]
+    }
+   },
+   {
+    "id": "T2",
+    "kind": "state",
+    "name": "途切れと稼働状況の判定",
+    "change": "新しい 2 本が既定で途切れの判定の対象になり、取りこぼした期間と除外の件数を生きていた時刻に数えない",
+    "searched": "`outage.rs`・`outage_store.rs`・`coverage.rs` の判定の材料と、PC の知らせの `outage_notice.rs` を読んだ",
+    "refs": {
+     "requirements": [
+      "途切れは最後に生きていた時刻から想定間隔の 3 倍で判定する",
+      "取りこぼしの主張と時計の測定は稼働状況の記録として数えない",
+      "ソース × 日 の状態は 8 つのいずれかに決まる"
+     ]
+    }
+   },
+   {
+    "id": "T3",
+    "kind": "auth",
+    "name": "携帯の通知へのアクセス",
+    "change": "全アプリの通知が見える許可を、新しく本人に求める",
+    "searched": "`MainActivity.kt` の案内の順と、`AndroidManifest.xml` の宣言を読んだ",
+    "refs": {
+     "requirements": [
+      "携帯は通知へのアクセスを 1 度だけ自動で求め、許可が無い間は常駐の通知からたどれる"
+     ]
+    },
+    "no_dependents_why": "通知へのアクセスを使う既存の部品は、マニフェストと収集アプリのソースで見つからなかった"
+   },
+   {
+    "id": "T4",
+    "kind": "code",
+    "name": "PC の除外の登録",
+    "change": "窓とブラウザ履歴に加えて、メッセージの通知にも当てる",
+    "searched": "`exclusion.rs` の当て方と、`hits_history` を呼ぶ所を見た",
+    "refs": {
+     "requirements": [
+      "PC の除外の登録はメッセージの通知にも効き、当たった通知は件数だけを残す"
+     ]
+    }
+   }
+  ],
+  "dependencies": [
+   {
+    "id": "D1",
+    "target": "T2",
+    "who": "途切れの判定（`outage.rs`）",
+    "role": "reads",
+    "assumes": "生存信号が 1 度でも届いたソースは、本人が集めたいソースである",
+    "holds": "no",
+    "affects": "許可しないと決めた本人にも、途切れの知らせが出続ける",
+    "basis": "observed",
+    "evidence": [
+     "E1",
+     "E2",
+     "E3"
+    ],
+    "leads_to": [
+     "IMP-02"
+    ]
+   },
+   {
+    "id": "D2",
+    "target": "T2",
+    "who": "PC の途切れの通知（`outage_notice.rs`）",
+    "role": "reads",
+    "assumes": "PC の収集アプリが送るソースは、窓とブラウザ履歴の 2 本だけ",
+    "holds": "no",
+    "affects": "送れない状態が続いたとき、同じ原因の知らせが 2 つ出る",
+    "basis": "observed",
+    "evidence": [
+     "E6"
+    ],
+    "leads_to": [
+     "IMP-04"
+    ]
+   },
+   {
+    "id": "D3",
+    "target": "T1",
+    "who": "1 日の画面の「衛星に出さない」の操作",
+    "role": "reads",
+    "assumes": "本人が印を付けたい記録は、1 日の画面に並ぶ",
+    "holds": "no",
+    "affects": "会話の記録 1 件に、画面から印を付けられない",
+    "basis": "observed",
+    "evidence": [
+     "E4",
+     "E5"
+    ],
+    "leads_to": [
+     "IMP-03"
+    ]
+   },
+   {
+    "id": "D4",
+    "target": "T1",
+    "who": "AI の衛星（走っている st27-ai-satellite）の記録を読むツール",
+    "role": "reads",
+    "assumes": "量の多い 5 種類のほかは、1 度に 366 日まで読んでよい量である",
+    "holds": "unknown",
+    "affects": "AI が会話を長い期間で読むと、応答が何度にも分かれる",
+    "basis": "observed",
+    "evidence": [
+     "E10"
+    ],
+    "verify": "確認バッチの後に会話の 1 日の件数を見て、`conversation` を 7 日までの種類に入れるかを ST27 の側で決める"
+   },
+   {
+    "id": "D5",
+    "target": "T4",
+    "who": "ブラウザ履歴の除外",
+    "role": "reads",
+    "assumes": "実行ファイルのパスの登録は、ファイルの名前でブラウザに当たる",
+    "holds": "yes",
+    "basis": "observed",
+    "evidence": [
+     "E11"
+    ]
+   },
+   {
+    "id": "D6",
+    "target": "T1",
+    "who": "前の版のサーバと、新しい収集アプリの組み合わせ",
+    "role": "reads",
+    "assumes": "知らないソースの記録は断られても捨てられず、端末に残る",
+    "holds": "yes",
+    "basis": "observed",
+    "evidence": [
+     "E7"
+    ]
+   }
+  ],
+  "evidence": [
+   {
+    "id": "E1",
+    "source": "code",
+    "loc": "crates/server/src/lib.rs:4205",
+    "quote": "coverage::Arrival::Heartbeat,"
+   },
+   {
+    "id": "E2",
+    "source": "code",
+    "loc": "crates/server/src/outage.rs:153",
+    "quote": "取得できない状態の生存信号は blockers を問わず入らない"
+   },
+   {
+    "id": "E3",
+    "source": "code",
+    "loc": "migrations/202610141130_outage_alert.sql:4",
+    "quote": "outage_target boolean NOT NULL DEFAULT true"
+   },
+   {
+    "id": "E4",
+    "source": "code",
+    "loc": "web/src/DayView.tsx:657",
+    "quote": "<RecordMarkSlot record={record} marks={marks} scheme={scheme} />"
+   },
+   {
+    "id": "E5",
+    "source": "code",
+    "loc": "crates/server/src/day_records.rs:211",
+    "quote": "ここに無い記録は出ない"
+   },
+   {
+    "id": "E6",
+    "source": "code",
+    "loc": "crates/collector-windows/src/outage_notice.rs:89",
+    "quote": "const OWN_SOURCES: [&str; 2] = ["
+   },
+   {
+    "id": "E7",
+    "source": "code",
+    "loc": "collector-android/app/src/main/kotlin/dev/ashiato/collector/Sender.kt:140",
+    "quote": "`unknown_source` —— 登録簿に 1 行 INSERT すれば通る"
+   },
+   {
+    "id": "E8",
+    "source": "ops",
+    "loc": "docs/collector-contract.md:205",
+    "quote": "S-01 を先に入れる"
+   },
+   {
+    "id": "E9",
+    "source": "code",
+    "loc": "crates/server/src/migration_ledger.rs:73",
+    "quote": "error: kind=db_ahead"
+   },
+   {
+    "id": "E10",
+    "source": "story",
+    "loc": "openspec/changes/st27-ai-satellite/specs/ai-access/spec.md:172",
+    "quote": "ほかの種類では 366 日まで"
+   },
+   {
+    "id": "E11",
+    "source": "code",
+    "loc": "crates/collector-windows/src/exclusion.rs:134",
+    "quote": "履歴にはパスが無いので、ファイル名部分で当てる"
+   },
+   {
+    "id": "E12",
+    "source": "code",
+    "loc": "crates/server/src/coverage.rs:854",
+    "quote": "prefix = GAP_SOURCE_PREFIX"
+   },
+   {
+    "id": "E13",
+    "source": "design",
+    "loc": "openspec/changes/ch53-chat-message-text/premises.md:7",
+    "quote": "パッケージ無しだと許可されても空の一覧が返ったという逆の報告がある"
+   },
+   {
+    "id": "E14",
+    "source": "code",
+    "loc": "crates/server/src/export/excluded.rs:114",
+    "quote": "座標は文字列の中にだけ持ちうる"
+   }
+  ],
+  "lost": [],
+  "lost_none": "既存の収集・画面・承認の操作に足す変更で、変更の前にできて後にできなくなる操作は、この分析では見つけていない（調べた範囲は「検討した範囲」）",
+  "situations": [
+   {
+    "id": "normal",
+    "applies": true,
+    "can": "通知に出た発言が残り、承認した衛星が読める",
+    "cannot": "通知に出ない発言を残す・会話の記録を画面で 1 件ずつ見る",
+    "basis": "spec",
+    "refs": {
+     "requirements": [
+      "携帯の通知から Discord・LINE・X のメッセージの文字を保存する",
+      "PC の通知センターから Discord・LINE・X のメッセージの文字を保存する",
+      "会話の種類は、本人が承認するまでどの衛星にも渡らない"
+     ],
+     "decisions": [
+      "D17"
+     ]
+    }
+   },
+   {
+    "id": "update",
+    "applies": true,
+    "can": "サーバ、PC、携帯の順に入れ替える。携帯は、開いて許可する操作が 1 度要る。PC は操作が要らない見込みだが、収集アプリでは確かめていない。以後の更新では許可し直さない見込み（実機の確認バッチで見る）",
+    "cannot": "携帯を更新しただけで、許可せずにメッセージを残す",
+    "basis": "derived",
+    "refs": {
+     "requirements": [
+      "携帯は通知へのアクセスを 1 度だけ自動で求め、許可が無い間は常駐の通知からたどれる",
+      "携帯は、収集のサービスが動いていなくても通知を保存し、再起動と更新の後に受信を再開する"
+     ],
+     "decisions": [
+      "D19"
+     ]
+    }
+   },
+   {
+    "id": "rollback",
+    "applies": true,
+    "can": "戻す順は、収集アプリが先でサーバが後。移行を戻しても、保存した記録と登録簿の行は残る",
+    "cannot": "更新が済んだ後に、用意された操作で前の版へ戻す。その手順は見つけていない（サーバは DB の移行を手で戻す作業が要る。携帯は入れ直しになり、未送信の記録と許可を失う見込み）。どちらも今までの変更と同じで、試していない",
+    "basis": "derived",
+    "refs": {
+     "decisions": [
+      "D18",
+      "D19"
+     ]
+    }
+   },
+   {
+    "id": "carryover",
+    "applies": true,
+    "can": "既にある記録と、17 の種類の承認の状態はそのまま使える。許可した時点で残っている通知も読む",
+    "cannot": "許可する前に消えた通知を入れる",
+    "basis": "derived",
+    "refs": {
+     "requirements": [
+      "外部 AI とローカル AI は、最初の承認を 1 回だけ持つ",
+      "携帯の通知から Discord・LINE・X のメッセージの文字を保存する"
+     ]
+    }
+   },
+   {
+    "id": "mixed",
+    "applies": true,
+    "can": "前の版の収集アプリは、新しいサーバへ今までどおり送れる。携帯と PC の両方で保存できる",
+    "cannot": "携帯と PC に出た同じ発言を 1 件に見せる（続きの change CH55）",
+    "basis": "derived",
+    "refs": {
+     "decisions": [
+      "Q1",
+      "D19"
+     ]
+    }
+   },
+   {
+    "id": "recovery",
+    "applies": true,
+    "can": "端末やアプリが止まった後、残っている通知を読み直し、読めなかった期間を残す",
+    "cannot": "止まっている間に消えた通知を取り戻す",
+    "basis": "spec",
+    "refs": {
+     "requirements": [
+      "携帯は、収集のサービスが動いていなくても通知を保存し、再起動と更新の後に受信を再開する",
+      "携帯はメッセージを取りこぼした可能性のある期間を残す",
+      "PC はメッセージを取りこぼした可能性のある期間を残す"
+     ]
+    }
+   }
+  ],
+  "rules": [
+   {
+    "id": "R1",
+    "kind": "拒否",
+    "rule": "対象の外の通知は、件数も残さない",
+    "target": "銀行・決済・ほかのアプリの私的な通知",
+    "legit": "差出人のサイトが分からないブラウザの Discord・X の通知も残らない。件数も無いので、後から気づく材料は残らない",
+    "blocks_legit": true,
+    "basis": "derived",
+    "refs": {
+     "requirements": [
+      "携帯は対象の外の通知を残さない",
+      "PC は対象の外の通知を残さない"
+     ],
+     "decisions": [
+      "D3"
+     ]
+    }
+   },
+   {
+    "id": "R2",
+    "kind": "削除",
+    "rule": "PC の除外に当たった通知は本文を残さず、件数だけにする",
+    "target": "本人が PC で記録しないと決めた相手やアプリ",
+    "legit": "題名の一部で登録した語が、残したかった会話の題名にも当たると、その本文は残らない。携帯の通知には効かないので、除外した会話も携帯の側には残る（IMP-06）",
+    "blocks_legit": true,
+    "basis": "derived",
+    "refs": {
+     "requirements": [
+      "PC の除外の登録はメッセージの通知にも効き、当たった通知は件数だけを残す"
+     ],
+     "decisions": [
+      "Q2"
+     ]
+    }
+   },
+   {
+    "id": "R3",
+    "kind": "停止",
+    "rule": "除外の登録のファイルが壊れている間は、通知を保存しない",
+    "target": "書き間違いで除外が外れ、残したくない会話が入ること",
+    "legit": "直すまでの全部の会話が止まる。理由は生存信号に載り、残っている通知は直した後に読まれる",
+    "blocks_legit": false,
+    "basis": "derived",
+    "refs": {
+     "requirements": [
+      "PC の除外の登録はメッセージの通知にも効き、当たった通知は件数だけを残す"
+     ]
+    }
+   },
+   {
+    "id": "R4",
+    "kind": "停止",
+    "rule": "読めない状態の生存信号は、生きていた時刻に数えない",
+    "target": "壊れているのに動いて見えること",
+    "legit": "許可しないと決めた本人にも、途切れの知らせが出続ける",
+    "blocks_legit": true,
+    "basis": "derived",
+    "refs": {
+     "requirements": [
+      "途切れは最後に生きていた時刻から想定間隔の 3 倍で判定する",
+      "携帯のメッセージのソースは、実際に通知を読めるかを生存信号で報告する",
+      "PC のメッセージのソースは、実際に通知を読めるかを生存信号で報告する",
+      "携帯は通知へのアクセスを 1 度だけ自動で求め、許可が無い間は常駐の通知からたどれる"
+     ]
+    }
+   },
+   {
+    "id": "R5",
+    "kind": "制約",
+    "rule": "取りこぼした期間を、記録ありにも日の状態にも数えない",
+    "target": "収集が止まっていた日が動いていたように見えること",
+    "legit": "稼働状況の画面だけでは、取りこぼした期間があったことが分からない（記録には残る）",
+    "blocks_legit": false,
+    "basis": "derived",
+    "refs": {
+     "requirements": [
+      "取りこぼしの主張と時計の測定は稼働状況の記録として数えない",
+      "ソース × 日 の状態は 8 つのいずれかに決まる",
+      "PC はメッセージを取りこぼした可能性のある期間を残す"
+     ],
+     "decisions": [
+      "D15"
+     ]
+    }
+   },
+   {
+    "id": "R6",
+    "kind": "拒否",
+    "rule": "「会話」を承認していない衛星には 403 で返す",
+    "target": "本人が承認していない相手への受け渡し",
+    "legit": "承認する操作を画面で 1 度すれば読める",
+    "blocks_legit": false,
+    "basis": "derived",
+    "refs": {
+     "requirements": [
+      "承認の単位になる種類を登録簿に持ち、種類の名前は変えない",
+      "承認の単位になる種類を登録簿に 17 持ち、種類の名前は変えない",
+      "すべての論理ソースはどれか 1 つの種類に属し、知らない名前のソースは未分類に入る",
+      "設定画面の衛星の欄で、宣言された種類を読む・書くで承認でき、取り消しても戻らないことが出る"
+     ]
+    }
+   },
+   {
+    "id": "R7",
+    "kind": "削除",
+    "rule": "消した滞在の時間の記録から、座標を含む値を除く",
+    "target": "消した場所が衛星に伝わること",
+    "legit": "座標でない本文は渡るので、会話の側の利用は止めない。場所を言葉で書いた発言は残る（IMP-05）",
+    "blocks_legit": false,
+    "basis": "derived",
+    "refs": {
+     "requirements": [
+      "消した滞在の時間に入る記録から、座標をソースを問わず除く"
+     ],
+     "decisions": [
+      "D16"
+     ]
+    }
+   },
+   {
+    "id": "R8",
+    "kind": "制約",
+    "rule": "読み直した同じ発言を、新しい記録にしない",
+    "target": "読み直しで記録が増えること",
+    "legit": "連投は件数のまま残す。携帯では、会話の識別子の無い 2 つの会話で、同じ人の同じ文が同じミリ秒に届くと 1 件になる",
+    "blocks_legit": false,
+    "basis": "derived",
+    "refs": {
+     "requirements": [
+      "携帯は同じ発言を重ねて保存せず、連投は件数のまま残す",
+      "PC は同じ通知を重ねて保存せず、連投は件数のまま残す"
+     ],
+     "decisions": [
+      "D5"
+     ]
+    }
+   },
+   {
+    "id": "R9",
+    "kind": "制約",
+    "rule": "通知を読む処理で、ウィンドウの 1 秒ごとの観測を止めない。メッセージでなさそうな通知も捨てない",
+    "target": "通知の追加で既存の収集が欠けること・見分け違いで発言を失うこと",
+    "legit": "止める側の規則ではなく、正当な利用を止める場面は見つけていない",
+    "blocks_legit": false,
+    "basis": "derived",
+    "refs": {
+     "requirements": [
+      "PC の通知センターから Discord・LINE・X のメッセージの文字を保存する",
+      "携帯は対象のアプリのメッセージでなさそうな通知も捨てず、見分けの印を付ける",
+      "PC は対象のアプリのメッセージでなさそうな通知も捨てず、見分けの印を付ける"
+     ],
+     "decisions": [
+      "D6"
+     ]
+    }
+   }
+  ],
+  "scenarios": [
+   {
+    "id": "S1",
+    "rule": "R1",
+    "goal": "PC のブラウザで使う Discord や X の会話を残したい",
+    "initial": "アプリではなくブラウザで通知を受けている",
+    "action": "ブラウザに DM の通知が出る",
+    "trigger": "通知に差出人のサイトを示す欄が無い",
+    "result": "対象と確かめられないので、件数も残さずに捨てる",
+    "lost": "その会話の PC 側の記録",
+    "decision": "実装の最初の調べで、ブラウザごとに欄があるかを確かめる（仕様の表は「未確認」）",
+    "occurs_when": [
+     "ブラウザが差出人のサイトの欄を付けない"
+    ],
+    "not_when": [
+     "差出人のサイトの欄がある",
+     "Discord のアプリで受けている"
+    ],
+    "basis": "derived",
+    "refs": {
+     "requirements": [
+      "PC は対象の外の通知を残さない"
+     ],
+     "scenarios": [
+      "PC で差出人のサイトが分からないブラウザの通知は残らない"
+     ]
+    }
+   },
+   {
+    "id": "S2",
+    "rule": "R2",
+    "goal": "ある窓だけを PC の記録から外したい",
+    "initial": "題名の一部「旅行」を除外に登録した",
+    "action": "Discord の「#旅行」チャンネルで発言が届く",
+    "trigger": "通知の題名に「旅行」が含まれる",
+    "result": "本文は残らず、件数だけが残る",
+    "lost": "そのチャンネルの発言（携帯の通知に出れば、そちらには残る）",
+    "decision": "除外を通知にも効かせるか（Q2）",
+    "occurs_when": [
+     "登録した語が、通知の題名に含まれる"
+    ],
+    "not_when": [
+     "語が本文にだけある",
+     "登録が 1 つも無い（今の本人の PC）"
+    ],
+    "basis": "derived",
+    "refs": {
+     "requirements": [
+      "PC の除外の登録はメッセージの通知にも効き、当たった通知は件数だけを残す"
+     ],
+     "scenarios": [
+      "PC で題名の登録に当たる通知は本文を残さない"
+     ],
+     "decisions": [
+      "Q2"
+     ]
+    }
+   },
+   {
+    "id": "S3",
+    "rule": "R4",
+    "goal": "携帯では通知へのアクセスを許可せずに使いたい",
+    "initial": "携帯を更新し、説明で「あとで」を選んだ",
+    "action": "そのまま使い続ける",
+    "trigger": "読めない状態の生存信号だけが届く",
+    "result": "始めた日の 0 時から 18 時間を超えると、「携帯のメッセージの通知」が途切れとして知らされ、許可するまで一覧と画面の帯に残る",
+    "lost": "途切れの知らせが空の状態（本当の途切れの見分けやすさ）",
+    "decision": "IMP-02",
+    "occurs_when": [
+     "許可が無いまま、生存信号が 1 度届いた"
+    ],
+    "not_when": [
+     "許可して、読めている"
+    ],
+    "basis": "derived",
+    "imp": "IMP-02",
+    "refs": {
+     "requirements": [
+      "途切れは最後に生きていた時刻から想定間隔の 3 倍で判定する",
+      "携帯は通知へのアクセスを 1 度だけ自動で求め、許可が無い間は常駐の通知からたどれる"
+     ],
+     "scenarios": [
+      "通知へのアクセスを断っても位置とアプリ利用は集まる",
+      "携帯の通知へのアクセスが無いことが生存信号に載る"
+     ]
+    }
+   }
+  ],
+  "findings": [
+   {
+    "id": "IMP-01",
+    "severity": "medium",
+    "status": "open",
+    "title": "PC の収集アプリ自身から通知を読めるかは、まだ分からない",
+    "text": "本人の PC で読めたのは PowerShell からで、収集アプリの実行ファイルでは試していない。空の一覧しか返らなければ、PC の側を作る前に止めて、方法か範囲を本人に聞く。",
+    "basis": "unconfirmed",
+    "unknowns": [
+     "収集アプリの実行ファイルから、ほかのアプリの通知が返るか",
+     "収集アプリで Windows の許可がどう出るか。許可されなかったときに本人がする操作は、仕様に書いていない"
+    ],
+    "derived": "読めなければ、PC の側の作り方か範囲を変えることになる",
+    "undefined": "読めなかったときに、署名したパッケージを使うか、携帯だけにするか",
+    "feasibility": "unverified",
+    "options": [
+     {
+      "label": "このまま進め、実装の最初に確かめる。読めなければ止めて聞く"
+     }
+    ],
+    "verify": "実装の最初の作業（tasks 1.2）で、ほかのアプリの通知が 1 件以上返ることを見る",
+    "evidence": [
+     "E13"
+    ],
+    "refs": {
+     "requirements": [
+      "PC の通知センターから Discord・LINE・X のメッセージの文字を保存する"
+     ],
+     "scenarios": [
+      "PC の収集アプリの実行ファイルから、ほかのアプリの通知を読める"
+     ],
+     "decisions": [
+      "D8"
+     ]
+    },
+    "harm": {
+     "when": "PC で Discord を使っていて、携帯に通知が出ないとき。その間の会話が残らない。",
+     "who": "だれにも見えない（自分の記録の中の欠け）。",
+     "link": "なし。",
+     "unknown": "収集アプリから読めるかと、PC を使う間に携帯の通知がどれだけ減るかは確かめていない。"
+    }
+   },
+   {
+    "id": "IMP-02",
+    "severity": "medium",
+    "status": "open",
+    "title": "許可しないと決めても、途切れの知らせが出続ける",
+    "text": "新しいソースは既定で途切れの判定の対象になり、許可が無いことを伝える生存信号でも収集が始まったと数える。許可しない間は、途切れの一覧と画面の帯に残る。音が鳴るのは最初の 1 回。",
+    "basis": "observed",
+    "deps": [
+     "D1"
+    ],
+    "evidence": [
+     "E1",
+     "E2",
+     "E3"
+    ],
+    "derived": "読めない状態の生存信号は生きていた時刻に数えないので、開始日の 0 時から 18 時間を超えると途切れになる",
+    "undefined": "本人が、このソースは使わないと決めたときの操作",
+    "feasibility": "unverified",
+    "options": [
+     {
+      "label": "受け入れる。許可が抜けたことに気づける今の規則のまま"
+     },
+     {
+      "label": "「使わない」と選んだら途切れの判定から外す操作を、受け皿に置く"
+     }
+    ],
+    "verify": "許可しないまま 18 時間を超えた状態を作り、一覧に出ることを見る",
+    "refs": {
+     "requirements": [
+      "途切れは最後に生きていた時刻から想定間隔の 3 倍で判定する",
+      "携帯は通知へのアクセスを 1 度だけ自動で求め、許可が無い間は常駐の通知からたどれる",
+      "携帯のメッセージのソースは、実際に通知を読めるかを生存信号で報告する"
+     ],
+     "decisions": [
+      "D2",
+      "D11"
+     ]
+    },
+    "harm": {
+     "when": "更新した後、許可を後回しにするか断ったとき。ほかの本当の途切れと並んで出る。",
+     "who": "本人だけ（携帯と PC の通知・本体の画面の帯）。",
+     "link": "ほかのソースの途切れの知らせと同じ 1 通にまとまる。",
+     "unknown": "使わないソースを画面から止める操作は、この分析では見つけていない。"
+    }
+   },
+   {
+    "id": "IMP-03",
+    "severity": "medium",
+    "status": "open",
+    "title": "会話の 1 件を消す操作も、「衛星に出さない」を付ける画面も無い",
+    "text": "この印を付けるボタンは 1 日の画面の記録に付く。会話は 1 日の画面に並ばないので、記録の識別子も画面から分からない。API を直に呼ぶことになる。本体から 1 件だけ消す操作も無い。",
+    "basis": "observed",
+    "deps": [
+     "D3"
+    ],
+    "evidence": [
+     "E4",
+     "E5"
+    ],
+    "derived": "1 日の画面は一覧に挙げた記録だけを出し、メッセージの 2 本を足す作業は仕様に無い",
+    "undefined": "本人が会話の 1 件を探して、印を付ける・消す手順",
+    "feasibility": "unverified",
+    "options": [
+     {
+      "label": "受け入れる。渡したくなければ「会話」を承認しない"
+     },
+     {
+      "label": "会話の記録を探して、印を付ける・消す画面を続きの依頼にする"
+     }
+    ],
+    "verify": "確認バッチで、残った認証番号などの通知を見て、1 件ずつの操作が要るかを決める（tasks 13.3）",
+    "refs": {
+     "requirements": [
+      "会話の種類は、本人が承認するまでどの衛星にも渡らない"
+     ],
+     "scenarios": [
+      "「出さない」の印を付けたメッセージは、会話を承認した衛星にも渡らない"
+     ],
+     "decisions": [
+      "D17"
+     ]
+    },
+    "harm": {
+     "when": "「会話」を承認した後で、見せたくない発言が 1 件あると気づいたとき。残したくない認証番号の通知を見つけたとき。",
+     "who": "「会話」を承認した衛星と、その先の AI。",
+     "link": "その発言の相手の名前と本文。",
+     "unknown": "見せたくない発言や認証番号の通知がどれくらい届くかは確かめていない。"
+    }
+   },
+   {
+    "id": "IMP-04",
+    "severity": "low",
+    "status": "open",
+    "title": "PC がサーバへ送れないとき、知らせが二重に出る",
+    "text": "PC の収集アプリは、自分が送る 2 つのソースの「送れていない」を途切れの通知から外している。この一覧に「PC のメッセージの通知」を足す作業が、仕様にも tasks にも無い。",
+    "basis": "observed",
+    "deps": [
+     "D2"
+    ],
+    "evidence": [
+     "E6"
+    ],
+    "derived": "足さなければ、送れない状態を知らせる通知と途切れの通知の両方に出る",
+    "undefined": "新しいソースを、この一覧に入れるか",
+    "feasibility": "unverified",
+    "options": [
+     {
+      "label": "仕様を直し、PC が送るソースの一覧に足す"
+     },
+     {
+      "label": "受け入れる"
+     }
+    ],
+    "verify": "メッセージの未送信が 18 時間を超えた状態で、PC の途切れの通知の中身を見る",
+    "refs": {
+     "requirements": [
+      "途切れは最後に生きていた時刻から想定間隔の 3 倍で判定する"
+     ],
+     "decisions": [
+      "D2"
+     ]
+    },
+    "harm": {
+     "when": "PC からサーバへ 18 時間を超えて送れず、メッセージの記録がたまっているとき。",
+     "who": "本人だけ（PC の通知）。",
+     "link": "なし。",
+     "unknown": "長く送れない状態がどれくらい起きるかは確かめていない。"
+    }
+   },
+   {
+    "id": "IMP-06",
+    "severity": "medium",
+    "status": "open",
+    "title": "PC で除外した会話が、携帯の通知から残って渡りうる",
+    "text": "除外の登録は携帯の通知に効かない。PC で除外した相手の発言も携帯の通知に出れば残り、「会話」を承認した衛星に渡る。",
+    "basis": "derived",
+    "derived": "携帯に除外の設定は無く、同じ会話は携帯の通知から残ると仕様が書いている",
+    "undefined": "携帯の通知から特定の相手や会話を残さない操作",
+    "feasibility": "unverified",
+    "options": [
+     {
+      "label": "受け入れる。残したくない会話は、携帯の側でその通知を切る"
+     },
+     {
+      "label": "携帯の除外の設定を続きの依頼にする"
+     }
+    ],
+    "verify": "PC で題名を除外に登録した会話の発言を携帯で受け、携帯の側の記録が残ることを見る",
+    "refs": {
+     "requirements": [
+      "PC の除外の登録はメッセージの通知にも効き、当たった通知は件数だけを残す"
+     ],
+     "decisions": [
+      "Q2"
+     ]
+    },
+    "harm": {
+     "when": "PC で除外したので残らないと思っていた会話が、携帯にも通知されるとき。",
+     "who": "「会話」を承認した衛星と、その先の AI。",
+     "link": "除外したつもりの相手の名前と本文。",
+     "unknown": "今は除外の登録が無い。これから何を登録するかで変わる。"
+    }
+   },
+   {
+    "id": "IMP-05",
+    "severity": "medium",
+    "status": "open",
+    "title": "消した滞在の場所が、発言の言葉から衛星に伝わりうる",
+    "text": "滞在を消しても、除くのは座標や地図の URL を含む本文だけ。「今、駅前のカフェにいる」のような発言は、「会話」を承認した衛星に渡る。",
+    "basis": "derived",
+    "evidence": [
+     "E14"
+    ],
+    "derived": "座標の無い本文は渡すと仕様が決めている",
+    "undefined": "場所を言葉で書いた発言を、消した滞在の時間でどう扱うか",
+    "feasibility": "unverified",
+    "options": [
+     {
+      "label": "受け入れる。ウィンドウの題名と同じ扱い"
+     },
+     {
+      "label": "消した滞在の時間の会話は、本文を全部渡さない"
+     }
+    ],
+    "verify": "確認バッチで、消した滞在の時間に場所の名前を含む発言が衛星に返ることを見る",
+    "refs": {
+     "requirements": [
+      "消した滞在の時間に入る記録から、座標をソースを問わず除く"
+     ],
+     "scenarios": [
+      "消した滞在の時間のメッセージは、座標の無い本文を渡す"
+     ],
+     "decisions": [
+      "D16"
+     ]
+    },
+    "harm": {
+     "when": "人に知られたくない場所の滞在を消し、その時間に場所の話をしていたとき。",
+     "who": "「会話」を承認した衛星と、その先の AI。",
+     "link": "その時刻と、消した滞在の場所。",
+     "unknown": "そうした発言がどれくらいあるかは確かめていない。"
+    }
+   }
+  ],
+  "acceptance": [
+   {
+    "text": "実装の最初に、PC の収集アプリの実行ファイルからほかのアプリの通知を 1 件以上読めている",
+    "refs": {
+     "scenarios": [
+      "PC の収集アプリの実行ファイルから、ほかのアプリの通知を読める"
+     ]
+    }
+   },
+   {
+    "text": "本人の携帯で、許可が 1 度で済み、再起動と更新の後も保存が続く",
+    "refs": {
+     "requirements": [
+      "携帯は、収集のサービスが動いていなくても通知を保存し、再起動と更新の後に受信を再開する"
+     ]
+    }
+   },
+   {
+    "text": "本人の PC で、Discord の DM とチャンネルの発言が残る",
+    "refs": {
+     "requirements": [
+      "PC の通知センターから Discord・LINE・X のメッセージの文字を保存する"
+     ]
+    }
+   },
+   {
+    "text": "「会話」を承認した衛星の資格情報で、保存した発言が返る",
+    "refs": {
+     "requirements": [
+      "会話の種類は、本人が承認するまでどの衛星にも渡らない"
+     ]
+    }
+   }
+  ],
+  "scope": {
+   "covers": [
+    {
+     "text": "携帯と PC の通知に出た、Discord・LINE・X の文字",
+     "refs": {
+      "requirements": [
+       "携帯の通知から Discord・LINE・X のメッセージの文字を保存する",
+       "PC の通知センターから Discord・LINE・X のメッセージの文字を保存する"
+      ]
+     }
+    }
+   ],
+   "preconditions": [
+    {
+     "text": "携帯は通知へのアクセスの許可があり、OS が通知を渡している間だけ読める",
+     "refs": {
+      "requirements": [
+       "携帯のメッセージのソースは、実際に通知を読めるかを生存信号で報告する",
+       "携帯は通知へのアクセスを 1 度だけ自動で求め、許可が無い間は常駐の通知からたどれる"
+      ]
+     }
+    },
+    {
+     "text": "PC は収集アプリが動き、Windows が読み取りを許している間だけ読める。読む前に消えた通知は入らない",
+     "refs": {
+      "requirements": [
+       "PC の通知センターから Discord・LINE・X のメッセージの文字を保存する",
+       "PC のメッセージのソースは、実際に通知を読めるかを生存信号で報告する"
+      ]
+     }
+    },
+    {
+     "text": "残すのは対象の 3 サービスと分かる通知に限る",
+     "refs": {
+      "requirements": [
+       "携帯は対象の外の通知を残さない",
+       "PC は対象の外の通知を残さない"
+      ]
+     }
+    },
+    {
+     "text": "読み直しで増やさないのは同じ通知・同じ発言だけ。連投と編集後の文は別の記録",
+     "refs": {
+      "requirements": [
+       "携帯は同じ発言を重ねて保存せず、連投は件数のまま残す",
+       "PC は同じ通知を重ねて保存せず、連投は件数のまま残す",
+       "携帯は対象のアプリのメッセージでなさそうな通知も捨てず、見分けの印を付ける"
+      ]
+     }
+    },
+    {
+     "text": "渡るのは「会話」を承認した衛星だけ。最初の承認に「会話」は入らない",
+     "refs": {
+      "requirements": [
+       "外部 AI とローカル AI は、最初の承認を 1 回だけ持つ",
+       "承認の単位になる種類を登録簿に持ち、種類の名前は変えない",
+       "すべての論理ソースはどれか 1 つの種類に属し、知らない名前のソースは未分類に入る",
+       "設定画面の衛星の欄で、宣言された種類を読む・書くで承認でき、取り消しても戻らないことが出る"
+      ]
+     }
+    },
+    {
+     "text": "消した滞在の時間に除くのは、座標を含む値だけ",
+     "refs": {
+      "requirements": [
+       "消した滞在の時間に入る記録から、座標をソースを問わず除く"
+      ]
+     }
+    }
+   ],
+   "excludes": [
+    {
+     "text": "PC の除外の登録は、携帯の通知には効かない",
+     "refs": {
+      "requirements": [
+       "PC の除外の登録はメッセージの通知にも効き、当たった通知は件数だけを残す"
+      ]
+     }
+    },
+    {
+     "text": "除外の件数だけの記録はアプリや相手の名前を持たない。プロファイルの登録は通知と照らし合わせない",
+     "refs": {
+      "requirements": [
+       "PC の除外の登録はメッセージの通知にも効き、当たった通知は件数だけを残す"
+      ]
+     }
+    },
+    {
+     "text": "一覧があふれた判定は、PC ではブラウザを除く。取りこぼした期間は始まり・終わり・理由だけを持つ",
+     "refs": {
+      "requirements": [
+       "PC はメッセージを取りこぼした可能性のある期間を残す",
+       "携帯はメッセージを取りこぼした可能性のある期間を残す"
+      ]
+     }
+    },
+    {
+     "text": "取りこぼした期間は稼働状況の記録ありにも日の状態にも数えない（日の状態に効くのはアプリ利用の分に限る）",
+     "refs": {
+      "requirements": [
+       "取りこぼしの主張と時計の測定は稼働状況の記録として数えない",
+       "ソース × 日 の状態は 8 つのいずれかに決まる"
+      ]
+     }
+    }
+   ],
+   "residual": [
+    {
+     "text": "PC で確かめたのは Discord のアプリのチャンネルの通知だけ。PC の LINE は取れない見込みで、PC の X・ブラウザの Discord と X・Discord の DM は未確認",
+     "refs": {
+      "requirements": [
+       "PC の通知センターから Discord・LINE・X のメッセージの文字を保存する"
+      ],
+      "decisions": [
+       "D3"
+      ]
+     }
+    },
+    {
+     "text": "携帯の 3 アプリの通知が会話の形かは未確認。形が違えば、発言者や会話の名前が分かれない記録になる",
+     "refs": {
+      "requirements": [
+       "携帯の通知から Discord・LINE・X のメッセージの文字を保存する"
+      ],
+      "decisions": [
+       "D4"
+      ]
+     }
+    },
+    {
+     "text": "相手が表示名を変えると、その時に通知の一覧に残っている発言がもう 1 度記録になる",
+     "refs": {
+      "requirements": [
+       "携帯は同じ発言を重ねて保存せず、連投は件数のまま残す"
+      ],
+      "decisions": [
+       "D4"
+      ]
+     }
+    }
+   ]
+  },
+  "coverage": {
+   "examined": [
+    {
+     "text": "4 つの capability の変更した Requirement の全部と、design・tasks・premises",
+     "refs": {
+      "requirements": [
+       "携帯の通知から Discord・LINE・X のメッセージの文字を保存する",
+       "携帯は対象の外の通知を残さない",
+       "携帯は同じ発言を重ねて保存せず、連投は件数のまま残す",
+       "携帯は対象のアプリのメッセージでなさそうな通知も捨てず、見分けの印を付ける",
+       "携帯は通知へのアクセスを 1 度だけ自動で求め、許可が無い間は常駐の通知からたどれる",
+       "携帯のメッセージのソースは、実際に通知を読めるかを生存信号で報告する",
+       "携帯は、収集のサービスが動いていなくても通知を保存し、再起動と更新の後に受信を再開する",
+       "携帯はメッセージを取りこぼした可能性のある期間を残す",
+       "PC の通知センターから Discord・LINE・X のメッセージの文字を保存する",
+       "PC は対象の外の通知を残さない",
+       "PC は同じ通知を重ねて保存せず、連投は件数のまま残す",
+       "PC は対象のアプリのメッセージでなさそうな通知も捨てず、見分けの印を付ける",
+       "PC の除外の登録はメッセージの通知にも効き、当たった通知は件数だけを残す",
+       "PC のメッセージのソースは、実際に通知を読めるかを生存信号で報告する",
+       "PC はメッセージを取りこぼした可能性のある期間を残す",
+       "承認の単位になる種類を登録簿に持ち、種類の名前は変えない",
+       "承認の単位になる種類を登録簿に 17 持ち、種類の名前は変えない",
+       "会話の種類は、本人が承認するまでどの衛星にも渡らない",
+       "会話を承認する画面に、相手の発言と今後の通話の記録も含むことを出す",
+       "すべての論理ソースはどれか 1 つの種類に属し、知らない名前のソースは未分類に入る",
+       "外部 AI とローカル AI は、最初の承認を 1 回だけ持つ",
+       "消した滞在の時間に入る記録から、座標をソースを問わず除く",
+       "設定画面の衛星の欄で、宣言された種類を読む・書くで承認でき、取り消しても戻らないことが出る",
+       "途切れは最後に生きていた時刻から想定間隔の 3 倍で判定する",
+       "取りこぼしの主張と時計の測定は稼働状況の記録として数えない",
+       "ソース × 日 の状態は 8 つのいずれかに決まる"
+      ]
+     }
+    },
+    {
+     "text": "途切れの判定・稼働状況・1 日の画面・衛星に渡すときの座標の除き方・PC の除外と途切れの通知・携帯の案内の順のコード",
+     "refs": {
+      "decisions": [
+       "D2",
+       "D10",
+       "D13",
+       "D15",
+       "D16"
+      ]
+     }
+    }
+   ],
+   "not_examined": [
+    {
+     "text": "本物の Discord・LINE・X の通知の中身（携帯の 3 アプリ、PC の DM と長い文、ブラウザ）",
+     "why": "実物を見るのは実装の最初の作業。本文は出力しない"
+    },
+    {
+     "text": "会話の 1 日の件数と、保存に使う容量",
+     "why": "記録がまだ 1 件も無い"
+    },
+    {
+     "text": "PC の CPU の増え方",
+     "why": "読む処理を作った後に実測する"
+    },
+    {
+     "text": "バックアップと書き出しのスクリプトを実際に走らせた結果",
+     "why": "既存の記録と同じ表に入るため、開いて読むところまではしていない"
+    }
+   ],
+   "excluded": [
+    {
+     "text": "走っている ch45-backup-controls-web との組み合わせ",
+     "why": "同じディレクトリ（サーバと PC の収集アプリ）を触るが、バックアップの操作の change で、通知・種類・除外を変えない"
+    }
+   ]
+  }
+ },
+ "sections": {
+  "makes": {
+   "tldr": "携帯と PC の通知に出た Discord・LINE・X の文字を、自動で「会話」として残す。",
+   "gist": [
+    "今は会話の記録が 1 件も無く、AI は「誰と何を話してた？」に答えられない。",
+    "残すのは対象の 3 サービスだけ。本人が承認するまで、どの衛星にも渡らない。",
+    "書き出しファイルの取り込みと、同じ発言のまとめは、続きの change CH55 に分ける。"
+   ],
+   "words": [
+    {
+     "term": "衛星",
+     "def": "本体の API で記録を読む別のアプリ。AI もその 1 つ"
+    },
+    {
+     "term": "収集アプリ",
+     "def": "携帯と PC で動き、記録を集めて自宅 PC のサーバへ送るアプリ"
+    }
+   ],
+   "picture": {
+    "caption": "通知の文字が、AI に渡るまで",
+    "svg": "<svg viewBox=\"0 0 560 170\" role=\"img\" aria-label=\"携帯と PC の通知から対象の 3 サービスだけを読み、サーバに会話として残し、本人が承認した衛星にだけ渡す\"><rect x=\"0\" y=\"10\" width=\"120\" height=\"44\" rx=\"8\" fill=\"var(--surface)\" stroke=\"var(--line)\"/><text x=\"60\" y=\"36\" text-anchor=\"middle\" font-size=\"12\" fill=\"var(--ink)\">携帯の通知</text><rect x=\"0\" y=\"106\" width=\"120\" height=\"44\" rx=\"8\" fill=\"var(--surface)\" stroke=\"var(--line)\"/><text x=\"60\" y=\"132\" text-anchor=\"middle\" font-size=\"12\" fill=\"var(--ink)\">PC の通知</text><rect x=\"165\" y=\"46\" width=\"120\" height=\"68\" rx=\"8\" fill=\"var(--pick-soft)\" stroke=\"var(--pick)\"/><text x=\"225\" y=\"76\" text-anchor=\"middle\" font-size=\"12\" fill=\"var(--ink)\">Discord・LINE・X</text><text x=\"225\" y=\"92\" text-anchor=\"middle\" font-size=\"12\" fill=\"var(--ink)\">だけを読む</text><rect x=\"330\" y=\"46\" width=\"100\" height=\"68\" rx=\"8\" fill=\"var(--pick-soft)\" stroke=\"var(--pick)\"/><text x=\"380\" y=\"76\" text-anchor=\"middle\" font-size=\"12\" fill=\"var(--ink)\">サーバに</text><text x=\"380\" y=\"92\" text-anchor=\"middle\" font-size=\"12\" fill=\"var(--ink)\">「会話」で残る</text><rect x=\"470\" y=\"10\" width=\"90\" height=\"44\" rx=\"8\" fill=\"var(--surface)\" stroke=\"var(--line)\"/><text x=\"515\" y=\"28\" text-anchor=\"middle\" font-size=\"12\" fill=\"var(--ink)\">承認した</text><text x=\"515\" y=\"44\" text-anchor=\"middle\" font-size=\"12\" fill=\"var(--ink)\">衛星・AI</text><rect x=\"470\" y=\"106\" width=\"90\" height=\"44\" rx=\"8\" fill=\"var(--sunk)\" stroke=\"var(--line)\"/><text x=\"515\" y=\"124\" text-anchor=\"middle\" font-size=\"12\" fill=\"var(--ink-2)\">ほかの衛星</text><text x=\"515\" y=\"140\" text-anchor=\"middle\" font-size=\"12\" fill=\"var(--ink-2)\">は読めない</text><path d=\"M122 32 L161 62\" stroke=\"var(--pick)\" stroke-width=\"2\" fill=\"none\" marker-end=\"url(#aa)\"/><path d=\"M122 128 L161 98\" stroke=\"var(--pick)\" stroke-width=\"2\" fill=\"none\" marker-end=\"url(#aa)\"/><path d=\"M287 80 L326 80\" stroke=\"var(--pick)\" stroke-width=\"2\" fill=\"none\" marker-end=\"url(#aa)\"/><path d=\"M432 66 L467 40\" stroke=\"var(--pick)\" stroke-width=\"2\" fill=\"none\" marker-end=\"url(#aa)\"/><path d=\"M432 94 L467 122\" stroke=\"var(--ink-3)\" stroke-width=\"2\" fill=\"none\" marker-end=\"url(#as)\"/></svg>"
+   }
+  },
+  "change": {
+   "tldr": "許可を 1 度すると会話がたまり始め、承認の画面に「会話」が増える。"
+  },
+  "lost": {
+   "tldr": "今できている操作で、できなくなるものはこの分析では見つけていない。"
+  },
+  "uses": {
+   "tldr": "数週間前の約束の中身を、AI の衛星から聞き出す材料がそろう。"
+  },
+  "watch": {
+   "tldr": "通知に出ない発言は入らない。相手が取り消した発言と、認証番号の通知は残る。"
+  },
+  "findings": {
+   "tldr": "PC の収集アプリから読めなければ、実装の最初に止めて聞く。ほかに中 4 件・小 1 件。"
+  },
+  "rest": {
+   "tldr": "過去の分・自分の発言・同じ発言のまとめは作らない。続きの change CH55 に送る。"
+  }
+ }
+}

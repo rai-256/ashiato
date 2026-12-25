@@ -1,0 +1,19 @@
+{
+ "tool": "yomiyasu",
+ "version": "2.4.0",
+ "source": "prose.final.md",
+ "fields": 121,
+ "applied": [
+  "points[phone.5].text",
+  "points[target.2].text",
+  "points[exclude.1].text",
+  "points[health.2].text",
+  "points[health.4].text",
+  "points[share.1].text",
+  "impact.scope.excludes[1].text",
+  "impact.scope.excludes[3].text"
+ ],
+ "kept": [],
+ "missing": [],
+ "unknown": []
+}
