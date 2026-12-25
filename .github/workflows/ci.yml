@@ -1071,6 +1071,8 @@ jobs:
       # CH03: 試験が一時フォルダを手で作る書き方（落ちた試験の後に残り /tmp を埋める）が無いこと
       - run: ./tools/check-tmp-hygiene.sh --self-test
       - run: ./tools/check-tmp-hygiene.sh
+      # main の必須の検査は required の 1 つだけ。ほかの全 job をその needs に並べていることを見る
+      - run: ./tools/check-ci-required.sh --self-test && ./tools/check-ci-required.sh
       - run: ./tools/check-version.sh --self-test
       - run: ./tools/check-version.sh
       - run: ./tools/check-ci-ch32-concurrency.sh --self-test && ./tools/check-ci-ch32-concurrency.sh
@@ -1114,3 +1116,18 @@ jobs:
         run: |
           ln -sfn "$PWD/harness2" .harness2      # scripts → .harness2/scripts（checkout ごとのリンク。runner には無い）
           python3 scripts/check_chain.py .
+  # main の保護（ルールセット）が必須にするのは、この job 1 つだけ。
+  # job ごとに必須にすると、変わっていない部分の飛ばした job まで名前で管理することになる。
+  # 飛ばした job は通す（changes の判定どおり）。落ちた・取り消された job があれば落とす。changes と chain は飛ばすことも許さない。
+  # always() が無いと、前の job が落ちたときにこの job も飛ばされ、GitHub は「飛ばした＝通った」と数える
+  required:
+    if: always()
+    needs: [changes, vulns, rust, collector-windows, build-stamp, collector-windows-runtime, web, e2e, android, android-instrumented, smoke, package-linux, package-windows, owner-migration-windows, install-windows, package-artifacts, chain]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - env: { NEEDS: "${{ toJSON(needs) }}" }
+        run: |
+          jq -r 'to_entries[] | "\(.value.result)\t\(.key)"' <<<"$NEEDS" | sort
+          jq -e '(.changes.result == "success") and (.chain.result == "success") and all(.[]; .result == "success" or .result == "skipped")' <<<"$NEEDS" >/dev/null \
+            || { echo "::error::落ちたか取り消された job がある"; exit 1; }
