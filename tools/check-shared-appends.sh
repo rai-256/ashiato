@@ -14,7 +14,7 @@
 # ST 番号つきの小見出し（`# --- ST47: …`）を足すのは、既存の節の中でも新しい節として落とす（CH01 design D2。review/code.md R20）。落とすのは
 #   - smoke.sh / check-immutable.sh / seed.sh の末尾（Story ごとの節を読む口と、後ろから 2 番目の空でない行より後ろ）に触れた変更。
 #     読む口のかたまりを一字一句そのまま別の位置へ動かすだけの変更は通す
-#   - 同じ 3 本の途中に、新しい Story の節の見出し（`# ==== ST<NN>` / `# --- ST<NN>` / `echo "== ST<NN>:` / `echo "== 41. …（ST<NN>…）"`）を足した変更。
+#   - 同じ 3 本の途中に、新しい Story の節の見出し（`# ==== ST<NN>` / `# --- ST<NN>` / `echo "== ST<NN>:`（`echo "== Scenario: ST<NN>` も）/ `echo "== 41. …（ST<NN>…）"`）を足した変更。
 #     型の外の書き方（ST 番号が後ろに来る `echo "== 写真の錠（ST99）"`・単引用符・ST 番号の無い見出し）は落ちない（review/code.md R12）
 #     （同じ ST 番号の見出しの言い直しは通す）
 #   - recording.json にシナリオの id か waive の鍵を足した変更・tools/recording/README.md のシナリオの表に行を足した変更

@@ -42,7 +42,7 @@ Story をまたぐ判断（製品の前提・コードの構成・道具の規�
 - **縦串・書き換え禁止・偽データ・録画のシナリオは、共有の台本に書き足さず Story ごとの新しいファイルに置く**
   （`tools/smoke.d/` `tools/check-immutable.d/` `tools/seed.d/` `tools/recording/scenarios.d/`。表は `docs/testing.md` §4）。
   並走する Story が同じ末尾を取り合って衝突する。`feat/st*` が本体の末尾に書き足すか、本体の途中に新しい節の見出しを足すと CI（`tools/check-shared-appends.sh`）が落とす。
-  見出しとみなすのは ST 番号を持つ 3 つの型（`# ====…ST<NN>` / `# ---…ST<NN>`・`echo "== ST<NN>:`・`echo "== 41. …（ST<NN>…）"`）だけで、型の外の書き方は落ちない —— 落ちないから足してよいのではない
+  見出しとみなすのは ST 番号を持つ 3 つの型（`# ====…ST<NN>` / `# ---…ST<NN>`・`echo "== ST<NN>:`（`echo "== Scenario: ST<NN>` も含む）・`echo "== 41. …（ST<NN>…）"`）だけで、型の外の書き方は落ちない —— 落ちないから足してよいのではない
 
 ### 依存の脆弱性
 - 依存を変えたら、携帯は `--write-locks` でロックを更新し、検査が落ちたら互換の範囲で上げる。それでも上げられなければ、理由を `届かない: <短い理由>` または `上げる予定: <見込み>` の形で例外の表に書き、期限は 90 日以内にする。
@@ -68,7 +68,7 @@ Story をまたぐ判断（製品の前提・コードの構成・道具の規�
 ハーネスが起動時に `tools/agent-env.sh` の export を渡している: `JAVA_HOME` / `ANDROID_HOME` / `ANDROID_SDK_ROOT` / `PATH`
 （`tools/android-env.sh` と同じ値）と `ASHIATO_ROBOLECTRIC_JARS`（Robolectric をオフラインで動かす jar の置き場。
 `app/build.gradle.kts` が読む）。Codex にはさらに、sandbox で書ける道具のキャッシュ（`HARNESS_CODEX_WRITABLE_DIRS` =
-`~/.cargo` `~/.gradle` `~/.android`）と、gradle の daemon を使わない `GRADLE_OPTS` を渡す（daemon は sandbox の制限を
+`~/.cargo` `~/.gradle` `~/.android` `~/.npm` `~/.cache/ashiato2`）と、gradle の daemon を使わない `GRADLE_OPTS` を渡す（daemon は sandbox の制限を
 持ったまま生き残り、外のビルドを壊す）。`env` / `rg JAVA_HOME` / `rg robolectric` で探したり、`tools/android-env.sh` を
 source し直したりしない。gradle が「JDK が無い」「Robolectric の jar を落とせない」で落ちたときだけ、
 `echo $JAVA_HOME $ASHIATO_ROBOLECTRIC_JARS` を 1 回確かめる。
