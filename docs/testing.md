@@ -43,6 +43,7 @@ testdb.rs の docstring に散っている」と出たので、ここに寄せ�
 | `vulns` | `PR` かつ `deps` | `tools/check-vulns.sh --self-test` / `--base` / `allow-ghsas` / dependency-review（依存を変えた PR のみ） |
 | `vulns-nightly.yml`（別の workflow） | 毎晩（UTC 15:30）と手動 | `tools/check-vulns.sh nightly` と `tools/check-pg-minor.sh --findings` が材料を書き、`issues` の job だけが `tools/check-vulns.sh file-issues` で issue（ラベル `脆弱性`）にする。`file-issues` が落ちた夜は同じ job の `tools/check-vulns.sh report-unfiled` が題 `脆弱性: 毎晩の知らせを issue にできなかった` の issue（ラベル無し）で知らせる。公開の流れ（`nightly.yml`）とは独立 |
 | `smoke` | `code` | 縦串 + panic-log + immutable |
+| `required` | **毎回**（`always()`） | ほかの全 job の結果をまとめる。落ちた・取り消された job があれば赤、飛ばした job は通す。**main のルールセットが必須にするのはこれ 1 つ**。job を足したら `needs` にも足す（`check-ci-required.sh` が `chain` で見る） |
 | `chain` | **毎回**（出し分けの対象外） | `check-private.sh`・`check-secrets.sh`（gitleaks）・`check-log-private.sh` ×2・`check-tmp-hygiene.sh` ×2・`check-db-secret.sh` は**毎回**走る。token（`HARNESS2_TOKEN`）が無いときに飛ぶのは `check_chain.py` だけ |
 
 > ★ 2026-10-11 訂正（2026-10-11 の整合の確認）。従来は 1 行で「`rust`（… + 検査 4 本）」「`chain`（token があるとき）」と

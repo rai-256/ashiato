@@ -724,8 +724,8 @@ impl Schedule {
             let clock = clock_decision(started_at, previous_started_at);
             // 取れなかった回は組が無い。置き場のフォルダを組のフォルダとして渡すと、受け手が
             // その親（置き場の 1 つ上）を送り元と取り違える（code.md R70）。
-            let (kind, set_dir, verified) = set.map_or_else(
-                || (kind, None, false),
+            let (kind, set_dir, verified) = set.map_or(
+                (kind, None, false),
                 // `run_to` selects the target place.  Reconstructing this
                 // from the default config loses chosen-drive rounds.
                 |set| {
