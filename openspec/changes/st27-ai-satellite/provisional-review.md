@@ -126,3 +126,47 @@ rests_on の漏れは、「失わない」がその土台に依るときだけ�
   - 実物で確かめる所: `serve` が絶対パスを出し、tasks 12.1 が `calls.jsonl` の実際の場所を見る。12.1 は採点（12.2）より前なので、場所が違っても採点を失う前に直せる。
   注（判定は変えない）: 置き場を変えるときに前のファイルを移すことが、反転条件に書かれていない。移さないと、6 か月ごとの比較が 2 つのフォルダに分かれる
 - digest: 56a567405ad577ad
+
+# 節が変わった仮と、自律の D18 の確かめ（4 回目。D6・D8・D11・D18）
+
+D6・D8・D11 は、前の「確か」の digest（D6 `8470d38d14b33242`・D8 `72dd9f84fe78bf6d`・D11 `20034cb22dc0b924`）と design のいまの節の digest が違う（final review の R17〜R63 の直しで節が書き足された）ので、前の判定を流用せずに今のコードで確かめ直した。
+この change は merge が出荷になるプロジェクトではない（`docs/brief.md`・`AGENTS.md` に出荷の記述が無い。`grep -n "出荷\|merge"` が 0 件）。どの D<n> も `follows` は null。
+
+## D6
+- 判定: 確か
+- 根拠: 書き足された中身（`pc_app_time` の区間の数え方・`window` を 1 日前から読む・`site_visits` のホスト名・`s01-stay` だけを数える・`has_more`・年の範囲）は、どれも AI の衛星の中の計算で、本体の記録を変えず、入力が残っているので計算し直せば戻る。
+  - 上限: `allowed_period_days`（`crates/ai-satellite/src/lib.rs:83-88`）は量の多い 5 種類を 7 日、ほかを 366 日にし、`read_records` が使う（`:1040`）。まとめるツールは `period_with_limit` で 31 日（`:1446`・`:1510`・`:1592`）、`place_time`・`stay_places` は 366 日（`:1363`・`:1158`）、`day` は 1 日（`:1634`）。上限を越えると本体に出さずに断る（`period_with_limit` が求めの前に返す。tests/st27_mcp.rs:254 の Scenario）。
+  - 4 つの loss: `day` が `location` を読まないこと（`DAY_OTHER_MATERIAL_KINDS`・`:19-27` と `:1696-1698` に `location` が無い）、未承認の種類は `not_approved` に出して読まない（`:1700-1708`）ので、承認の外のものを AI へ出さない（`exported` の範囲を増やさない）。何も捨てず、凍結した行も無い。
+  - 費用・範囲: 1 年の生の記録を 1 回で読めない引き換えは cost にあり、確認バッチ（tasks 12.2、`look` あり）で本人が見る。要件の本文を変えない。
+  - rests_on: 節は D7（自律）・D8（仮）を引くが rests_on は空。「失わない」はどちらにも依らない。
+  注（判定は変えない）: (1) `pc_app_time` は `window` を期間の 1 日前から読む（`:1515`）ので、31 日の問いでも 32 日ぶんの記録の行が台帳に残る。keeps の「積み上がるのを避ける」の見積もり（Risks）に入っていない。(2) `day` は件数だけのために `photo`・`video`・`screenshot` など 9 種類の記録を全部読む（`:1694-1708`）。前回の注 2 と同じで、AI へは件数しか出ないが台帳の `returned` の行は全件ぶん増える
+- digest: 2f3d22332df75b90
+
+## D8
+- 判定: 確か
+- 根拠: `place_time` は `stay` と `stay-places` を `from - 7 日` から読み（`crates/ai-satellite/src/lib.rs:1366-1369`）、期間に重なる分だけを足す（`:1398-1403` で始まりと終わりを期間に切る）。応答に「期間の始まりより 7 日以上前から続く滞在は数えていない」を必ず入れる（`:1441`。`day` は `:1643` と `:1712` で同じ文を返す）。本体の `read_period` は期間の長さに上限を置かないので 366 日 + 7 日でも断られない（前回確かめた `crates/server/src/satellite_read.rs:355`。`grep -n "days(\|366" satellite_read.rs` に上限の行は無い）。
+  - 書き足された「場所の行」（`place_kind`・`place_id` で見分ける、場所の分からない滞在は `unplaced` に出す。`:1384-1386`・`:1403-1410`）は表示と集計の規則で、入力が残っているので計算し直せば戻る。場所の分からない滞在を 1 か所に見せないので、黙って誤った合計を言わない側。
+  - 4 つの loss: 広げて読んだ 7 日ぶんは AI へ記録として返さず、台帳に読んだ行が残るだけ。何も捨てず消さない。
+  - 費用・範囲: 1 日に数件ぶん読む量が増えるだけ。P10（確かさ 1）が外れるかは tasks 12.3（`look` あり）で数える。外れても応答に書いてあり、幅を変えて計算し直せば戻る。
+  - 試験: tests/st27_mcp.rs:1827・1863・1930 の Scenario が前から続く滞在の重なりを試す
+- digest: 3833c60733a78a75
+
+## D11
+- 判定: 確か
+- 根拠: `crates/server/src/question_set.rs` の `kind_state`（`:75-116`）は `EXISTS` で真偽だけを引き、結果を保存しない。応答は種類ごとの `collected` と承認の真偽だけで件数も時刻も持たない（試験 `st27_question_set_body_has_no_counts_or_timestamps`）。書き足された `place` の例外（場所は 365 日の線を当てず、消していない場所の記録が 1 件以上あれば揃っている。`:85`）も、入力が残っているので後から線を変えて計算し直せる。
+  - 外へ出るもの: 経路は `/events` と同じ内部の router（`crates/server/src/lib.rs:5323`）で、衛星の資格情報は 403（`st27_question_set_rejects_satellite_credential`、cookie も API キーも無ければ 403）。読み出しの記録は残る（`st27_question_set_is_recorded_in_access_log`）が、残す側で失うものではない。
+  - 4 つの loss: どれも起きない。移行を持たない（design の Migration Plan）ので凍結した行の書き直しも無い。
+  - 費用・範囲: 内部の API と `tools/question-set.sh` で、Story の完了の判定「必要なデータ種が揃っているかが機械的に判定できる」の範囲の中。要件の本文を変えない。
+  注（判定は変えない）: QS-8 の「全収集ソース」（`docs/requirements.md:1677`）を 6 種類（`question_set.rs:26-36`）に写した読み方は、前回と同じく台帳の `look` で本人が見る
+- digest: d0e9130d844471bb
+
+## D18
+- 判定: 確か
+- 根拠: 出所が決定を覆い、取り消せないものは無い。
+  - 出所: `deep.md` の R7（第 2 回の Q1［脆弱性］の答え「更新する」と補足の手順）と AGENTS.md「依存の脆弱性」（互換の範囲で上げ、上げられなければ期限つきの例外）。決めたことはその手順どおりで、技術の判断（物差しの「自律」）。
+  - 配る物に入らない: `git diff b21e8fa56 -- collector-android/app/gradle.lockfile` で変わった行は `org.bouncycastle` の 4 行だけで、構成は `kotlinBouncyCastleConfiguration` と `debugUnitTest*`・`releaseUnitTest*`・`testImplementationDependenciesMetadata`。`releaseRuntimeClasspath`・`debugRuntimeClasspath` の行は無い。`buildscript-gradle.lockfile` は `classpath` の 3 行だけ。携帯アプリの利用者の手元の記録にも振る舞いにも触れない。
+  - 例外の表: `osv-scanner.toml` から外したのは 7 行（`git diff … | grep -c "^-id"` = 7）で、足した行は無い。PR 本文の一覧（AGENTS.md）の対象は外した行だけ。
+  - 4 つの loss: 記録を持たない依存の版とロックの書き換えで、ロックを戻せば元の版に戻る。外へ送るものも消すものも無い。merge が出荷になるプロジェクトではないので条件 5 にも当たらない。
+  - 「取り消せない」の語に当たる帰結: 見当たらない。
+  注（判定は変えない）: design の「確かめたこと」のとおり `:app:assembleRelease` と計測テストは試していない。組み立ての classpath（`buildscript`）の版を上げたので、署名つきの組み立てで壊れるかは配る前の `tools/release/` の組み立てで初めて分かる。壊れても組み立てが落ちるだけで黙っては誤らない
+- digest: 9f25fbd1b18edf85

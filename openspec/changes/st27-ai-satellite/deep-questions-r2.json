@@ -1,0 +1,24 @@
+{
+  "format": 2,
+  "title": "ST27 の処置で残った判断（第2回）",
+  "subtitle": "脆弱性の扱い",
+  "makes": "AI衛星を安全に完成させる。",
+  "note": "選んだら回答をコピーしてください。",
+  "questions": [{
+    "id": "Q1", "topic": "脆弱性", "kind": "premise",
+    "question": "ST27 を完了する前に collector-android の高重大度脆弱性を更新しますか。",
+    "decide": "依存を先に更新するか、期限付き例外にするか。",
+    "points": ["現在の脆弱性検査は失敗している。", "更新できなければ例外には期限が必要。"],
+    "no_figure": "依存の更新手順は図より文章が明確",
+    "why": "互換性と更新可能な版は現在の依存解決結果で決まり、資料から選べない。",
+    "before": {"human": "更新による携帯アプリへの影響を受け入れるかは本人が決める", "grounds": ["fact", "tradeoff"]},
+    "context": "bcprov の高重大度勧告が検出された。",
+    "multi": false, "allow_free": true,
+    "family": {"name": "依存の脆弱性", "siblings": [{"case": "R7 の例外または更新", "decided": "未決 Q1"}]},
+    "upstream_miss": {"stage": "premises", "why": "依存の勧告が実装後に公開された", "prevention": "依存監査を上流の前提確認に含める"},
+    "options": [
+      {"label": "更新する", "gain": "検査を通し既知の脆弱性を残さない", "cost": "互換性の再検証が必要", "recommended": true},
+      {"label": "期限付き例外", "gain": "機能確認を先に進められる", "cost": "脆弱性を期限まで残す"}
+    ]
+  }]
+}

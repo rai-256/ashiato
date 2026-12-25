@@ -98,7 +98,8 @@ jobs:
             echo "satellite=false" >> "$GITHUB_OUTPUT"
           fi
           has '^(collector-android/|tools/android|tools/check-gradle-locks\.sh$)|^\.github/' && echo "android=true" >> "$GITHUB_OUTPUT" || echo "android=false" >> "$GITHUB_OUTPUT"
-          # 移行と画面もサーバの zip に入る（build.rs が migrations を埋め込み、画面を同梱する）ので、Windows の通しを走らせる（review R46）
+          # 移行と画面もサーバの zip に入る（build.rs が migrations を埋め込み、画面を同梱する）ので、Windows の通しを走らせる（review R46）。
+          # crates/ 全体を対象にするため、AI の衛星（crates/ai-satellite/**）と資格情報マネージャ（crates/winsvc/**）も含む
           has '^(crates/|Cargo\.)|^\.github/|^tools/release/|^tools/db-roles\.|^migrations/|^web/|^docs/satellite-api/versions\.json$' && echo "windows=true" >> "$GITHUB_OUTPUT" || echo "windows=false" >> "$GITHUB_OUTPUT"
           # 組み立ての印の作り方（ST49 / design D5・D6）。触ったときだけ本物の組み立てで印を見る（review/code.md R23）
           has '^(crates/build-stamp/|crates/server/build\.rs|crates/collector-windows/build\.rs|collector-android/app/build\.gradle\.kts|web/build-stamp\.ts|web/vite\.config\.ts|tools/release/|tools/check-build-stamp\.sh|Cargo\.)|^\.github/' && echo "stamp=true" >> "$GITHUB_OUTPUT" || echo "stamp=false" >> "$GITHUB_OUTPUT"
@@ -306,7 +307,7 @@ jobs:
       - run: cargo clippy -p ashiato-collector-windows --all-targets --target x86_64-pc-windows-gnu -- -D warnings
       # サーバのサービスの口（main.rs・service.rs の cfg(windows)）・winsvc・インストーラも同じく
       # ubuntu の clippy では中身を見ない。package-windows の組み立ては型しか見ないので、lint もここで当てる（ST55 review R68）
-      - run: cargo clippy -p ashiato-server -p ashiato-winsvc -p ashiato-setup --all-targets --target x86_64-pc-windows-gnu -- -D warnings
+      - run: cargo clippy -p ashiato-ai-satellite -p ashiato-server -p ashiato-winsvc -p ashiato-setup --all-targets --target x86_64-pc-windows-gnu -- -D warnings
 
   # 組み立ての印（ST49 / design D5・D6）。repo を使い捨ての場所へ clone し、本物の組み立て（cargo / gradle）で
   # commit を進めた後・add していない変更の後に印が作り直されることを見る。節ごとに使い捨ての target で組み立てて重いので、
@@ -361,6 +362,18 @@ jobs:
       # 単体 + 実行時テスト。ST08 の Edge / Chrome / Firefox 履歴 3 本を含める。
       # 前景は 1 つしか無いので実行時テストは直列にする
       - run: cargo test -p ashiato-collector-windows --lib
+      # 資格情報マネージャと AI の衛星の単体も Windows の実機で走らせ、0 本の試験を緑にしない
+      - shell: pwsh
+        run: |
+          cargo test -p ashiato-winsvc --lib st27_cred_ 2>&1 | Tee-Object -FilePath winsvc-credential.log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $out = Get-Content winsvc-credential.log -Raw
+          if ($out -notmatch 'test result: ok\. [1-9]\d* passed') { Write-Error 'ashiato-winsvc の資格情報マネージャの試験が 1 本も走っていない'; exit 1 }
+
+          cargo test -p ashiato-ai-satellite 2>&1 | Tee-Object -FilePath ai-satellite.log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $out = Get-Content ai-satellite.log -Raw
+          if ($out -notmatch 'test result: ok\. [1-9]\d* passed') { Write-Error 'ashiato-ai-satellite の単体が 1 本も走っていない'; exit 1 }
       # HTTPS の握手を Windows の証明書の置き場で 1 回は終える（2026-11-19: 0.1.0 は根を指定せず、最初の握手で
       # panic した。配る組み立ての CI は外を塞ぐので、HTTPS を 1 度も叩かずに配られた）。手元の受け口への握手
       # （tls_*）は ubuntu の rust の job も走らせる。ここでは本物の api.github.com へ繋ぐ 2 本（--ignored）を走らせ、
