@@ -19,6 +19,14 @@ dependencyLocking {
     lockMode.set(LockMode.STRICT)
 }
 
+configurations.configureEach {
+    resolutionStrategy.eachDependency {
+        // 既知の脆弱性 GHSA-cggx-vw4r-j93f の修正版にそろえる（推移的な依存。ST27 design D18）。
+        // 道具が自分で 1.85 以上を引くようになったら外せる（外してロックを書き直し、tools/check-vulns.sh が通ること）
+        if (requested.group == "org.bouncycastle") useVersion("1.85")
+    }
+}
+
 // 資格情報は gradle の property が先で、無ければ追跡されない collector-android/local.properties から読む
 // （tools/record-env.sh が書く。追跡される gradle.properties には書かない）。
 val localProps = Properties().apply {
