@@ -35,6 +35,14 @@ Rust のビルドと携帯のビルドは、同時に走らせるのを 2 本ま
 | Windows の収集アプリ | `docs/testing.md` の 5 | — |
 | 本物の量・異常終了・再起動 | `runtime-check/<名前>` の枝へ push（`docs/testing.md` の 5.5） | GitHub の runtime-nightly の結果 |
 
+サーバの試験で、バックアップを別の場所へ送る物（`ASHIATO_TEST_RESTIC が必要` で落ちる）も走らせる時は、先に相手役を起こす。終わったら `tools/st31-offsite-env.sh down`:
+
+```bash
+tools/st31-offsite-env.sh up && . "$(tools/st31-offsite-env.sh env-path)"
+```
+
+`tools/smoke.sh` は始めと終わりに、この作業フォルダの DB を中身ごと消す。続けてサーバの試験を走らせるなら `tools/db.sh up -d --wait db` からやり直す。
+
 `STACK_RESET=1` は、この作業フォルダの DB だけを作り直す（付けないと前の偽データが残る）。`HARNESS_VERIFY=1` は、立っている画面を使い回さず、毎回この作業フォルダの物を立てる（別のフォルダの画面を試験しないため）。
 
 ## 結果を残す
