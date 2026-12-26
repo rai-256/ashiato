@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ashiato2 固有の commit 前の検査。harness2 の `.githooks/pre-commit`（main の保護）が最後に呼ぶ。
+# ashiato2 固有の commit 前の検査。`.githooks/pre-commit`（main の保護）が最後に呼ぶ。
 # 例外:   HARNESS_ALLOW_PRIVATE_NAMES=1 git commit ...
 set -euo pipefail
 

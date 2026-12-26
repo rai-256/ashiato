@@ -1,1 +1,16 @@
-../.harness2/githooks/pre-push
+#!/usr/bin/env bash
+# main / develop への直の push を止める。harness2 の作業ツリーでは、harness2 の検査（レビュー前の feat/st* を送らない）も続けて走らせる。
+set -euo pipefail
+
+refs="$(cat)"   # 1 行ずつ <local ref> <local sha> <remote ref> <remote sha>
+while read -r _ _ remote _; do
+  case "$remote" in
+    refs/heads/main | refs/heads/develop)
+      echo "error: ${remote#refs/heads/} へ直に push しない。PR で入れる" >&2
+      exit 1
+      ;;
+  esac
+done <<<"$refs"
+
+h2="$(git rev-parse --show-toplevel)/.harness2/githooks/pre-push"
+if [ -x "$h2" ]; then exec "$h2" "$@" <<<"$refs"; fi

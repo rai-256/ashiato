@@ -157,7 +157,7 @@ deep.md の「本人の答え」にある数値・列挙・する/しないは�
 
 - **起動は `tools/stack.sh up`。確認バッチの `run.sh` が呼ぶのと同じもの。** 分けると
   「e2e は緑なのに人間が見る画面は違う」が起きる
-- 走らせ方: `cd web && npm run test:e2e`（手元で `run.sh` を立てたままでも `reuseExistingServer` で走る）。
+- 走らせ方: `cd web && npm run test:e2e`（`TMPDIR` と、`.env` の読み込み（`set -a; . ./.env; set +a`）が要る。無ければ始まらない。手元で `run.sh` を立てたままでも `reuseExistingServer` で走る）。
   別の番号で立てるなら `BIND=127.0.0.1:18799 WEB_PORT=5199 npm run test:e2e`
 - **CI は `STACK_RESET=1`** で DB を作り直してから始める。**seed が落ちたらそこで止まる** ——
   溜まった DB でごまかすと、何が入っているか分からない画面をテストすることになる
