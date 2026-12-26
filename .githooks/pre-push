@@ -3,7 +3,8 @@
 set -euo pipefail
 
 refs="$(cat)"   # 1 行ずつ <local ref> <local sha> <remote ref> <remote sha>
-while read -r _ _ remote _; do
+while read -r line; do
+  remote="${line% *}" remote="${remote##* }"   # 後ろから 2 つ目（送り元の名前は空白を含みうる）
   case "$remote" in
     refs/heads/main | refs/heads/develop)
       echo "error: ${remote#refs/heads/} へ直に push しない。PR で入れる" >&2

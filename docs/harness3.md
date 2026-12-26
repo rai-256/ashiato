@@ -6,9 +6,9 @@
 ## 始める
 
 - 依頼は issue の本文ごと読む。短く言い換えた依頼だけだと、再現済みの不具合を「もう出来ている」と答えた例がある
-- `docs/decisions.md` を読む。製品の目的に迷ったら `docs/brief.md`。触る機能の正典 `openspec/specs/<機能>/spec.md` は引く資料として使う
-- 枝は `h3/<内容>`。作業フォルダは `git worktree add -b h3/<内容> ../ashiato2-h3-<内容> origin/main`
-- 1 つの題は harness2 か harness3 のどちらかだけが持つ。harness2 の途中の仕事（`scripts/hx status`）と同じ所を触る題は避ける
+- `docs/decisions.md` を読む。製品の目的に迷ったら `docs/brief.md`。触る機能の正典 `openspec/specs/<機能>/spec.md` は引く資料として使い、**振る舞いを変えたら同じ PR で正典も直す**（古いままだと、後の作業が元に戻す）
+- 枝は `h3/<内容>`。作業フォルダは `git worktree add --no-track -b h3/<内容> ../ashiato2-h3-<内容> origin/main`、最初の push は `git push -u origin HEAD`
+- 1 つの題は harness2 か harness3 のどちらかだけが持つ。harness2 の途中の仕事（main の checkout で `scripts/hx status`）と同じ所を触る題は避ける
 
 ## 進める
 
@@ -41,6 +41,7 @@
 - PR の本文は 4 つ: 何が変わるか・どう確かめたか・確かめていない事・戻し方
 - CI の `required` が緑で、上の 1〜4 に当たる物は本人の承認が済んでいること
 - **試作中は本人が取り込む。** 自動の取り込みは、`docs/harness3-trial.md` の準備が済むまで使わない
+- `.githooks` を変えるのは、harness2 の仕事が動いていない時にする（変えると、前の hook を持つ harness2 の枝が止まる）
 - 試験の赤が走らせ直しで緑になったら、消さずに原因を issue に残す
 
 1 本終わるごとに、本人が「続ける・直して続ける・やめる」を選ぶ。結果は `docs/harness3-trial.md` に数行で足す。
