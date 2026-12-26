@@ -1,1 +1,19 @@
-../.harness2/githooks/pre-commit
+#!/usr/bin/env bash
+# main / develop への commit と、秘密・私設の番地の入った commit を止める。
+# この repo の中の実物（2026-12-27 まで harness2 への link だった。link の先が無い作業ツリーでは、git が何も言わずに飛ばしていた）。
+# 例外（main / develop だけ）: HARNESS_ALLOW_PROTECTED_COMMIT=1 git commit ...
+set -euo pipefail
+
+branch="$(git branch --show-current)"
+case "$branch" in
+  main | develop)
+    if [ "${HARNESS_ALLOW_PROTECTED_COMMIT:-}" != 1 ]; then
+      echo "error: $branch では commit しない。枝を切って PR にする（git switch -c h3/<内容>）" >&2
+      exit 1
+    fi
+    echo "warning: $branch に直接 commit している（HARNESS_ALLOW_PROTECTED_COMMIT=1）" >&2
+    ;;
+esac
+
+# 検査の中身は tools/pre-commit.sh。無い・実行できないなら、黙って通さず止まる
+exec "$(git rev-parse --show-toplevel)/tools/pre-commit.sh"
