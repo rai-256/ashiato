@@ -18,7 +18,7 @@
 
 ## 管理盤
 
-`python3 tools/h3-board.py` で `http://127.0.0.1:8795` に出る。本人の番・進んでいる物・次の候補（ラベル `harness3` か `着手待ち` の issue。harness3 で始める物には `harness3` だけを付ける。`着手待ち` は harness2 も読む）を、GitHub と手元の作業フォルダから読んで並べるだけ。操作は GitHub と会話でする。
+`python3 tools/h3-board.py` で `http://127.0.0.1:8795` に出る。本人の番・進んでいる物・次の候補（ラベル `harness3` か `着手待ち` の issue。harness3 で始める物には `harness3` だけを付ける。`着手待ち` は harness2 も読む）を、GitHub と手元の作業フォルダから読んで並べる。「会話を始める」を押すと、この PC で Claude が起き、Claude のアプリから開ける。答えとマージは GitHub と会話でする。
 
 ## 本人に聞く
 

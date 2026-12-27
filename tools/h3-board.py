@@ -1,25 +1,28 @@
 #!/usr/bin/env python3
-"""harness3 の管理盤。GitHub と手元の作業フォルダを読んで 1 ページに並べるだけ（書き込まない・状態を持たない）。
+"""harness3 の管理盤。GitHub と手元の作業フォルダを読んで 1 ページに並べる（状態を持たない）。
 
     python3 tools/h3-board.py              http://127.0.0.1:8795
     python3 tools/h3-board.py --self-test
 
-判断とマージは GitHub と会話でする。ここから操作はしない。
+ここからできる操作は、この PC で Claude の会話を始める事だけ（渡す文は決まった形だけ）。判断とマージは GitHub と会話でする。
 """
 import datetime as dt
 import html
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
 ROOT = Path(__file__).resolve().parent.parent
 OWNER, NAME = "rai-256", "ashiato"
+SESSIONS = Path.home() / ".claude/sessions"      # 動いている Claude ごとの <pid>.json
 PORT = int(os.environ.get("H3_BOARD_PORT", "8795"))
 QUERY = """
 query($o:String!,$n:String!){repository(owner:$o,name:$n){
@@ -118,6 +121,56 @@ def local_only(merged: set[str]) -> list[dict]:
     return out
 
 
+def live_sessions() -> dict[str, str]:
+    """この管理盤から始めて、いま動いている会話 {名前: 開く URL（まだ無ければ空）}。題名は後で変わるので、起動の引数で見分ける。"""
+    out = {}
+    for f in SESSIONS.glob("*.json"):
+        try:
+            args = Path(f"/proc/{int(f.stem)}/cmdline").read_text().split("\0")
+            name = args[args.index("--remote-control") + 1]
+            bridge = str(json.loads(f.read_text()).get("bridgeSessionId") or "")
+        except (OSError, ValueError, IndexError):
+            continue
+        if name.startswith("h3-"):
+            out[name] = f"https://claude.ai/code/{bridge}" if re.fullmatch(r"session_\w+", bridge) else ""
+    return dict(sorted(out.items()))
+
+
+def request_for(kind: str, number: str, d: dict) -> tuple[str, str]:
+    """押したボタン → (会話の名前, 最初に渡す文)。渡す文はここで決めた形だけで、外から文を受け取らない。"""
+    if kind == "new":
+        return f"h3-new-{time.strftime('%m%d-%H%M')}", ""
+    if kind == "issue" and number in {str(i["number"]) for i in d["issues"]}:
+        return f"h3-{number}", start_text(number)
+    if kind == "pr" and number in {str(p["number"]) for p in d["prs"]}:
+        return f"h3-pr{number}", f"harness3 の PR #{number} を、本文と枝を読んでから続けてください。本人待ちがあれば、最初に私に聞いてください。"
+    raise ValueError("一覧に無い題")
+
+
+def start_text(number: object) -> str:
+    return f"harness3 で、issue #{number} を進めてください。最初に、今の main でも当てはまるかを確かめてください。"
+
+
+STARTED: dict[str, float] = {}
+
+
+def start(name: str, prompt: str) -> None:
+    """herdr の新しい workspace で Claude を Remote Control つきで起こす（harness2 の操作盤と同じ形）。同じ名前が動いていれば何もしない。"""
+    if name in live_sessions() or time.time() - STARTED.get(name, 0) < 60:
+        return
+    main = run("git", "worktree", "list", "--porcelain").splitlines()[0].removeprefix("worktree ")
+    made = json.loads(run("herdr", "workspace", "create", "--cwd", main, "--label", name, "--no-focus"))
+    command = ["claude", "--remote-control", name, *([prompt] if prompt else [])]
+    run("herdr", "pane", "run", f"{made['result']['workspace']['workspace_id']}:p1", f"exec {shlex.join(command)}")
+    STARTED[name] = time.time()
+
+
+def allowed(host: str, origin: str) -> bool:
+    """この管理盤の画面から押した時だけ通す（よそのページや、名前をすり替えた宛先からは始めさせない）。"""
+    known = re.fullmatch(rf"(127\.0\.0\.1|localhost|[a-z0-9-]+\.[a-z0-9-]+\.ts\.net):{PORT}", host)
+    return bool(known) and origin in (f"http://{host}", f"https://{host}")
+
+
 def not_started(issues: list[dict], prs: list[dict]) -> list[dict]:
     """開いている PR の依頼（題か本文で最初に出る番号）は、始まっているので候補から外す（二重に始めない）。"""
     first = (re.search(r"#(\d+)", f"{p['title']} {p['body']}") for p in prs)
@@ -146,6 +199,7 @@ a{color:var(--a)}.b{display:inline-block;border-radius:4px;padding:0 8px;margin-
 .b.w{background:var(--wb);color:var(--w)}.b.r{background:var(--rb);color:var(--r)}.q{white-space:pre-wrap;overflow-wrap:anywhere;margin:8px 0;padding:8px 12px;border-radius:6px;background:var(--wb)}
 .o{display:flex;flex-wrap:wrap;gap:6px 18px;align-items:center;margin-top:6px}.o a,.o button{min-height:36px;display:inline-flex;align-items:center;font:inherit;font-size:.9rem}
 button{border:1px solid var(--l);border-radius:6px;background:var(--bg);color:var(--i);padding:0 12px;cursor:pointer}.e{color:var(--s)}.err{border-radius:8px;padding:10px 14px;background:var(--rb);color:var(--r);margin-top:12px}
+form{margin:0}button.go{background:var(--a);color:var(--p);border-color:var(--a);font-weight:600}.top{margin-top:12px}.top button{padding:10px 18px;min-height:44px;font-size:1rem}
 :focus-visible{outline:2px solid var(--a);outline-offset:2px}
 """
 JS = """
@@ -156,8 +210,36 @@ if(navigator.clipboard)navigator.clipboard.writeText(t).then(ok,old);else old()}
 """
 
 
-def render(d: dict | None, error: str = "") -> str:
-    e = lambda s: html.escape(str(s), quote=True)       # noqa: E731
+def e(s: object) -> str:
+    return html.escape(str(s), quote=True)
+
+
+def shell(title: str, body: str, refresh: int) -> str:
+    return (f'<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
+            f'<meta http-equiv="refresh" content="{refresh}"><title>{e(title)}</title><style>{CSS}</style></head><body><main>'
+            f'<h1>{e(title)}</h1>{body}</main><script>{JS}</script></body></html>')
+
+
+def opener(kind: str, number: object, label: str) -> str:
+    return (f'<form method="post" action="/open"><input type="hidden" name="kind" value="{kind}"><input type="hidden" name="n" value="{e(number)}">'
+            f'<button class="go">{e(label)}</button></form>')
+
+
+def render_started(name: str) -> str:
+    """始めた直後の画面。会話の URL は数秒後に決まるので、決まるまで読み直す。"""
+    url = live_sessions().get(name)
+    waited = time.time() - STARTED.get(name, 0)
+    if url:
+        body = f'<p>この PC で会話が動いています。</p><div class="o"><a href="{e(url)}">会話を開く</a></div>'
+    elif waited < 45:
+        body = '<p>この PC で Claude を起こしています。数秒かかります。</p>'
+    else:
+        body = '<p class="err">会話の URL を読めませんでした。Claude のアプリの「Code」の一覧に無ければ、起動に失敗しています。</p>'
+    return shell("会話を始める", f'<p class="s">{e(name)}</p>{body}<p><a href="/">管理盤に戻る</a></p>', 60 if url or waited >= 45 else 2)
+
+
+def render(d: dict | None, error: str = "", live: dict[str, str] | None = None) -> str:
+    live = live or {}
 
     def copy(text: str, label: str) -> str:
         return f'<button type="button" data-p="{e(text)}">{e(label)}</button>'
@@ -169,34 +251,37 @@ def render(d: dict | None, error: str = "") -> str:
         tone = "r" if p["badge"] in ("検査が赤", "衝突") else "w" if p["mine"] else ""
         links = [f'<a href="{e(p["url"])}">PR を開く</a>']
         if p["session"]:
-            links.append(f'<a href="{e(p["session"])}">会話を開く</a>')
+            links.append(f'<a href="{e(p["session"])}">作った会話</a>')
+        if f"h3-pr{p['number']}" not in live:
+            links.append(opener("pr", p["number"], "新しい会話で続ける"))
         if p.get("prompt"):
             links.append(copy(p["prompt"], "頼む文を写す"))
         ask = f'<div class="q">{e(p["ask"])}</div>' if p["ask"] else ""
         return (f'<li><div class="t"><span class="b {tone}">{e(p["badge"])}</span>#{p["number"]} {e(p["title"])}</div>'
                 f'<p class="s">{e(p["note"])}・{e(age(p["updatedAt"]))}前に更新</p>{ask}<div class="o">{"".join(links)}</div></li>')
-    body = ""
+    body = f'<div class="top">{opener("new", "", "新しい会話を開く")}</div>'
     if error:
         body += f'<p class="err">最新を読めなかった。{"下は前に読めた時の物。" if d else ""}<br>{e(error)}</p>'
     if d:
         mine, rest = [p for p in d["prs"] if p["mine"]], [p for p in d["prs"] if not p["mine"]]
         body += section("あなたの番", [pr_row(p) for p in mine], "いま待っている物はありません。")
-        body += section("進んでいる", [pr_row(p) for p in rest] + [
+        body += section("進んでいる", [
+            f'<li><div class="t"><span class="b">会話中</span>{e(name)}</div><div class="o">'
+            + (f'<a href="{e(url)}">会話を開く</a>' if url else '<span class="s">URL を待っている</span>') + "</div></li>"
+            for name, url in live.items()] + [pr_row(p) for p in rest] + [
             f'<li><div class="t"><span class="b">この PC だけ</span>{e(w["branch"])}</div>'
             f'<p class="s">{e(w["note"])}（{e(w["path"])}）</p></li>'
             for w in d["local"]], "進んでいる題はありません。")
         body += section("次に始める候補", [
             f'<li><div class="t">#{i["number"]} {e(i["title"])}</div><div class="o"><a href="{e(i["url"])}">issue を開く</a>'
-            + copy(f"harness3 で、issue #{i['number']} を進めてください。最初に、今の main でも当てはまるかを確かめてください。", "始める文を写す") + "</div></li>"
-            for i in d["issues"]], "着手待ちの issue はありません。")
+            + opener("issue", i["number"], "会話を始める") + copy(start_text(i["number"]), "文だけ写す") + "</div></li>"
+            for i in d["issues"] if f"h3-{i['number']}" not in live], "着手待ちの issue はありません。")
         body += section("最近 main に入った物", [
             f'<li><a href="{e(p["url"])}">#{p["number"]}</a> {e(p["title"])} <span class="s">{e(age(p["mergedAt"]))}前</span></li>' for p in d["merged"]], "まだありません。")
         stamp = f"{dt.datetime.fromtimestamp(d['at']):%H:%M:%S} に読んだ・1 分ごとに更新"
     else:
         stamp = "まだ一度も読めていない"
-    return (f'<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
-            f'<meta http-equiv="refresh" content="60"><title>harness3 の管理盤</title><style>{CSS}</style></head><body><main>'
-            f'<h1>harness3 の管理盤</h1><p class="s">{e(stamp)}</p>{body}</main><script>{JS}</script></body></html>')
+    return shell("harness3 の管理盤", f'<p class="s">{e(stamp)}</p>{body}', 60)
 
 
 LOCK, LAST = threading.Lock(), {"data": None, "error": "", "tried": 0.0}
@@ -210,19 +295,42 @@ def page() -> str:
                 LAST.update(data=collect(), error="")
             except Exception as ex:     # noqa: BLE001  読めない事を画面に出す（黙って古い物を見せない）
                 LAST["error"] = f"{type(ex).__name__}: {(getattr(ex, 'stderr', '') or str(ex))[-300:]}"
-        return render(LAST["data"], LAST["error"])
+        return render(LAST["data"], LAST["error"], live_sessions())
 
 
 class Handler(BaseHTTPRequestHandler):
-    def do_GET(self) -> None:
-        found = self.path.split("?")[0] == "/"
-        out = (page() if found else "not found").encode()
-        self.send_response(200 if found else 404)
+    def reply(self, code: int, text: str, where: str = "") -> None:
+        out = text.encode()
+        self.send_response(code)
+        if where:
+            self.send_header("Location", where)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Content-Length", str(len(out)))
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.wfile.write(out)
+
+    def do_GET(self) -> None:
+        url = urlsplit(self.path)
+        if url.path == "/":
+            self.reply(200, page())
+        elif url.path == "/started":
+            self.reply(200, render_started(parse_qs(url.query).get("name", [""])[0]))
+        else:
+            self.reply(404, "not found")
+
+    def do_POST(self) -> None:
+        if self.path != "/open" or not allowed(self.headers.get("Host", ""), self.headers.get("Origin", "")):
+            return self.reply(403, "この画面からの操作ではないので断った")
+        form = parse_qs(self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 1000)).decode())
+        try:
+            with LOCK:
+                name, prompt = request_for(form.get("kind", [""])[0], form.get("n", [""])[0], LAST["data"] or {"issues": [], "prs": []})
+                start(name, prompt)
+        except Exception as ex:     # noqa: BLE001  始まらなかった理由を画面に出す
+            why = (getattr(ex, "stderr", "") or str(ex))[-300:]
+            return self.reply(500, shell("会話を始められなかった", f'<p class="err">{e(why)}</p><p><a href="/">管理盤に戻る</a></p>', 600))
+        self.reply(303, "", f"/started?name={name}")
 
     def log_message(self, *_: object) -> None:
         pass
@@ -264,6 +372,20 @@ def self_test() -> None:
     out = render(data, "読めない")
     assert "<b>題" not in out and "<script>x" not in out and "最新を読めなかった" in out
     assert "まだ一度も読めていない" in render(None, "x")
+    here = f"localhost:{PORT}"
+    assert allowed(here, f"https://{here}") and allowed(f"127.0.0.1:{PORT}", f"http://127.0.0.1:{PORT}")
+    for host, origin in ((here, "https://evil.example"), (here, ""), (here, "null"), (f"evil.example:{PORT}", f"http://evil.example:{PORT}"),
+                         (f"localhost.evil.example:{PORT}", f"https://localhost.evil.example:{PORT}")):
+        assert not allowed(host, origin), (host, origin)
+    assert request_for("issue", "2", data)[0] == "h3-2" and request_for("pr", "1", data)[0] == "h3-pr1" and request_for("new", "", data)[1] == ""
+    for bad in (("issue", "3"), ("issue", "2; rm"), ("x", "2")):
+        try:
+            request_for(*bad, data)
+        except ValueError:
+            continue
+        raise AssertionError(bad)
+    shown = render(data, live={"h3-2": "https://claude.ai/code/session_1"})
+    assert "会話中" in shown and 'name="n" value="2"' not in shown, "会話中の題を候補にも出している"
     print("OK: h3-board の self-test")
 
 
