@@ -263,12 +263,11 @@ pub(super) fn output_until(
 
 /// 送ったときの場所を、写しの中の場所の書き方にする（`C:\a\b` は `/C/a/b`）。
 fn inside_snapshot(folder: &str) -> String {
-    let plain = folder.strip_prefix(r"\\?\").unwrap_or(folder);
-    match plain.split_once(':') {
+    match folder.split_once(':') {
         Some((drive, rest)) if drive.len() == 1 => {
             format!("/{drive}{}", rest.replace('\\', "/"))
         }
-        _ => plain.to_owned(),
+        _ => folder.to_owned(),
     }
 }
 
@@ -845,7 +844,6 @@ mod tests {
         assert!(QUICK_LIMIT < LONG_LIMIT);
     }
 
-    // 時間の上限で打ち切った `check`・`prune` は、その操作の失敗として記録する（review R117）
     #[test]
     fn a_sent_folder_is_named_the_way_the_snapshot_names_it() {
         for (sent, inside) in [
@@ -853,13 +851,14 @@ mod tests {
                 r"C:\ProgramData\ashiato\backups",
                 "/C/ProgramData/ashiato/backups",
             ),
-            (r"\\?\E:\sets\a b", "/E/sets/a b"),
+            (r"E:\sets\a b", "/E/sets/a b"),
             ("/srv/state/set", "/srv/state/set"),
         ] {
             assert_eq!(inside_snapshot(sent), inside);
         }
     }
 
+    // 時間の上限で打ち切った `check`・`prune` は、その操作の失敗として記録する（review R117）
     #[test]
     fn st31_restic_timed_out_check_and_prune_keep_their_failure_kind() {
         use std::io::ErrorKind;
