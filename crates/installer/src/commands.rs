@@ -878,9 +878,19 @@ pub fn temporary_database_directory_command(layout: &Layout, sid: &str) -> Setup
         &[
             administrators_entry(),
             system_entry(),
-            (sid.to_owned(), MODIFY, INHERIT),
+            // READ_EXECUTE。書けると、使う前に接続規則やフォルダそのものを差し替えられる
+            (sid.to_owned(), 0x0012_00A9, INHERIT),
         ],
     )
+}
+
+/// 管理者が先に作った空のログにだけ、一時の DB の書きを足す。
+pub fn temporary_database_log_grant_command(log: &Path, sid: &str) -> SetupCommand {
+    icacls([
+        log.display().to_string(),
+        "/grant".into(),
+        format!("*{sid}:M"),
+    ])
 }
 
 /// 設定のフォルダを、サーバのサービスの書きと管理者・SYSTEM だけにする命令（issue #620。本人の普段の権限では
@@ -1605,7 +1615,7 @@ pub fn stop_service_and_wait_command(service: &str) -> SetupCommand {
 }
 
 /// repair の一時の形（D28）。手元の一時の番号で、一時の `hba_file` と `ident_file` を渡して起こす。
-/// ログは `logs\db`（DB のサービスだけが書ける）でなく、上がった利用者が一時に書ける `log`（設定の置き場）へ
+/// ログは `logs\db`（DB のサービスだけが書ける）でなく、上がった利用者がそのファイルにだけ書ける `log`（`settings\temporary-db`）へ
 /// `pg_ctl -l` で書き、ログを集める子（`logging_collector`）は起こさない（review R32）。
 pub fn repair_start_command(
     layout: &Layout,

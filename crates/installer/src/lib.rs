@@ -2187,7 +2187,21 @@ mod tests {
         let temporary =
             commands::temporary_database_directory_command(&release, "S-1-5-21-admin").line();
         assert!(temporary.contains(r"'C:\ProgramData\ashiato\settings\temporary-db'"));
-        assert!(temporary.contains("(A;OICI;0x1301bf;;;S-1-5-21-admin)"));
+        // フォルダは読みだけ。書けるのはログのファイルだけ
+        assert!(temporary.contains("(A;OICI;0x1200a9;;;S-1-5-21-admin)"));
+        assert_eq!(
+            commands::temporary_database_log_grant_command(
+                Path::new(r"C:\ProgramData\ashiato\settings\temporary-db\repair-db.log"),
+                "S-1-5-21-admin"
+            )
+            .args,
+            [
+                r"C:\ProgramData\ashiato\settings\temporary-db\repair-db.log",
+                "/grant",
+                "*S-1-5-21-admin:M",
+                "/L"
+            ]
+        );
         for (commands, path) in others.chunks(4).zip(
             commands::temporary_write_paths(&release)
                 .into_iter()

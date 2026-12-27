@@ -704,6 +704,12 @@ impl TemporaryRules {
             .map_err(|error| format!("一時の接続規則を書けない: {error}"))?;
         fs::write(&rules.ident, ident_bytes)
             .map_err(|error| format!("一時の利用者規則を書けない: {error}"))?;
+        fs::write(&rules.log, b"")
+            .map_err(|error| format!("一時の DB のログを作れない: {error}"))?;
+        run(
+            &commands::temporary_database_log_grant_command(&rules.log, invoking),
+            trace,
+        )?;
         Ok(rules)
     }
 
