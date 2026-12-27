@@ -337,6 +337,69 @@ fn clean(state_root: &Path) -> bool {
     removed
 }
 
+/// 走っている試し。拠点内の回は画面の口を知らないので、状態の置き場で引く。
+static RUNNING: Mutex<Vec<Running>> = Mutex::new(Vec::new());
+/// 拠点内の回が、試しが場所を空けるのを待つ上限。
+const YIELD_LIMIT: Duration = Duration::from_secs(60);
+
+#[derive(Debug, Clone)]
+struct Running {
+    state_root: PathBuf,
+    cancel: Arc<AtomicBool>,
+    /// 拠点内の回に空きを譲った。
+    yielded: Arc<AtomicBool>,
+}
+
+fn running() -> std::sync::MutexGuard<'static, Vec<Running>> {
+    RUNNING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// 一時の場所を消し終えるまで持つ印。落ちても外れる。
+struct RunningEntry(Running);
+
+impl RunningEntry {
+    fn new(state_root: &Path, cancel: Arc<AtomicBool>) -> Self {
+        let entry = Running {
+            state_root: state_root.to_path_buf(),
+            cancel,
+            yielded: Arc::default(),
+        };
+        running().push(entry.clone());
+        Self(entry)
+    }
+}
+
+impl Drop for RunningEntry {
+    fn drop(&mut self) {
+        running().retain(|entry| !Arc::ptr_eq(&entry.yielded, &self.0.yielded));
+    }
+}
+
+/// 拠点内の回の空きのために、走っている試しをやめさせ、一時の場所が消えるまで待つ。消えたら `true`。
+pub(crate) fn yield_space(state_root: &Path) -> bool {
+    let find = || {
+        running()
+            .iter()
+            .find(|entry| entry.state_root == state_root)
+            .cloned()
+    };
+    let Some(entry) = find() else {
+        return false;
+    };
+    entry.yielded.store(true, Ordering::SeqCst);
+    entry.cancel.store(true, Ordering::SeqCst);
+    let started = std::time::Instant::now(); // wall-clock-ok: 待つ間（戻らない時計）だけ
+    while find().is_some() {
+        if started.elapsed() >= YIELD_LIMIT {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    !trial_dir(state_root).exists()
+}
+
 /// 起動の後に、前の試しの残りを片付ける。途中で止まっていた試しは「サーバが止まった」と残す。
 /// サーバだけが落とされたときは、取り残された restic が終わるまで書き続けて消せないことがあるので、消えるまで試す。
 fn recover(state_root: &Path, now: DateTime<Utc>, stopped: impl Fn() -> bool) {
@@ -413,15 +476,17 @@ fn restic_reason(error: &anyhow::Error, fallback: TrialFailureReason) -> TrialFa
 /// 試し 1 回。結果を記録に残し、一時の場所を消す。
 fn run(config: &BackupConfig, key: &OffsiteKey, permit: &TrialPermit, clock: &Clock) {
     let root = &config.offsite.state_dir;
+    let entry = RunningEntry::new(root, permit.cancel.clone());
     let mut record = read(root);
     record.running = Some(clock());
     // 途中で落ちたことを次の起動で言えるように、始める前に書く。書けなければ結果も残せないので始めない
     let outcome = if write(root, &record).is_ok() {
-        attempt(config, key, permit, clock())
+        attempt(config, key, &entry.0, clock())
     } else {
         Err(TrialFailureReason::Failed.into())
     };
     clean(root);
+    drop(entry);
     let at = clock();
     record.running = None;
     match outcome {
@@ -464,13 +529,16 @@ fn run(config: &BackupConfig, key: &OffsiteKey, permit: &TrialPermit, clock: &Cl
 fn attempt(
     config: &BackupConfig,
     key: &OffsiteKey,
-    permit: &TrialPermit,
+    running: &Running,
     now: DateTime<Utc>,
 ) -> Result<(DateTime<Utc>, u64), Stop> {
     let stop = config.stop;
-    let cancel = permit.cancel.clone();
+    let cancel = running.cancel.clone();
     let outcome = restore_and_open(config, key, &cancel, now);
     // 打ち切った子は別の失敗に見えるので、止めた理由を先に見る
+    if running.yielded.load(Ordering::SeqCst) && outcome.is_err() {
+        return Err(TrialFailureReason::NoSpace.into());
+    }
     if cancel.load(Ordering::SeqCst) && outcome.is_err() {
         return Err(TrialFailureReason::Cancelled.into());
     }
@@ -505,7 +573,7 @@ fn restore_and_open(
         key,
         config.stop,
     )
-    .with_cancel(cancel.clone());
+    .read_only(cancel.clone());
     restic
         .repository_id()
         .map_err(|error| restic_reason(&error, TrialFailureReason::Failed))?;

@@ -289,6 +289,8 @@ pub struct Restic {
     stop: &'static StopSignal,
     /// 本人が取りやめたら立つ旗（戻せるかの試しだけが持つ）。
     cancel: Option<Arc<AtomicBool>>,
+    /// 保管庫に錠も書かない（戻せるかの試しだけ）。
+    read_only: bool,
 }
 
 impl fmt::Debug for Restic {
@@ -320,13 +322,15 @@ impl Restic {
             key: key.clone(),
             stop,
             cancel: None,
+            read_only: false,
         }
     }
 
-    /// `cancel` が立っても打ち切る実行器にする。
-    pub(super) fn with_cancel(self, cancel: Arc<AtomicBool>) -> Self {
+    /// 保管庫に何も書かず（どの呼び出しも `--no-lock`）、`cancel` が立っても打ち切る実行器にする。
+    pub(super) fn read_only(self, cancel: Arc<AtomicBool>) -> Self {
         Self {
             cancel: Some(cancel),
+            read_only: true,
             ..self
         }
     }
@@ -350,7 +354,7 @@ impl Restic {
     /// 写しを取り出したときの大きさ（戻せるかの試しが、空きと比べる）。
     pub(super) fn restore_size(&self, snapshot: &str) -> Result<u64> {
         let mut command = self.command()?;
-        command.args(["stats", "--mode", "restore-size", "--no-lock", snapshot]);
+        command.args(["stats", "--mode", "restore-size", snapshot]);
         let output = self.finished(&mut command, QUICK_LIMIT, || false)?;
         serde_json::from_slice::<serde_json::Value>(&output.stdout)
             .ok()
@@ -358,7 +362,7 @@ impl Restic {
             .ok_or_else(|| anyhow::Error::new(ResticError(ResticFailure::VerifyFailed)))
     }
 
-    /// 写しを `target` へ取り出し、書いた中身を保管庫と照らす。保管庫には何も書かない（`--no-lock`）。
+    /// 写しを `target` へ取り出し、書いた中身を保管庫と照らす。
     pub(super) fn restore(
         &self,
         snapshot: &str,
@@ -367,7 +371,7 @@ impl Restic {
     ) -> Result<()> {
         let mut command = self.command()?;
         command
-            .args(["restore", snapshot, "--verify", "--no-lock", "--quiet"])
+            .args(["restore", snapshot, "--verify", "--quiet"])
             .arg("--target")
             .arg(target);
         self.finished(&mut command, LONG_LIMIT, give_up).map(|_| ())
@@ -655,6 +659,9 @@ impl Restic {
             .env("RESTIC_PASSWORD", self.key.as_str())
             .env("RESTIC_REST_USERNAME", "ashiato")
             .env("RESTIC_REST_PASSWORD", &self.rest_password);
+        if self.read_only {
+            command.arg("--no-lock");
+        }
         // A proxy can route an otherwise private repository outside the
         // permitted network.  restic inherits its environment by default.
         for name in [

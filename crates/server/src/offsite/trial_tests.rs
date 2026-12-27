@@ -421,7 +421,7 @@ async fn restore_trial_success_records_the_copy_and_clears_the_prompt() {
         .filter(|call| call.contains(" restore "))
         .collect();
     assert_eq!(restores.len(), 1);
-    assert!(restores[0].contains(" restore newest --verify --no-lock "));
+    assert!(restores[0].contains(" --no-lock restore newest --verify "));
     assert!(!trial_dir(&trial.state()).exists(), "一時の場所が残った");
 }
 
@@ -484,6 +484,12 @@ async fn restore_trial_changes_nothing_but_its_own_record() {
     for call in opened {
         assert!(call.starts_with(&format!("postgres --single -D {inside}/")));
         assert!(call.contains(&format!("-c data_directory={inside}/")));
+    }
+    // 保管庫には錠のファイルも書かない
+    let calls = trial.site.calls("restic");
+    assert!(!calls.is_empty());
+    for call in calls {
+        assert!(call.contains(" --no-lock "), "{call}");
     }
     let conf = fs::read_to_string(trial.site.path("tools/postgres_conf")).unwrap();
     assert!(conf.contains("listen_addresses = ''") && !conf.contains("log_directory"));
@@ -690,6 +696,49 @@ async fn restore_trial_runs_alone_and_does_not_block_local_backups() {
     assert!(!trial_dir(&trial.state()).exists());
     let (status, _) = send(&app, "DELETE", TRIAL, Some(&cookie), String::new()).await;
     assert_eq!(status, StatusCode::CONFLICT);
+}
+
+// Scenario: 空きが足りずに拠点内の回が取れないときは、試しをやめて回を先に取る
+#[tokio::test]
+async fn restore_trial_gives_its_space_to_the_local_backup() {
+    let trial = Trial::new().await;
+    trial.site.tool_file("restic_mode", "hang");
+    let app = trial.app(NOW);
+    press(&app, TYPED).await;
+    let half = trial_dir(&trial.state()).join("out/srv/state/half");
+    wait("取り出しが始まらない", || half.exists()).await;
+    // 取り出した分（疎なファイルで大きく見せる）だけ、空きが余白より少ない
+    fs::File::create(half.with_file_name("big"))
+        .unwrap()
+        .set_len(30 * GIB)
+        .unwrap();
+    let mut config = trial.config();
+    let dir = trial_dir(&trial.state());
+    config.space = Arc::new(move |_| {
+        Some(DriveSpace {
+            total: 100 * GIB,
+            free: if dir.exists() { 10 * GIB } else { 40 * GIB },
+        })
+    });
+    trial.site.set_now(jst("2026-12-01T11:00:00"));
+    crate::backup::run::run_once(
+        &trial.site.pool,
+        &config,
+        SetKind::Full,
+        &trial.site.clock(),
+    )
+    .await
+    .unwrap();
+
+    wait("試しが終わらない", || {
+        app.restore_trial.running_since().is_none()
+    })
+    .await;
+    assert_eq!(
+        trial_status(&app).await["last_failure"]["reason"],
+        "no_space"
+    );
+    assert!(!trial_dir(&trial.state()).exists());
 }
 
 // Scenario: 拠点外へ送っている間は、試しを断る
