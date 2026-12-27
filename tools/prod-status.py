@@ -1,0 +1,214 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-ashiato-play-services
+"""本番（この PC の Windows に入っているサーバ）の様子を、決まった集計だけで出す。
+
+    python3 tools/prod-status.py              # 本番を読む
+    python3 tools/prod-status.py --dev        # この作業フォルダの DB に同じ集計を当てる（集計を直した時の確かめ）
+    python3 tools/prod-status.py --self-test
+
+出すのは、件数・日時・ソース名・結果とエラーの種別・版・サービスの状態・空きだけ（本人が 2026-12-27 に、毎回聞かずに
+読んでよいと決めた範囲）。それ以外を読む時・この範囲を広げる時は、本人に聞く。
+
+**これは技術的な安全の保証ではない。** 使うのはサーバと同じ接続で、DB の権限で読むだけに絞られてはいない。守っているのは
+この台本の中身（読むだけの取引・決まった問い合わせ・下の形の検査）だけなので、台本を通らない読み書きは止まらない。
+問い合わせを引数で受け取る口は作らない。
+"""
+import collections
+import contextlib
+import datetime as dt
+import io
+import json
+import os
+import pathlib
+import re
+import shutil
+import subprocess
+import sys
+import urllib.parse
+
+STATE = pathlib.Path("/mnt/c/ProgramData/ashiato")
+PSQL = "/mnt/c/Program Files/ashiato/pgsql/bin/psql.exe"
+POWERSHELL = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
+USED = pathlib.Path.home() / ".local/state/ashiato/prod-status.log"
+LOG_DAYS = 7
+
+# 出してよい値の形。欄に形の違う物（文・場所・ファイル名など）が入っていたら止まる。英小文字だけの語は止められない
+SHAPES = {
+    "名": re.compile(r"[a-z][a-z0-9]*([-_.][a-z0-9]+){0,7}"),
+    "版": re.compile(r"v?\d{1,4}(\.\d{1,4}){0,3}([-+.][0-9a-z]{1,40}){0,5}"),
+    "数": re.compile(r"-?\d{1,15}"),
+    "時": re.compile(r"\d{4}-\d\d-\d\d( \d\d:\d\d)?"),
+}
+HIDDEN = "（形が違うので出さない）"
+
+
+def at(column: str, form: str = "YYYY-MM-DD HH24:MI") -> str:
+    return f"to_char({column} AT TIME ZONE 'Asia/Tokyo', '{form}')"
+
+
+# 見出し・欄（名前と形）・問い合わせ。**記録の中身・場所・ファイル名・端末の番号の欄は選ばない**
+USER = "'00000000-0000-0000-0000-000000000000'"   # 利用者は本人 1 人（crates/installer の既定）
+QUERIES: list[tuple[str, list[tuple[str, str]], str]] = [
+    # 索引（利用者・ソース・届いた時刻）だけで答えが出る形。全部の記録は読まない
+    ("ソースごとの、最後に届いた時刻と、この 7 日の件数", [("ソース", "名"), ("最後", "時"), ("件数", "数")],
+     f"SELECT s.logical_source, {at('l.last')}, (SELECT count(*) FROM core.event e WHERE e.user_id = {USER}"
+     " AND e.logical_source = s.logical_source AND e.ingest_time > now() - interval '7 days') FROM core.source s,"
+     f" LATERAL (SELECT max(ingest_time) AS last FROM core.event e WHERE e.user_id = {USER} AND e.logical_source = s.logical_source) l"
+     " WHERE l.last IS NOT NULL ORDER BY 1"),
+    ("ソースごとの、最後の生存信号（30 日）", [("ソース", "名"), ("最後", "時"), ("取れない状態の信号", "数")],
+     f"SELECT logical_source, {at('max(received_at)')}, count(*) FILTER (WHERE NOT capturable) FROM core.heartbeat"
+     " WHERE received_at > now() - interval '30 days' GROUP BY 1 ORDER BY 1"),
+    ("途切れの知らせ（30 日）", [("ソース", "名"), ("種別", "名"), ("件数", "数"), ("最後", "時")],
+     f"SELECT logical_source, kind, count(*), {at('max(judged_at)')} FROM core.outage_ledger"
+     " WHERE judged_at > now() - interval '30 days' GROUP BY 1, 2 ORDER BY 1, 2"),
+    ("書庫の台帳", [("版", "版"), ("結果", "名"), ("件数", "数"), ("最後", "時")],
+     f"SELECT parser_version, outcome, count(*), {at('max(finished_at)')} FROM core.archive_ledger GROUP BY 1, 2 ORDER BY 1, 2"),
+    ("形の確認を待つファイル", [("件数", "数"), ("書庫の数", "数")],
+     "SELECT count(*), count(DISTINCT sha256) FROM core.archive_pending_shape"),
+    ("書庫の見回り", [("最後", "時"), ("回数", "数"), ("成功", "数")],
+     f"SELECT {at('scanned_at')}, attempts, successes FROM core.archive_scan_counter WHERE user_id = {USER}"),
+    ("版の履歴（新しい 5 つ）", [("時", "時"), ("版", "版"), ("結果", "名")],
+     f"SELECT {at('at')}, to_version, outcome FROM core.update_history ORDER BY seq DESC LIMIT 5"),
+    ("DB の大きさ（MiB）", [("大きさ", "数")], "SELECT pg_database_size(current_database()) / 1048576"),
+]
+OPTIONS = "-c default_transaction_read_only=on -c statement_timeout=5000 -c lock_timeout=1000 -c idle_in_transaction_session_timeout=10000"
+ARGS = ["-X", "-A", "-t", "-q", "-F", "\t", "-v", "ON_ERROR_STOP=1"]
+
+
+def shown(value: str, shape: str) -> str:
+    if value == "":
+        return "—"
+    return value if SHAPES[shape].fullmatch(value) else HIDDEN
+
+
+def table(columns: list[tuple[str, str]], out: str) -> list[str]:
+    rows = []
+    for line in out.replace("\r", "").splitlines():
+        cells = line.split("\t")
+        ok = len(cells) == len(columns)
+        rows.append("  " + (" / ".join(f"{n} {shown(c, s)}" for (n, s), c in zip(columns, cells)) if ok else HIDDEN))
+    return rows or ["  なし"]
+
+
+def prod_psql(sql: str) -> subprocess.CompletedProcess:
+    url = urllib.parse.urlsplit(json.loads((STATE / "settings/server.json").read_text(encoding="utf-8-sig"))["DATABASE_URL"])
+    if url.hostname != "127.0.0.1":
+        sys.exit("接続先がこの PC でないので読まない")
+    # 合言葉は引数に出さない（ほかのプログラムから見える）。WSLENV に名前を挙げた変数だけが Windows へ渡る
+    env = os.environ | {"PGPASSWORD": urllib.parse.unquote(url.password or ""), "PGOPTIONS": OPTIONS, "PGAPPNAME": "ashiato-prod-status",
+                        "PGCONNECT_TIMEOUT": "5", "PGCLIENTENCODING": "UTF8", "WSLENV": "PGPASSWORD:PGOPTIONS:PGAPPNAME:PGCONNECT_TIMEOUT:PGCLIENTENCODING"}
+    return subprocess.run([PSQL, *ARGS, "-h", url.hostname, "-p", str(url.port), "-U", url.username or "", "-d", url.path.strip("/"), "-c", sql],
+                          env=env, cwd="/mnt/c", stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20)
+
+
+def dev_psql(sql: str) -> subprocess.CompletedProcess:
+    db = os.environ.get("PROD_STATUS_DEV_DB", "ashiato")
+    return subprocess.run(["docker", "compose", "exec", "-T", "-e", f"PGOPTIONS={OPTIONS}", "db", "psql", *ARGS, "-U", "ashiato", "-d", db, "-c", sql],
+                          cwd=pathlib.Path(__file__).parent.parent, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
+
+
+LOG_LINE = re.compile(r"^(\d{4}-\d\d-\d\d)T\S+\s+(WARN|ERROR)\s")
+LOG_KIND = re.compile(r'^[^"]*?\bkind="?([^"\s]+)')   # 引用符の中（エラーの文など）の kind= は拾わない
+
+
+def log_counts(lines) -> list[str]:
+    """警告とエラーを、種別ごとに数える。文と値は出さない。"""
+    count, last = collections.Counter(), {}
+    for line in lines:
+        m = LOG_LINE.match(line)
+        if m:
+            kind = LOG_KIND.search(line)
+            name = shown(kind[1], "名") if kind else "遅い問い合わせ" if ": slow statement:" in line else "種別なし"
+            key = (m[2], name)
+            count[key] += 1
+            last[key] = max(last.get(key, ""), m[1])
+    return [f"  {level} {kind} / 件数 {n} / 最後（UTC） {last[level, kind]}" for (level, kind), n in count.most_common()] or ["  なし"]
+
+
+def recent_log(folder: pathlib.Path) -> list[str] | None:
+    since = f"server-{dt.datetime.now(dt.timezone.utc).date() - dt.timedelta(days=LOG_DAYS - 1)}.log"
+    paths = [p for p in sorted(folder.glob("server-*.log")) if p.name >= since]
+    if not paths:
+        return None     # 1 つも無いのは「警告なし」ではない
+    lines: list[str] = []
+    for path in paths:
+        with path.open(encoding="utf-8", errors="replace") as f:
+            lines += [line for line in f if LOG_LINE.match(line)]
+    return log_counts(lines)
+
+
+def services(powershell: str = POWERSHELL) -> list[str] | None:
+    out = subprocess.run([powershell, "-NoProfile", "-NonInteractive", "-Command",
+                          "Get-Service ashiato-* | ForEach-Object { $_.Name + [char]9 + $_.Status.ToString().ToLower() }"],
+                         cwd="/mnt/c", stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30)
+    return table([("サービス", "名"), ("状態", "名")], out.stdout) if out.returncode == 0 and out.stdout.strip() else None
+
+
+def section(title: str, read) -> bool:
+    """1 つの見出しを出す。読めなければ「なし」と区別して出し、False を返す。エラーの文は値が混ざることがあるので出さない。"""
+    try:
+        rows = read()
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError):
+        rows = None
+    print(f"== {title}", *(rows if rows is not None else ["  取れなかった"]), sep="\n")
+    return rows is not None
+
+
+def query(psql, columns: list[tuple[str, str]], sql: str) -> list[str] | None:
+    done = psql(sql)
+    return table(columns, done.stdout) if done.returncode == 0 else None
+
+
+def report(psql, prod: bool) -> int:
+    if prod:        # 途中で落ちても残るように、読む前に書く
+        USED.parent.mkdir(parents=True, exist_ok=True)
+        with USED.open("a") as f:
+            f.write(f"{dt.datetime.now().isoformat(timespec='seconds')} 本番を読む（問い合わせ {len(QUERIES)}）\n")
+    good = []
+    if prod:
+        good.append(section("サービス", services))
+        good.append(section("空き（GiB）", lambda: [f"  {n} {shutil.disk_usage(p).free >> 30}" for n, p in (("C:", "/mnt/c"), ("D:", "/mnt/d")) if os.path.isdir(p)]))
+    for title, columns, sql in QUERIES:
+        good.append(section(title, lambda: query(psql, columns, sql)))
+    if prod:
+        good.append(section(f"サーバのログの警告とエラー（{LOG_DAYS} 日）", lambda: recent_log(STATE / "logs/server")))
+    return int(not all(good))
+
+
+def self_test() -> None:
+    assert shown("c01-location", "名") == "c01-location" and shown("", "時") == "—"
+    for value in ("自宅の近く", "/home/x/a.zip", "taro@example.com", "https://example.com/a", "35.68,139.76", "Takeout 1.zip"):
+        assert shown(value, "名") == HIDDEN, value
+    assert shown("2026-12-27 10:00", "時") != HIDDEN and shown("0.13.5", "版") != HIDDEN and shown("0.13.6-dev.20261227.1", "版") != HIDDEN
+    assert shown("35.681236", "数") == HIDDEN
+    assert table([("a", "名"), ("b", "数")], "x-y\t3\r\n") == ["  a x-y / b 3"]
+    assert table([("a", "名")], "x\ty\n") == [f"  {HIDDEN}"]        # 値の中の区切りで欄がずれた行は、丸ごと出さない
+    lines = ['2026-12-27T01:00:00Z  WARN ashiato_server: 読めない kind="archive_scan" error=秘密の値',
+             '2026-12-26T01:00:00Z  WARN ashiato_server: 読めない kind="archive_scan"',
+             '2026-12-27T01:00:00Z  WARN sqlx::query: slow statement: x db.statement="秘密の値"',
+             "2026-12-27T01:00:00Z ERROR ashiato_server: 秘密の値", "2026-12-27T01:00:00Z  INFO x: kind=ok", "続きの行 秘密の値"]
+    out = "\n".join(log_counts(lines))
+    assert "WARN archive_scan / 件数 2 / 最後（UTC） 2026-12-27" in out and "ERROR 種別なし / 件数 1" in out and "WARN 遅い問い合わせ / 件数 1" in out
+    assert "秘密" not in out and "INFO" not in out
+    assert log_counts(['2026-12-27T01:00:00Z  WARN x: 読めない error="bad kind=yamada-taro"'])[0].startswith("  WARN 種別なし")
+    # 読めない時を「なし」と出さない
+    assert services("/bin/false") is None and recent_log(pathlib.Path("/nonexistent")) is None
+    with contextlib.redirect_stdout(io.StringIO()) as shown_text:
+        assert not section("x", lambda: services("/nonexistent"))
+        assert not section("x", lambda: query(lambda _: subprocess.run(["false"], capture_output=True, text=True), [("a", "名")], "SELECT 1"))
+    assert shown_text.getvalue().count("取れなかった") == 2 and "nonexistent" not in shown_text.getvalue()
+    for title, columns, sql in QUERIES:
+        assert sql.startswith("SELECT ") and ";" not in sql, title
+        assert not re.search(r"\b(payload|raw|external_id|device_id|file_name|inner_path|shape|crs)\b", sql), title
+        assert all(shape in SHAPES for _, shape in columns), title
+    print("ok: prod-status の自己試験")
+
+
+if __name__ == "__main__":
+    mode = sys.argv[1:]
+    if mode == ["--self-test"]:
+        self_test()
+    elif mode in ([], ["--dev"]):
+        sys.exit(report(dev_psql if mode else prod_psql, not mode))
+    else:
+        sys.exit(__doc__)

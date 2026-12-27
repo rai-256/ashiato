@@ -819,6 +819,12 @@ def run_blocks(source):
         i += 1
     return blocks
 
+def job(source, name):
+    # job 1 つ分の字面（次の job の見出しまで）
+    found = re.search(rf'(?ms)^  {re.escape(name)}:\n.*?(?=^  [A-Za-z0-9_-]+:|\Z)', source)
+    assert found, name
+    return found.group(0)
+
 def check(value):
 
     blocks = run_blocks(value)
@@ -828,7 +834,8 @@ def check(value):
     assert ignored_count == 1
     assert sum(('--ignored' in block or '--include-ignored' in block) and 'tls_' in block for block in blocks) == 1
     assert sum(len(re.findall(r'(?m)^.*soak-install\.sh\s+(?!-)', block)) for block in blocks) == 1
-    assert sum('--block-outbound' in block for block in blocks) == 1
+    # 塞ぐ手順は、インストールの試験を走らせる 2 つの job に 1 つずつ
+    assert sum('--block-outbound' in block for block in blocks) == 2
     assert sum('ashiato-update-check-ci-outbound' in block and ('delete rule' in block or 'Remove-NetFirewallRule' in block) for block in blocks) == 0
     for script in ('install-check.sh', 'update-check-install.sh', 'update-apply-install.sh', 'soak-install.sh'):
         assert f'{script} --list' in commands
@@ -838,9 +845,18 @@ def check(value):
     # サーバは配る形・PC の収集アプリは試験の組み立て（review/code.md R26・tasks 5.1）
     assert 'soak-install.sh package/package-windows-release/ashiato-server-' in commands
     assert re.search(r'soak-install\.sh package/package-windows-release/ashiato-server-\S+ package/package-windows-test-new/ashiato-collector-windows-', commands)
-    assert 'update-apply-install.sh \\' in commands
-    assert commands.index('update-check-install.sh --block-outbound') < commands.index('install-check.sh --list')
-    assert commands.index('soak-install.sh package/') > commands.index('update-apply-install.sh \\')
+    # 更新の適用の試験は別の runner の job で走る。塞ぎは job ごとに最初のインストールより前、
+    # 塞ぎを外す置く段は install-windows のほかの試験の段の全部より後にだけある
+    main = '\n'.join(run_blocks(job(value, 'install-windows')))
+    apply = '\n'.join(run_blocks(job(value, 'install-windows-update-apply')))
+    assert main.count('--block-outbound') == 1 and apply.count('--block-outbound') == 1
+    stages = ('label-guard-install.sh \\', 'install-check.sh package/', 'update-check-install.sh package/', 'backup-install.sh package/')
+    for stage in stages:
+        assert main.index('update-check-install.sh --block-outbound') < main.index(stage) <= main.rindex(stage) < main.index('soak-install.sh package/')
+    assert 'update-apply-install.sh' not in main and 'soak-install.sh' not in apply
+    assert apply.index('update-check-install.sh --block-outbound') < apply.index('Set-Culture ja-JP') < apply.index('backup-install.sh --leave-offsite-key package/package-windows-test-new/') < apply.index('update-apply-install.sh \\') < apply.index('test -s C:/ProgramData/ashiato/offsite/key.json')
+    assert 'update-apply-install.sh --list' in apply and 'comm -23' in apply and 'test ! -s' in apply
+    assert re.search(r'(?m)^    timeout-minutes: \d+$', job(value, 'install-windows-update-apply'))
     assert '- name: 配るサーバと試験の PC の収集アプリを外につながる状態で置く' in value
     soak_step_start = value.index('- name: 配るサーバと試験の PC の収集アプリを外につながる状態で置く')
     assert '\n      # spec の Scenario' in value[soak_step_start:]
@@ -856,22 +872,41 @@ all_commands = '\n'.join(all_blocks)
 assert sum(block.count('--ignored') + block.count('--include-ignored') for block in all_blocks) == 1
 assert sum(('--ignored' in block or '--include-ignored' in block) and 'tls_' in block for block in all_blocks) == 1
 assert sum(len(re.findall(r'(?m)^.*soak-install\.sh\s+(?!-)', block)) for block in all_blocks) == 1
-assert sum('--block-outbound' in block for block in all_blocks) == 1
+assert sum('--block-outbound' in block for block in all_blocks) == 2
 assert sum('ashiato-update-check-ci-outbound' in block and ('delete rule' in block or 'Remove-NetFirewallRule' in block) for block in all_blocks) == 0
 assert text.count('soak-install.sh package/') == 1
-def must_fail(old, new):
-    assert old in ci
-    broken = ci.replace(old, new, 1)
+def must_fail(old, new, name=None):
+    target = job(ci, name) if name else ci
+    assert old in target
+    broken = ci.replace(target, target.replace(old, new, 1), 1)
     assert broken != ci
     try:
         check(broken)
-    except AssertionError:
+    except (AssertionError, ValueError):
         return
     raise AssertionError('壊した CI の写しを自己試験が通した')
 must_fail('soak-install.sh package/', 'soak-install.sh broken/')
 must_fail('soak-install.sh package/package-windows-release/ashiato-server-', 'soak-install.sh package/package-windows-test-new/ashiato-server-')
 must_fail('ashiato-server-*.zip package/package-windows-test-new/ashiato-collector-windows-', 'ashiato-server-*.zip package/package-windows-release/ashiato-collector-windows-')
-must_fail('update-check-install.sh --block-outbound', 'update-check-install.sh --no-block-outbound')
+for name in ('install-windows', 'install-windows-update-apply'):
+    must_fail('update-check-install.sh --block-outbound', 'update-check-install.sh --no-block-outbound', name)
+# 更新の適用の試験の突き合わせ・時間の上限・試験そのものを消した写し
+must_fail('test ! -s', 'true', 'install-windows-update-apply')
+must_fail('backup-install.sh --leave-offsite-key', 'true', 'install-windows-update-apply')
+must_fail('test -s C:/ProgramData', 'true C:/ProgramData', 'install-windows-update-apply')
+must_fail('    timeout-minutes: 90\n', '', 'install-windows-update-apply')
+must_fail('update-apply-install.sh \\', 'true \\', 'install-windows-update-apply')
+# 置く段を、ほかの試験の段より前へ動かした写し
+soak_start = ci.index('      - name: 配るサーバと試験の PC の収集アプリを外につながる状態で置く')
+soak_step = ci[soak_start:ci.index('      - name: ST31 の Windows rest-server を片付ける', soak_start)]
+must_fail(soak_step, '')
+moved = ci.replace(soak_step, '', 1).replace('      # ST64: installer の守り', soak_step + '      # ST64: installer の守り', 1)
+try:
+    check(moved)
+except (AssertionError, ValueError):
+    pass
+else:
+    raise AssertionError('置く段を前へ動かした CI の写しを自己試験が通した')
 must_fail('timeout-minutes: 15', 'timeout-minutes: 14')
 must_fail('soak-install.sh --list', 'soak-install.sh --scenarios')
 must_fail('timeout-minutes: 125', 'timeout-minutes: 124')

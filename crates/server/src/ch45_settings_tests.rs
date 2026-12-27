@@ -87,7 +87,6 @@ async fn ch45_settings_http_round_trip_reads_and_writes_all_setting_ends() {
     let _env = super::st55_tests::EnvRestore::save(&[
         "ASHIATO_SERVICE_MODE",
         "ASHIATO_SETTINGS_PATH",
-        "DATABASE_URL",
         "ASHIATO_BACKUP_DIR",
     ]);
     let directory = tempfile::tempdir().unwrap();
@@ -101,10 +100,11 @@ async fn ch45_settings_http_round_trip_reads_and_writes_all_setting_ends() {
     std::env::set_var("ASHIATO_SERVICE_MODE", "1");
     std::env::set_var("ASHIATO_SETTINGS_PATH", &settings);
     let pool = super::testdb::pool().await;
-    std::env::set_var("DATABASE_URL", super::testdb::url());
     std::env::set_var("ASHIATO_BACKUP_DIR", directory.path().join("sets"));
 
-    let values: BTreeMap<_, _> = std::env::vars().collect();
+    let mut values: BTreeMap<_, _> = std::env::vars().collect();
+    // 環境は書き換えない（並んで走る試験の、アプリの役割の接続が所有者になる）
+    values.insert("DATABASE_URL".to_owned(), super::testdb::url());
     let config =
         super::backup::run::BackupConfig::from_values(super::build_channel(), &values).unwrap();
     let app = super::App::for_test(pool, "test-token-0123456789abcdef").with_backup(Some(config));

@@ -224,7 +224,8 @@ gh api --method DELETE repos/rai-256/ashiato/actions/artifacts/<artifact-id>
 
 **この版で変わったこと**（入れる前に。2026-12-08）: 前の版の commit から今の版の commit までに archive された change と Story の
 人間向けの説明（`openspec/changes/archive/*/explain.md`、無ければ `go.json` の目的と前後）から、本人向けの 1 ページを書く。
-change ごとに 1〜3 行（使っていて何が変わるか・うまくいかないときどうなるか）と、「確かめていないこと」を残す。
+harness3 の PR（枝 `h3/…`）はそこに無いので、PR 本文の「何が変わるか」と「確かめていない事」から写す。
+change と PR ごとに 1〜3 行（使っていて何が変わるか・うまくいかないときどうなるか）と、「確かめていないこと」を残す。
 値は**その版の説明と正典から**写し、並行の change や後の決定の値を混ぜない。置き場は `docs/observations/<日付>-<版>.md` の
 「この版で変わったこと」の節と、リリースの本文。本人は入れる前に読めるが、読むことも返事も必須ではない（使って驚いたら違和感）。
 
@@ -248,10 +249,10 @@ change ごとに 1〜3 行（使っていて何が変わるか・うまくいか
 ### PostgreSQL の小さい版を上げる PR
 
 `tools/release/pgsql.lock` を変える PR では、CI の `package-windows` が更新の試験の古い側の zip を、
-PR が変える前の lock（base との分岐点の lock）で組みます。`install-windows` が、その古い側から
+PR が変える前の lock（base との分岐点の lock）で組みます。`install-windows-update-apply` が、その古い側から
 新しい側（PR の lock）への更新と、移行が落ちたときの古い側への戻しを Windows で通します。手で通す必要はありません。
 
-- PR では `install-windows` が緑で、`package-windows` の出力に `古い側 <前の版> → 新しい側 <今の版>` があることを見ます。
+- PR では `install-windows` と `install-windows-update-apply` が緑で、`package-windows` の出力に `古い側 <前の版> → 新しい側 <今の版>` があることを見ます。
 - 大きい版（major version）が前の lock と違う lock では、CI が古い側を組まずに落ちます（大きい版を上げる道は別の Story が扱います）。
 - 分岐点の lock が取れないときや、前の lock と中身が同じときも CI が落ちます。lock を変えない PR は今のまま組みます。
 - 判定と確かめは `tools/release/pgsql-prev-lock.sh` にあります（`--self-test` と `check-workflow` は `chain` の job が走らせます）。
