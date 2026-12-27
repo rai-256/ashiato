@@ -30,7 +30,12 @@ query($o:String!,$n:String!){repository(owner:$o,name:$n){
     body mergeable commits(last:1){nodes{commit{statusCheckRollup{contexts(first:80){nodes{
       __typename ... on CheckRun{name status conclusion startedAt}}}}}}}}}
   merged:pullRequests(states:MERGED,first:40,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{...pr mergedAt}}
-  issues(states:OPEN,labels:["harness3","着手待ち"],first:30){nodes{number title url}}}}
+  issues(states:OPEN,labels:["harness3","着手待ち"],first:30){nodes{number title url}}
+  shelf:issues(states:OPEN,labels:["寝かせ中"],first:60){nodes{number title url}}
+  moved:issues(states:[OPEN,CLOSED],labels:["harness3"],first:100,orderBy:{field:CREATED_AT,direction:DESC}){nodes{title}}
+  stories:object(expression:"HEAD:docs/stories/stories.json"){... on Blob{text}}
+  changes:object(expression:"HEAD:openspec/changes"){... on Tree{entries{name}}}
+  archive:object(expression:"HEAD:openspec/changes/archive"){... on Tree{entries{name}}}}}
 fragment pr on PullRequest{number title url isDraft headRefName isCrossRepository updatedAt}
 """
 NOTHING = re.compile(r"(今は|特に)?(なし|無し|ない|無い|ありません)([。（(].*)?")
@@ -187,6 +192,16 @@ def not_started(issues: list[dict], prs: list[dict]) -> list[dict]:
     return [i for i in issues if i["number"] not in named]
 
 
+def later(repo: dict) -> list[dict]:
+    """後の候補: まだ始めていない Story（終わった・始まった・harness3 の issue へ移した物を除く）と、寝かせてある依頼。見せるだけ。"""
+    names = [x["name"] for k in ("changes", "archive") for x in (repo[k] or {"entries": []})["entries"]]
+    gone = {m[1].upper() for n in names if (m := re.match(r"(?:\d{4}-\d\d-\d\d-)?(st\d+)-", n))}
+    gone |= {s for i in repo["moved"]["nodes"] for s in re.findall(r"ST\d+", i["title"])}
+    stories = json.loads((repo["stories"] or {"text": "[]"})["text"])
+    return [{"id": s["id"], "title": s["title"], "url": f"https://github.com/{OWNER}/{NAME}/blob/HEAD/docs/stories/{s['id']}.md"}
+            for s in stories if s["id"] not in gone] + [{"id": f"#{i['number']}", "title": i["title"], "url": i["url"]} for i in repo["shelf"]["nodes"]]
+
+
 def collect() -> dict:
     repo = json.loads(run("gh", "api", "graphql", "-f", f"query={QUERY}", "-f", f"o={OWNER}", "-f", f"n={NAME}"))["data"]["repository"]
 
@@ -194,7 +209,7 @@ def collect() -> dict:
         return p["headRefName"].startswith("h3/") and not p["isCrossRepository"]
     prs = [classify(p) for p in repo["open"]["nodes"] if ours(p)]
     merged = sorted((p for p in repo["merged"]["nodes"] if ours(p)), key=lambda p: p["mergedAt"], reverse=True)
-    return {"prs": prs, "merged": merged[:8], "issues": not_started(repo["issues"]["nodes"], prs), "local": local_only({p["headRefName"] for p in merged}), "at": time.time()}
+    return {"prs": prs, "merged": merged[:8], "issues": not_started(repo["issues"]["nodes"], prs), "later": later(repo), "local": local_only({p["headRefName"] for p in merged}), "at": time.time()}
 
 
 CSS = """
@@ -208,10 +223,11 @@ a{color:var(--a)}.b{display:inline-block;border-radius:4px;padding:0 8px;margin-
 .b.w{background:var(--wb);color:var(--w)}.b.r{background:var(--rb);color:var(--r)}.q{white-space:pre-wrap;overflow-wrap:anywhere;margin:8px 0;padding:8px 12px;border-radius:6px;background:var(--wb)}
 .o{display:flex;flex-wrap:wrap;gap:6px 18px;align-items:center;margin-top:6px}.o a,.o button{min-height:36px;display:inline-flex;align-items:center;font:inherit;font-size:.9rem}
 button{border:1px solid var(--l);border-radius:6px;background:var(--bg);color:var(--i);padding:0 12px;cursor:pointer}.e{color:var(--s)}.err{border-radius:8px;padding:10px 14px;background:var(--rb);color:var(--r);margin-top:12px}
-form{margin:0}button.go{background:var(--a);color:var(--p);border-color:var(--a);font-weight:600}.top{margin-top:12px}.top button{padding:10px 18px;min-height:44px;font-size:1rem}
+details{margin-top:30px}summary{font-weight:600;min-height:44px;cursor:pointer}form{margin:0}button.go{background:var(--a);color:var(--p);border-color:var(--a);font-weight:600}.top{margin-top:12px}.top button{padding:10px 18px;min-height:44px;font-size:1rem}
 :focus-visible{outline:2px solid var(--a);outline-offset:2px}
 """
 JS = """
+var L=document.getElementById('later');if(L){L.open=sessionStorage.later==='1';L.addEventListener('toggle',function(){sessionStorage.later=L.open?'1':'0'})}
 document.addEventListener('click',function(e){var b=e.target.closest('button[data-p]');if(!b)return;var t=b.dataset.p;
 function ok(){var o=b.textContent;b.textContent='写した';setTimeout(function(){b.textContent=o},1500)}
 function old(){var a=document.createElement('textarea');a.value=t;document.body.appendChild(a);a.select();if(document.execCommand('copy'))ok();a.remove()}
@@ -292,6 +308,9 @@ def render(d: dict | None, error: str = "", live: list[dict] | None = None) -> s
             for i in d["issues"] if f"h3-{i['number']}" not in names], "着手待ちの issue はありません。")
         body += section("最近 main に入った物", [
             f'<li><a href="{e(p["url"])}">#{p["number"]}</a> {e(p["title"])} <span class="s">{e(age(p["mergedAt"]))}前</span></li>' for p in d["merged"]], "まだありません。")
+        if d["later"]:
+            body += (f'<details id="later"><summary>後の候補（{len(d["later"])} 件）</summary><p class="s">保留や順番待ちの物。始めたい物があれば、会話で伝えてください。</p><ul>'
+                     + "".join(f'<li><a href="{e(i["url"])}">{e(i["id"])}</a> {e(i["title"])}</li>' for i in d["later"]) + "</ul></details>")
         stamp = f"{dt.datetime.fromtimestamp(d['at']):%H:%M:%S} に読んだ・1 分ごとに更新"
     else:
         stamp = "まだ一度も読めていない"
@@ -384,10 +403,14 @@ def self_test() -> None:
     for asked in ("## 本人待ち\n### 色\n赤か青か" + sign, "## 本人待ち（1 件）\n赤か青か", "## 本人待ち:\n赤か青か", "## **本人待ち**\n赤か青か", "**本人待ち**\n- 赤か青か", "本人待ち:\n- 色\n- 赤か青か\n\n## 次\ny"):
         got = waiting_on_me(asked)
         assert "赤か青か" in got and "session_" not in got and "y" not in got, (asked, got)
-    data = {"prs": [classify(pr(runs=green))], "merged": [], "issues": [{"number": 2, "title": '"><script>x', "url": "https://x/"}], "local": [], "at": time.time()}
+    data = {"prs": [classify(pr(runs=green))], "merged": [], "issues": [{"number": 2, "title": '"><script>x', "url": "https://x/"}], "later": [], "local": [], "at": time.time()}
     out = render(data, "読めない")
     assert "<b>題" not in out and "<script>x" not in out and "最新を読めなかった" in out
     assert "まだ一度も読めていない" in render(None, "x")
+    repo = {"changes": {"entries": [{"name": "st27-x"}, {"name": "archive"}]}, "archive": {"entries": [{"name": "2026-11-02-st52-y"}]},
+            "moved": {"nodes": [{"title": "題（ST32）"}]}, "stories": {"text": json.dumps([{"id": f"ST{n}", "title": "題"} for n in (18, 27, 32, 52)])},
+            "shelf": {"nodes": [{"number": 9, "title": "題", "url": "https://x/"}]}}
+    assert [i["id"] for i in later(repo)] == ["ST18", "#9"]
     here = f"localhost:{PORT}"
     assert allowed(here, f"https://{here}") and allowed(f"127.0.0.1:{PORT}", f"http://127.0.0.1:{PORT}")
     for host, origin in ((here, "https://evil.example"), (here, ""), (here, "null"), (f"evil.example:{PORT}", f"http://evil.example:{PORT}"),
