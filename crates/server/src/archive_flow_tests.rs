@@ -6790,16 +6790,6 @@ async fn archive_mixed_version_reread_prefers_the_archive_still_in_place() {
         .old_pending(&sha, MY_ACTIVITY_PATH, youtube.as_bytes())
         .await;
     inbox.old_ledger(&sha, "read").await;
-    sqlx::query(
-        "INSERT INTO core.archive_ledger_source (ledger_id, logical_source)
-         SELECT id, 'c03-timeline-visit' FROM core.archive_ledger
-          WHERE user_id = $1 AND sha256 = $2 AND outcome = 'read'",
-    )
-    .bind(inbox.user)
-    .bind(&sha)
-    .execute(&inbox.pool)
-    .await
-    .unwrap();
     crate::archive::scan::scan_once(&inbox.pool, &inbox.config(false), inbox.user)
         .await
         .unwrap();
@@ -6930,7 +6920,8 @@ async fn archive_mixed_persistent_pending_write_failure_is_ledgered() {
     assert_eq!(inbox.ledger_rows("read").await, 0);
 }
 
-/// 前の版で読み終え、ダウンロードに残っている混ざった書庫。`copies` は前の版の読みが残した写し。
+/// 前の版で読み終え、ダウンロードに残っている混ざった書庫。**前の版が位置を 1 件も取れなかった**
+/// 状態（論理ソースの行が無い）にして、台帳から写しの不足を推し量る作りでは通らないようにする。`copies` は前の版の読みが残した写し。
 async fn old_read_in_downloads(inbox: &Inbox, copies: &[(&str, &[u8])]) -> (String, PathBuf) {
     put_mixed_archive(inbox);
     let path = inbox.downloads.join("takeout-mixed.zip");
@@ -6950,16 +6941,6 @@ async fn old_read_in_downloads(inbox: &Inbox, copies: &[(&str, &[u8])]) -> (Stri
         .unwrap();
     }
     inbox.old_ledger(&sha, "read").await;
-    sqlx::query(
-        "INSERT INTO core.archive_ledger_source (ledger_id, logical_source)
-         SELECT id, 'c03-timeline-visit' FROM core.archive_ledger
-          WHERE user_id = $1 AND sha256 = $2 AND outcome = 'read'",
-    )
-    .bind(inbox.user)
-    .bind(&sha)
-    .execute(&inbox.pool)
-    .await
-    .unwrap();
     (sha, path)
 }
 
@@ -6982,9 +6963,10 @@ async fn archive_mixed_version_reread_sees_the_archive_on_the_first_scan() {
     assert_eq!(inbox.archive_row_count().await, 7);
 }
 
-/// 置き場の書庫が開けなくても、写しが揃っていれば写しから読む。
+/// 置き場の書庫が開けない間も、写しにある分は入り、確認待ちは一覧に出る。写しが揃っているとは
+/// 言い切れないので読み終えたとは書かず、続けば台帳に出す。
 #[tokio::test]
-async fn archive_mixed_version_reread_uses_complete_copies_when_the_place_is_gone() {
+async fn archive_mixed_version_reread_stores_copies_while_the_place_is_gone() {
     let inbox = Inbox::new("mixed-place-gone").await;
     let youtube = ja_youtube(1).to_string();
     let (sha, path) = old_read_in_downloads(
@@ -6999,26 +6981,43 @@ async fn archive_mixed_version_reread_uses_complete_copies_when_the_place_is_gon
         .await
         .unwrap();
     // 置き場のフォルダごと消える。見た記録（sighting）は残る。
+    let archive = std::fs::read(&path).unwrap();
     std::fs::remove_file(&path).unwrap();
     std::fs::remove_dir(&inbox.downloads).unwrap();
     inbox.spawn(true);
     inbox
-        .until("揃った写しから読まれない", || async {
-            inbox.ledger_at_current(&sha, "read").await.len() == 1
+        .until("続けて読めない書庫が台帳に出ない", || async {
+            inbox.ledger_at_current(&sha, "store_failed").await.len() == 1
         })
         .await;
     assert_eq!(inbox.archive_row_count().await, 7);
     assert_eq!(pending_files(&inbox).await, 1);
+    assert!(inbox.ledger_at_current(&sha, "read").await.is_empty());
+    assert!(inbox
+        .ledger_at_current(&sha, "pending_shape")
+        .await
+        .is_empty());
+
+    // 置き場が戻ると、1 時間の待ちに関わらず置き場から読み終える。
+    std::fs::create_dir(&inbox.downloads).unwrap();
+    std::fs::write(&path, archive).unwrap();
+    inbox
+        .until("戻った置き場から読み終えない", || async {
+            inbox.ledger_at_current(&sha, "read").await.len() == 1
+        })
+        .await;
 }
 
 /// 読めない写しが 1 つあっても、ほかのファイルは入る。読み終えた事にはしない。
 #[tokio::test]
 async fn archive_mixed_version_reread_stores_the_rest_beside_an_unreadable_copy() {
     let inbox = Inbox::new("mixed-rest-stored").await;
+    let waiting = ja_youtube(2).to_string();
     let youtube = ja_youtube(1).to_string();
     let sha = inbox
         .seed_copies(&[
             ("A/unreadable.json", youtube.as_bytes()),
+            ("B/youtube.json", waiting.as_bytes()),
             ("Timeline.json", ERASE_TIMELINE.as_bytes()),
         ])
         .await;
@@ -7030,6 +7029,7 @@ async fn archive_mixed_version_reread_stores_the_rest_beside_an_unreadable_copy(
         .await
         .unwrap();
     assert_eq!(inbox.archive_row_count().await, 7);
+    assert_eq!(pending_files(&inbox).await, 1);
     assert!(result.unfinished.contains(&sha));
     assert!(inbox.ledger_at_current(&sha, "read").await.is_empty());
 }
