@@ -166,6 +166,7 @@ def start_text(number: object) -> str:
 
 
 STARTED: dict[str, float] = {}
+FAILED = {"why": "", "at": 0.0}
 
 
 def start(name: str, prompt: str) -> None:
@@ -250,17 +251,22 @@ def opener(kind: str, number: object, label: str) -> str:
             f'<button class="go">{e(label)}</button></form>')
 
 
-def render_started(name: str) -> str:
-    """始めた直後の画面。会話の URL は数秒後に決まるので、決まるまで読み直す。"""
-    url = next((s["url"] for s in sessions() if name and s["name"] == name), "")
-    waited = time.time() - STARTED.get(name, 0)
-    if url:
-        body = f'<p>この PC で会話が動いています。</p><div class="o"><a href="{e(url)}">会話を開く</a></div>'
-    elif waited < 45:
-        body = '<p>この PC で Claude を起こしています。数秒かかります。</p>'
-    else:
-        body = '<p class="err">会話の URL を読めませんでした。Claude のアプリの「Code」の一覧に無ければ、起動に失敗しています。</p>'
-    return shell("会話を始める", f'<p class="s">{e(name)}</p>{body}<p><a href="/">管理盤に戻る</a></p>', 60 if url or waited >= 45 else 2)
+def just_started(live: list[dict]) -> tuple[str, int]:
+    """始めた直後の 2 分だけ、管理盤の一番上に出す知らせと、次に読み直すまでの秒。会話の URL は数秒後に決まるので、それまで早く読み直す。"""
+    out, refresh = "", 60
+    for name, at in STARTED.items():
+        waited, url = time.time() - at, next((s["url"] for s in live if s["name"] == name), "")
+        if waited > 120:
+            continue
+        if url:
+            out += f'<div class="q">{e(name)} を始めました。<a href="{e(url)}">会話を開く</a></div>'
+        elif waited < 45:
+            out, refresh = out + f'<div class="q">{e(name)} を起こしています。数秒かかります。</div>', 2
+        else:
+            out += f'<p class="err">{e(name)} の会話を確かめられません。Claude のアプリの一覧に無ければ、起動に失敗したか、もう閉じています。</p>'
+    if time.time() - FAILED["at"] < 60:
+        out += f'<p class="err">会話を始められませんでした。<br>{e(FAILED["why"])}</p>'
+    return out, refresh
 
 
 def render(d: dict | None, error: str = "", live: list[dict] | None = None) -> str:
@@ -289,7 +295,8 @@ def render(d: dict | None, error: str = "", live: list[dict] | None = None) -> s
     def talk_row(s: dict) -> str:
         return (f'<li><div class="t"><span class="b {"" if s["busy"] else "w"}">{"作業中" if s["busy"] else "返事待ち"}</span>{e(s["name"])}</div><div class="o">'
                 + (f'<a href="{e(s["url"])}">会話を開く</a>' if s["url"] else '<span class="s">URL を待っている</span>') + "</div></li>")
-    body = f'<div class="top">{opener("new", "", "新しい会話を開く")}</div>'
+    notice, refresh = just_started(live)
+    body = f'<div class="top">{opener("new", "", "新しい会話を開く")}</div>{notice}'
     if error:
         body += f'<p class="err">最新を読めなかった。{"下は前に読めた時の物。" if d else ""}<br>{e(error)}</p>'
     if d:
@@ -314,7 +321,7 @@ def render(d: dict | None, error: str = "", live: list[dict] | None = None) -> s
         stamp = f"{dt.datetime.fromtimestamp(d['at']):%H:%M:%S} に読んだ・1 分ごとに更新"
     else:
         stamp = "まだ一度も読めていない"
-    return shell("harness3 の管理盤", f'<p class="s">{e(stamp)}</p>{body}', 60)
+    return shell("harness3 の管理盤", f'<p class="s">{e(stamp)}</p>{body}', refresh)
 
 
 LOCK, LAST = threading.Lock(), {"data": None, "error": "", "tried": 0.0}
@@ -346,11 +353,8 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(out)
 
     def do_GET(self) -> None:
-        url = urlsplit(self.path)
-        if url.path == "/":
+        if urlsplit(self.path).path == "/":
             self.reply(200, page())
-        elif url.path == "/started":
-            self.reply(200, render_started(parse_qs(url.query).get("name", [""])[0]))
         else:
             self.reply(404, "not found")
 
@@ -363,9 +367,8 @@ class Handler(BaseHTTPRequestHandler):
                 name, prompt = request_for(form.get("kind", [""])[0], form.get("n", [""])[0], LAST["data"] or {"issues": [], "prs": []})
                 start(name, prompt)
         except Exception as ex:     # noqa: BLE001  始まらなかった理由を画面に出す
-            why = (getattr(ex, "stderr", "") or str(ex))[-300:]
-            return self.reply(500, shell("会話を始められなかった", f'<p class="err">{e(why)}</p><p><a href="/">管理盤に戻る</a></p>', 600))
-        self.reply(303, "", f"/started?name={name}")
+            FAILED.update(why=(getattr(ex, "stderr", "") or str(ex))[-300:], at=time.time())
+        self.reply(303, "", "/")
 
     def log_message(self, *_: object) -> None:
         pass
