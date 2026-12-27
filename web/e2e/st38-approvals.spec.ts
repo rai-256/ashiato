@@ -128,6 +128,8 @@ test.beforeAll(async ({ browser, baseURL }) => {
 });
 
 test.afterAll(async () => {
+  // 位置に選び直した製品には、前に位置を止めた時間（issue #612）が写る。行を消す前に外す
+  sql(`DELETE FROM core.coverage_span WHERE logical_source = '${MAP_SOURCE}'`);
   sql(`DELETE FROM core.source WHERE logical_source = '${MAP_SOURCE}'`);
   await anon.dispose();
   await ctx.close();
