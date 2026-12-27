@@ -30,16 +30,21 @@ query($o:String!,$n:String!){repository(owner:$o,name:$n){
   issues(states:OPEN,labels:["着手待ち"],first:30){nodes{number title url}}}}
 fragment pr on PullRequest{number title url isDraft headRefName isCrossRepository updatedAt}
 """
-NOTHING = {"", "なし", "無し", "無い", "ない", "特になし"}
+NOTHING = re.compile(r"(今は|特に)?(なし|無し|ない|無い|ありません)([。（(].*)?")
+SIGNATURE = re.compile(r"^(---+|🤖.*|https://claude\.ai/code/\S+)\s*$", re.M)
 
 
 def waiting_on_me(body: str) -> str:
-    """PR の本文の「## 本人待ち」の節。「本人待ち: …」の 1 行でもよい。何も無ければ空。"""
+    """PR の本文の「本人待ち」の節。何も無ければ空。書き方が揺れても、迷ったら出す（聞いているのに黙るのが一番困る）。"""
     body = re.sub(r"<!--.*?-->", "", (body or "").replace("\r", ""), flags=re.S)
-    m = re.search(r"^#+\s*本人待ち\s*$\n(.*?)(?=^#+\s|\Z)", body, flags=re.S | re.M) or re.search(
-        r"^[-*\s]*\**本人待ち\**\s*[:：]\**\s*(.*)$", body, flags=re.M)
-    text = re.sub(r"^[-*]\s+", "", m.group(1).strip(), flags=re.M) if m else ""
-    return "" if text.strip("。 ") in NOTHING else text
+    m = re.search(r"^[ \t]*(#*)[-*\s]*本人待ち(.*)$", body, flags=re.M)
+    if not m:
+        return ""
+    level = len(m[1])       # 小見出しは節の中身。同じか上の見出しで終わる（見出しでない書き方なら、次の見出しで終わる）
+    rest = re.split(rf"^#{{1,{level or 6}}}\s", body[m.end():], maxsplit=1, flags=re.M)[0]
+    text = "\n".join([m[2].strip("*:： \t"), SIGNATURE.split(rest)[0].strip()]).strip()
+    text = re.sub(r"^[-*]\s+", "", text, flags=re.M)
+    return "" if not text or NOTHING.fullmatch(text) else text
 
 
 def checks(pr: dict) -> tuple[str, str]:
@@ -47,6 +52,7 @@ def checks(pr: dict) -> tuple[str, str]:
     commit = pr["commits"]["nodes"][0]["commit"] if pr["commits"]["nodes"] else {}
     runs = [c for c in ((commit.get("statusCheckRollup") or {}).get("contexts") or {}).get("nodes", [])
             if c.get("__typename") == "CheckRun"]
+    runs = list({c["name"]: c for c in sorted(runs, key=lambda c: c["startedAt"] or "9")}.values())     # 走らせ直しは新しい方
     if not runs:
         return "none", "検査はまだ始まっていない"
     failed = [c["name"] for c in runs if c["conclusion"] in ("FAILURE", "TIMED_OUT", "CANCELLED", "STARTUP_FAILURE")
@@ -74,8 +80,10 @@ def classify(pr: dict) -> dict:
         return {**item, "badge": "衝突", "mine": False, "prompt": f"harness3 の PR #{pr['number']} が main と衝突しています。解いてください。"}
     if pr["isDraft"]:
         return {**item, "badge": "作っている", "mine": False, "prompt": f"harness3 の PR #{pr['number']} の続きを進めてください。PR の本文と枝を読んでから始めてください。"}
-    if state == "green":
+    if state == "green" and pr["mergeable"] == "MERGEABLE":
         return {**item, "badge": "マージできる"}
+    if state == "green":
+        return {**item, "badge": "衝突を確認中", "mine": False}
     return {**item, "badge": "検査待ち", "mine": False}
 
 
@@ -88,24 +96,32 @@ def run(*cmd: str, cwd: Path = ROOT) -> str:
     return subprocess.run(cmd, cwd=cwd, check=True, capture_output=True, text=True, timeout=40).stdout
 
 
-def local_only() -> list[dict]:
-    """手元の h3/ の作業フォルダのうち、GitHub にまだ無い変更を持つ物。"""
+def local_only(merged: set[str]) -> list[dict]:
+    """手元の h3/ の作業フォルダのうち、GitHub にまだ無い変更を持つ物。読めないフォルダは、読めないと出す。"""
     out = []
     for block in run("git", "worktree", "list", "--porcelain").split("\n\n"):
-        path, branch = re.search(r"^worktree (.+)$", block, re.M), re.search(r"^branch refs/heads/(h3/.+)$", block, re.M)
-        if not (path and branch and Path(path[1]).is_dir()):
+        path, branch = re.search(r"^worktree (.+)$", block, re.M), re.search(r"^branch refs/heads/(.+)$", block, re.M)
+        if not path or not Path(path[1]).is_dir():
             continue
-        at = Path(path[1])
-        dirty = len(run("git", "status", "--porcelain", cwd=at).splitlines())
-        ahead = int(run("git", "rev-list", "--count", "HEAD", "--not", "--remotes=origin", cwd=at))
-        if dirty or ahead:
-            out.append({"branch": branch[1], "path": at.name, "dirty": dirty, "ahead": ahead})
+        at, name = Path(path[1]), branch[1] if branch else ""
+        if not (name.startswith("h3/") or (not name and "-h3-" in at.name)):
+            continue
+        try:
+            dirty = len(run("git", "status", "--porcelain", cwd=at).splitlines())
+            ahead = int(run("git", "rev-list", "--count", "HEAD", "--not", "--remotes=origin", cwd=at))
+        except (subprocess.SubprocessError, OSError):
+            out.append({"branch": name or "枝の外", "path": at.name, "note": "作業フォルダを読めない"})
+            continue
+        if dirty or (ahead and name not in merged):     # 1 つにまとめて入った枝の commit は、もう main にある
+            out.append({"branch": name or "枝の外（rebase の途中など）", "path": at.name,
+                        "note": f"GitHub にまだ無い変更: commit 前のファイル {dirty}・未送信の commit {ahead}"})
     return out
 
 
 def not_started(issues: list[dict], prs: list[dict]) -> list[dict]:
-    """開いている PR が題か本文で名指した issue は、始まっているので候補から外す（二重に始めない）。"""
-    named = {int(n) for p in prs for n in re.findall(r"#(\d+)", f"{p['title']} {p['body']}")}
+    """開いている PR の依頼（題か本文で最初に出る番号）は、始まっているので候補から外す（二重に始めない）。"""
+    first = (re.search(r"#(\d+)", f"{p['title']} {p['body']}") for p in prs)
+    named = {int(m[1]) for m in first if m}
     return [i for i in issues if i["number"] not in named]
 
 
@@ -116,7 +132,7 @@ def collect() -> dict:
         return p["headRefName"].startswith("h3/") and not p["isCrossRepository"]
     prs = [classify(p) for p in repo["open"]["nodes"] if ours(p)]
     merged = sorted((p for p in repo["merged"]["nodes"] if ours(p)), key=lambda p: p["mergedAt"], reverse=True)
-    return {"prs": prs, "merged": merged[:8], "issues": not_started(repo["issues"]["nodes"], prs), "local": local_only(), "at": time.time()}
+    return {"prs": prs, "merged": merged[:8], "issues": not_started(repo["issues"]["nodes"], prs), "local": local_only({p["headRefName"] for p in merged}), "at": time.time()}
 
 
 CSS = """
@@ -167,7 +183,7 @@ def render(d: dict | None, error: str = "") -> str:
         body += section("あなたの番", [pr_row(p) for p in mine], "いま待っている物はありません。")
         body += section("進んでいる", [pr_row(p) for p in rest] + [
             f'<li><div class="t"><span class="b">この PC だけ</span>{e(w["branch"])}</div>'
-            f'<p class="s">GitHub にまだ無い変更: commit 前のファイル {w["dirty"]}・未送信の commit {w["ahead"]}（{e(w["path"])}）</p></li>'
+            f'<p class="s">{e(w["note"])}（{e(w["path"])}）</p></li>'
             for w in d["local"]], "進んでいる題はありません。")
         body += section("次に始める候補", [
             f'<li><div class="t">#{i["number"]} {e(i["title"])}</div><div class="o"><a href="{e(i["url"])}">issue を開く</a>'
@@ -226,6 +242,8 @@ def self_test() -> None:
         ("検査が赤", False, pr(runs=(("web", "FAILURE"), ("rust", None)))),
         ("検査待ち", False, pr(runs=(("web", "SUCCESS"), ("rust", None)))),
         ("検査待ち", False, pr()),
+        ("検査待ち", False, pr(runs=(*green, ("required", None)))),
+        ("衝突を確認中", False, pr(runs=green, mergeable="UNKNOWN")),
         ("衝突", False, pr(runs=green, mergeable="CONFLICTING")),
         ("作っている", False, pr("## 本人待ち\nなし\n\n## 次\n試す", draft=True)),
         ("作っている", False, pr("## 本人待ち\n<!-- あれば書く -->\n", draft=True)),
@@ -234,8 +252,14 @@ def self_test() -> None:
     ]:
         got = classify(given)
         assert (got["badge"], got["mine"]) == (want, mine), (want, got["badge"], given["body"])
-    assert [i["number"] for i in not_started([{"number": 57}, {"number": 575}], [pr("issue #575 を直す")])] == [57]
+    assert [i["number"] for i in not_started([{"number": 57}, {"number": 575}, {"number": 580}], [pr("依頼 #575。次は #580")])] == [57, 580]
     assert waiting_on_me("## 決めた事\nx\n\n## 本人待ち\n- 並びを変えてよいか\n\n## 次\ny") == "並びを変えてよいか"
+    sign = "\n\n🤖 Generated with [Claude Code](https://x)\n\nhttps://claude.ai/code/session_1"
+    for nothing in ("## 本人待ち\nなし" + sign, "## 本人待ち\nなし（承認済み）", "## 本人待ち\n今はなし", "## 本人待ち\nありません。", "本人待ち: なし", "## 本人待ち" + sign, "## 次\nx"):
+        assert waiting_on_me(nothing) == "", nothing
+    for asked in ("## 本人待ち\n### 色\n赤か青か" + sign, "## 本人待ち（1 件）\n赤か青か", "## 本人待ち:\n赤か青か", "## **本人待ち**\n赤か青か", "**本人待ち**\n- 赤か青か", "本人待ち:\n- 色\n- 赤か青か\n\n## 次\ny"):
+        got = waiting_on_me(asked)
+        assert "赤か青か" in got and "session_" not in got and "y" not in got, (asked, got)
     data = {"prs": [classify(pr(runs=green))], "merged": [], "issues": [{"number": 2, "title": '"><script>x', "url": "https://x/"}], "local": [], "at": time.time()}
     out = render(data, "読めない")
     assert "<b>題" not in out and "<script>x" not in out and "最新を読めなかった" in out
