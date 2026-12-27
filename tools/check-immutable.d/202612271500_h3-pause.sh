@@ -33,4 +33,6 @@ if psql < migrations/202612271500_pause.down.sql >/dev/null && psql < migrations
 else
   echo "  NG 停止の版の戻しか当て直しが当たらない"; fail=1
 fi
+# 当て直した表は管理者の物になるので、所有を戻してから付与を当て直す
+./tools/db-roles.sh >/dev/null
 docker compose exec -T db psql -qtA -v ON_ERROR_STOP=1 -U ashiato_owner -d ashiato < crates/server/src/grants.sql >/dev/null

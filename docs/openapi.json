@@ -6995,6 +6995,7 @@
           "invalid_range",
           "past_start",
           "missing_device",
+          "clock_skew",
           "unknown_pause",
           "already_ended",
           "not_later",
@@ -7074,6 +7075,14 @@
             "type": "string",
             "format": "uuid",
             "description": "どの停止への操作か。`start` で新しく振り、`extend` と `resume` は同じ値を指す"
+          },
+          "sent_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "端末がこの操作を送る時の、端末の時刻。収集アプリは必ず書く（送り直しのたびに書き直す）。時計のずれを見る"
           },
           "start_at": {
             "type": [

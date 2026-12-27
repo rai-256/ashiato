@@ -48,9 +48,10 @@ describe("止めている種類の読み方", () => {
   });
 
   it("見出しの横は、いま止めている種類だけを重ねずに並べる", () => {
-    expect(pauseLinkText(null)).toBe("収集を止める");
-    expect(pauseLinkText([pause({ state: "scheduled" })])).toBe("収集を止める");
-    expect(pauseLinkText([pause({ kinds: ["pc_window", "location"] }), pause()])).toBe("Ⅱ 止めている: 位置、PC のウィンドウ");
+    expect(pauseLinkText({ open: null, failed: false })).toBe("収集を止める");
+    expect(pauseLinkText({ open: [pause({ state: "scheduled" })], failed: false })).toBe("収集を止める");
+    expect(pauseLinkText({ open: [pause({ kinds: ["pc_window", "location"] }), pause()], failed: false })).toBe("Ⅱ 止めている: 位置、PC のウィンドウ");
+    expect(pauseLinkText({ open: [], failed: true })).toBe("止めているかを読み出せませんでした");
   });
 });
 

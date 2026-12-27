@@ -12,8 +12,8 @@ CREATE TABLE IF NOT EXISTS core.pause_op (
   kinds       text[] NOT NULL DEFAULT '{}',  -- start だけが持つ
   start_at    timestamptz NULL,              -- start だけが持つ
   end_at      timestamptz NULL,              -- start と extend が持つ
-  acted_at    timestamptz NOT NULL,          -- 操作した時刻（並べる順。未来の値は受けた時刻に切る）
-  device_at   timestamptz NULL,              -- 端末が名乗った操作の時刻（切る前の値）
+  acted_at    timestamptz NOT NULL,          -- 操作した時刻（並べる順。端末の操作は端末の値のまま）
+  device_at   timestamptz NULL,              -- 端末が名乗った操作の時刻（送り直しの照合に使う）
   via         text NOT NULL CHECK (via IN ('web', 'collector')),
   device_id   text NULL,
   received_at timestamptz NOT NULL DEFAULT now(),
@@ -48,8 +48,33 @@ CREATE TABLE IF NOT EXISTS core.pause_skipped_original (
   PRIMARY KEY (user_id, sha256)
 );
 
--- 停止の指定が後から届いて隠した記録を引く（戻す時に、全部の記録を読まない）。
-CREATE INDEX IF NOT EXISTS event_hidden_by_pause ON core.event (user_id) WHERE deleted_by = 'user:pause';
+-- 記録 1 件が、止めた時間 [s, e) に当たるか。**取り込みの守りと、後から届いた停止で隠す・戻す処理が、同じこの判定を使う。**
+-- 始まり（event_time）の時刻で見る。例外は次の 4 つ:
+--   収集の具合の記録（取りこぼしの主張・時計の測定）: 当たらない
+--   書庫の訪問・移動: 一部でもかかれば当たる（止めた時間に居た場所を言う記録なので）
+--   アプリ利用の集計: event_time は箱の終わり。日ごとの箱は一部でもかかれば当たる。週・月・年の箱は、最後に使った時刻などが
+--     止めた時間の中のときだけ当たる（かかるだけで捨てると、数時間の停止で 1 年ぶんの集計が消える）
+--   PC のウィンドウの、中身の無い幅（離席・停止・除外）: 止めた時間の後まで続くものは当たらない（後ろの時間の事情が消えるので）
+CREATE OR REPLACE FUNCTION core.pause_hits(
+  src text, at timestamptz, until timestamptz, body jsonb, s timestamptz, e timestamptz
+) RETURNS boolean AS $fn$
+  SELECT CASE
+    WHEN (src = 'c01-app-usage' AND body->>'kind' = 'gap')
+      OR (src = 'c02-window' AND body->>'kind' = 'clock-skew') THEN false
+    WHEN src IN ('c03-timeline-visit', 'c03-timeline-move', 'c03-legacy-visit', 'c03-legacy-activity') THEN
+      at < e AND greatest(
+        at + interval '1 microsecond', until,
+        CASE WHEN body->>'end_time' ~ '^[0-9]{1,15}$' THEN to_timestamp((body->>'end_time')::bigint / 1000.0)
+             ELSE core.try_timestamptz(body->>'end_time') END) > s
+    WHEN src = 'c01-app-usage-rollup' AND core.try_timestamptz(body->>'begin') IS NOT NULL THEN
+      CASE WHEN body->>'granularity' IN ('weekly', 'monthly', 'yearly') THEN EXISTS (
+             SELECT 1 FROM unnest(ARRAY['last_used', 'last_visible', 'last_foreground_service_used']) AS k(name)
+              WHERE core.try_timestamptz(body->>k.name) >= s AND core.try_timestamptz(body->>k.name) < e)
+           ELSE core.try_timestamptz(body->>'begin') < e AND at > s END
+    WHEN src = 'c02-window' AND core.try_timestamptz(body->>'range_end') > e THEN false
+    ELSE at >= s AND at < e
+  END
+$fn$ LANGUAGE sql STABLE;
 
 -- 書庫の 1 冊から、止めた時間だったので入れなかった件数（論理ソースごと）。
 ALTER TABLE core.archive_ledger_source

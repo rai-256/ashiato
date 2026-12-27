@@ -22,6 +22,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
+use crate::coverage::DAY_TZ;
 use crate::ingest::IngestRequest;
 use crate::web_session::Caller;
 use crate::{authorize, internal_at, stay_store, App, Writer};
@@ -32,8 +33,12 @@ pub const HIDDEN_BY: &str = "user:pause";
 pub const SPAN_NOTE: &str = "pause";
 /// 錠の鍵（`pg_advisory_xact_lock(鍵, 利用者)`）。
 const LOCK_KEY: i32 = 0x5061_7573;
-/// 画面から送られた始まりが、入力の間に過ぎていても「今から」とみなす幅（画面の入力は分の刻み）。
+/// 選んだ始まりが、押すまでの間に過ぎていても「今から」とみなす幅（始まりの入力は、画面も携帯も分の刻み）。
 const START_GRACE: Duration = Duration::minutes(1);
+
+/// 端末の時計のずれを受け入れる幅。超えたら操作を受けない（古い時計の「今から止める」は、過去の記録を全部隠す）。
+/// 携帯がアプリ利用の読み取りで時計のずれを諦める幅（`USAGE_CLOCK_SKEW_TOLERANCE_MS`）と同じ 1 時間。
+const DEVICE_CLOCK_TOLERANCE: Duration = Duration::hours(1);
 
 type Failed = (StatusCode, String);
 /// `[始まり, 終わり)`。
@@ -194,58 +199,19 @@ fn micros(t: DateTime<Utc>) -> DateTime<Utc> {
     DateTime::from_timestamp_micros(t.timestamp_micros()).unwrap_or(t)
 }
 
-/// 記録が占める時間。**始まりの時刻で見る**（期間に入るかの本人の決定。`docs/decisions.md`）。
-///
-/// 例外は書庫の訪問・移動（終わりを持つ位置の記録）で、止めた時間に一部でもかかれば入れない ——
-/// 止めた時間に居た場所そのものを言う記録だから。始まりだけで見ると、止める直前に始まった移動が行き先ごと入る。
-fn occupied(
-    logical_source: &str,
-    event_time: DateTime<Utc>,
-    end_time: Option<DateTime<Utc>>,
-    payload: &serde_json::Value,
-) -> Interval {
-    let start = micros(event_time);
-    let instant = start + Duration::microseconds(1);
-    let end = if RANGED_LOCATION.contains(&logical_source) {
-        end_time
-            .or_else(|| payload.get("end_time").and_then(archive_end))
-            .map_or(instant, |e| micros(e).max(instant))
-    } else {
-        instant
-    };
-    (start, end)
-}
-
-/// 終わりを持つ位置の記録（書庫の訪問と移動）。
-const RANGED_LOCATION: [&str; 4] = [
-    "c03-timeline-visit",
-    "c03-timeline-move",
-    "c03-legacy-visit",
-    "c03-legacy-activity",
-];
-
-/// 書庫の終わりの時刻（RFC 3339 の文字か、移行前の書庫のミリ秒の文字）。
-fn archive_end(value: &serde_json::Value) -> Option<DateTime<Utc>> {
-    let text = value.as_str()?;
-    DateTime::parse_from_rfc3339(text)
-        .map(|t| t.to_utc())
-        .ok()
-        .or_else(|| {
-            text.parse::<i64>()
-                .ok()
-                .and_then(DateTime::from_timestamp_millis)
-        })
-}
-
-/// 止めていても入れる記録か。取りこぼしの主張と時計の測定は、本人の行動ではなく収集の具合の記録（`coverage` の一覧と同じ組）。
-fn is_upkeep(logical_source: &str, payload: &serde_json::Value) -> bool {
-    let kind = payload.get("kind").and_then(|k| k.as_str());
-    crate::coverage::NON_OBSERVATION_GRID
-        .iter()
-        .any(|(s, k)| *s == logical_source && Some(*k) == kind)
-}
-
 // ------------------------------------------------------------------ DB
+
+/// 停止の操作を持つ利用者の全部の錠を取る。**`core.source` の行を書き換える前に呼ぶ**（取り込みは、停止の錠 → `core.source` の行の順で取る）。
+pub(crate) async fn lock_all(conn: &mut PgConnection) -> sqlx::Result<()> {
+    let users: Vec<Uuid> =
+        sqlx::query_scalar("SELECT DISTINCT user_id FROM core.pause_op ORDER BY user_id")
+            .fetch_all(&mut *conn)
+            .await?;
+    for user in users {
+        lock_exclusive(conn, user).await?;
+    }
+    Ok(())
+}
 
 async fn lock_exclusive(conn: &mut PgConnection, user: Uuid) -> sqlx::Result<()> {
     sqlx::query("SELECT pg_advisory_xact_lock($1, hashtext($2::text))")
@@ -259,7 +225,7 @@ async fn lock_exclusive(conn: &mut PgConnection, user: Uuid) -> sqlx::Result<()>
 /// 収集した 1 件が、止めた時間のものか。**記録を入れるのと同じトランザクションで、ほかの錠より先に呼ぶ。**
 /// 共有の錠を commit まで持つので、判定と格納の間に停止の操作が割り込まない。
 pub(crate) async fn covers(conn: &mut PgConnection, req: &IngestRequest) -> sqlx::Result<bool> {
-    if req.origin != "collected" || is_upkeep(&req.logical_source, &req.payload) {
+    if req.origin != "collected" {
         return Ok(false);
     }
     // 錠を取った後の文でないと、待っている間に確定した操作が見えない（READ COMMITTED の見え方は文ごと）
@@ -268,22 +234,17 @@ pub(crate) async fn covers(conn: &mut PgConnection, req: &IngestRequest) -> sqlx
         .bind(req.user_id)
         .execute(&mut *conn)
         .await?;
-    let (start, end) = occupied(
-        &req.logical_source,
-        req.event_time,
-        req.end_time,
-        &req.payload,
-    );
     sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM core.coverage_span
                          WHERE user_id = $1 AND logical_source = $2 AND kind = 'stopped' AND note = $3
-                           AND started_at < $5 AND ended_at > $4)",
+                           AND core.pause_hits($2, $4, $5, $6, started_at, ended_at))",
     )
     .bind(req.user_id)
     .bind(&req.logical_source)
     .bind(SPAN_NOTE)
-    .bind(start)
-    .bind(end)
+    .bind(micros(req.event_time))
+    .bind(req.end_time.map(micros))
+    .bind(&req.payload)
     .fetch_one(conn)
     .await
 }
@@ -461,133 +422,144 @@ pub(crate) async fn resync_all(conn: &mut PgConnection) -> sqlx::Result<()> {
     Ok(())
 }
 
-/// 書庫の訪問・移動の終わり（`archive_end` と同じ読み方を SQL で）。無い・読めないときは始まりの直後。
-fn range_end_sql() -> String {
-    let ranged = RANGED_LOCATION.map(|s| format!("'{s}'")).join(", ");
-    format!(
-        "greatest(e.event_time + interval '1 microsecond',
-    CASE WHEN e.logical_source IN ({ranged})
-         THEN coalesce(e.end_time,
-                       CASE WHEN e.payload->>'end_time' ~ '^[0-9]{{1,15}}$'
-                            THEN to_timestamp((e.payload->>'end_time')::bigint / 1000.0)
-                            ELSE core.try_timestamptz(e.payload->>'end_time') END) END)"
-    )
-}
+/// 原因（消した滞在・停止）ごとの最後の行が `erase` のまま = その原因でまだ消えている。`{d}` は台帳の別名。
+const OPEN_CAUSE: &str =
+    "d.action = 'erase' AND d.seq = (SELECT max(l.seq) FROM core.deletion_ledger l
+      WHERE l.event_id = d.event_id AND l.cause_event_id = d.cause_event_id)";
+/// 停止を原因とする行か（`$1` は利用者）。
+const BY_PAUSE: &str =
+    "d.cause_event_id IN (SELECT pause_id FROM core.pause_op WHERE user_id = $1 AND action = 'start')";
 
 /// 停止の指定が後から届いた分: もう入っていた記録を隠し、止めないことになった記録を戻す。
 /// **本文は消さない**（戻せる側に倒す）。滞在を作り直す日を返す。
+///
+/// 1 件が消えているかは、滞在を消す操作と同じく**原因ごとの台帳**で決める。先に滞在の方で消えていた記録にも停止を原因とする行を足し、
+/// 停止の側を外しても別の原因が残っていれば消えたままにする（どちらの順に戻しても、片方だけで見えるようにはならない）。
 async fn reconcile(
-    conn: &mut PgConnection,
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     user: Uuid,
     pause_id: Uuid,
     added: &[(String, DateTime<Utc>, DateTime<Utc>)],
-) -> sqlx::Result<(u64, u64, BTreeSet<NaiveDate>)> {
-    let upkeep = crate::coverage::NON_OBSERVATION_GRID
-        .iter()
-        .map(|(s, k)| format!("('{s}', '{k}')"))
-        .collect::<Vec<_>>()
-        .join(", ");
-    let range_end = range_end_sql();
+) -> sqlx::Result<(i64, i64, BTreeSet<NaiveDate>)> {
+    // 錠の順は「停止 → 滞在 → 印 → 記録の行」（取り込み・作り直し・印の付け外しと同じ向き）
+    sqlx::query("SELECT pg_advisory_xact_lock($1, hashtext($2::text))")
+        .bind(stay_store::LOCK_KEY)
+        .bind(user)
+        .execute(&mut **tx)
+        .await?;
+    crate::withhold::lock_user(tx, user).await?;
+
     let mut days = BTreeSet::new();
     let mut hidden = 0;
     for (source, s, e) in added {
-        // 始まりの時刻だけで決まるソースは、止めた時間の行だけを索引で引く（終わりを持つ書庫の位置だけは前から見る）
-        let from = if RANGED_LOCATION.contains(&source.as_str()) {
-            ""
-        } else {
-            "AND e.event_time >= $3"
+        // 当たるかは `core.pause_hits` が決める。ここは索引で引くための粗い絞り込み（当たりうる行を落とさない）
+        let near = match source.as_str() {
+            "c03-timeline-visit"
+            | "c03-timeline-move"
+            | "c03-legacy-visit"
+            | "c03-legacy-activity" => "e.event_time < $4",
+            "c01-app-usage-rollup" => "e.event_time > $3",
+            _ => "e.event_time >= $3 AND e.event_time < $4",
         };
-        let rows: Vec<(Uuid, DateTime<Utc>, Option<String>)> = sqlx::query_as(&format!(
-            "UPDATE core.event e SET deleted_at = now(), deleted_by = '{HIDDEN_BY}'
-              WHERE e.user_id = $1 AND e.logical_source = $2 AND e.origin = 'collected'
-                AND e.deleted_at IS NULL
-                AND e.event_time < $4 AND {range_end} > $3 {from}
-                AND NOT ((e.logical_source, coalesce(e.payload->>'kind', '')) IN ({upkeep}))
-              RETURNING e.id, e.event_time, e.external_id"
+        let rows: Vec<(NaiveDate, bool, i64)> = sqlx::query_as(&format!(
+            "WITH hit AS MATERIALIZED (
+                 SELECT e.id, e.event_time, e.external_id, e.deleted_at, e.deleted_by
+                   FROM core.event e
+                  WHERE e.user_id = $1 AND e.logical_source = $2 AND e.origin = 'collected' AND e.raw <> ''
+                    AND {near}
+                    AND core.pause_hits(e.logical_source, e.event_time, e.end_time, e.payload, $3, $4)
+                    AND NOT EXISTS (SELECT 1 FROM core.deletion_ledger d
+                                     WHERE d.event_id = e.id AND {BY_PAUSE} AND {OPEN_CAUSE})
+                  ORDER BY e.id FOR UPDATE),
+             upd AS (
+                 UPDATE core.event x SET deleted_at = now(), deleted_by = '{HIDDEN_BY}'
+                   FROM hit WHERE x.id = hit.id AND hit.deleted_at IS NULL),
+             led AS (
+                 INSERT INTO core.deletion_ledger
+                   (event_id, user_id, logical_source, action, cause_event_id, mark, server_version)
+                 SELECT id, $1, $2, 'erase', $5, coalesce(deleted_by, '{HIDDEN_BY}'), $6 FROM hit),
+             org AS (
+                 INSERT INTO core.pause_skipped_original (user_id, sha256)
+                 SELECT $1, external_id FROM hit WHERE $2 = ANY($7) AND external_id IS NOT NULL
+                 ON CONFLICT DO NOTHING)
+             SELECT (event_time AT TIME ZONE '{DAY_TZ}')::date, deleted_at IS NULL, count(*)
+               FROM hit GROUP BY 1, 2"
         ))
         .bind(user)
         .bind(source)
         .bind(s)
         .bind(e)
-        .fetch_all(&mut *conn)
+        .bind(pause_id)
+        .bind(crate::BUILD_STAMP)
+        .bind(&crate::media::ORIGINAL_SOURCES[..])
+        .fetch_all(&mut **tx)
         .await?;
-        for (id, at, external_id) in rows {
-            hidden += 1;
-            days.insert(stay_store::jst_date(at));
-            ledger(conn, id, user, source, "erase", pause_id).await?;
-            if let Some(sha) =
-                external_id.filter(|_| crate::media::ORIGINAL_SOURCES.contains(&source.as_str()))
-            {
-                sqlx::query(
-                    "INSERT INTO core.pause_skipped_original (user_id, sha256) VALUES ($1, $2)
-                     ON CONFLICT DO NOTHING",
-                )
-                .bind(user)
-                .bind(sha)
-                .execute(&mut *conn)
-                .await?;
-            }
+        for (day, was_visible, n) in rows {
+            days.insert(day);
+            hidden += if was_visible { n } else { 0 };
         }
     }
-    let back: Vec<(Uuid, String, DateTime<Utc>)> = sqlx::query_as(&format!(
-        "UPDATE core.event e SET deleted_at = NULL, deleted_by = NULL
-          WHERE e.user_id = $1 AND e.deleted_by = '{HIDDEN_BY}' AND e.raw <> ''
-            AND NOT EXISTS (SELECT 1 FROM core.coverage_span s
-                             WHERE s.user_id = $1 AND s.logical_source = e.logical_source
-                               AND s.kind = 'stopped' AND s.note = $2
-                               AND e.event_time < s.ended_at AND {range_end} > s.started_at)
-          RETURNING e.id, e.logical_source, e.event_time"
+    let back: Vec<(NaiveDate, i64)> = sqlx::query_as(&format!(
+        "WITH gone AS MATERIALIZED (
+             SELECT e.id, e.logical_source, e.event_time, d.cause_event_id, d.mark
+               FROM core.deletion_ledger d JOIN core.event e ON e.id = d.event_id AND e.user_id = $1
+              WHERE {BY_PAUSE} AND {OPEN_CAUSE} AND e.raw <> ''
+                AND NOT EXISTS (SELECT 1 FROM core.coverage_span s
+                                 WHERE s.user_id = $1 AND s.logical_source = e.logical_source
+                                   AND s.kind = 'stopped' AND s.note = $2
+                                   AND core.pause_hits(e.logical_source, e.event_time, e.end_time, e.payload,
+                                                       s.started_at, s.ended_at))),
+         led AS (
+             INSERT INTO core.deletion_ledger
+               (event_id, user_id, logical_source, action, cause_event_id, mark, server_version)
+             SELECT id, $1, logical_source, 'restore', cause_event_id, mark, $3 FROM gone),
+         upd AS (
+             UPDATE core.event x SET deleted_at = NULL, deleted_by = NULL
+              WHERE x.id IN (SELECT id FROM gone) AND x.deleted_at IS NOT NULL
+                AND NOT EXISTS (SELECT 1 FROM core.deletion_ledger d
+                                 WHERE d.event_id = x.id AND {OPEN_CAUSE}
+                                   AND NOT EXISTS (SELECT 1 FROM gone g
+                                                    WHERE g.id = d.event_id AND g.cause_event_id = d.cause_event_id))
+             RETURNING x.event_time)
+         SELECT (event_time AT TIME ZONE '{DAY_TZ}')::date, count(*) FROM upd GROUP BY 1"
     ))
     .bind(user)
     .bind(SPAN_NOTE)
-    .fetch_all(&mut *conn)
+    .bind(crate::BUILD_STAMP)
+    .fetch_all(&mut **tx)
     .await?;
-    let restored = back.len() as u64;
-    for (id, source, at) in back {
-        days.insert(stay_store::jst_date(at));
-        // 隠した時の原因（どの停止か）を指して戻す。台帳を原因ごとに読む側が、消えたままと数えないように
-        let cause: Option<Uuid> = sqlx::query_scalar(
-            "SELECT cause_event_id FROM core.deletion_ledger
-              WHERE event_id = $1 AND action = 'erase' AND mark = $2 ORDER BY seq DESC LIMIT 1",
-        )
-        .bind(id)
-        .bind(HIDDEN_BY)
-        .fetch_optional(&mut *conn)
-        .await?;
-        ledger(
-            conn,
-            id,
-            user,
-            &source,
-            "restore",
-            cause.unwrap_or(pause_id),
-        )
-        .await?;
-    }
+    let restored = back.iter().map(|(_, n)| n).sum();
+    days.extend(back.into_iter().map(|(day, _)| day));
     Ok((hidden, restored, days))
 }
 
-async fn ledger(
+/// 停止で隠した記録に、止めた時間の**外**へ動く更新が届いた: 停止を原因とする行を閉じ、ほかの原因が無ければ見えるように戻す。
+/// 戻したら真（続けて今までどおりの更新を当てる）。印の錠を取った後に呼ぶ。
+pub(crate) async fn release_moved(
     conn: &mut PgConnection,
-    event: Uuid,
     user: Uuid,
-    source: &str,
-    action: &str,
-    cause: Uuid,
-) -> sqlx::Result<()> {
-    sqlx::query(
-        "INSERT INTO core.deletion_ledger (event_id, user_id, logical_source, action, cause_event_id, mark)
-         VALUES ($1, $2, $3, $4, $5, $6)",
-    )
-    .bind(event)
+    event: Uuid,
+) -> sqlx::Result<bool> {
+    sqlx::query(&format!(
+        "INSERT INTO core.deletion_ledger
+           (event_id, user_id, logical_source, action, cause_event_id, mark, server_version)
+         SELECT d.event_id, d.user_id, d.logical_source, 'restore', d.cause_event_id, d.mark, $3
+           FROM core.deletion_ledger d WHERE d.event_id = $2 AND {BY_PAUSE} AND {OPEN_CAUSE}"
+    ))
     .bind(user)
-    .bind(source)
-    .bind(action)
-    .bind(cause)
-    .bind(HIDDEN_BY)
+    .bind(event)
+    .bind(crate::BUILD_STAMP)
+    .execute(&mut *conn)
+    .await?;
+    sqlx::query(&format!(
+        "UPDATE core.event e SET deleted_at = NULL, deleted_by = NULL
+          WHERE e.id = $1 AND e.deleted_by = '{HIDDEN_BY}'
+            AND NOT EXISTS (SELECT 1 FROM core.deletion_ledger d WHERE d.event_id = e.id AND {OPEN_CAUSE})"
+    ))
+    .bind(event)
     .execute(conn)
     .await
-    .map(|_| ())
+    .map(|r| r.rows_affected() > 0)
 }
 
 // ------------------------------------------------------------------ 口
@@ -614,6 +586,9 @@ pub struct PauseOpRequest {
     /// 端末で操作した時刻。収集アプリは必ず書く。画面のログインでは読まない（サーバの時計を使う）
     #[serde(default)]
     pub at: Option<DateTime<Utc>>,
+    /// 端末がこの操作を送る時の、端末の時刻。収集アプリは必ず書く（送り直しのたびに書き直す）。時計のずれを見る
+    #[serde(default)]
+    pub sent_at: Option<DateTime<Utc>>,
     #[serde(default)]
     pub device_id: Option<String>,
     /// 溜めに積んだ時の送信契約の版（無ければ 1）
@@ -633,8 +608,10 @@ pub enum PauseError {
     InvalidRange,
     /// 始まりが、操作した時刻より前（過ぎた時間はさかのぼって止められない）
     PastStart,
-    /// 端末の操作に、操作した時刻か端末の識別子が無い
+    /// 端末の操作に、操作した時刻・送った時刻・端末の識別子のどれかが無い
     MissingDevice,
+    /// 端末の時計が、サーバの時計と 1 時間を超えてずれている
+    ClockSkew,
     /// その停止が無い
     UnknownPause,
     /// もう終わっている（画面からだけ。収集アプリの操作は、遅れて届くので断らない）
@@ -673,7 +650,7 @@ struct Checked {
     kinds: Vec<&'static str>,
     start: Option<DateTime<Utc>>,
     end: Option<DateTime<Utc>>,
-    /// 並べる時刻（未来を名乗る端末の時計は、受けた時刻に切る。切らないと、後の画面の再開が効かない）
+    /// 操作した時刻。**端末の値は丸めない** —— 丸めると、すぐ届いたか後で届いたかで答えが変わる
     at: DateTime<Utc>,
 }
 
@@ -687,7 +664,12 @@ fn check(req: &PauseOpRequest, via: Writer, now: DateTime<Utc>) -> Result<Checke
         {
             return Err(PauseError::MissingDevice);
         }
-        micros(req.at.ok_or(PauseError::MissingDevice)?)
+        let sent = req.sent_at.ok_or(PauseError::MissingDevice)?;
+        let at = micros(req.at.ok_or(PauseError::MissingDevice)?);
+        if (sent - now).abs() > DEVICE_CLOCK_TOLERANCE || at > sent + START_GRACE {
+            return Err(PauseError::ClockSkew);
+        }
+        at
     } else {
         now
     };
@@ -696,7 +678,7 @@ fn check(req: &PauseOpRequest, via: Writer, now: DateTime<Utc>) -> Result<Checke
         kinds: Vec::new(),
         start: None,
         end: None,
-        at: claimed.min(now),
+        at: claimed,
     };
     match req.action.as_str() {
         "start" => {
@@ -710,7 +692,7 @@ fn check(req: &PauseOpRequest, via: Writer, now: DateTime<Utc>) -> Result<Checke
                 .collect();
             let mut start = req.start_at.map_or(claimed, micros);
             if start < claimed {
-                if device || claimed - start > START_GRACE {
+                if claimed - start > START_GRACE {
                     return Err(PauseError::PastStart);
                 }
                 start = claimed;
@@ -775,7 +757,9 @@ async fn op_one(app: &App, req: &PauseOpRequest, via: Writer) -> Result<PauseOpR
             && action == req.action
             && kinds.iter().map(String::as_str).collect::<BTreeSet<_>>() == sent
             && end == req.end_at.map(micros)
-            && (req.start_at.is_none() || via == Writer::Web || start == req.start_at.map(micros))
+            && (via == Writer::Web
+                || req.start_at.is_none()
+                || start == req.start_at.map(micros).max(req.at.map(micros)))
             && (via == Writer::Web || device_at == req.at.map(micros));
         return Ok(if same {
             PauseOpResult {
@@ -789,7 +773,7 @@ async fn op_one(app: &App, req: &PauseOpRequest, via: Writer) -> Result<PauseOpR
         });
     }
 
-    let checked = match check(req, via, now) {
+    let mut checked = match check(req, via, now) {
         Ok(c) => c,
         Err(error) => return Ok(refused(Some(req.id), error)),
     };
@@ -816,6 +800,16 @@ async fn op_one(app: &App, req: &PauseOpRequest, via: Writer) -> Result<PauseOpR
             .and_then(|p| check_state(p, &req.action, checked.end, now));
         if let Err(error) = state {
             return Ok(refused(Some(req.id), error));
+        }
+        // 画面の操作は、もう届いている操作を見た後の物。進んだ時計の端末の操作より後に並べる
+        let latest: Option<DateTime<Utc>> =
+            sqlx::query_scalar("SELECT max(acted_at) FROM core.pause_op WHERE pause_id = $1")
+                .bind(req.pause_id)
+                .fetch_one(&mut *tx)
+                .await
+                .map_err(db)?;
+        if let Some(latest) = latest.filter(|l| *l >= checked.at) {
+            checked.at = latest + Duration::microseconds(1);
         }
     }
 

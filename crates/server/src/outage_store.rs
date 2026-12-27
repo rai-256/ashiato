@@ -78,6 +78,7 @@ pub(crate) fn inputs_sql() -> String {
                 EXISTS (SELECT 1 FROM core.coverage_span c
                          WHERE c.user_id = $1 AND c.logical_source = s.logical_source
                            AND c.kind = 'stopped' AND c.started_at <= $2
+                           AND c.note IS DISTINCT FROM '{pause_note}'
                            AND (c.ended_at IS NULL OR c.ended_at > $2)) AS stopped_now,
                 (SELECT max(c.ended_at) FROM core.coverage_span c
                   WHERE c.user_id = $1 AND c.logical_source = s.logical_source

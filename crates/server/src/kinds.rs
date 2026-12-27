@@ -258,6 +258,7 @@ async fn reassign_checked(
         };
     }
     let mut tx = db!(app.pool.begin().await);
+    db!(crate::pause::lock_all(&mut tx).await);
     let kind: Option<i16> = db!(sqlx::query_scalar(
         "SELECT id FROM core.data_kind WHERE name = $1 AND NOT field_only"
     )

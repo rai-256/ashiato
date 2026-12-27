@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-ashiato-play-services
-import { useCallback, useEffect, useState } from "react";
+import { useRef, useState } from "react";
 import { msg } from "./messages";
 import {
+  activeKinds,
   fromInput,
   kindNames,
   momentText,
   PAUSE_KINDS,
-  readOpenPauses,
   sendPauseOp,
   toInput,
+  usePauses,
   type OpenPause,
   type PauseKind,
   type PauseOp,
@@ -25,39 +26,25 @@ const LENGTHS = [1, 3, 8, 24] as const;
 
 /** 収集を止める・延ばす・再開する（issue #612）。設定の先頭に置く。 */
 export function PausePanel({ colors: c }: { colors: SchemeColors }): React.ReactElement {
-  const [open, setOpen] = useState<OpenPause[] | null>(null);
-  const [failed, setFailed] = useState(false);
+  const { open, failed, reload } = usePauses();
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  /** 届いたか分からないまま終わった操作。同じ操作を押し直したら、同じ番号で送る */
+  const unanswered = useRef<{ key: string; pauseId: string; id: string; op: PauseOp } | null>(null);
 
-  const reload = useCallback(async (): Promise<void> => {
-    try {
-      setOpen(await readOpenPauses());
-      setFailed(false);
-    } catch {
-      setFailed(true);
-    }
-  }, []);
-  useEffect(() => void reload(), [reload]);
-
-  // いちばん近い変わり目（始まり・終わり）で読み直す。開いたままの画面に、終わった停止を「止めている」と出し続けない
-  useEffect(() => {
-    if (open === null || open.length === 0) return;
-    const next = Math.min(...open.map((p) => Date.parse(p.state === "active" ? p.end_at : p.start_at)));
-    // `setTimeout` の上限（約 24.8 日）を超える待ちは、途中で 1 度読み直す
-    const wait = Math.min(Math.max(next - Date.now(), 0) + 1000, 2 ** 31 - 1);
-    const timer = setTimeout(() => void reload(), wait);
-    return () => clearTimeout(timer);
-  }, [open, reload]);
-
-  const send = async (op: PauseOp, pauseId: string, done: string): Promise<boolean> => {
+  const send: Send = async (key, op, pauseId, done) => {
     if (busy) return false;
     setBusy(true);
-    const refused = await sendPauseOp(op, pauseId, crypto.randomUUID());
-    setNotice(refused ?? done);
-    await reload();
+    const again = unanswered.current?.key === key ? unanswered.current : null;
+    const call = again ?? { key, pauseId: pauseId ?? crypto.randomUUID(), id: crypto.randomUUID(), op };
+    const { error, answered } = await sendPauseOp(call.op, call.pauseId, call.id);
+    unanswered.current = answered ? null : call;
+    const now = await reload();
+    const kinds = open?.find((p) => p.pause_id === call.pauseId)?.kinds ?? [];
+    const still = op.action === "resume" && now !== null ? activeKinds(now).filter((k) => kinds.includes(k)) : [];
+    setNotice(error ?? (still.length === 0 ? done : m.stillStopped(done, kindNames(still))));
     setBusy(false);
-    return refused === null;
+    return error === null;
   };
 
   return (
@@ -86,7 +73,8 @@ export function PausePanel({ colors: c }: { colors: SchemeColors }): React.React
   );
 }
 
-type Send = (op: PauseOp, pauseId: string, done: string) => Promise<boolean>;
+/** `key` は「同じ操作の押し直し」を見分ける。`pauseId` が `null` なら新しい停止 */
+type Send = (key: string, op: PauseOp, pauseId: string | null, done: string) => Promise<boolean>;
 
 function OpenRow({ pause, c, busy, send }: { pause: OpenPause; c: SchemeColors; busy: boolean; send: Send }): React.ReactElement {
   const [until, setUntil] = useState(() => toInput(new Date(Date.parse(pause.end_at) + HOUR_MS)));
@@ -107,7 +95,7 @@ function OpenRow({ pause, c, busy, send }: { pause: OpenPause; c: SchemeColors; 
           aria-label={active ? m.resumeOf(names) : m.cancelOf(names)}
           {...{ [FOCUS_ATTR]: "" }}
           style={primaryStyle(c)}
-          onClick={() => void send({ action: "resume" }, pause.pause_id, active ? m.resumed(names) : m.cancelled(names))}
+          onClick={() => void send(`resume ${pause.pause_id}`, { action: "resume" }, pause.pause_id, active ? m.resumed(names) : m.cancelled(names))}
         >
           {active ? m.resume : m.cancel}
         </button>
@@ -122,7 +110,7 @@ function OpenRow({ pause, c, busy, send }: { pause: OpenPause; c: SchemeColors; 
           {...{ [FOCUS_ATTR]: "" }}
           style={destructiveStyle(c)}
           onClick={() => {
-            if (end !== null) void send({ action: "extend", end_at: end.toISOString() }, pause.pause_id, m.extended(names, momentText(end.toISOString(), true)));
+            if (end !== null) void send(`extend ${pause.pause_id} ${until}`, { action: "extend", end_at: end.toISOString() }, pause.pause_id, m.extended(names, momentText(end.toISOString(), true)));
           }}
         >
           {m.extend}
@@ -154,8 +142,9 @@ function StartForm({ c, busy, send }: { c: SchemeColors; busy: boolean; send: Se
     const endAt = now ? new Date(Date.now() + hours * HOUR_MS) : end;
     if (endAt === null) return;
     const ok = await send(
+      `start ${kinds.join()} ${now ? hours : `${from} ${to}`}`,
       { action: "start", kinds, start_at: now ? null : (start?.toISOString() ?? null), end_at: endAt.toISOString() },
-      crypto.randomUUID(),
+      null,
       now ? m.started(kindNames(kinds), momentText(endAt.toISOString(), true)) : m.reserved(kindNames(kinds), momentText(start?.toISOString() ?? ""), momentText(endAt.toISOString(), true)),
     );
     if (ok) {

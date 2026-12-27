@@ -3,6 +3,7 @@
  * 収集を種類と時刻を選んで止める（issue #612）。形は `crates/server/src/pause.rs` が正典（契約は `docs/openapi.json`）。
  * 画面の時刻はどこでも `Asia/Tokyo`。入力欄（`datetime-local`）の値もブラウザの時間帯に依らずそう読む。
  */
+import { useCallback, useEffect, useState } from "react";
 import { msg } from "./messages";
 import { DAY_TZ } from "./tokens";
 
@@ -49,8 +50,11 @@ export type PauseOp =
   | { action: "extend"; end_at: string }
   | { action: "resume" };
 
-/** 操作 1 回を送る。受け付けられれば `null`、断られたら画面に出す文。`id` は送り直しでも同じ値を渡す。 */
-export async function sendPauseOp(op: PauseOp, pauseId: string, id: string): Promise<string | null> {
+/**
+ * 操作 1 回を送る。`error` は画面に出す文（受け付けられれば `null`）。`answered` が偽なら、届いたかが分からない ——
+ * 押し直しでは**同じ `id` と `pauseId`** を渡す（変えると、届いていた分と合わせて停止が二重になる）。
+ */
+export async function sendPauseOp(op: PauseOp, pauseId: string, id: string): Promise<{ error: string | null; answered: boolean }> {
   try {
     const res = await fetch("/api/pauses", {
       method: "POST",
@@ -59,11 +63,12 @@ export async function sendPauseOp(op: PauseOp, pauseId: string, id: string): Pro
     });
     const body = (await res.json()) as { accepted?: boolean; error?: string | null }[];
     const result = Array.isArray(body) ? body[0] : undefined;
-    if (result?.accepted === true) return null;
-    const why = result?.error ?? "";
-    return Object.hasOwn(m.refused, why) ? (m.refused[why] ?? m.failed) : m.failed;
+    if (result === undefined) return { error: m.failed, answered: false };
+    if (result.accepted === true) return { error: null, answered: true };
+    const why = result.error ?? "";
+    return { error: Object.hasOwn(m.refused, why) ? (m.refused[why] ?? m.failed) : m.failed, answered: true };
   } catch {
-    return m.failed;
+    return { error: m.failed, answered: false };
   }
 }
 
@@ -109,10 +114,46 @@ export function momentText(iso: string, end = false): string {
 
 export const kindNames = (kinds: PauseKind[]): string => kinds.map((k) => m.kind[k] ?? k).join(m.kindSeparator);
 
-/** 稼働状況の見出しの横に出す 1 行。止めていなければ「収集を止める」。 */
-export function pauseLinkText(open: OpenPause[] | null): string {
-  const active = (open ?? []).filter((p) => p.state === "active");
-  if (active.length === 0) return m.link;
-  const kinds = PAUSE_KINDS.filter((k) => active.some((p) => p.kinds.includes(k)));
-  return m.linkActive(kindNames(kinds));
+/** いま止まっている種類（重なる停止は 1 つに）。 */
+export function activeKinds(open: OpenPause[]): PauseKind[] {
+  return PAUSE_KINDS.filter((k) => open.some((p) => p.state === "active" && p.kinds.includes(k)));
+}
+
+/** 稼働状況の見出しの横に出す 1 行。止めていなければ「収集を止める」、**読めなければそう言う**（止めていないように見せない）。 */
+export function pauseLinkText({ open, failed }: PauseState): string {
+  if (failed) return m.linkUnknown;
+  const kinds = activeKinds(open ?? []);
+  return kinds.length === 0 ? m.link : m.linkActive(kindNames(kinds));
+}
+
+/** 読んだ停止。`open` は最後に読めた値で、`failed` はいちばん新しい読み出しが失敗したこと。 */
+export type PauseState = { open: OpenPause[] | null; failed: boolean };
+
+/**
+ * 終わっていない停止を読む。いちばん近い変わり目（始まり・終わり）で読み直し、開いたままの画面に、
+ * 終わった停止を「止めている」と出し続けない。
+ */
+export function usePauses(): PauseState & { reload: () => Promise<OpenPause[] | null> } {
+  const [state, setState] = useState<PauseState>({ open: null, failed: false });
+  const reload = useCallback(async (): Promise<OpenPause[] | null> => {
+    try {
+      const open = await readOpenPauses();
+      setState({ open, failed: false });
+      return open;
+    } catch {
+      setState((old) => ({ ...old, failed: true }));
+      return null;
+    }
+  }, []);
+  useEffect(() => void reload(), [reload]);
+  const { open } = state;
+  useEffect(() => {
+    if (open === null || open.length === 0) return;
+    const next = Math.min(...open.map((p) => Date.parse(p.state === "active" ? p.end_at : p.start_at)));
+    // `setTimeout` の上限（約 24.8 日）を超える待ちは、途中で 1 度読み直す
+    const wait = Math.min(Math.max(next - Date.now(), 0) + 1000, 2 ** 31 - 1);
+    const timer = setTimeout(() => void reload(), wait);
+    return () => clearTimeout(timer);
+  }, [open, reload]);
+  return { ...state, reload };
 }

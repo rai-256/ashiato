@@ -37,7 +37,7 @@ async function send(page: Page, source: string, at: Date): Promise<"stored" | "p
   });
   const [result] = (await res.json()) as { accepted: boolean; id: string | null }[];
   expect(result?.accepted).toBe(true);
-  return result?.id == null ? "paused" : "stored";
+  return typeof result?.id === "string" ? "stored" : "paused";
 }
 
 const panel = (page: Page): Locator => page.getByTestId("pause-section");
@@ -160,6 +160,37 @@ test("読み出せないときは「何も止めていない」と出さない",
   await page.goto("/#/settings");
   await expect(page.getByTestId("pause-failed")).toBeVisible();
   await expect(page.getByTestId("pause-none")).toHaveCount(0);
+  await page.goto("/#/coverage");
+  await expect(page.getByTestId("to-pause")).toHaveText("止めているかを読み出せませんでした");
+});
+
+test("重なる停止の片方を再開すると、まだ止まっている種類を言う", async ({ page }) => {
+  await stopNow(page, ["位置", "PC のブラウザ履歴"], "1 時間");
+  await panel(page).getByRole("checkbox", { name: "位置", exact: true }).check();
+  await panel(page).getByLabel("長さ").selectOption({ label: "3 時間" });
+  await panel(page).getByRole("button", { name: "止める", exact: true }).click();
+  await expect(panel(page).getByTestId("pause-open").getByRole("listitem")).toHaveCount(2);
+  await panel(page).getByRole("button", { name: "位置、PC のブラウザ履歴を再開する" }).click();
+  await expect(panel(page).getByRole("status")).toContainText("別の停止がまだ続いています: 位置");
+});
+
+test("応答だけが失われて押し直しても、停止は二重にならない", async ({ page }) => {
+  await page.goto("/#/settings");
+  await expect(panel(page).getByTestId("pause-none")).toBeVisible();
+  let lose = true;
+  await page.route("**/api/pauses", async (route) => {
+    if (route.request().method() !== "POST" || !lose) return route.continue();
+    lose = false;
+    await route.fetch();
+    await route.abort();
+  });
+  await panel(page).getByRole("checkbox", { name: "PC のブラウザ履歴" }).check();
+  const stop = panel(page).getByRole("button", { name: "止める", exact: true });
+  await stop.click();
+  await expect(panel(page).getByRole("status")).toContainText("操作に失敗しました");
+  await stop.click();
+  await expect(panel(page).getByRole("status")).toContainText("まで止めました");
+  await expect(panel(page).getByTestId("pause-open").getByRole("listitem")).toHaveCount(1);
 });
 
 test("幅 360 px でも横にあふれず、操作する所の大きさが足りる", async ({ page }) => {

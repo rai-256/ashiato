@@ -2497,7 +2497,7 @@ async fn ingest_request(
     // 止めた場合に「利用者が消した別の行」の識別子が受理として返っていた** ——
     // spec の「結果に載せる識別子を、格納されている記録の識別子とする」に反し、
     // `core.event_live` からはその識別子が引けない。
-    let folded = match row {
+    let mut folded = match row {
         Some(_) => None,
         None => load_stored(&mut tx, &req, &hash, external_id.as_deref()).await?,
     };
@@ -2541,7 +2541,7 @@ async fn ingest_request(
 
     // 外部サービス由来の更新かどうか（深掘り Q1）。**内容の鍵が違えば更新**
     let mut outcome = Update::NotApplicable;
-    if let Some(stored) = &folded {
+    if let Some(stored) = &mut folded {
         if blocked_by_deleted.is_some() {
             outcome = Update::SkippedDeletedContent;
         } else if external_id.is_some() && is_update(stored, &req, &hash) {
@@ -2552,6 +2552,16 @@ async fn ingest_request(
                 withhold::lock_user(&mut tx, req.user_id)
                     .await
                     .map_err(|e| internal_at("ingest.update_lock", e))?;
+            }
+            // 停止で隠した記録が、止めた時間の外へ動いた（この到着は守りを通っている）。古い到着では戻さない（issue #612）
+            let stale = matches!((req.source_updated_at, stored.source_updated_at), (Some(a), Some(b)) if a < b);
+            if stored.deleted_at.is_some()
+                && !stale
+                && pause::release_moved(&mut tx, req.user_id, stored.id)
+                    .await
+                    .map_err(|e| internal_at("ingest.pause_moved", e))?
+            {
+                stored.deleted_at = None;
             }
             outcome = apply_external_update(
                 &mut tx,

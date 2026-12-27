@@ -379,7 +379,7 @@ const ja = {
     lead: "止めた時間の記録は残しません。再開した後にも入りません。",
     notes: [
       "写真と動画は携帯に残ります。Google の書き出しファイルから後で入る同じ種類の分も入りません。",
-      "位置だけを止めても、写真に付いた撮影位置は写真と一緒に残ります。",
+      "位置だけを止めても、写真に付いた撮影位置と、Google のほかの履歴（検索など）に付いた位置は、その記録と一緒に残ります。",
       "時間が来ると自動で再開します。過ぎた時間をさかのぼって止めることはできません。",
     ],
     kind: {
@@ -400,6 +400,8 @@ const ja = {
     resume: "再開する",
     resumeOf: (kinds: string): string => `${kinds}を再開する`,
     resumed: (kinds: string): string => `再開しました: ${kinds}`,
+    /** 別の停止がまだ続いている種類（再開した停止と重なっていた） */
+    stillStopped: (done: string, kinds: string): string => `${done}。別の停止がまだ続いています: ${kinds}`,
     cancel: "取り消す",
     cancelOf: (kinds: string): string => `${kinds}の予定を取り消す`,
     cancelled: (kinds: string): string => `予定を取り消しました: ${kinds}`,
@@ -423,6 +425,7 @@ const ja = {
     reserved: (kinds: string, from: string, to: string): string => `${from} 〜 ${to} に止めます: ${kinds}`,
     failed: "操作に失敗しました。もう一度お試しください。",
     refused: {
+      clock_skew: "端末の時計がずれています。",
       past_start: "始まりが過ぎています。過ぎた時間はさかのぼって止められません。",
       invalid_range: "終わりは、始まりと今より後にしてください。",
       already_ended: "この停止はもう終わっています。",
@@ -431,6 +434,7 @@ const ja = {
     } as Record<string, string | undefined>,
     /** 稼働状況の見出しの横 */
     link: "収集を止める",
+    linkUnknown: "止めているかを読み出せませんでした",
     linkActive: (kinds: string): string => `Ⅱ 止めている: ${kinds}`,
   },
 

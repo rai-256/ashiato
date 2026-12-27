@@ -31,6 +31,7 @@ fn h(hours: i64) -> Duration {
 
 struct Bench {
     app: App,
+    now: DateTime<Utc>,
     user: Uuid,
     cookie: String,
 }
@@ -44,6 +45,7 @@ impl Bench {
         let cookie = testdb::web_cookie(&app, PASSWORD).await;
         Self {
             app: app.at(noon()),
+            now: noon(),
             user: Uuid::new_v4(),
             cookie,
         }
@@ -53,6 +55,7 @@ impl Bench {
     fn at(&self, now: DateTime<Utc>) -> Self {
         Self {
             app: self.app.clone().at(now),
+            now,
             user: self.user,
             cookie: self.cookie.clone(),
         }
@@ -111,7 +114,7 @@ impl Bench {
     /// 携帯から後で届く操作。
     fn phone_op(&self, pause: Uuid, action: &str, at: DateTime<Utc>) -> Value {
         json!({"id": Uuid::new_v4(), "user_id": self.user, "pause_id": pause, "action": action,
-               "at": at, "device_id": "phone-01"})
+               "at": at, "sent_at": self.now, "device_id": "phone-01"})
     }
 
     async fn ingest(&self, item: Value) -> Value {
@@ -573,6 +576,78 @@ async fn upkeep_records_are_kept() {
     }
 }
 
+/// アプリ利用の集計は、時刻が箱の終わり。日ごとの箱は止めた時間にかかれば入れない。
+/// 週・月・年の箱は、最後に使った時刻が止めた時間の中のときだけ入れない（1 年ぶんの集計を、数時間の停止で失わない）。
+#[tokio::test]
+async fn usage_rollups_are_judged_by_their_box() {
+    let b = Bench::new().await;
+    let (s, e) = (noon() + h(1), noon() + h(3));
+    b.stop(&["app_usage"], Some(s), e).await;
+    let cases = [
+        ("daily", s - h(12), e + h(9), s - h(2), false),
+        ("daily", s - h(24), s, s - h(2), true),
+        ("daily", e, e + h(24), e + h(1), true),
+        ("yearly", s - h(24 * 160), e + h(1), s - h(5), true),
+        ("yearly", s - h(24 * 160), e + h(1), s + h(1), false),
+        ("weekly", s - h(24 * 7), s + h(1), s - h(5), true),
+    ];
+    for (granularity, begin, end, used, want) in cases {
+        let old = t("1970-01-01T00:00:00Z");
+        let payload = json!({"granularity": granularity, "package": "x", "begin": begin, "end": end,
+                             "last_used": used, "last_visible": used, "last_foreground_service_used": old});
+        let got = b
+            .ingest(b.record("c01-app-usage-rollup", end, payload))
+            .await;
+        assert_eq!(
+            is_stored(&got),
+            want,
+            "{granularity} {begin} {end} {used}: {got}"
+        );
+    }
+}
+
+/// PC が眠っていた記録が、止めた時間に始まって後まで続くなら残す（後ろの時間の事情が消えないように）。
+/// 1 日の画面は、止める直前のアプリを、止めている間ずっと使っていた事にしない。
+#[tokio::test]
+async fn sleep_past_the_pause_is_kept_and_usage_stops_at_the_pause() {
+    let b = Bench::new().await;
+    let before = json!({"kind": "foreground", "app_name": "Browser", "process_name": "b", "exe_path": "b", "title": "x"});
+    assert!(is_stored(
+        &b.ingest(b.record("c02-window", noon() - h(1), before))
+            .await
+    ));
+    b.stop(&["pc_window"], None, noon() + h(3)).await;
+    let later = b.at(noon() + h(9));
+    let at = noon() + h(2);
+    let slept = |until: DateTime<Utc>| json!({"kind": "powered-off", "at": at, "range_end": until});
+    assert!(is_paused(
+        &later
+            .ingest(b.record("c02-window", at, slept(noon() + h(3))))
+            .await
+    ));
+    assert!(is_stored(
+        &later
+            .ingest(b.record("c02-window", at, slept(noon() + h(8))))
+            .await
+    ));
+    let (_, day) = later
+        .send(
+            true,
+            Method::GET,
+            &format!("/day?date=2026-06-10&user_id={}", b.user),
+            Value::Null,
+        )
+        .await;
+    let text = day.to_string();
+    let used: i64 = day["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|e| e["summary"]["pc"]["seconds"].as_i64())
+        .sum();
+    assert_eq!(used, 3600, "{text}");
+}
+
 /// 外部の識別子で更新される記録（PC の履歴）: 止める前の訪問の更新は今までどおり当たり、
 /// 止めた時間へ時刻が動く更新は当てずに前の版を残す。
 #[tokio::test]
@@ -786,22 +861,195 @@ async fn a_late_pause_rebuilds_stays() {
     assert_eq!(count().await, 0);
 }
 
-/// 進んだ時計の携帯が止めた後でも、画面の再開が効く。
+/// 携帯の時計が 10 分進んでいても、すぐ届いたか後で届いたかで答えが変わらない。画面からの再開も効く。
 #[tokio::test]
-async fn a_fast_phone_clock_does_not_block_resuming() {
+async fn a_fast_phone_clock_gives_one_answer() {
+    let fast = Duration::minutes(10);
+    let mut answers = Vec::new();
+    for late in [false, true] {
+        let b = Bench::new().await;
+        let pause = Uuid::new_v4();
+        for (action, at) in [("start", noon()), ("resume", noon() + Duration::minutes(5))] {
+            let server = b.at(if late { noon() + h(6) } else { at });
+            let mut op = server.phone_op(pause, action, at + fast);
+            op["sent_at"] = json!(server.now + fast);
+            if action == "start" {
+                op["kinds"] = json!(["location"]);
+                op["end_at"] = json!(noon() + h(3));
+            }
+            assert_eq!(server.op(false, op).await["accepted"], true);
+        }
+        let uri = format!("/pauses?user_id={}", b.user);
+        let (_, got) = b.send(true, Method::GET, &uri, Value::Null).await;
+        answers.push(got["kinds"][0]["spans"].clone());
+    }
+    assert_eq!(answers[0].as_array().unwrap().len(), 1);
+    assert_eq!(answers[0], answers[1]);
+
     let b = Bench::new().await;
     let pause = Uuid::new_v4();
-    let mut start = b.phone_op(pause, "start", noon() + h(2));
+    let mut start = b.phone_op(pause, "start", noon() + fast);
+    start["sent_at"] = json!(noon() + fast);
     start["kinds"] = json!(["location"]);
-    start["start_at"] = json!(noon() + h(2));
     start["end_at"] = json!(noon() + h(8));
     assert_eq!(b.op(false, start).await["accepted"], true);
-    let three = b.at(noon() + h(3));
+    let one = b.at(noon() + Duration::minutes(1));
     assert_eq!(
-        three.op(true, three.web_op(pause, "resume", None)).await["accepted"],
+        one.op(true, one.web_op(pause, "resume", None)).await["accepted"],
         true
     );
-    assert!(is_stored(&three.location(noon() + h(4)).await));
+    assert!(is_stored(&one.location(noon() + h(1)).await));
+}
+
+/// 時計が大きく戻った携帯の「今から止める」で、過去の記録が全部隠れる事は無い。
+#[tokio::test]
+async fn a_broken_phone_clock_is_refused() {
+    let b = Bench::new().await;
+    assert!(is_stored(&b.location(noon() - h(24 * 30)).await));
+    let mut start = b.phone_op(Uuid::new_v4(), "start", t("2020-01-01T00:00:00Z"));
+    start["kinds"] = json!(["location"]);
+    start["end_at"] = json!(noon() + h(3));
+    start["sent_at"] = json!("2020-01-01T00:00:00Z");
+    assert_eq!(b.op(false, start.clone()).await["error"], "clock_skew");
+    start["at"] = json!(noon() + h(5));
+    start["sent_at"] = json!(noon());
+    assert_eq!(b.op(false, start).await["error"], "clock_skew");
+    assert_eq!(b.live("c01-location").await.len(), 1);
+}
+
+/// 携帯でも、分の刻みで選んだ始まりが押すまでに過ぎた分は「今から」とみなす。
+#[tokio::test]
+async fn a_start_just_passed_on_the_phone_means_now() {
+    let b = Bench::new().await;
+    let at = noon() + Duration::seconds(20);
+    let mut start = b.phone_op(Uuid::new_v4(), "start", at);
+    start["kinds"] = json!(["location"]);
+    start["start_at"] = json!(noon());
+    start["end_at"] = json!(noon() + h(1));
+    assert_eq!(b.op(false, start.clone()).await["accepted"], true);
+    let again = b.op(false, start).await;
+    assert_eq!(
+        (&again["accepted"], &again["duplicate"]),
+        (&json!(true), &json!(true))
+    );
+    assert!(is_stored(&b.location(at - Duration::seconds(1)).await));
+    assert!(is_paused(&b.location(at).await));
+}
+
+impl Bench {
+    /// 1 分ごとの位置を 60 件入れる（滞在が 1 つできる）。
+    async fn hour_at_one_place(&self) {
+        for n in 0..60 {
+            assert!(is_stored(
+                &self.location(noon() + Duration::minutes(n)).await
+            ));
+        }
+    }
+
+    /// `noon()` の 20 分後から 30 分後までの停止を、後から届ける。再開は 25 分後。
+    async fn late(&self, pause: Uuid, action: &str) {
+        let late = self.at(noon() + h(10));
+        let mut op = late.phone_op(
+            pause,
+            action,
+            noon() + Duration::minutes(if action == "start" { 20 } else { 25 }),
+        );
+        if action == "start" {
+            op["kinds"] = json!(["location"]);
+            op["end_at"] = json!(noon() + Duration::minutes(30));
+        }
+        assert_eq!(late.op(false, op).await["accepted"], true);
+    }
+
+    async fn erase(&self, stay: Uuid) {
+        let body = json!({"stay_id": stay, "user_id": self.user});
+        let (code, got) = self.send(true, Method::POST, "/stays/erase", body).await;
+        assert_eq!(code, StatusCode::OK, "{got}");
+    }
+
+    async fn restore(&self, stay: Uuid) {
+        let body = json!({"stay_ids": [stay], "user_id": self.user});
+        let (code, got) = self.send(true, Method::POST, "/stays/restore", body).await;
+        assert_eq!(code, StatusCode::OK, "{got}");
+    }
+}
+
+/// 滞在を消す・戻すと、後から届く停止・再開を、起こりうる全部の順で混ぜる。
+/// 最後に両方とも戻っていれば全部見え、停止だけが残っていれば止めた時間の分だけが見えない。
+#[tokio::test]
+async fn late_pauses_and_erased_stays_undo_in_any_order() {
+    // 滞在: E 消す・R 戻す / 停止: P 届く・Q 再開が届く
+    for order in [
+        "PQER", "PEQR", "PERQ", "EPRQ", "EPQR", "ERPQ", "PER", "EPR", "ERP",
+    ] {
+        let b = Bench::new().await;
+        b.hour_at_one_place().await;
+        let pause = Uuid::new_v4();
+        for step in order.chars() {
+            match step {
+                // 停止で滞在が作り直ると番号が変わるので、いま見えている滞在を全部消し、同じ物を戻す
+                'E' => b.erase_all().await,
+                'R' => b.restore_all().await,
+                'P' => b.late(pause, "start").await,
+                _ => b.late(pause, "resume").await,
+            }
+        }
+        // 停止は 20〜30 分（10 件）、早めに再開していれば 20〜25 分（5 件）
+        let hidden = if order.contains('Q') { 5 } else { 10 };
+        let live = b.live("c01-location").await;
+        assert_eq!(live.len(), 60 - hidden, "{order}");
+        let stop = noon() + Duration::minutes(20);
+        let end = stop + Duration::minutes(hidden as i64);
+        assert!(live.iter().all(|x| *x < stop || *x >= end), "{order}");
+    }
+}
+
+impl Bench {
+    async fn erase_all(&self) {
+        let stays: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT id FROM core.event WHERE user_id = $1 AND logical_source = 's01-stay' AND deleted_at IS NULL",
+        )
+        .bind(self.user)
+        .fetch_all(&self.app.pool)
+        .await
+        .unwrap();
+        for stay in stays {
+            self.erase(stay).await;
+        }
+    }
+
+    async fn restore_all(&self) {
+        let stays: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT id FROM core.event WHERE user_id = $1 AND logical_source = 's01-stay' AND deleted_by = 'user'",
+        )
+        .bind(self.user)
+        .fetch_all(&self.app.pool)
+        .await
+        .unwrap();
+        for stay in stays {
+            self.restore(stay).await;
+        }
+    }
+}
+
+/// 隠した記録に、止めた時間の外へ動く更新が届いたら、更新を当てて見えるようにする（受理と答えて捨てない）。
+#[tokio::test]
+async fn an_update_out_of_the_pause_brings_the_record_back() {
+    let b = Bench::new().await;
+    let visit = |at: DateTime<Utc>, n: i64| {
+        let mut r = b.record("c02-browser-history", at, json!({"n": n}));
+        r["external_id"] = json!(format!("moved-{}", b.user));
+        r
+    };
+    assert!(is_stored(&b.ingest(visit(noon() + h(2), 1)).await));
+    let late = b.at(noon() + h(10));
+    let mut start = late.phone_op(Uuid::new_v4(), "start", noon() + h(1));
+    start["kinds"] = json!(["pc_browser"]);
+    start["end_at"] = json!(noon() + h(3));
+    assert_eq!(late.op(false, start).await["accepted"], true);
+    assert!(late.live("c02-browser-history").await.is_empty());
+    assert!(is_stored(&late.ingest(visit(noon() + h(4), 2)).await));
+    assert_eq!(late.live("c02-browser-history").await, vec![noon() + h(4)]);
 }
 
 // ------------------------------------------------------------------ 口
@@ -946,6 +1194,63 @@ async fn paused_time_never_rings_but_does_not_hide_a_dead_collector() {
         .await;
     }
     assert!(!n.silent("c01-location", noon() + h(24 + 9)).await);
+}
+
+/// 止める前から途切れていた分は、毎晩止めても同じ途切れのまま（止めるたびに閉じて開き直すと、毎朝鳴る）。
+#[tokio::test]
+async fn an_open_outage_keeps_its_identity_across_nightly_pauses() {
+    let b = Bench::new().await;
+    // 登録簿は共有なので、判定に要る欄は既にある `c01-location` の行をそのまま使う
+    sqlx::query("UPDATE core.source SET collection_started_on = least(collection_started_on, '2026-01-01') WHERE logical_source = 'c01-location'")
+        .execute(&b.app.pool)
+        .await
+        .unwrap();
+    assert!(is_stored(&b.location(noon() - h(48)).await));
+    for day in 0..3 {
+        b.stop(
+            &["location"],
+            Some(noon() + h(24 * day + 10)),
+            noon() + h(24 * day + 18),
+        )
+        .await;
+    }
+    let mut ids = std::collections::BTreeSet::new();
+    for hour in 0..72 {
+        let found = crate::outage_store::judge_and_record(
+            &b.app.pool,
+            b.user,
+            noon() + h(hour),
+            Some("phone"),
+        )
+        .await
+        .unwrap();
+        ids.insert(
+            found
+                .iter()
+                .find(|e| e.outage.logical_source == "c01-location")
+                .unwrap()
+                .episode_id,
+        );
+    }
+    assert_eq!(ids.len(), 1);
+}
+
+/// `core.pause_hits` の例外と、稼働状況で「観測でない」とする記録の一覧が同じである。
+#[tokio::test]
+async fn upkeep_list_matches_the_database_rule() {
+    let pool = testdb::pool().await;
+    for (source, kind) in crate::coverage::NON_OBSERVATION_GRID {
+        let hits: bool = sqlx::query_scalar(
+            "SELECT core.pause_hits($1, $2, NULL, $3, $2 - interval '1 hour', $2 + interval '1 hour')",
+        )
+        .bind(source)
+        .bind(noon())
+        .bind(json!({"kind": kind}))
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert!(!hits, "{source} {kind}");
+    }
 }
 
 /// 書庫の「2 か月に 1 回」の知らせは、短い停止で延びない。止めている間は鳴らない。
