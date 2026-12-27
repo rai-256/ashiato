@@ -14,7 +14,9 @@
 問い合わせを引数で受け取る口は作らない。
 """
 import collections
+import contextlib
 import datetime as dt
+import io
 import json
 import os
 import pathlib
@@ -30,7 +32,7 @@ POWERSHELL = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
 USED = pathlib.Path.home() / ".local/state/ashiato/prod-status.log"
 LOG_DAYS = 7
 
-# 出してよい値の形。名前のつもりの欄に別の物が入っていても、ここで止まる
+# 出してよい値の形。欄に形の違う物（文・場所・ファイル名など）が入っていたら止まる。英小文字だけの語は止められない
 SHAPES = {
     "名": re.compile(r"[a-z][a-z0-9]*([-_.][a-z0-9]+){0,7}"),
     "版": re.compile(r"v?\d{1,4}(\.\d{1,4}){0,3}([-+.][0-9a-z]{1,40}){0,5}"),
@@ -106,7 +108,7 @@ def dev_psql(sql: str) -> subprocess.CompletedProcess:
 
 
 LOG_LINE = re.compile(r"^(\d{4}-\d\d-\d\d)T\S+\s+(WARN|ERROR)\s")
-LOG_KIND = re.compile(r'\bkind="?([^"\s]+)')
+LOG_KIND = re.compile(r'^[^"]*?\bkind="?([^"\s]+)')   # 引用符の中（エラーの文など）の kind= は拾わない
 
 
 def log_counts(lines) -> list[str]:
@@ -123,38 +125,54 @@ def log_counts(lines) -> list[str]:
     return [f"  {level} {kind} / 件数 {n} / 最後（UTC） {last[level, kind]}" for (level, kind), n in count.most_common()] or ["  なし"]
 
 
-def recent_log_lines():
+def recent_log(folder: pathlib.Path) -> list[str] | None:
     since = f"server-{dt.datetime.now(dt.timezone.utc).date() - dt.timedelta(days=LOG_DAYS - 1)}.log"
-    for path in sorted((STATE / "logs/server").glob("server-*.log")):
-        if path.name >= since:
-            with path.open(encoding="utf-8", errors="replace") as f:
-                yield from f
+    paths = [p for p in sorted(folder.glob("server-*.log")) if p.name >= since]
+    if not paths:
+        return None     # 1 つも無いのは「警告なし」ではない
+    lines: list[str] = []
+    for path in paths:
+        with path.open(encoding="utf-8", errors="replace") as f:
+            lines += [line for line in f if LOG_LINE.match(line)]
+    return log_counts(lines)
 
 
-def services() -> list[str]:
-    out = subprocess.run([POWERSHELL, "-NoProfile", "-NonInteractive", "-Command",
+def services(powershell: str = POWERSHELL) -> list[str] | None:
+    out = subprocess.run([powershell, "-NoProfile", "-NonInteractive", "-Command",
                           "Get-Service ashiato-* | ForEach-Object { $_.Name + [char]9 + $_.Status.ToString().ToLower() }"],
-                         cwd="/mnt/c", stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
-    return table([("サービス", "名"), ("状態", "名")], out.stdout)
+                         cwd="/mnt/c", stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30)
+    return table([("サービス", "名"), ("状態", "名")], out.stdout) if out.returncode == 0 and out.stdout.strip() else None
+
+
+def section(title: str, read) -> bool:
+    """1 つの見出しを出す。読めなければ「なし」と区別して出し、False を返す。エラーの文は値が混ざることがあるので出さない。"""
+    try:
+        rows = read()
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError):
+        rows = None
+    print(f"== {title}", *(rows if rows is not None else ["  取れなかった"]), sep="\n")
+    return rows is not None
+
+
+def query(psql, columns: list[tuple[str, str]], sql: str) -> list[str] | None:
+    done = psql(sql)
+    return table(columns, done.stdout) if done.returncode == 0 else None
 
 
 def report(psql, prod: bool) -> int:
-    failed = 0
-    if prod:
-        print("== サービス", *services(), sep="\n")
-        print("== 空き（GiB）", *(f"  {n} {shutil.disk_usage(p).free >> 30}" for n, p in (("C:", "/mnt/c"), ("D:", "/mnt/d")) if os.path.isdir(p)), sep="\n")
-    for title, columns, sql in QUERIES:
-        done = psql(sql)
-        # DB のエラーの文には値が混ざることがあるので出さない
-        rows = table(columns, done.stdout) if done.returncode == 0 else ["  取れなかった（時間切れ・表の形の違い・接続のどれか）"]
-        failed += done.returncode != 0
-        print(f"== {title}", *rows, sep="\n")
-    if prod:
-        print(f"== サーバのログの警告とエラー（{LOG_DAYS} 日）", *log_counts(recent_log_lines()), sep="\n")
+    if prod:        # 途中で落ちても残るように、読む前に書く
         USED.parent.mkdir(parents=True, exist_ok=True)
         with USED.open("a") as f:
-            f.write(f"{dt.datetime.now().isoformat(timespec='seconds')} 問い合わせ {len(QUERIES)} 失敗 {failed}\n")
-    return int(failed > 0)
+            f.write(f"{dt.datetime.now().isoformat(timespec='seconds')} 本番を読む（問い合わせ {len(QUERIES)}）\n")
+    good = []
+    if prod:
+        good.append(section("サービス", services))
+        good.append(section("空き（GiB）", lambda: [f"  {n} {shutil.disk_usage(p).free >> 30}" for n, p in (("C:", "/mnt/c"), ("D:", "/mnt/d")) if os.path.isdir(p)]))
+    for title, columns, sql in QUERIES:
+        good.append(section(title, lambda: query(psql, columns, sql)))
+    if prod:
+        good.append(section(f"サーバのログの警告とエラー（{LOG_DAYS} 日）", lambda: recent_log(STATE / "logs/server")))
+    return int(not all(good))
 
 
 def self_test() -> None:
@@ -172,6 +190,13 @@ def self_test() -> None:
     out = "\n".join(log_counts(lines))
     assert "WARN archive_scan / 件数 2 / 最後（UTC） 2026-12-27" in out and "ERROR 種別なし / 件数 1" in out and "WARN 遅い問い合わせ / 件数 1" in out
     assert "秘密" not in out and "INFO" not in out
+    assert log_counts(['2026-12-27T01:00:00Z  WARN x: 読めない error="bad kind=yamada-taro"'])[0].startswith("  WARN 種別なし")
+    # 読めない時を「なし」と出さない
+    assert services("/bin/false") is None and recent_log(pathlib.Path("/nonexistent")) is None
+    with contextlib.redirect_stdout(io.StringIO()) as shown_text:
+        assert not section("x", lambda: services("/nonexistent"))
+        assert not section("x", lambda: query(lambda _: subprocess.run(["false"], capture_output=True, text=True), [("a", "名")], "SELECT 1"))
+    assert shown_text.getvalue().count("取れなかった") == 2 and "nonexistent" not in shown_text.getvalue()
     for title, columns, sql in QUERIES:
         assert sql.startswith("SELECT ") and ";" not in sql, title
         assert not re.search(r"\b(payload|raw|external_id|device_id|file_name|inner_path|shape|crs)\b", sql), title
