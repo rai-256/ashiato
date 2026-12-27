@@ -104,7 +104,8 @@ pub struct CheckState {
     /// 台帳の値と同じかだけで決める（前後は比べない。時計が進んだり戻ったりしても取り違えない）
     #[serde(default)]
     pub alert_since: BTreeMap<uuid::Uuid, DateTime<Utc>>,
-    /// 最後に確かめ終えた回に無事だった原本のうち、全体から均等に選んだ [`WITNESSES`] 個のハッシュ。
+    /// 最後に確かめ終えた回に無事だった原本のうち、全体から均等に選んだ [`WITNESSES`] 個のハッシュと、
+    /// 前に選んだ物のうち、その後に無くなって戻っていない物。
     /// 次に置き場を開く時、同じ置き場かをこれで見る
     #[serde(default)]
     pub witnesses: Vec<String>,
@@ -573,10 +574,19 @@ impl Checker {
             }
         }
         let found = place.confirm(&suspects).await?;
+        // 前に覚えた物のうち今は無い物も覚えておく。別の置き場で続けた後に元のドライブをつなぎ直したとき、
+        // 後から届いた物はそこに無いので、これが無いと元の置き場だと分からない
+        let mut witnesses = spread(sound);
+        witnesses.extend(
+            state
+                .witnesses
+                .into_iter()
+                .filter(|sha256| found.iter().any(|f| f.sha256 == *sha256)),
+        );
         Ok(Checked {
             checked,
             found,
-            witnesses: spread(sound),
+            witnesses,
         })
     }
 

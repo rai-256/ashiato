@@ -639,6 +639,7 @@ async fn originals_check_rings_once_when_the_clock_goes_back_during_a_run() {
     }
 }
 
+// Scenario: 失ったとみなした後に元の置き場をつなぎ直したら、そこにある物は一覧から消える
 // Scenario: 置き場を本当に失って空の置き場で続けたら、15 日で一覧に出し、後から届いた原本の確かめに戻る
 #[tokio::test]
 async fn originals_check_gives_up_on_a_lost_place_after_two_weeks() {
@@ -647,8 +648,8 @@ async fn originals_check_gives_up_on_a_lost_place_after_two_weeks() {
         site.stored("c01-photo", &format!("p{i}.jpg")).await;
     }
     site.review().await;
-    swap_for_an_empty_folder(&site);
-    site.stored("c01-photo", "n1.jpg").await;
+    let away = swap_for_an_empty_folder(&site);
+    let (later, _) = site.stored("c01-photo", "n1.jpg").await;
     let (lost, path) = site.stored("c01-photo", "n2.jpg").await;
     std::fs::remove_file(path).unwrap();
     // 見つけた週と、その 1 週と 2 週の後
@@ -663,6 +664,21 @@ async fn originals_check_gives_up_on_a_lost_place_after_two_weeks() {
     assert_eq!(site.kinds().await, ["originals_mismatch"]);
     assert_eq!(site.found().len(), 4);
     assert!(site.found().iter().any(|(sha, _)| *sha == lost));
+    // 今の置き場でもう 1 週続けた後に、元のドライブをつなぎ直す
+    site.advance(TimeDelta::days(7));
+    site.review().await;
+    assert_eq!(site.found().len(), 4);
+    std::fs::remove_dir_all(site.tmp.root()).unwrap();
+    std::fs::rename(away, site.tmp.root()).unwrap();
+    site.advance(TimeDelta::hours(2));
+    site.review().await;
+    assert_eq!(site.found(), vec![(lost.clone(), Problem::Missing)]);
+    // 次の週は、元のドライブに無い、後から届いた物も出す
+    site.advance(TimeDelta::days(7));
+    site.review().await;
+    let mut gone = vec![(lost, Problem::Missing), (later, Problem::Missing)];
+    gone.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(site.found(), gone);
 }
 
 // Scenario: 置き場が別のフォルダに替わったまま新しい原本が届いても、前からの原本が全部消えたとは言わない
