@@ -3,8 +3,8 @@ import { msg } from "./messages";
 import { tokyoMinute } from "./OutageBand";
 
 /** 画面が知っている種類と、その種類が属する領域。 */
-const KINDS = ["backup_stale", "backup_chosen_unavailable", "backup_unreadable", "backup_off", "backup_off_long", "offsite_off", "offsite_off_long", "offsite_no_source"] as const;
-const DOMAINS: Record<(typeof KINDS)[number], "backup" | "offsite"> = {
+const KINDS = ["backup_stale", "backup_chosen_unavailable", "backup_unreadable", "backup_off", "backup_off_long", "offsite_off", "offsite_off_long", "offsite_no_source", "restore_trial_due"] as const;
+const DOMAINS: Record<(typeof KINDS)[number], "backup" | "offsite" | "restore_trial"> = {
   backup_stale: "backup",
   backup_chosen_unavailable: "backup",
   backup_unreadable: "backup",
@@ -13,6 +13,7 @@ const DOMAINS: Record<(typeof KINDS)[number], "backup" | "offsite"> = {
   offsite_off: "offsite",
   offsite_off_long: "offsite",
   offsite_no_source: "offsite",
+  restore_trial_due: "restore_trial",
 };
 
 /** 帯に出すサーバの異常の 1 件。 */
