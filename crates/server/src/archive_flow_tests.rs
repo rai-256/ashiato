@@ -7155,3 +7155,163 @@ async fn old_read_with_all_copies(inbox: &Inbox) -> (String, PathBuf) {
         .unwrap();
     old
 }
+
+/// 版の上げの後の読み直しを、写し・置き場・前の走査の状態の組み合わせ全部で見る（#575）。
+///
+/// 期待は作りに依らず「どこか 1 か所からでも読めるなら入る」「読める所が無いのに読み終えたとしない」だけ。
+/// 場面を 1 つずつ書いた試験は、直しのたびに隣の場面を落とした。
+#[cfg(unix)]
+#[tokio::test]
+async fn archive_mixed_version_reread_holds_in_every_state() {
+    use std::os::unix::fs::PermissionsExt as _;
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Copy {
+        Missing,
+        Good,
+        Unreadable,
+    }
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Place {
+        Good,
+        Removed,
+        FolderGone,
+        Unopenable,
+        Unlisted,
+        Damaged,
+    }
+    async fn case(youtube: Copy, timeline: Copy, place: Place, seen: bool) -> Option<String> {
+        let inbox = Inbox::new("mixed-states").await;
+        let mode = |path: &Path, mode| {
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        let yt = ja_youtube(1).to_string();
+        put_mixed_archive(&inbox);
+        let path = inbox.downloads.join("takeout-mixed.zip");
+        std::fs::rename(inbox.inbox.join("takeout-mixed.zip"), &path).unwrap();
+        let archive = std::fs::read(&path).unwrap();
+        let sha = sha256_hex(&archive);
+        for (state, inner, bytes) in [
+            (youtube, MY_ACTIVITY_PATH, yt.as_bytes()),
+            (timeline, "Timeline.json", ERASE_TIMELINE.as_bytes()),
+        ] {
+            if state == Copy::Missing {
+                continue;
+            }
+            let stored = crate::archive::worker::copy_known_file(&inbox.copies, bytes).unwrap();
+            let (pool, hash) = (&inbox.pool, sha256_hex(bytes));
+            crate::archive::worker::record_copy(pool, inbox.user, hash, inner, &stored, &sha)
+                .await
+                .unwrap();
+            if state == Copy::Unreadable {
+                mode(&stored, 0o000);
+            }
+        }
+        inbox.old_ledger(&sha, "read").await;
+        if seen {
+            crate::archive::scan::scan_once(&inbox.pool, &inbox.config(true), inbox.user)
+                .await
+                .unwrap();
+        }
+        match place {
+            Place::Good => {}
+            Place::Removed => std::fs::remove_file(&path).unwrap(),
+            Place::FolderGone => std::fs::remove_dir_all(&inbox.downloads).unwrap(),
+            Place::Unopenable => mode(&path, 0o000),
+            Place::Unlisted => mode(&inbox.downloads, 0o300),
+            Place::Damaged => {
+                let modified = std::fs::metadata(&path).unwrap().modified().unwrap();
+                std::fs::write(&path, vec![0; archive.len()]).unwrap();
+                let file = std::fs::File::options().write(true).open(&path).unwrap();
+                file.set_modified(modified).unwrap();
+            }
+        }
+        inbox.spawn(true);
+
+        let from_place = place == Place::Good;
+        let rows = if from_place || timeline == Copy::Good {
+            7
+        } else {
+            0
+        };
+        let waiting = i64::from(from_place || youtube == Copy::Good);
+        // 何も入らないのが正しい組は、動く前から期待どおりに見える。3 周済むまでは合格にしない。
+        let settled = tokio::time::timeout(WAIT, async {
+            while inbox.counter().await.0 < 3
+                || inbox.archive_row_count().await != rows
+                || pending_files(&inbox).await != waiting
+            {
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            }
+        })
+        .await
+        .is_ok();
+        // 在るはずの書庫が読めないだけなら、写しに無い物が残っているかもしれないので、読み終えたとしない。
+        let blocked = seen
+            && matches!(
+                place,
+                Place::FolderGone | Place::Unopenable | Place::Unlisted
+            );
+        let finished = blocked && !inbox.ledger_at_current(&sha, "read").await.is_empty();
+        let got = (inbox.archive_row_count().await, pending_files(&inbox).await);
+        if place == Place::Unlisted {
+            mode(&inbox.downloads, 0o700);
+        }
+        (!settled || got != (rows, waiting) || finished).then(|| {
+            format!(
+                "写し(YouTube {youtube:?}, 位置 {timeline:?}) 置き場 {place:?} 前に見た {seen}: \
+                 (位置, 確認待ち) = {got:?}、期待 ({rows}, {waiting})、読み終えたとした {finished}"
+            )
+        })
+    }
+
+    let probe = tempfile::tempdir().unwrap();
+    std::fs::set_permissions(probe.path(), std::fs::Permissions::from_mode(0o300)).unwrap();
+    let root = std::fs::read_dir(probe.path()).is_ok();
+    std::fs::set_permissions(probe.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(
+        !root,
+        "権限の効かない利用者（root）では、この試験は見る物を作れない"
+    );
+
+    let copies = [Copy::Missing, Copy::Good, Copy::Unreadable];
+    let mut cases = Vec::new();
+    for youtube in copies {
+        for timeline in copies {
+            for place in [
+                Place::Good,
+                Place::Removed,
+                Place::FolderGone,
+                Place::Unopenable,
+                Place::Unlisted,
+                Place::Damaged,
+            ] {
+                for seen in [false, true] {
+                    cases.push((youtube, timeline, place, seen));
+                }
+            }
+        }
+    }
+    let mut broken = Vec::new();
+    let local = tokio::task::LocalSet::new();
+    local
+        .run_until(async {
+            for chunk in cases.chunks(18) {
+                let mut running = tokio::task::JoinSet::new();
+                for &(youtube, timeline, place, seen) in chunk {
+                    running.spawn_local(case(youtube, timeline, place, seen));
+                }
+                while let Some(done) = running.join_next().await {
+                    broken.extend(done.unwrap());
+                }
+            }
+        })
+        .await;
+    broken.sort();
+    assert!(
+        broken.is_empty(),
+        "{} 通り中 {} 通り:\n{}",
+        cases.len(),
+        broken.len(),
+        broken.join("\n")
+    );
+}
