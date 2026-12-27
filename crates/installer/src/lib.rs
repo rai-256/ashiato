@@ -1689,7 +1689,7 @@ mod tests {
         all.push(commands::start_server_command(&release));
         let owner_path = commands::owner_settings_path(&release);
         all.push(commands::owner_settings_acl_command(&owner_path));
-        all.push(commands::owner_settings_owner_command(&owner_path));
+        all.push(commands::administrators_owner_command(&owner_path));
         let text = lines(&all);
         assert!(!settings.to_string().contains(&secrets.owner_password));
         for value in secrets.values() {
@@ -1794,7 +1794,7 @@ mod tests {
         }
         assert!(!acl.contains("S-1-5-21-"));
         assert_eq!(
-            commands::owner_settings_owner_command(&path).line(),
+            commands::administrators_owner_command(&path).line(),
             r"icacls C:\ProgramData\ashiato\settings\owner.json /setowner *S-1-5-32-544 /L"
         );
     }

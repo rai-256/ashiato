@@ -700,9 +700,9 @@ impl TemporaryRules {
             trace,
         )?;
         rules.active = true;
-        fs::write(&rules.hba, commands::repair_hba_contents())
+        write_admin_owned(&rules.hba, commands::repair_hba_contents().as_bytes())
             .map_err(|error| format!("一時の接続規則を書けない: {error}"))?;
-        fs::write(&rules.ident, ident_bytes)
+        write_admin_owned(&rules.ident, ident_bytes)
             .map_err(|error| format!("一時の利用者規則を書けない: {error}"))?;
         fs::write(&rules.log, b"")
             .map_err(|error| format!("一時の DB のログを作れない: {error}"))?;
@@ -1165,11 +1165,37 @@ fn read_settings(path: &Path) -> Result<serde_json::Value, String> {
         .map_err(|error| format!("設定を読めない: {error}"))
 }
 
+/// 新しいファイルを作り、持ち主を Administrators に替えてから中身を書く。作った利用者が持ち主のままだと、
+/// 権限の項目が無くても、普段の権限でそのファイルの権限を書き換えて読める（issue #620。CI run 52132192735 で実測）。
+fn write_admin_owned(path: &Path, contents: &[u8]) -> Result<(), String> {
+    match fs::remove_file(path) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+            return Err(format!("前の書きかけを消せない: {error}"));
+        }
+        _ => {}
+    }
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .map_err(|error| format!("ファイルを作れない: {error}"))?;
+    if cfg!(windows) {
+        run(&commands::administrators_owner_command(path), false)?;
+    }
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .open(path)
+        .map_err(|error| format!("作ったファイルを開けない: {error}"))?;
+    file.write_all(contents)
+        .and_then(|()| file.sync_all())
+        .map_err(|error| format!("ファイルに書けない: {error}"))
+}
+
 fn write_settings(path: &Path, settings: &serde_json::Value) -> Result<(), String> {
     let temporary = path.with_extension("json.writing");
-    fs::write(
+    write_admin_owned(
         &temporary,
-        serde_json::to_vec_pretty(settings).map_err(|error| error.to_string())?,
+        &serde_json::to_vec_pretty(settings).map_err(|error| error.to_string())?,
     )
     .map_err(|error| format!("設定を書けない: {error}"))?;
     fs::rename(&temporary, path).map_err(|error| format!("設定を置けない: {error}"))
@@ -1203,6 +1229,7 @@ fn admin_only_staging_dir(
             trace,
         )?;
         ensure_real_directory(&directory)?;
+        run(&commands::administrators_owner_command(&directory), trace)?;
         let empty = fs::read_dir(&directory)
             .map_err(|error| format!("{label}の置き場を読めない: {error}"))?
             .next()
@@ -1235,16 +1262,10 @@ fn stage_owner_settings(
         trace,
     )?;
     let staged = directory.join("owner.json");
-    let written = (|| {
-        let mut file = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&staged)
-            .map_err(|error| format!("所有者の設定を作れない: {error}"))?;
-        file.write_all(&serde_json::to_vec_pretty(settings).map_err(|error| error.to_string())?)
-            .and_then(|()| file.sync_all())
-            .map_err(|error| format!("所有者の設定を書けない: {error}"))
-    })();
+    let written = serde_json::to_vec_pretty(settings)
+        .map_err(|error| error.to_string())
+        .and_then(|contents| write_admin_owned(&staged, &contents))
+        .map_err(|error| format!("所有者の設定を書けない: {error}"));
     if let Err(error) = written {
         discard_directory(&directory);
         return Err(error);
@@ -1256,7 +1277,7 @@ fn stage_owner_settings(
 fn place_owner_settings(staged: &Path, target: &Path, trace: bool) -> Result<(), String> {
     fs::rename(staged, target).map_err(|error| format!("所有者の設定を置けない: {error}"))?;
     run(&commands::owner_settings_acl_command(target), trace)?;
-    run(&commands::owner_settings_owner_command(target), trace)?;
+    run(&commands::administrators_owner_command(target), trace)?;
     if let Some(directory) = staged.parent() {
         fs::remove_dir(directory)
             .map_err(|error| format!("所有者の設定の書きかけの置き場を消せない: {error}"))?;
@@ -3930,9 +3951,9 @@ fn repair_rewrite(
     let new_settings = backup_setup::with_role_password(&new_settings).unwrap_or(new_settings);
     let backup_password =
         backup_setup::role_password(&new_settings).ok_or("写しを取る役割の合言葉を作れない")?;
-    fs::write(
+    write_admin_owned(
         &repair_settings,
-        serde_json::to_vec_pretty(&new_settings).map_err(|error| error.to_string())?,
+        &serde_json::to_vec_pretty(&new_settings).map_err(|error| error.to_string())?,
     )
     .map_err(|error| format!("repair の設定を書けない: {error}"))?;
     let repair_owner_settings = stage_owner_settings(
@@ -4142,7 +4163,7 @@ fn offsite_key_command(layout: &layout::Layout, refs: &[&str], trace: bool) -> R
     }
     let staged_handoff = handoff.with_extension("handoff.tmp");
     let _ = fs::remove_file(&staged_handoff);
-    fs::write(&staged_handoff, b"").map_err(|e| format!("鍵の引き継ぎを作れない: {e}"))?;
+    write_admin_owned(&staged_handoff, b"").map_err(|e| format!("鍵の引き継ぎを作れない: {e}"))?;
     run(
         &offsite::handoff_acl_command(layout, &staged_handoff),
         trace,

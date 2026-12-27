@@ -1121,8 +1121,8 @@ pub fn owner_settings_acl_command(path: &Path) -> SetupCommand {
     ])
 }
 
-/// `owner.json` の持ち主を管理者にする（持ち主は ACL を書き換えられるので、ほかの主体を持ち主にしない）。
-pub fn owner_settings_owner_command(path: &Path) -> SetupCommand {
+/// 秘密のファイルや置き場の持ち主を管理者にする（持ち主は ACL を書き換えられるので、ほかの主体を持ち主にしない）。
+pub fn administrators_owner_command(path: &Path) -> SetupCommand {
     icacls([
         path.display().to_string(),
         "/setowner".into(),
