@@ -389,6 +389,9 @@ mod st59_tests;
 mod st64_rejected_tests;
 #[cfg(test)]
 mod st64_tests;
+/// 本番の様子だけを見せる view の欄と権限（issue #620）。
+#[cfg(test)]
+mod status_views_tests;
 /// 位置から滞在を切り出す判定（ST16 / FR-76）。DB に触らない。
 pub mod stay;
 /// 滞在の作り直しと 1 日の並び（ST16 / FR-31 / FR-50）。

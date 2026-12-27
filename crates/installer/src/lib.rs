@@ -10,6 +10,7 @@ pub mod offsite;
 pub mod password;
 pub mod secrets;
 pub mod state;
+pub mod status_role;
 pub mod update_plan;
 pub use ashiato_offsite_key::OffsiteKey;
 
@@ -2156,7 +2157,14 @@ mod tests {
             ]
         );
         let grant = commands::temporary_write_acl_commands(&release, "S-1-5-21-admin");
-        assert_eq!(grant.len(), 8);
+        assert_eq!(grant.len(), 9);
+        // 設定のフォルダだけは、書く前に本人の読みを外す（issue #620）
+        let mut grant = grant;
+        let tighten = grant.remove(2).line();
+        assert!(tighten.contains(&format!(
+            r"::Replace('C:\ProgramData\ashiato\settings', [string[]]@('{}','S-1-5-32-544','S-1-5-18','S-1-5-21-admin'),",
+            commands::service_sid("ashiato-server")
+        )));
         for (commands, path) in grant
             .chunks(4)
             .zip(commands::temporary_write_paths(&release))
@@ -2199,9 +2207,14 @@ mod tests {
             assert_eq!(commands[3].args, ["/F", &path, "/A", "/R", "/D", "Y"]);
         }
         let remove = lines(&commands::remove_temporary_write_acl_commands(&release));
-        assert!(remove.contains("settings /reset"));
+        assert!(remove.contains(r"backups\pre-migrate /reset"));
         assert!(!remove.contains("S-1-5-21-admin"));
-        assert!(!remove.contains("S-1-5-32-544"));
+        // 設定のフォルダは、根（本人が読める）の形へ戻さない
+        assert!(!remove.contains(r"settings /reset"));
+        assert!(remove.contains(&format!(
+            r"::Replace('C:\ProgramData\ashiato\settings', [string[]]@('{}','S-1-5-32-544','S-1-5-18'),",
+            commands::service_sid("ashiato-server")
+        )));
     }
 
     #[test]

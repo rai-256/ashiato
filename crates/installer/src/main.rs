@@ -4,7 +4,7 @@ use ashiato_setup::commands::{self, SetupCommand};
 use ashiato_setup::update_plan::{self, VersionAction};
 use ashiato_setup::{
     backup_dir, backup_setup, console, db, install_guard, label_keys, layout, offsite, secrets,
-    state,
+    state, status_role,
 };
 use sha2::{Digest as _, Sha256};
 use std::fs;
@@ -872,13 +872,17 @@ fn run_backup_database_steps(
     use backup_setup::Step;
     let settings_path = commands::settings_path(layout);
     let mut password = String::new();
+    let mut status_password = String::new();
     // 途中で落ちたときは宣言の逆の順に片付く（一時の DB を止める → 一時の規則を消す → 一時の書きを外す）
     let mut database_write = None;
     let mut rules: Option<TemporaryRules> = None;
     let mut postmaster: Option<TemporaryPostmaster> = None;
     for step in backup_setup::steps() {
         match step {
-            Step::SavePassword => password = save_backup_password(&settings_path)?,
+            Step::SavePassword => {
+                password = save_backup_password(&settings_path)?;
+                status_password = save_status_password(layout, owner, trace)?;
+            }
             Step::StopServices => {
                 run(
                     &commands::stop_service_and_wait_command(layout.server_service),
@@ -904,6 +908,7 @@ fn run_backup_database_steps(
             Step::ApplyRole => {
                 let port = postmaster.as_ref().ok_or("一時の DB が起きていない")?.port;
                 apply_backup_role(layout, &password, port, trace)?;
+                apply_status_role(layout, &status_password, port, trace)?;
                 test_stop_after_backup_role(&settings_path)?;
             }
             Step::StopTemporaryDatabase => {
@@ -940,7 +945,70 @@ fn apply_backup_role(
     trace: bool,
 ) -> Result<(), String> {
     let command = backup_setup::role_command(layout, port);
-    let mut child = backup_setup::with_role_password_env(&command, password)
+    pipe_role_sql(
+        &command,
+        backup_setup::with_role_password_env(&command, password),
+        backup_setup::role_sql(),
+        "写しを取る役割を作れない",
+        trace,
+    )
+}
+
+/// 同じ入り方で、本番の様子だけを読む役割の SQL を流す（issue #620）。
+fn apply_status_role(
+    layout: &layout::Layout,
+    password: &str,
+    port: u16,
+    trace: bool,
+) -> Result<(), String> {
+    let command = status_role::role_command(layout, port);
+    let mut process = Command::new(&command.program);
+    process
+        .args(&command.args)
+        .env(status_role::PASSWORD_ENV, password)
+        .env_remove("PGPASSFILE");
+    pipe_role_sql(
+        &command,
+        process,
+        status_role::role_sql(),
+        "様子を読む役割を作れない",
+        trace,
+    )
+}
+
+/// 本番の様子だけを読む役割の合言葉を新しく作り、本人が読めるフォルダに書いて返す。ほかに使う者がいないので、
+/// 役割を整える回ごとに作り直す（書いた後・役割に当てる前に落ちた回も、走らせ直しで揃う）。
+fn save_status_password(
+    layout: &layout::Layout,
+    owner: &str,
+    trace: bool,
+) -> Result<String, String> {
+    let owner = if backup_dir::is_sid(owner) {
+        owner.to_owned()
+    } else {
+        owner_from_state_acl(layout)?
+    };
+    let exists = present(&status_role::directory(layout));
+    run(
+        &status_role::directory_command(layout, &owner, exists),
+        trace,
+    )?;
+    let password = secrets::new_role_password();
+    write_settings(
+        &status_role::settings_path(layout),
+        &status_role::settings_json(layout, &password),
+    )?;
+    Ok(password)
+}
+
+fn pipe_role_sql(
+    command: &SetupCommand,
+    mut process: Command,
+    sql: &str,
+    failure: &str,
+    trace: bool,
+) -> Result<(), String> {
+    let mut child = process
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
@@ -950,16 +1018,13 @@ fn apply_backup_role(
         .stdin
         .take()
         .ok_or_else(|| "psql の入力を開けない".to_owned())?
-        .write_all(backup_setup::role_sql().as_bytes())
+        .write_all(sql.as_bytes())
         .map_err(|error| format!("DB 役割 SQL を渡せない: {error}"))?;
     let output = child
         .wait_with_output()
         .map_err(|error| format!("psql が終わらない: {error}"))?;
     if !output.status.success() {
-        return Err(format!(
-            "写しを取る役割を作れない: {}",
-            output_tail(&output)
-        ));
+        return Err(format!("{failure}: {}", output_tail(&output)));
     }
     if trace {
         terminal_line(&format!("result=ok {} <stdin>", command.line()), false);
@@ -1317,24 +1382,38 @@ fn run_psql(
     layout: &layout::Layout,
     generated: &secrets::InstallSecrets,
     backup_password: &str,
+    status_password: &str,
     port: u16,
     trace: bool,
 ) -> Result<(), String> {
     // DB の管理者の合言葉は、入るときの値（initdb の値）と別の新しい乱数に置き直し、どこにも控えない。
     // initdb の値が漏れても、役割を作った後は使えない（以後の管理は repair の一時の sspi で行う。review R76）
     let admin_after = secrets::new_admin_password();
-    for (database, script) in [
-        ("postgres", commands::create_database_sql().as_bytes()),
+    let admin_before = &generated.admin_password;
+    for (database, admin_password, script) in [
+        (
+            "postgres",
+            admin_before,
+            commands::create_database_sql().as_bytes(),
+        ),
         // 写しを取る役割。管理者の合言葉を置き直す前に流す（ST30 D25（仮））
-        ("postgres", backup_setup::role_sql().as_bytes()),
+        (
+            "postgres",
+            admin_before,
+            backup_setup::role_sql().as_bytes(),
+        ),
         (
             "ashiato",
+            admin_before,
             include_bytes!("../../../tools/db-roles.sql").as_slice(),
         ),
+        // サーバの役割の権限にも触れるので、上の後に流す。管理者の合言葉は、もう置き直した値
+        ("ashiato", &admin_after, status_role::role_sql().as_bytes()),
     ] {
         let command = commands::psql_command(layout, "127.0.0.1", port, database);
         let mut child = backup_setup::with_role_password_env(&command, backup_password)
-            .env("PGPASSWORD", &generated.admin_password)
+            .env("PGPASSWORD", admin_password)
+            .env(status_role::PASSWORD_ENV, status_password)
             .env("ADMIN_PW", &admin_after)
             .env("OWNER_PW", &generated.owner_password)
             .env("APP_PW", &generated.app_password)
@@ -3099,7 +3178,15 @@ fn install(
     // (7) 役割
     if init_database {
         let backup_password = save_backup_password(&settings_path)?;
-        run_psql(layout, &generated, &backup_password, layout.db_port, trace)?;
+        let status_password = save_status_password(layout, &owner, trace)?;
+        run_psql(
+            layout,
+            &generated,
+            &backup_password,
+            &status_password,
+            layout.db_port,
+            trace,
+        )?;
         fs::write(&roles_marker, b"ok")
             .map_err(|error| format!("役割の完了記録を書けない: {error}"))?;
         db::remove_pwfile(&initdb_marker)
@@ -3809,10 +3896,12 @@ fn repair_rewrite(
     let rules = TemporaryRules::write(layout, &ident_bytes)?;
     // ここから先で落ちても、一時の DB（上がった利用者を信じる接続規則で動く）を残さない（review R52）
     let temporary_postmaster = rules.start(layout, trace)?;
+    let status_password = save_status_password(layout, &owner, trace)?;
     run_psql(
         layout,
         &generated,
         backup_password,
+        &status_password,
         temporary_postmaster.port,
         trace,
     )?;

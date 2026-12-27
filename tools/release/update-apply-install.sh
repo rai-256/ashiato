@@ -7,6 +7,7 @@ trap 'rc_err=$?; [[ $- != *e* ]] || echo "NG: 予期しない失敗（行 $LINEN
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 . "$root/tools/release/test-label-env.sh"
+. "$root/tools/release/least-privilege-check.sh"
 # 走っている Scenario の置き場（落ちたときに出力と観測の末尾を出す。$work は終わりに消える）
 current_scenario_work=''
 die() {
@@ -770,6 +771,11 @@ run_scenario() {
   [[ -z "$retry_output" ]] || append_install_output "$retry_output" "$trace"
   append_install_output "$output" "$trace"
   assert_scenario_result "$name" "$output" "$trace" "$rc" "$old_version" "$new_version"
+  # issue #620: 更新が通った後も、落ちて前の版へ戻した後も、設定のフォルダを開ける人は増えない
+  case "$name" in
+    '更新しても、秘密と設定と画面の合言葉は変わらない' | '更新の移行が落ちると、退避から DB を戻し、前の版のサーバが起きる')
+      lp_assert_settings_closed "$name" ;;
+  esac
   echo "== Scenario: $name"
   drop_scenario_extracts "$work"
 }

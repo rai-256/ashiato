@@ -58,7 +58,7 @@
 
    閉じたことは `icacls "E:\ashiato-media"` で確かめます。出てくるのが上の 3 つだけ（`Users` や `Authenticated Users` が無い）なら閉じています。
 
-5. `C:\ProgramData\ashiato\settings\server.json` に `ASHIATO_MEDIA_DIR` を書きます（ほかの鍵は変えません）。
+5. `C:\ProgramData\ashiato\settings\server.json` に `ASHIATO_MEDIA_DIR` を書きます（ほかの鍵は変えません）。設定のフォルダは管理者とサーバのサービスだけが開けるので、同じ管理者の PowerShell から `notepad "C:\ProgramData\ashiato\settings\server.json"` で開きます。
 
    ```json
    "ASHIATO_MEDIA_DIR": "E:\\ashiato-media"

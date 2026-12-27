@@ -635,7 +635,7 @@ pub fn take_updater_ownership_command(layout: &Layout) -> SetupCommand {
 /// （持ち主がサービスのアカウントのファイルへは ACL の変更が届かない）。
 pub fn temporary_write_paths(layout: &Layout) -> [String; 2] {
     [
-        format!(r"{}\settings", layout.state_dir),
+        settings_directory(layout),
         format!(r"{}\backups\pre-migrate", layout.state_dir),
     ]
 }
@@ -769,6 +769,10 @@ public static class AshiatoRestorePrivilege {{
       if (!CreateDirectory(path, ref attributes)) throw new Win32Exception(Marshal.GetLastWin32Error());
     }} finally {{ LocalFree(descriptor); }}
   }}
+  public static void CreatePrivileged(string path, string sddl) {{
+    Enable("SeBackupPrivilege"); Enable("SeRestorePrivilege");
+    Create(path, sddl);
+  }}
   public static string Describe(string path) {{
     IntPtr handle = Open(path, READ_CONTROL, 0);
     IntPtr descriptor = IntPtr.Zero, dacl = IntPtr.Zero, text = IntPtr.Zero;
@@ -802,6 +806,84 @@ public static class AshiatoRestorePrivilege {{
     ))
 }
 
+pub const ADMINISTRATORS: &str = "S-1-5-32-544";
+pub const SYSTEM: &str = "S-1-5-18";
+/// 子のファイルとフォルダへ継ぐ（`OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE`）。
+pub(crate) const INHERIT: u32 = 1 | 2;
+const MODIFY: u32 = 0x0013_01BF;
+const FULL_CONTROL: u32 = 0x001F_01FF;
+
+/// 主体・権限・子への継ぎ方。
+pub(crate) type AclEntry = (String, u32, u32);
+
+pub(crate) fn administrators_entry() -> AclEntry {
+    (ADMINISTRATORS.to_owned(), FULL_CONTROL, INHERIT)
+}
+
+pub(crate) fn system_entry() -> AclEntry {
+    (SYSTEM.to_owned(), FULL_CONTROL, INHERIT)
+}
+
+/// フォルダの受け継ぎを切り、項目を `entries` だけに 1 回で替える命令（`Replace`。途中の広い形ができない）。
+/// 主体は SID のまま渡すので、サービスを登録していない間（消した後の入れ直し）でも通る。
+pub(crate) fn replace_acl_command(
+    path: &str,
+    entries: &[AclEntry],
+    trusted_owners: &[&str],
+) -> SetupCommand {
+    let list =
+        |item: fn(&AclEntry) -> String| entries.iter().map(item).collect::<Vec<_>>().join(",");
+    privileged_acl_script(&format!(
+        "[AshiatoRestorePrivilege]::Replace({}, [string[]]@({}), [uint32[]]@({}), [uint32[]]@({}), [string[]]@({}))",
+        crate::backup_dir::quoted(path),
+        list(|(sid, _, _)| crate::backup_dir::quoted(sid)),
+        list(|(_, mask, _)| mask.to_string()),
+        list(|(_, _, inherit)| inherit.to_string()),
+        trusted_owners
+            .iter()
+            .map(|sid| crate::backup_dir::quoted(sid))
+            .collect::<Vec<_>>()
+            .join(","),
+    ))
+}
+
+/// 無いフォルダを、持ち主は管理者・受け継がない・`entries` だけの形で作る命令。親に作る権限が無くても
+/// restore 特権で作る（親の権限は変えない）。項目はどれも子へ継ぐ。
+pub(crate) fn create_directory_command(path: &str, entries: &[AclEntry]) -> SetupCommand {
+    let entries = entries
+        .iter()
+        .map(|(sid, mask, _)| format!("(A;OICI;0x{mask:x};;;{sid})"))
+        .collect::<Vec<_>>()
+        .concat();
+    privileged_acl_script(&format!(
+        "[AshiatoRestorePrivilege]::CreatePrivileged({}, {})",
+        crate::backup_dir::quoted(path),
+        crate::backup_dir::quoted(&format!("O:BAD:P{entries}"))
+    ))
+}
+
+fn settings_directory(layout: &Layout) -> String {
+    format!(r"{}\settings", layout.state_dir)
+}
+
+/// 設定のフォルダを、サーバのサービスの書きと管理者・SYSTEM だけにする命令（issue #620。本人の普段の権限では
+/// 開けない）。`server.json` はサーバも同じフォルダに書き直すので、ファイルでなくフォルダの権限で絞る。
+/// `writer` は、書く段の間だけ書きを足すインストーラの利用者。
+fn settings_directory_acl_command(layout: &Layout, writer: Option<&str>) -> SetupCommand {
+    let service = service_sid(layout.server_service);
+    let mut entries = vec![
+        (service.clone(), MODIFY, INHERIT),
+        administrators_entry(),
+        system_entry(),
+    ];
+    entries.extend(writer.map(|sid| (sid.to_owned(), MODIFY, INHERIT)));
+    replace_acl_command(
+        &settings_directory(layout),
+        &entries,
+        &[ADMINISTRATORS, SYSTEM, &service],
+    )
+}
+
 /// 一時の書き（M・子へ継ぐ）を特権で足す。
 fn restore_privileged_grant_command(path: String, sid: &str) -> SetupCommand {
     // MODIFY・GRANT_ACCESS・OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE
@@ -827,7 +909,10 @@ pub fn temporary_write_acl_commands(layout: &Layout, sid: &str) -> Vec<SetupComm
     temporary_write_paths(layout)
         .into_iter()
         .flat_map(|path| {
-            [
+            // 設定のフォルダは、書く前に本人の読みを外す（初回の秘密を、絞った後に書く。前の版の形もここで替わる）
+            let tighten = (path == settings_directory(layout))
+                .then(|| settings_directory_acl_command(layout, Some(sid)));
+            let [grant, own, rest @ ..] = [
                 // 既存の状態では本人だけが ACL に載る。管理者 B が所有者になっても、暗黙の
                 // WRITE_DAC に頼る `icacls /grant` は終了コード 5 になった（run 42153449016）。
                 // 最初の一時 ACL は管理者の SeRestorePrivilege で付ける。これで親を読めるので、
@@ -862,16 +947,34 @@ pub fn temporary_write_acl_commands(layout: &Layout, sid: &str) -> Vec<SetupComm
                         "Y".to_owned(),
                     ],
                 ),
-            ]
+            ];
+            [grant, own].into_iter().chain(tighten).chain(rest)
         })
         .collect()
 }
 
-/// 一時の書きを外す。根から受け継ぐ形だけに戻す。
+/// 一時の書きを外す。設定のフォルダは絞った形に、移行の前の退避は根から受け継ぐ形に戻す。
+/// 前の回が残した項目も、ここで無くなる。
 pub fn remove_temporary_write_acl_commands(layout: &Layout) -> Vec<SetupCommand> {
     temporary_write_paths(layout)
         .into_iter()
-        .map(|path| icacls([path, "/reset".into()]))
+        .flat_map(|path| {
+            if path == settings_directory(layout) {
+                vec![
+                    settings_directory_acl_command(layout, None),
+                    // 中のファイルが受け継いだ項目も今の形にそろえる（`owner.json` は受け継がないので変わらない）
+                    icacls([
+                        path,
+                        "/inheritance:r".into(),
+                        "/grant:r".into(),
+                        format!("*{ADMINISTRATORS}:(OI)(CI)F"),
+                        format!("*{SYSTEM}:(OI)(CI)F"),
+                    ]),
+                ]
+            } else {
+                vec![icacls([path, "/reset".into()])]
+            }
+        })
         .collect()
 }
 
@@ -990,7 +1093,7 @@ pub fn owner_settings_path(layout: &Layout) -> PathBuf {
 
 /// 置いた `owner.json` の継承を切り、管理者（`S-1-5-32-544`）と SYSTEM（`S-1-5-18`）だけを明示の項目にする。
 /// 書きかけの置き場から受け継いだ項目のまま置くと、設定の置き場の ACL を変えたとき（一時の書きの `/reset`）に
-/// 設定の置き場の形（サーバのアカウントの書きと本人の読み）を受け継ぎ直す。
+/// 設定の置き場の形（サーバのアカウントの書き）を受け継ぎ直す。
 pub fn owner_settings_acl_command(path: &Path) -> SetupCommand {
     icacls([
         path.display().to_string(),

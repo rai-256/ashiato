@@ -17,6 +17,7 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 . "$root/tools/release/check-ng-observations.sh"
 # 試験の zip の公開鍵と署名ファイル（ST64 D8。正式版の系統の入った PC へ入れ直す回はラベルの守りを通る）
 . "$root/tools/release/test-label-env.sh"
+. "$root/tools/release/least-privilege-check.sh"
 trap 'rc_err=$?; [[ $- != *e* ]] || ng_report "予期しない失敗（行 $LINENO・rc=$rc_err）: $BASH_COMMAND"' ERR
 usage() { echo "使い方: $0 <配る zip> <試験の旧 zip> <試験の新 zip> | --leave-offsite-key <試験の zip> | --self-test | --list" >&2; exit 2; }
 
@@ -99,6 +100,7 @@ SEEN_PASSWORDS=()
 ng_secret_values() {
   printf '%s\n' "$SCREEN_PASSWORD" "${SEEN_PASSWORDS[@]}"
   ng_settings_secrets "$SETTINGS" "$OWNER_SETTINGS" || return 1
+  lp_secret_values || return 1
   [[ ! -e "$SETTINGS" ]] || ng_read_secrets_py "$SETTINGS" "$BACKUP_KEY"
 }
 ng_inputs() {
@@ -501,7 +503,7 @@ with_settings_write() {
   me="$(windows_whoami /user /fo csv /nh | tr -d '\r' | grep -Eo 'S-1-[0-9-]+' | awk -v n=1 'NR<=n')"
   icacls.exe "$(win "$STATE/settings")" /grant "*$me:(OI)(CI)M" /L >/dev/null
   "$@" || rc=$?
-  icacls.exe "$(win "$STATE/settings")" /reset /L >/dev/null
+  icacls.exe "$(win "$STATE/settings")" /remove:g "*$me" /L >/dev/null
   return "$rc"
 }
 set_setting() { # 鍵 値
@@ -624,6 +626,7 @@ send_records() {
 
 # 「前の版」の zip は同じ commit から版番号だけを替えて組むので、ST30 の整えを含む。入れた後に、ST30 より前の
 # インストールの形（要約の設定・写しの役割・設定の合言葉・組の置き場が無い）へ戻す
+status_role_count() { app_sql "SELECT count(*) FROM pg_roles WHERE rolname = 'ashiato_status'"; }
 make_pre_st30() {
   local conf="$STATE/db/17/postgresql.conf" hba="$STATE/db/17/pg_hba.conf" file
   stop_service ashiato-server
@@ -641,10 +644,18 @@ make_pre_st30() {
   wait_database
   PGPASSFILE=NUL "$(psql_bin)" -X -q -w -v ON_ERROR_STOP=1 -h 127.0.0.1 -p "$DB_PORT" -U ashiato -d postgres \
     -c 'DROP ROLE ashiato_backup' || die '前の版の形にするための役割の削除に失敗'
+  # issue #620 より前の形: 様子だけを読む役割と集計が無く、設定のフォルダは根（本人が読める）を受け継ぐ
+  PGPASSFILE=NUL "$(psql_bin)" -X -q -w -v ON_ERROR_STOP=1 -h 127.0.0.1 -p "$DB_PORT" -U ashiato -d ashiato \
+    -c 'DROP OWNED BY ashiato_status; DROP ROLE ashiato_status; DROP SCHEMA status CASCADE' \
+    -c "DELETE FROM migration_ledger.applied WHERE name = '202612271200_status_views'" \
+    -c 'GRANT TEMPORARY ON DATABASE ashiato TO PUBLIC; GRANT EXECUTE ON FUNCTION lo_creat(integer), lo_create(oid), lo_from_bytea(oid, bytea) TO PUBLIC' ||
+    die '前の版の形にするための、様子を読む役割の削除に失敗'
   stop_service ashiato-db
   cat "$WORK/pg_hba.saved" >"$hba"
   for file in "$conf" "$hba"; do icacls.exe "$(win "$file")" /reset /L >/dev/null; done
   with_settings_write delete_setting "$BACKUP_KEY"
+  rm -rf "$LP_STATE/status-reader"
+  icacls.exe "$(win "$STATE/settings")" /reset /L >/dev/null
   takeown.exe /F "$(win "$SETS")" /A /R /D Y >/dev/null
   icacls.exe "$(win "$SETS")" /grant '*S-1-5-32-544:(OI)(CI)F' /T /C /L >/dev/null
   rm -rf "$SETS"
@@ -662,6 +673,9 @@ assert_pre_st30() {
   assert_equal "$(backup_role_count)" 0 '前の版の写しを取る役割の数'
   assert_no_setting_password '前の版'
   [[ ! -e "$SETS" ]] || die '前の版に組の置き場がある'
+  [[ ! -e "$LP_READER" ]] || die '前の版に、様子を読む接続のファイルがある'
+  [[ "$(lp_acl_shape "$STATE/settings")" == inherits* ]] || die '前の版の設定のフォルダが根を受け継いでいない'
+  assert_equal "$(status_role_count)" 0 '前の版の様子を読む役割の数'
   assert_scram_only "$(cat "$STATE/db/17/pg_hba.conf")"
 }
 
@@ -732,6 +746,10 @@ check_update_unrepresentable() {
   assert_equal "$(backup_role_count)" 0 '飛ばした更新の後の写しを取る役割の数'
   assert_equal "$(marker_count "$(db_conf)")" 0 '飛ばした更新の後の postgresql.conf の印の数'
   assert_no_setting_password '飛ばした更新の後'
+  # 様子を読む役割も同じ段で飛ばす（役割もファイルも作らない）。設定のフォルダは、飛ばした回でも絞る
+  assert_equal "$(status_role_count)" 0 '飛ばした更新の後の様子を読む役割の数'
+  [[ ! -e "$LP_READER" ]] || die '飛ばした更新の後に、様子を読む接続のファイルがある'
+  lp_assert_settings_closed '飛ばした更新の後'
   for file in repair.pg_hba.conf repair.pg_ident.conf repair-db.log; do
     [[ ! -e "$STATE/settings/$file" ]] || die "飛ばした更新の後に一時のファイルがある: $file"
   done
@@ -742,6 +760,7 @@ check_update_unrepresentable() {
   assert_backup_role "$(backup_role_row)"
   assert_replication_works
   assert_passwords_not_logged '名前を表せない更新の出力とログ' "$update_out" "$rerun_out"
+  lp_assert_status_role '飛ばした更新の後の走らせ直し' "$(windows_whoami /user /fo csv /nh | tr -d '\r' | grep -Eo 'S-1-[0-9-]+' | awk -v n=1 'NR<=n')" "$update_out" "$rerun_out"
 }
 
 check_update() {
@@ -766,6 +785,10 @@ check_update() {
   assert_equal "$(marker_count "$(db_conf)")" 1 '更新の後の postgresql.conf の印の数'
   assert_backup_role "$(backup_role_row)"
   assert_replication_works
+
+  # issue #620: 前の版からの更新でも、設定のフォルダが絞られ、様子を読む役割ができる
+  lp_assert_settings_closed '前の版からの更新の後'
+  lp_assert_status_role '前の版からの更新の後' "$(windows_whoami /user /fo csv /nh | tr -d '\r' | grep -Eo 'S-1-[0-9-]+' | awk -v n=1 'NR<=n')" "$update_out"
 
   echo '== Scenario: ST30 より前のインストールを更新しても、記録は変わらない'
   assert_equal "$(records_fingerprint)" "$before" '更新の後の記録の件数と指紋'
