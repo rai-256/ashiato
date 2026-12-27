@@ -601,7 +601,7 @@ fn restore_and_open(
     let squeezed = AtomicBool::new(false);
     let measured = Mutex::new(std::time::Instant::now()); // wall-clock-ok: 測る間（戻らない時計）だけ
     let out = dir.join("out");
-    let restored = restic.restore(&snapshot, &out, || {
+    let crowded = || {
         let mut last = measured
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -612,8 +612,8 @@ fn restore_and_open(
             }
         }
         squeezed.load(Ordering::SeqCst)
-    });
-    if let Err(error) = restored {
+    };
+    if let Err(error) = restic.restore(&snapshot, &out, crowded) {
         return Err(if squeezed.load(Ordering::SeqCst) {
             short_of_space(free())
         } else {
@@ -625,7 +625,16 @@ fn restore_and_open(
     }
     let set = find_set(&out).ok_or(TrialFailureReason::Damaged)?;
     let manifest = check_set(&set).ok_or(TrialFailureReason::Damaged)?;
-    let records = open_database(config, &set.join(DB_SUBDIR), cancel)?;
+    let records = open_database(config, &set.join(DB_SUBDIR), || {
+        config.stop.is_requested() || cancel.load(Ordering::SeqCst) || crowded()
+    })
+    .map_err(|stop| {
+        if squeezed.load(Ordering::SeqCst) {
+            short_of_space(free())
+        } else {
+            stop
+        }
+    })?;
     Ok((manifest.taken_at, records))
 }
 
@@ -710,10 +719,13 @@ fn has_link(root: &Path) -> Option<bool> {
 }
 
 /// 取り出した DB を確かめ、1 人用の形で開いて記録を数える。
-fn open_database(config: &BackupConfig, db: &Path, cancel: &Arc<AtomicBool>) -> Result<u64, Stop> {
+fn open_database(
+    config: &BackupConfig,
+    db: &Path,
+    stopped: impl Fn() -> bool + Copy,
+) -> Result<u64, Stop> {
     use crate::spawn::{command, Executable};
     let failed = |_| Stop::from(TrialFailureReason::Failed);
-    let stopped = || config.stop.is_requested() || cancel.load(Ordering::SeqCst);
     let mut verify = command(Executable::PgVerifybackup, &config.pg_verifybackup)
         .map_err(|_| TrialFailureReason::Failed)?;
     verify.arg(db).env_remove("PGPASSWORD");

@@ -494,7 +494,8 @@ fn try_lock_sender(
 ) -> Option<std::sync::MutexGuard<'_, crate::offsite::sender::Sender>> {
     match sender.try_lock() {
         Ok(sender) => Some(sender),
-        Err(std::sync::TryLockError::Poisoned(_)) => Some(lock_sender(sender)),
+        // `lock_sender` を呼び直すと、この誤りが持つ錠を同じスレッドで待って止まる
+        Err(std::sync::TryLockError::Poisoned(poisoned)) => Some(poisoned.into_inner()),
         Err(std::sync::TryLockError::WouldBlock) => None,
     }
 }
@@ -1363,6 +1364,30 @@ mod tests {
                 &mut failures,
             ),
             Decision::Wait(Wait::Unreadable)
+        );
+    }
+
+    /// 送り手を持ったまま落ちた後も、待たずに取れる。
+    #[tokio::test]
+    async fn try_lock_sender_survives_a_poisoned_lock() {
+        let site = crate::st30_tests::run::Site::new().await;
+        let sender = Arc::new(Mutex::new(
+            crate::offsite::sender::Sender::new(offsite_sender_config(&site.config())()).unwrap(),
+        ));
+        let broken = sender.clone();
+        let _ = std::thread::spawn(move || {
+            let _held = broken.lock().unwrap();
+            panic!("送り手を持ったまま落ちる");
+        })
+        .join();
+        assert!(sender.is_poisoned());
+        let (done, finished) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = done.send(try_lock_sender(&sender).is_some());
+        });
+        assert_eq!(
+            finished.recv_timeout(std::time::Duration::from_secs(10)),
+            Ok(true)
         );
     }
 
