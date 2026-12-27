@@ -644,10 +644,10 @@ make_pre_st30() {
   wait_database
   PGPASSFILE=NUL "$(psql_bin)" -X -q -w -v ON_ERROR_STOP=1 -h 127.0.0.1 -p "$DB_PORT" -U ashiato -d postgres \
     -c 'DROP ROLE ashiato_backup' || die '前の版の形にするための役割の削除に失敗'
-  # issue #620 より前の形: 様子だけを読む役割と集計が無く、設定のフォルダは根（本人が読める）を受け継ぐ
+  # issue #620 より前の形: 様子だけを読む役割が無く、設定のフォルダは根（本人が読める）を受け継ぐ。
+  # 集計の view は残す（この「前の版」は同じ commit の組み立てで、移行の記録が欠けるとサーバが起動を断る）
   PGPASSFILE=NUL "$(psql_bin)" -X -q -w -v ON_ERROR_STOP=1 -h 127.0.0.1 -p "$DB_PORT" -U ashiato -d ashiato \
-    -c 'DROP OWNED BY ashiato_status; DROP ROLE ashiato_status; DROP SCHEMA status CASCADE' \
-    -c "DELETE FROM migration_ledger.applied WHERE name = '202612271200_status_views'" \
+    -c 'DROP OWNED BY ashiato_status; DROP ROLE ashiato_status' \
     -c 'GRANT TEMPORARY ON DATABASE ashiato TO PUBLIC; GRANT EXECUTE ON FUNCTION lo_creat(integer), lo_create(oid), lo_from_bytea(oid, bytea) TO PUBLIC; GRANT CONNECT ON DATABASE postgres, template1 TO PUBLIC' ||
     die '前の版の形にするための、様子を読む役割の削除に失敗'
   stop_service ashiato-db
