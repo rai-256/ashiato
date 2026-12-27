@@ -46,6 +46,18 @@ lp_assert_settings_closed() {
   lp_assert_shape "$(lp_acl_shape "$LP_STATE/settings/server.json")" "$(lp_expected inherits 0 "${entries[@]}")" "$when: 設定のファイル"
 }
 
+# 前の版で、サーバが設定を書き直した後（画面で合言葉を変えた後など）の形にする: フォルダは根（本人が読める）を受け継ぎ、
+# server.json の持ち主はサーバのサービスで、管理者の項目が無い。持ち主を先に替える（根の形では管理者に替える権限が無い）
+lp_make_old_settings() {
+  local settings="${LP_STATE//\//\\}\\settings" shape
+  MSYS2_ARG_CONV_EXCL='*' icacls.exe "$settings\\server.json" /setowner "*$(lp_service_sid ashiato-server)" /L >/dev/null ||
+    die '設定のファイルの持ち主をサーバのサービスにできない'
+  MSYS2_ARG_CONV_EXCL='*' icacls.exe "$settings" /reset /L >/dev/null || die '設定のフォルダを前の版の形にできない'
+  shape="$(lp_acl_shape "$LP_STATE/settings/server.json")" || die '前の版の形にした設定のファイルの権限を読めない'
+  grep -Eq "^Allow S-1-5-21-[0-9-]+ $LP_READ " <<<"$shape" && ! grep -Fq " $LP_ADMINISTRATORS " <<<"$shape" ||
+    die "前の版の設定のファイルの形にならない"$'\n'"$shape"
+}
+
 lp_status_password() {
   lp_python -c 'import json,sys,urllib.parse; print(urllib.parse.unquote(urllib.parse.urlsplit(json.load(open(sys.argv[1],encoding="utf-8"))["DATABASE_STATUS_URL"]).password))' "$LP_READER" | tr -d '\r'
 }

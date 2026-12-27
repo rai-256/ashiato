@@ -1427,6 +1427,8 @@ check_installed_pc() {
   settings_sum="$(sha256sum <"$SETTINGS")"
   owner_sum="$(sha256sum <"$OWNER_SETTINGS")"
   db_oid="$(app_sql "select oid from pg_database where datname = 'ashiato'")"
+  # 前の版が残した形から始める（この走らせ直しは設定を書き直さないので、今あるファイルの権限が替わるかが見える）
+  lp_make_old_settings
   install_with '' install >"$out" 2>&1 || { cat "$out" >&2; die '走らせ直しが失敗'; }
   [[ "$(sha256sum <"$SETTINGS")" == "$settings_sum" ]] || die '走らせ直しで設定が変わった'
   [[ "$(sha256sum <"$OWNER_SETTINGS")" == "$owner_sum" ]] || die '走らせ直しで所有者の設定が変わった'

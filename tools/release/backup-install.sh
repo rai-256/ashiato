@@ -655,9 +655,7 @@ make_pre_st30() {
   for file in "$conf" "$hba"; do icacls.exe "$(win "$file")" /reset /L >/dev/null; done
   with_settings_write delete_setting "$BACKUP_KEY"
   rm -rf "$LP_STATE/status-reader"
-  icacls.exe "$(win "$STATE/settings")" /reset /L >/dev/null
-  # 画面で合言葉を変えた後の形: サーバが書き直した設定のファイルは、持ち主がサーバのサービスで、管理者の項目が無い
-  icacls.exe "$(win "$SETTINGS")" /setowner "*$(lp_service_sid ashiato-server)" /L >/dev/null || die '設定のファイルの持ち主をサーバのサービスにできない'
+  lp_make_old_settings
   takeown.exe /F "$(win "$SETS")" /A /R /D Y >/dev/null
   icacls.exe "$(win "$SETS")" /grant '*S-1-5-32-544:(OI)(CI)F' /T /C /L >/dev/null
   rm -rf "$SETS"
@@ -677,7 +675,6 @@ assert_pre_st30() {
   [[ ! -e "$SETS" ]] || die '前の版に組の置き場がある'
   [[ ! -e "$LP_READER" ]] || die '前の版に、様子を読む接続のファイルがある'
   [[ "$(lp_acl_shape "$STATE/settings")" == inherits* ]] || die '前の版の設定のフォルダが根を受け継いでいない'
-  grep -Fq "$(windows_whoami /user /fo csv /nh | tr -d '\r' | grep -Eo 'S-1-[0-9-]+' | awk -v n=1 'NR<=n') $LP_READ " <<<"$(lp_acl_shape "$SETTINGS")" || die '前の版の設定のファイルを本人が読める形でない'
   assert_equal "$(status_role_count)" 0 '前の版の様子を読む役割の数'
   assert_scram_only "$(cat "$STATE/db/17/pg_hba.conf")"
 }
