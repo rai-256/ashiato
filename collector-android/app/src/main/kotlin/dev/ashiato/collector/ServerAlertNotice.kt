@@ -104,6 +104,8 @@ class ServerAlertNotice(private val prefs: SharedPreferences) {
                     storageLevel == StorageLevel.BACKUP_STOPPED &&
                         it.kind == ServerAlertKind.STALE.wire
                 }
+                // 原本の種類は、上の「ほかは backup」では見ない。領域の合う物だけを足す
+                .filterNot { it.kind.startsWith("originals_") }
                 .plus(all.filter(::isOriginals))
             if (known.isEmpty()) {
                 return ServerAlertNoticeDecision(
