@@ -1,6 +1,6 @@
 # バックアップの組から手で戻す
 
-毎日と毎週のバックアップ（ST30）の組から、DB・原本の置き場・書庫の写しの置き場を、その組を取った時点の中身に戻す手順です。戻す命令と戻す練習（ST32）ができるまでは、この手順を手で打ちます。DB の組み直し（`pg_combinebackup`）と原本・書庫の写しの組み直し（`tools/backup-restore-files.sh`）は機械で確かめますが、Windows の権限の付け外しを含む通しの手順は、本物の Windows ではまだ確かめていません。
+毎日と毎週のバックアップ（ST30）の組から、DB・原本の置き場・書庫の写しの置き場を、その組を取った時点の中身に戻す手順です。戻す命令ができるまでは、この手順を手で打ちます。**拠点外の写しから戻せるかどうかだけなら、画面の設定の「バックアップ」の「戻せるか試す」で確かめられます**（いまの記録には触りません）。DB の組み直し（`pg_combinebackup`）と原本・書庫の写しの組み直し（`tools/backup-restore-files.sh`）は機械で確かめますが、Windows の権限の付け外しを含む通しの手順は、本物の Windows ではまだ確かめていません。
 
 ## 戻る前に知ること
 
@@ -47,7 +47,7 @@ $db = (Get-ChildItem $out -Recurse -Filter backup_manifest | Select-Object -Firs
 & "$app\pgsql\bin\pg_verifybackup.exe" $db
 ```
 
-`backup successfully verified` と出れば、DB の写しは揃っています。この取り出しと確かめは、Linux の `restic`・`rest-server`・PostgreSQL 17 と偽データで確かめました（2026-12-27）。Windows ではまだ確かめていません。
+`backup successfully verified` と出れば、DB の写しは揃っています。この取り出しと確かめは、Linux の `restic`・`rest-server`・PostgreSQL 17 と偽データで確かめました（2026-12-27）。Windows では、同じ道具と同じ引数を CI の Windows のサービスから走らせて確かめています（画面の「戻せるか試す」の試験）。ここに書いた PowerShell の命令そのものは、Windows ではまだ打っていません。
 
 状態 API に `repo_mismatch` が出ているときは、`docs/install.md` の「紙に書くもの」の手順で原因を見分けます。元の保管庫が見えない間に `offsite-repo new` を走らせた後でなければ、サーバの鍵が保管庫を作った紙と違います。そのときは保管庫を作り直さず、保管庫を作った紙を `offsite-key enter` で入れ直します。
 
