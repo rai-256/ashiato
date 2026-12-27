@@ -79,7 +79,8 @@ def classify(pr: dict) -> dict:
     state, note = checks(pr)
     me = waiting_on_me(pr["body"])
     session = re.search(r"https://claude\.ai/code/session_[A-Za-z0-9]+", pr["body"] or "")
-    item = {**pr, "note": note, "session": session.group(0) if session else None, "ask": "", "mine": True}
+    item = {**pr, "note": note, "session": session.group(0) if session else None, "ask": "", "mine": True,
+            "ready": state == "green" and pr["mergeable"] == "MERGEABLE" and not pr["isDraft"]}
     if me:
         return {**item, "badge": "答える", "ask": me}
     if state == "red":
@@ -88,7 +89,7 @@ def classify(pr: dict) -> dict:
         return {**item, "badge": "衝突", "mine": False, "prompt": f"harness3 の PR #{pr['number']} が main と衝突しています。解いてください。"}
     if pr["isDraft"]:
         return {**item, "badge": "作っている", "mine": False, "prompt": f"harness3 の PR #{pr['number']} の続きを進めてください。PR の本文と枝を読んでから始めてください。"}
-    if state == "green" and pr["mergeable"] == "MERGEABLE":
+    if item["ready"]:
         return {**item, "badge": "マージできる"}
     if state == "green":
         return {**item, "badge": "衝突を確認中", "mine": False}
@@ -127,7 +128,7 @@ def local_only(merged: set[str]) -> list[dict]:
 
 
 def sessions() -> list[dict]:
-    """この PC で動いている Claude の会話 [{name, url, busy}]。name は管理盤から始めた物だけ（題名は後で変わるので、起動の引数で見分ける）。"""
+    """この PC で動いている Claude の会話 [{name, url, busy, shell}]。shell は、話し終えて裏の命令（CI の見張りなど）を待っている状態で、これも作業中。name は管理盤から始めた物だけ（題名は後で変わるので、起動の引数で見分ける）。"""
     out = []
     for f in SESSIONS.glob("*.json"):
         try:
@@ -139,15 +140,17 @@ def sessions() -> list[dict]:
             continue
         name = args[args.index("--remote-control") + 1] if "--remote-control" in args[:-1] else ""
         bridge = str(d.get("bridgeSessionId") or "")
-        out.append({"name": name if name.startswith("h3-") else "", "busy": d.get("status") == "busy",
+        out.append({"name": name if name.startswith("h3-") else "", "busy": d.get("status") in ("busy", "shell"), "shell": d.get("status") == "shell",
                     "url": f"https://claude.ai/code/{bridge}" if re.fullmatch(r"session_\w+", bridge) else ""})
     return sorted(out, key=lambda s: s["name"])
 
 
 def settle(prs: list[dict], live: list[dict]) -> list[dict]:
     """会話がまだ作業中の PR は、本人待ちが書いてあっても本人の番にしない（後で聞く事を先に書いてあるだけ）。"""
-    busy = {s["url"] for s in live if s["busy"] and s["url"]} | {s["name"] for s in live if s["busy"] and s["name"]}
-    return [{**p, "badge": "作業中", "mine": False, "working": True} if p["session"] in busy or f"h3-pr{p['number']}" in busy else p for p in prs]
+    def working(p: dict) -> bool:   # マージできる PR は、裏の命令が残っているだけなら隠さない（消し忘れで出なくなるのを防ぐ）
+        return any(s["busy"] and not (s.get("shell") and p["ready"])
+                   and ((s["url"] and s["url"] == p["session"]) or s["name"] == f"h3-pr{p['number']}") for s in live)
+    return [{**p, "badge": "作業中", "mine": False, "working": True} if working(p) else p for p in prs]
 
 
 def request_for(kind: str, number: str, d: dict) -> tuple[str, str]:
@@ -428,10 +431,13 @@ def self_test() -> None:
         raise AssertionError(bad)
     talk = {"name": "h3-2", "url": "https://claude.ai/code/session_1", "busy": True}
     asking = {**data, "prs": [classify(pr("## 本人待ち\n取り込み" + sign, draft=True))]}
+    ready = {**data, "prs": [classify(pr("## 本人待ち\n取り込み" + sign, runs=green))]}
+    watching = {**talk, "name": "", "shell": True}
     empty = "いま待っている物はありません。"
     for d, live, yours in ((data | {"prs": []}, [talk], False), (data | {"prs": []}, [{**talk, "busy": False}], True),
                            (asking, [], True), (asking, [{**talk, "name": ""}], False), (asking, [{**talk, "name": "", "busy": False}], True),
-                           (asking, [{"name": "h3-pr1", "url": "", "busy": True}], False)):
+                           (asking, [{"name": "h3-pr1", "url": "", "busy": True}], False),
+                           (asking, [watching], False), (ready, [watching], True), (ready, [{**watching, "shell": False}], False)):
         shown = render(d, live=live)
         assert (empty not in shown) == yours, ("あなたの番の出し分け", live)
         assert ('name="n" value="2"' in shown) == (not any(s["name"] == "h3-2" for s in live)), "会話中の題を候補にも出している"
