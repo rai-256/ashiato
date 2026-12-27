@@ -56,10 +56,6 @@ id = "GHSA-563q-j3cm-6jxm"
 ignoreUntil = "2027-02-06"
 reason = "届かない: 携帯の組み立ての道具と計測テストの実行基盤の試験専用"
 [[IgnoredVulns]]
-id = "GHSA-574f-3g2m-x479"
-ignoreUntil = "2027-02-06"
-reason = "届かない: 携帯の組み立ての道具と単体試験の試験専用"
-[[IgnoredVulns]]
 id = "GHSA-57rv-r2g8-2cj3"
 ignoreUntil = "2027-02-06"
 reason = "届かない: 携帯の組み立ての道具と計測テストの実行基盤の試験専用"
@@ -108,17 +104,9 @@ id = "GHSA-93wv-jw9v-4972"
 ignoreUntil = "2027-02-06"
 reason = "届かない: 携帯の組み立ての道具と計測テストの実行基盤の試験専用"
 [[IgnoredVulns]]
-id = "GHSA-9pwp-9qqc-pr26"
-ignoreUntil = "2027-02-06"
-reason = "届かない: 携帯の組み立ての道具と単体試験の試験専用"
-[[IgnoredVulns]]
 id = "GHSA-c2gf-v879-257j"
 ignoreUntil = "2027-02-06"
 reason = "届かない: 携帯の組み立ての道具と計測テストの実行基盤の試験専用"
-[[IgnoredVulns]]
-id = "GHSA-c3fc-8qff-9hwx"
-ignoreUntil = "2027-02-06"
-reason = "届かない: 携帯の組み立ての道具と単体試験の試験専用"
 [[IgnoredVulns]]
 id = "GHSA-c4c3-7fpv-j4q5"
 ignoreUntil = "2027-02-06"
@@ -168,10 +156,6 @@ id = "GHSA-mvh2-crg5-v77c"
 ignoreUntil = "2027-02-06"
 reason = "届かない: 携帯の組み立ての道具と計測テストの実行基盤の試験専用"
 [[IgnoredVulns]]
-id = "GHSA-p93r-85wp-75v3"
-ignoreUntil = "2027-02-06"
-reason = "届かない: 携帯の組み立ての道具と単体試験の試験専用"
-[[IgnoredVulns]]
 id = "GHSA-prj3-ccx8-p6x4"
 ignoreUntil = "2027-02-06"
 reason = "届かない: 携帯の組み立ての道具と計測テストの実行基盤の試験専用"
@@ -183,10 +167,6 @@ reason = "届かない: 携帯の組み立ての道具と計測テストの実�
 id = "GHSA-q4f6-jm68-57ww"
 ignoreUntil = "2027-02-06"
 reason = "届かない: 携帯の組み立ての道具と計測テストの実行基盤の試験専用"
-[[IgnoredVulns]]
-id = "GHSA-qp49-qgx5-5m26"
-ignoreUntil = "2027-02-06"
-reason = "届かない: 携帯の組み立ての道具と単体試験の試験専用"
 [[IgnoredVulns]]
 id = "GHSA-qxg6-89mg-rqv8"
 ignoreUntil = "2027-02-06"
@@ -203,10 +183,6 @@ reason = "届かない: 携帯の組み立ての道具と計測テストの実�
 id = "GHSA-w9fj-cfpg-grvv"
 ignoreUntil = "2027-02-06"
 reason = "届かない: 携帯の組み立ての道具と計測テストの実行基盤の試験専用"
-[[IgnoredVulns]]
-id = "GHSA-wg6q-6289-32hp"
-ignoreUntil = "2027-02-06"
-reason = "届かない: 携帯の組み立ての道具専用"
 [[IgnoredVulns]]
 id = "GHSA-x4gw-5cx5-pgmh"
 ignoreUntil = "2027-02-06"
@@ -241,10 +217,6 @@ ignoreUntil = "2027-02-06"
 reason = "届かない: 携帯の計測テストの実行基盤の試験専用"
 [[IgnoredVulns]]
 id = "GHSA-ccrj-gw8r-854m"
-ignoreUntil = "2027-02-06"
-reason = "届かない: 携帯の組み立ての道具専用"
-[[IgnoredVulns]]
-id = "GHSA-cj8j-37rh-8475"
 ignoreUntil = "2027-02-06"
 reason = "届かない: 携帯の組み立ての道具専用"
 [[IgnoredVulns]]

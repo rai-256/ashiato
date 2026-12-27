@@ -132,3 +132,88 @@
 - 観点 7: 該当なし（spec_overlap.py candidates が 0 件）
 - 観点 9: 該当なし（`explain.md` が無い）
 - 観点 10（人間に聞くかの振り分け）: R3（D8 の幅は出所に覆われない AI の推論で、自律でなく仮にする）以外は該当なし（確かめた範囲: 自律の D1・D5 は深掘り Q1・Q4 の推奨、D12 は C3（ST38 D8（仮）と正典）、D14 は C11・C12（申し送り CH48）、D15 は正典 data-sensitivity の収集側の決まりで、出所が決定を覆う。外部への送信は Q3・Q4 で事前に聞いていて、D6・D7 は渡す量を減らす側。手元のログ・採点のファイルは本体の外の写しだが、外部へは送らず、review/deep.md R5・R6 が失わない側の仮として扱っている。D3・D6・D11 に `--look` がある。聞きすぎ: 該当なし —— 4 問とも外部への送信か、本人しか知らない事実か、Story が本人に残した範囲）
+
+## 下流の答えの写し（2026-12-23）
+
+検査対象: `spec --answers Q1,Q4,Q1` の未 commit の差分（`design.md` の D18・`tasks.md` の Task 13・`proposal.md` の Impact の 1 行）。base は b21e8fa56。答えが写ったかの判定は `review/answers.md`。
+答えの番号のない R8・R9・R11・R12・R3・R4・直しの注意（`deep-answers-4.txt`）は名指しに入っていないので、写ったかを見ていない。
+
+### 機械の検査
+
+| コマンド | 結果 |
+|---|---|
+| `openspec validate st27-ai-satellite --strict` | `Change 'st27-ai-satellite' is valid`（rc=0） |
+| `python3 scripts/check_chain.py .` | `chain: OK (0 件 / 未回収 0 件 / warn 1 件)`（rc=0。warn は FR-109 で、この change と無関係） |
+| `python3 scripts/check_scenarios.py . st27-ai-satellite` | `scenarios: OK`（rc=0。4766 件・担保あり 4764・人間の確認待ち 2。待ちの 2 件は `device-collection` と `desktop-collection` のもの） |
+| `python3 scripts/review_triage.py . st27-ai-satellite` | `triage: FAIL (17 件)`（rc=1）。17 件とも `review/code.md` の「処置 fixed に re-review の判定が無い（settle_review が判定する）」で、R1・R2・R5・R6・R10・R13〜R24。この後の settle の段が判定するもので、今回の写しとは関係しない |
+| `python3 scripts/spec_overlap.py candidates . st27-ai-satellite` | `[]`（0 件） |
+| `python3 scripts/evidence.py lint openspec/changes/st27-ai-satellite` | `[OK]`（rc=0。Task 13 の検証コマンドは抽出できる） |
+| `python3 scripts/tasks_phase.py …/tasks.md --unwaited` | `13.1`（Task 13 は「人間の確認待ち」の節の後ろにあるが、実装の Task として読まれる） |
+| `python3 scripts/wording.py …/design.md …/specs/*/spec.md` | 3 件。`data-sensitivity/spec.md:116`・`satellite-platform/spec.md:16`・`:44` で、どれも今回の差分の外（MODIFIED で写した正典の文） |
+
+## R16. `place` を 365 日で切らないことが design D11（仮）とコードにだけあり、spec は今も「直近 365 日に入るもの」と言っている
+- 成果物: openspec/changes/st27-ai-satellite/specs/ai-access/spec.md
+- 根拠: specs/ai-access/spec.md:413 は `collected` を、どの種類も「出来事の時刻が直近 365 日に入るものが 1 件以上あるか」と決めている。design.md の D11（仮）は 2eedf7eed で「ただし `place` は … 消していない場所の記録が 1 件以上あることを使う」に変わり、コードも `$1 = 'place' OR e.event_time >= now() - interval '365 days'`（crates/server/src/question_set.rs。同じ commit）。`git diff e6f4c177b -- …/specs` は空で、spec は直っていない。review/code.md R2 の提案は「D11（仮）と spec の要求の文を直し、境い目の試験を足す」だった。archive は spec だけを正典に移すので、このままでは正典がコードと食い違う。本人が合意した GO 資料の IMP-03（1 年より前に登録したきりの場所は「不足: place」になる）も、いまの振る舞いと違う。今回の差分の外で、直前の写しからの差分を読んで見つけた
+- kind: technical
+- 提案: spec の `collected` の文に `place` の例外（消していない場所の記録が 1 件以上あるか）を書き、Scenario（400 日前に登録した場所と直近の滞在・主観で、`QS-1` の `place` の `collected` と `complete` が真）を 1 本足して、試験に印を置く。settle の R2・R19 の処置と一緒に直す。
+- 処置: fixed specs/ai-access/spec.md —— `collected` の文に `place` の例外を書き、Scenario「365 日より前に登録した場所も、揃っているに数える」を足した。試験は Task 14
+
+## R17. 離席から同じウィンドウに戻った後を数え直す規則が design D6（仮）とコードにだけあり、spec に無い。design の「leave の時刻」も、どの時刻かが決まらない
+- 成果物: openspec/changes/st27-ai-satellite/specs/ai-access/spec.md / openspec/changes/st27-ai-satellite/design.md
+- 根拠: specs/ai-access/spec.md:248 の `pc_app_time` は、前景の区間を「次の前景・離席・電源の切れ・収集から外した窓の記録の出来事の時刻まで」とだけ言い、戻った後に数え直すことを書いていない。この文のとおりに作ると、戻った後の時間は落ちる。design.md の D6（仮）は「直前の前景を leave の時刻から再開する」だが、leave の記録の出来事の時刻は離席の始まりで、戻った時刻は `range_end`（crates/collector-windows/src/contract.rs:651-657、crates/ai-satellite/src/lib.rs:1275-1279）。2eedf7eed はこれを出来事の時刻と読んで離席の時間まで数え、1878d8fb6 で直した。文は直っていないので、同じ読み違いがまた起きうる。review/code.md R17 は「spec の数え方の文も合わせて直す」と書いている。今回の差分の外で、直前の写しからの差分を読んで見つけた
+- kind: technical
+- 提案: spec の `pc_app_time` に「離席から戻った記録があり、新しい前景の記録が無ければ、直前の前景を戻った時刻から数え直す。離席の間は数えない」を足し、Scenario を 1 本足す（試験は 1878d8fb6 が crates/ai-satellite/tests/st27_mcp.rs:2053 から足した。印を置く）。design D6 の「leave の時刻」は「leave の記録の `range_end`（戻った時刻）」に直す。settle の R17 の処置と一緒に直す。
+- 処置: fixed specs/ai-access/spec.md —— `pc_app_time` に戻った後の数え方を書き、Scenario「離席から同じウィンドウに戻ると、戻った時刻から数え直す」を足した。design D6（仮）の「leave の時刻」を `range_end` に直した。印は Task 14
+
+## R18. Task 13 の検証は、版を上げずに例外の行を足すだけでも全部通る
+- 成果物: openspec/changes/st27-ai-satellite/tasks.md
+- 根拠: 13.1 の 4 つの検証に、`org.bouncycastle` が 1.85 になったことを見るものが無い。4 つ目（grep）は、版が 1.79・1.80.2・1.81 のままのいまの木で走らせて rc=0 だった。2 つ目（ロックの一致）と 3 つ目（組み立てと単体試験）も版を見ない。落ちるのは `tools/check-vulns.sh` だけで、これは GHSA-cggx-vw4r-j93f の例外の行を `osv-scanner.toml` に足しても通る。答え（R7）は「まず上げる。壊れる構成だけを例外にする」で、D18 は例外だけの案を「選ばなかった側」に置いている
+- kind: technical
+- 提案: 4 つ目の検証に、2 つのロックファイル（`collector-android/app/gradle.lockfile`・`collector-android/buildscript-gradle.lockfile`）の両方に `^org.bouncycastle:bcprov-jdk18on:1.85=` の行があることと、`osv-scanner.toml` に `GHSA-cggx-vw4r-j93f` が無いことを足す（D18 の試しでは例外は要らなかった。壊れる構成が見つかったときだけ、理由を付けて検証を直す）。
+- 処置: fixed 13.1 —— 4 つ目の検証に、2 つのロックファイルの `org.bouncycastle` が 1.85 だけであることと、例外の表に GHSA-cggx-vw4r-j93f が無いことを足した
+
+### 観点ごとの該当なし（確かめた範囲）
+
+- 観点 1・6（答えが写ったか）: 該当なし。
+  Q4（第 1 回。A. 本人の設定に任せる）は、ai-access の要求「外部 AI とローカル AI のどちらとして読むかは、設定した資格情報で決まる」と Scenario 7 本（`役を指定する引数は受け付けない` を含む）、design D3（仮）・D5・Risks、tasks の Global Constraints・2.1・3.1、proposal の Q4 の行にそのまま残っている。推奨の B（`--as local` の切り替え）が残るのは「選ばなかった側」と、断る引数としての記述だけ。
+  Q1 の第 1 回（A. PC で動く MCP のプログラムを作る）は、ai-access の 1 つ目の要求（別のプログラム・標準入力と標準出力・待ち受けない）と D1、proposal にある。「更新する」に書き換わった箇所は無い。
+  Q1 の第 2 回（R7。更新する）は、D18・Task 13・proposal の Impact にある（ST27 の中で処置・1.85・`--write-locks`・組み立てと単体試験・壊れる構成だけ理由と 90 日以内の期限つきの例外・`tools/check-vulns.sh` の PASS）。D18 と deep.md は、これを本人の決定ではなく AI の技術の判断と書いている。
+  答えの文との違いが 1 つある。答えは「11.1 の証跡を残す」だが、Task 13 は `tools/check-vulns.sh` の証跡を 13.1 に残すとしている（済んだ 11.1 の行を書き換えないため、と本文にある）。検査が通ったことの証跡は残るので、写ったと判定した
+- 観点 2（Scenario）: 該当なし（今回の差分は specs を変えていない。`git diff -- …/specs` は空。D18 は組み立てと試験の依存の版で、観測できる振る舞いを足さない）
+- 観点 3（置き場）: 今回の差分には該当なし（D18 は製品の振る舞いを述べていない。直前の写しからの差分には R16・R17）
+- 観点 4（tasks）: R18 以外は該当なし。Task 13 は後の Task を前提にせず、`tools/check-gradle-locks.sh` が HEAD の木を見る（同スクリプトの `check_fresh`）ので先に commit する、も合っている。`:app:assembleRelease` は 13.1 で走らないが、`collector-android/app/build.gradle.kts` に触れるので CI の組み立ての印の検査（.github/workflows/ci.yml:105 の旗と `tools/check-build-stamp.sh:43`）が走らせる
+- 済んだ Task と証跡: 変わっていない。`- [x]` の行は HEAD と 1 字も違わず、`tasks.md` の差分は末尾への 10 行の追加だけ。`review/code.md`・`evidence.jsonl`・`plan-corrections.md` は HEAD と同じ
+- D18 の事実: ロックファイルの `org.bouncycastle` は `buildscript-gradle.lockfile` の `classpath` と、`app/gradle.lockfile` の `kotlinBouncyCastleConfiguration`・単体試験の構成だけで、`releaseRuntimeClasspath` には無い。osv.dev の GHSA-cggx-vw4r-j93f は `bcprov-jdk18on` の修正版を 1.85 と返す。使い捨ての複製で試した結果（rc=0・例外 7 行）は走らせ直していない
+- 観点 5: 該当なし（check_chain は OK。Task 13 は Story の価値と完了の判定に触れず、利用者から見える変化を足さない）
+- 観点 7: 該当なし（spec_overlap.py candidates が 0 件）
+- 観点 8: 該当なし（D18・Task 13・proposal の 1 行を読んだ。wording.py もこの範囲では 0 件）
+- 観点 9: 該当なし（`explain.md` が無い）
+- 観点 10: 該当なし（D18 は仮の印の無い決定で、出所のうち AI の答えだけでは覆えないが、AGENTS.md「依存の脆弱性」の「検査が落ちたら互換の範囲で上げる」が決定を覆う。記録を消さず、外へ送らず、配る携帯アプリの依存も変えない）
+
+### R16〜R18 の直しの確かめ
+
+- R16: 足りている。spec の `collected` の文・design D11（仮）・`question_set.rs` の `$1 = 'place' OR …` が同じことを言う。足した Scenario は 14.1 が名指ししている。
+- R17: 指摘した 2 点（spec の文と Scenario・design の `range_end`）は直っている。Scenario の材料と 45 分は、試験 `st27_sum_pc_app_time_resumes_after_idle` と同じ。足した文をコードと突き合わせて、食い違いが 2 つ見つかった（R19・R20）。
+- R18: 足りている。4 つ目の検証は、いまの木で rc=1、ロックファイルの版だけを 1.85 に書き換えた写しで rc=0、その写しに GHSA-cggx-vw4r-j93f の行を足すと rc=1 だった。
+- 機械の検査: `openspec validate --strict` は valid、`check_chain.py` は OK、`spec_overlap.py candidates` は 0 件、`evidence.py lint` は OK、`review_triage.py` は 17 件（`review/code.md` の re-review 待ちだけ）。`check_scenarios.py` は担保なし 2 件で、足した Scenario 2 本のとおり（Task 14 で印が入る）。
+
+## R19. 離席の間に前景の記録が届くと、`pc_app_time` は離席の時間を数える。spec の「離席の間は数えない」と合わず、Task 14 の「振る舞いはもう実装してある」も成り立たない
+- 成果物: crates/ai-satellite/src/lib.rs / openspec/changes/st27-ai-satellite/tasks.md
+- 根拠: 収集アプリは離席の間も前景を見続け、題名・URL・アプリが変われば前景の記録を出す（crates/collector-windows/src/engine.rs の `observe` が、離席の状態に関わらず `observe_foreground` を呼ぶ）。衛星の `pc_app_time` は、前景の記録が来るとその時刻から数え始める（`active = Some((name, Some(at)))`）。leave は出来事の時刻（離席の始まり）で並ぶので、離席の途中の前景より先に処理され、戻った時刻の `range_end` が効かない。HEAD の使い捨ての写しで試した: 9:00 にアプリ A の前景、9:10〜9:40 に離席、9:20 に A の題名だけが変わった前景、9:50 にアプリ B の前景。離席を除けば A は 20 分だが、40 分と返った。いまの試験は、離席の間に前景が届く材料を持たない
+- kind: technical
+- 提案: 離席の間（enter から `range_end` まで）に届いた前景は、アプリの名前だけを替え、数え始めを戻った時刻にする。`crates/ai-satellite/tests/st27_mcp.rs` に上の材料の試験を足す。14.1 の「振る舞いはもう実装してある」を直し、この直しと試験を 14.1 に入れる。spec に「離席の間に届いた前景は、戻った時刻から数える」と Scenario を 1 本足すと、正典にも残る。
+- 処置: fixed 14.1 —— Task 14 に、いまのコードで落ちる試験とコードの直しを入れた。spec に規則と Scenario「離席の間に前景の記録が届いても、離席の間は数えない」、design D6（仮）に数え始めの規則を足した
+
+## R20. spec の「離席から戻った記録があれば、直前の前景を … 数え直し」は、収集から外した窓と電源の切れの後にも当てはまって読める。コードは数え直さない
+- 成果物: openspec/changes/st27-ai-satellite/specs/ai-access/spec.md / openspec/changes/st27-ai-satellite/design.md
+- 根拠: `pc_app_time` は `powered-off`・`excluded` で直前の前景を忘れ（`_ => active = None`）、その後に leave が来ても数え直さない。HEAD の使い捨ての写しで試した: 9:00 にアプリ A の前景、9:10 に収集から外した窓、9:20〜9:30 に離席、9:50 にアプリ B の前景で、A は 10 分。spec の文のとおりに読むと、9:30 から 9:50 も A に足して 30 分になる。戻った先は外した窓なので、正しいのはコードのほう。design D6（仮）の「新しい前景が無ければ、直前の前景を … 再開する」も同じ読み方ができる
+- kind: technical
+- 提案: spec の文に「電源の切れか収集から外した窓の記録の後は、次の前景の記録まで数え直さない」を足し、design D6（仮）にも同じ条件を書く。
+- 処置: fixed specs/ai-access/spec.md —— 電源の切れか収集から外した窓の後は次の前景まで数えない、と書き、Scenario を 1 本足した。design D6（仮）にも書いた
+
+## R21. tasks の Global Constraints の Scenario の本数が合わず、どの Task も名指ししない Scenario が 1 本ある
+- 成果物: openspec/changes/st27-ai-satellite/tasks.md
+- 根拠: tasks.md:13 は「新しく印を置く Scenario は 62 本: `ai-access` の ADDED 59 本と … 3 本。全部このファイルのどこかの Task が名指しする」と書くが、`grep -c '^#### Scenario' specs/ai-access/spec.md` は 63（今回の 2 本を足す前は 61）で、合計は 66 本になる。`続きの呼び出しの行から、元の呼び出しと何件目からが引ける` は、tasks.md のどこにも無い。review/code.md R10 が同じ 2 点を指摘し、処置は `fixed D9` だが、tasks.md は直っていない
+- kind: technical
+- 提案: 本数を 66 本（`ai-access` 63 本と 3 本）に直す。名指しの無い 1 本は、済んだ 6.1 の行を書き換えず、14.1 に「印は `st27_mcp.rs` の `st27_continuation_logs_keep_each_period_offset` にもうある」と書いて名指しする。
+- 処置: fixed 14.1 —— 本数を 68 本（`ai-access` 65 本と 3 本）に直し、名指しの無かった Scenario を 14.1 に書いた
