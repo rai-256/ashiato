@@ -1191,13 +1191,7 @@ fn admin_only_staging_dir(
     label: &str,
     trace: bool,
 ) -> Result<PathBuf, String> {
-    if let Ok(entries) = fs::read_dir(settings_dir) {
-        for entry in entries.flatten() {
-            if entry.file_name().to_string_lossy().starts_with(prefix) {
-                discard_directory(&entry.path());
-            }
-        }
-    }
+    discard_staging_dirs(settings_dir, prefix);
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_nanos());
@@ -1268,6 +1262,17 @@ fn place_owner_settings(staged: &Path, target: &Path, trace: bool) -> Result<(),
             .map_err(|error| format!("所有者の設定の書きかけの置き場を消せない: {error}"))?;
     }
     Ok(())
+}
+
+/// 前の回が途中で止まって残した、同じ頭の書きかけの置き場を消す。
+fn discard_staging_dirs(settings_dir: &Path, prefix: &str) {
+    if let Ok(entries) = fs::read_dir(settings_dir) {
+        for entry in entries.flatten() {
+            if entry.file_name().to_string_lossy().starts_with(prefix) {
+                discard_directory(&entry.path());
+            }
+        }
+    }
 }
 
 /// 作ったフォルダを消す。リンクに替わっていれば、行き先でなくリンクだけを消す（失敗しても止めない）。
@@ -3063,8 +3068,9 @@ fn install(
     )
     .to_owned();
 
-    // 前の版が設定の置き場に直に残した一時の合言葉のファイルを消す（中身は使わない）。
-    // 今の版の置き場（`.initdb-staging-*`）は `PwFile::write` が作る前に消す
+    // 前の回が残した一時の合言葉を消す（中身は使わない）。`initdb` をやり直さない走行でも、
+    // 途中で止まって残った置き場（利用者が読める）を片付ける
+    discard_staging_dirs(&settings_dir, INITDB_STAGING_PREFIX);
     db::remove_pwfile(&settings_dir.join(".initdb.pwfile"))
         .map_err(|error| format!("DB の一時の合言葉を消せない: {error}"))?;
 
