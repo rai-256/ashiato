@@ -121,6 +121,13 @@ impl Site {
         }
     }
 
+    /// 見直しを始め、終わる前に止める。
+    async fn cut_for_a_while(&mut self) {
+        let long = std::time::Duration::from_secs(5);
+        let run = self.checker.review(&mut self.tried);
+        assert!(tokio::time::timeout(long, run).await.is_err());
+    }
+
     /// この利用者の食い違い（ハッシュと種類）。
     fn found(&self) -> Vec<(String, Problem)> {
         let mut found: Vec<_> = self
@@ -464,6 +471,13 @@ fn relative(site: &Site, path: &std::path::Path) -> String {
     path.to_string_lossy().replace('\\', "/")
 }
 
+/// 読み終わらない大きさにする（中身は 0 で、場所は取らない）。
+/// DB はほかの試験と共有で、同じ名前だとほかの試験の原本を探す時にもこれを読むので、試験ごとに名前を分ける。
+fn make_long(path: &std::path::Path) {
+    let file = std::fs::File::create(path).unwrap();
+    file.set_len(64 << 30).unwrap();
+}
+
 /// 置き場を同じ場所の空のフォルダに替え、元の置き場を退けた場所を返す。
 fn swap_for_an_empty_folder(site: &Site) -> PathBuf {
     let away = site.tmp.root().with_file_name("away");
@@ -522,19 +536,13 @@ async fn originals_check_keeps_what_it_found_when_the_run_is_cut() {
     let mut site = Site::new().await;
     let (sha, gone) = site.stored("c01-photo", "gone.jpg").await;
     let bytes = std::fs::read(&gone).unwrap();
-    // DB はほかの試験と共有で、同じ名前だとほかの試験の原本を探す時にもこれを読むので、名前を分ける
     let (_, big) = site.stored("c01-video", "long.mp4").await;
     std::fs::remove_file(&gone).unwrap();
-    // 残りの読みが長い（止めるまでに終わらない）
-    std::fs::File::create(&big)
-        .unwrap()
-        .set_len(64 << 30)
-        .unwrap();
+    make_long(&big);
     let cut = |site: &mut Site| {
         site.tried = Tried::default();
         site.advance(TimeDelta::days(1));
     };
-    let long = std::time::Duration::from_secs(5);
     site.cut_when(&sha, true).await;
     assert_eq!(site.found(), vec![(sha.clone(), Problem::Missing)]);
     let first = site.alerts().await;
@@ -545,12 +553,13 @@ async fn originals_check_keeps_what_it_found_when_the_run_is_cut() {
     assert!(!kept.mismatches.is_empty(), "見つけた所で書いていない");
     // 次の回も途中で止まる。同じ食い違いでは鳴らし直さない
     cut(&mut site);
-    assert!(tokio::time::timeout(long, site.review()).await.is_err());
+    site.cut_for_a_while().await;
     assert_eq!(site.alerts().await, first);
     std::fs::write(&gone, bytes).unwrap();
     cut(&mut site);
     site.cut_when(&sha, false).await;
-    assert!(site.found().iter().all(|(found, _)| *found != sha));
+    assert!(site.found().is_empty());
+    assert!(site.alerts().await.is_empty());
 }
 
 // Scenario: 時計が進んでいた間に見つけた食い違いが残っていても、戻った後の新しい食い違いを知らせる
@@ -575,32 +584,85 @@ async fn originals_check_rings_for_a_new_mismatch_after_the_clock_goes_back() {
     assert_eq!(site.found().len(), 2);
     let after = site.alerts().await;
     assert_ne!(after[0].1, back[0].1, "新しい食い違いで鳴らない");
-    assert_ne!(after[0].1, ahead[0].1);
+    assert_eq!(back, ahead, "戻っただけで鳴らし直す");
 }
 
 // Scenario: 時計が進んでいた間に始めた確かめを終えられないままでも、15 日で知らせる
 #[tokio::test]
 async fn originals_check_goes_stale_even_if_the_first_attempt_was_in_the_future() {
     let mut site = Site::new().await;
-    let ahead = CheckState {
-        first_attempt: Some(at(FRIDAY) + TimeDelta::days(365)),
-        ..CheckState::default()
-    };
-    let file = site.checker.state_file.clone().unwrap();
-    std::fs::write(&file, serde_json::to_vec(&ahead).unwrap()).unwrap();
-    site.checker.state = OriginalsCheck::load(Some(&file));
-    site.app = site
-        .app
-        .clone()
-        .with_originals_check(site.checker.state.clone());
-    // バックアップの錠が空かないので、一度も確かめられない
-    let lock = site.checker.maintenance.clone();
-    let _held = lock.lock().await;
+    let (sha, gone) = site.stored("c01-photo", "gone.jpg").await;
+    let (_, big) = site.stored("c01-video", "ahead.mp4").await;
+    std::fs::remove_file(&gone).unwrap();
+    make_long(&big);
+    site.set("2028-01-01T00:00:00Z");
+    site.cut_when(&sha, true).await;
+    site.set(FRIDAY);
+    site.tried = Tried::default();
+    site.cut_for_a_while().await;
+    let stale = "originals_check_stale".to_owned();
+    assert!(!site.kinds().await.contains(&stale));
+    site.advance(TimeDelta::days(60));
+    assert!(site.kinds().await.contains(&stale));
+}
+
+// Scenario: 起動の直後だけ時計が過去でも、確かめ終えた事を忘れない
+#[tokio::test]
+async fn originals_check_is_not_confused_by_a_wrong_clock_right_after_boot() {
+    let mut site = Site::new().await;
+    site.stored("c01-photo", "a.jpg").await;
+    site.review().await;
+    let before = site.checker.state.snapshot();
+    site.set("2020-01-01T00:00:00Z");
+    site.checker.booted_at = at("2020-01-01T00:00:00Z");
     site.review().await;
     assert!(site.kinds().await.is_empty());
-    site.advance(TimeDelta::days(60));
+    site.set("2026-12-11T04:00:00Z");
+    assert!(site.kinds().await.is_empty());
+    assert_eq!(site.checker.state.snapshot(), before);
+}
+
+// Scenario: 確かめている途中で時計が戻っても、同じ食い違いで鳴らし直さない
+#[tokio::test]
+async fn originals_check_rings_once_when_the_clock_goes_back_during_a_run() {
+    let mut site = Site::new().await;
+    let (sha, gone) = site.stored("c01-photo", "gone.jpg").await;
+    let (_, big) = site.stored("c01-video", "back.mp4").await;
+    std::fs::remove_file(&gone).unwrap();
+    make_long(&big);
+    site.set("2028-01-01T00:00:00Z");
+    site.cut_when(&sha, true).await;
+    let first = site.alerts().await[0].clone();
+    site.set(FRIDAY);
+    for _ in 0..4 {
+        assert_eq!(site.alerts().await[0], first);
+    }
+}
+
+// Scenario: 置き場を本当に失って空の置き場で続けたら、15 日で一覧に出し、後から届いた原本の確かめに戻る
+#[tokio::test]
+async fn originals_check_gives_up_on_a_lost_place_after_two_weeks() {
+    let mut site = Site::new().await;
+    for i in 0..3 {
+        site.stored("c01-photo", &format!("p{i}.jpg")).await;
+    }
     site.review().await;
-    assert_eq!(site.kinds().await, ["originals_check_stale"]);
+    swap_for_an_empty_folder(&site);
+    site.stored("c01-photo", "n1.jpg").await;
+    let (lost, path) = site.stored("c01-photo", "n2.jpg").await;
+    std::fs::remove_file(path).unwrap();
+    // 見つけた週と、その 1 週と 2 週の後
+    for _ in 0..3 {
+        site.advance(TimeDelta::days(7));
+        site.review().await;
+        assert_eq!(site.kinds().await, ["originals_unreadable"]);
+        assert!(site.found().is_empty());
+    }
+    site.advance(TimeDelta::days(7));
+    site.review().await;
+    assert_eq!(site.kinds().await, ["originals_mismatch"]);
+    assert_eq!(site.found().len(), 4);
+    assert!(site.found().iter().any(|(sha, _)| *sha == lost));
 }
 
 // Scenario: 置き場が別のフォルダに替わったまま新しい原本が届いても、前からの原本が全部消えたとは言わない
@@ -623,13 +685,9 @@ async fn originals_check_is_not_fooled_by_a_new_upload_into_an_empty_place() {
 
     std::fs::remove_dir_all(site.tmp.root()).unwrap();
     std::fs::rename(away, site.tmp.root()).unwrap();
-    std::fs::File::create(big)
-        .unwrap()
-        .set_len(64 << 30)
-        .unwrap();
+    make_long(&big);
     site.advance(TimeDelta::hours(1));
-    let long = std::time::Duration::from_secs(5);
-    assert!(tokio::time::timeout(long, site.review()).await.is_err());
+    site.cut_for_a_while().await;
     assert!(!site
         .kinds()
         .await

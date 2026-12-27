@@ -42,6 +42,9 @@ const RETRY: TimeDelta = TimeDelta::hours(1);
 const STALE_AFTER: TimeDelta = TimeDelta::days(15);
 /// 同じ置き場かを見るために覚える原本の数。1 つの年や月のフォルダが消えても、残りで置き場だと分かる程度
 const WITNESSES: usize = 20;
+/// 1 つ読んだ後に休む長さの上限。原本 1 つは 1 GiB までなので、読むのに 10 分かかる事はまず無い。
+/// 読んでいる間に PC が休止しても、その長さだけ休み直さない
+const PAUSE_MAX: Duration = Duration::from_secs(600);
 /// 確かめている間に、見つけた食い違いを状態のファイルへ書く間（大量に消えた時に書き続けない）。
 const WRITE_EVERY: Duration = Duration::from_secs(60);
 /// 画面に返す食い違いの行の上限（件数は全部を数える）。
@@ -87,7 +90,7 @@ pub struct Completed {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CheckState {
-    /// 初めて確かめにいった時刻（一度も終えていない間の数え始め）
+    /// 最後に終えた後（一度も終えていなければ初めて）、確かめにいった時刻。終えると消える
     #[serde(default)]
     pub first_attempt: Option<DateTime<Utc>>,
     #[serde(default)]
@@ -97,6 +100,10 @@ pub struct CheckState {
     pub place_unreadable_since: Option<DateTime<Utc>>,
     #[serde(default)]
     pub mismatches: Vec<Mismatch>,
+    /// 利用者ごとの、いまの食い違いの異常の数え始め。新しい食い違いを足した時だけ変わる。異常を開き直すかは、
+    /// 台帳の値と同じかだけで決める（前後は比べない。時計が進んだり戻ったりしても取り違えない）
+    #[serde(default)]
+    pub alert_since: BTreeMap<uuid::Uuid, DateTime<Utc>>,
     /// 最後に確かめ終えた回に無事だった原本のうち、全体から均等に選んだ [`WITNESSES`] 個のハッシュ。
     /// 次に置き場を開く時、同じ置き場かをこれで見る
     #[serde(default)]
@@ -104,22 +111,38 @@ pub struct CheckState {
 }
 
 impl CheckState {
-    /// 今より先の時刻を信じない。時計が進んでいた間の時刻を残すと、戻った後の新しい食い違いや
-    /// 「確かめられていない」が、その時刻が来るまで隠れる。確かめ終えた事は取り消し、ほかは今に直す。
-    fn without_future(mut self, now: DateTime<Utc>) -> Self {
-        if self.completed.is_some_and(|c| c.started_at > now) {
-            self.completed = None;
-            self.first_attempt = Some(now);
+    /// 食い違いに足す。その利用者に新しい物があれば、異常の数え始めを `at`（その回を始めた時刻）にする。
+    fn add(&mut self, found: Vec<Found>, at: DateTime<Utc>) {
+        for f in found {
+            let before = self
+                .mismatches
+                .iter_mut()
+                .find(|m| m.user_id == f.user_id && m.sha256 == f.sha256);
+            if let Some(before) = before {
+                before.problem = f.problem;
+                before.paths = f.paths;
+            } else {
+                self.alert_since.insert(f.user_id, at);
+                self.mismatches.push(Mismatch {
+                    user_id: f.user_id,
+                    sha256: f.sha256,
+                    problem: f.problem,
+                    paths: f.paths,
+                    found_at: at,
+                });
+            }
         }
-        if let Some(completed) = &mut self.completed {
-            completed.finished_at = completed.finished_at.min(now);
-        }
-        self.first_attempt = self.first_attempt.map(|at| at.min(now));
-        self.place_unreadable_since = self.place_unreadable_since.map(|at| at.min(now));
-        for m in &mut self.mismatches {
-            m.found_at = m.found_at.min(now);
-        }
-        self
+    }
+
+    /// 食い違いの全部を `found` にする。前から続く物は、見つけた時刻を保つ。
+    fn replace(&mut self, found: Vec<Found>, at: DateTime<Utc>) {
+        let still: HashSet<_> = found
+            .iter()
+            .map(|f| (f.user_id, f.sha256.clone()))
+            .collect();
+        self.mismatches
+            .retain(|m| still.contains(&(m.user_id, m.sha256.clone())));
+        self.add(found, at);
     }
 }
 
@@ -165,25 +188,10 @@ impl OriginalsCheck {
 
     /// 確かめている途中で見つけた物を足す（書くのは [`OriginalsCheck::write`]）。
     fn add(&self, found: Vec<Found>, at: DateTime<Utc>) {
-        let mut state = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        for f in found {
-            let before = state
-                .mismatches
-                .iter_mut()
-                .find(|m| m.user_id == f.user_id && m.sha256 == f.sha256);
-            if let Some(before) = before {
-                before.problem = f.problem;
-                before.paths = f.paths;
-            } else {
-                state.mismatches.push(Mismatch {
-                    user_id: f.user_id,
-                    sha256: f.sha256,
-                    problem: f.problem,
-                    paths: f.paths,
-                    found_at: at,
-                });
-            }
-        }
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .add(found, at);
     }
 
     fn write(&self, file: Option<&Path>) {
@@ -236,11 +244,11 @@ fn last_slot(schedule: Schedule, now: DateTime<Utc>) -> DateTime<Utc> {
         + AFTER_FULL_BACKUP
 }
 
-/// まだこの週の分を終えていないか。
+/// まだこの週の分を終えていないか。始めた時刻が今より先（時計が戻った）なら、終えていないとみなす。
 fn is_due(state: &CheckState, schedule: Schedule, now: DateTime<Utc>) -> bool {
     state
         .completed
-        .is_none_or(|c| c.started_at < last_slot(schedule, now))
+        .is_none_or(|c| c.started_at > now || c.started_at < last_slot(schedule, now))
 }
 
 /// `since` から `span` たったか。`since` が今より先（時計が戻った）なら、たったとみなす。
@@ -315,10 +323,13 @@ impl<'a> Place<'a> {
     /// 置き場を開く。前に確かめ終えた時に無事だった原本（まだ終えていなければ、受け取った原本の全部）が
     /// 1 つも無ければ、置き場ではない。外したドライブの空の差し込み口を「全部消えた」と読まない。
     /// 新しく届いた 1 枚があっても、置き場が元に戻ったとは読まない。
+    /// `given_up` なら、受け取った原本が 1 つでもあれば置き場とみなす。元の置き場を本当に失ったときに、
+    /// 失った物の一覧を出し、後から届いた物の確かめを再開する。
     async fn open(
         pool: &'a PgPool,
         root: Option<&'a Path>,
         witnesses: &[String],
+        given_up: bool,
     ) -> Result<Self, Stopped> {
         let root = root.ok_or(Stopped::Place)?;
         let mut expected = targets(pool, Some(witnesses)).await?;
@@ -337,7 +348,13 @@ impl<'a> Place<'a> {
             expected,
             witness: PathBuf::new(),
         };
-        place.find_witness().await?;
+        let opened = place.find_witness().await;
+        if given_up && matches!(opened, Err(Stopped::Place)) {
+            place.expected = targets(pool, None).await?;
+            place.find_witness().await?;
+        } else {
+            opened?;
+        }
         Ok(place)
     }
 
@@ -438,7 +455,7 @@ fn spread(sound: Vec<String>) -> Vec<String> {
 async fn paced<T>(work: impl Future<Output = T>) -> T {
     let started = Instant::now();
     let done = work.await;
-    tokio::time::sleep(started.elapsed()).await;
+    tokio::time::sleep(started.elapsed().min(PAUSE_MAX)).await;
     done
 }
 
@@ -485,12 +502,6 @@ impl Checker {
     pub async fn review(&self, tried: &mut Tried) {
         let now = self.now();
         let state = self.state.snapshot();
-        let sane = state.clone().without_future(now);
-        if sane != state {
-            self.state
-                .update(self.state_file.as_deref(), |s| *s = sane.clone());
-        }
-        let state = sane;
         // 起きた時刻も秒にそろえる。端数が残ると、同じ秒のうちは「時計が戻った」に見えて待たない
         let booted_at = self.booted_at.trunc_subsecs(0);
         if !elapsed(Some(booted_at), BOOT_WAIT, now) || self.maintenance.try_lock().is_err() {
@@ -520,8 +531,16 @@ impl Checker {
             return Ok(Checked::default());
         }
         let state = self.state.snapshot();
-        let mut place =
-            Place::open(&self.pool, self.media_dir.as_deref(), &state.witnesses).await?;
+        let given_up = state
+            .place_unreadable_since
+            .is_some_and(|at| started_at - at > STALE_AFTER);
+        let mut place = Place::open(
+            &self.pool,
+            self.media_dir.as_deref(),
+            &state.witnesses,
+            given_up,
+        )
+        .await?;
         if state.place_unreadable_since.is_some() {
             self.state.update(file, |s| s.place_unreadable_since = None);
         }
@@ -529,9 +548,7 @@ impl Checker {
         let before: Vec<String> = state.mismatches.iter().map(|m| m.sha256.clone()).collect();
         if !before.is_empty() {
             let found = place.confirm(&before).await?;
-            self.state.update(file, |s| {
-                s.mismatches = merge(&s.mismatches, found, started_at);
-            });
+            self.state.update(file, |s| s.replace(found, started_at));
         }
         let checked = all.len() as u64;
         let mut suspects = Vec::new();
@@ -565,10 +582,11 @@ impl Checker {
 
     async fn run_full(&self, started_at: DateTime<Utc>) {
         let file = self.state_file.as_deref();
-        if self.state.snapshot().first_attempt.is_none() {
-            self.state
-                .update(file, |s| s.first_attempt = Some(started_at));
-        }
+        // 先の時刻（時計が進んでいた間の物）から数えると、その時刻が来るまで知らせられない。今から数え直す
+        self.state.update(file, |s| {
+            s.first_attempt = Some(s.first_attempt.map_or(started_at, |at| at.min(started_at)));
+            s.place_unreadable_since = s.place_unreadable_since.map(|at| at.min(started_at));
+        });
         match self.check_all(started_at).await {
             Ok(Checked {
                 checked,
@@ -578,8 +596,9 @@ impl Checker {
                 let finished_at = self.now();
                 let count = found.len();
                 self.state.update(file, |s| {
-                    s.mismatches = merge(&s.mismatches, found, started_at);
+                    s.replace(found, started_at);
                     s.place_unreadable_since = None;
+                    s.first_attempt = None;
                     s.witnesses = witnesses;
                     s.completed = Some(Completed {
                         started_at,
@@ -616,7 +635,7 @@ impl Checker {
         let suspects: Vec<String> = before.iter().map(|m| m.sha256.clone()).collect();
         let found = async {
             let witnesses = self.state.snapshot().witnesses;
-            Place::open(&self.pool, self.media_dir.as_deref(), &witnesses)
+            Place::open(&self.pool, self.media_dir.as_deref(), &witnesses, false)
                 .await?
                 .confirm(&suspects)
                 .await
@@ -625,10 +644,10 @@ impl Checker {
         match found {
             Ok(found) => {
                 let now = self.now();
-                let next = merge(before, found, now);
-                if next != before {
-                    self.state
-                        .update(self.state_file.as_deref(), |s| s.mismatches = next);
+                let mut next = self.state.snapshot();
+                next.replace(found, now);
+                if next.mismatches != before {
+                    self.state.update(self.state_file.as_deref(), |s| *s = next);
                 }
             }
             // 置き場ごと読めないかは毎週の回が知らせる。前の一覧は残す
@@ -638,27 +657,6 @@ impl Checker {
             }
         }
     }
-}
-
-/// 前から続く食い違いは、見つけた時刻を保つ。
-fn merge(before: &[Mismatch], found: Vec<Found>, now: DateTime<Utc>) -> Vec<Mismatch> {
-    let since: BTreeMap<_, _> = before
-        .iter()
-        .map(|m| ((m.user_id, m.sha256.as_str()), m.found_at))
-        .collect();
-    found
-        .into_iter()
-        .map(|f| Mismatch {
-            found_at: since
-                .get(&(f.user_id, f.sha256.as_str()))
-                .copied()
-                .unwrap_or(now),
-            user_id: f.user_id,
-            sha256: f.sha256,
-            problem: f.problem,
-            paths: f.paths,
-        })
-        .collect()
 }
 
 /// 本人が画面で選んだ予定。バックアップの設定や予定を読めなければ既定の予定（確かめは止めない）。
@@ -693,13 +691,11 @@ pub type Judgement = [(&'static str, Option<(&'static str, DateTime<Utc>)>); 2];
 
 /// 状態から異常を決める。食い違いと「確かめられていない」は別の領域にして、片方がもう片方を隠さない。
 pub fn judge(state: &CheckState, user: uuid::Uuid, now: DateTime<Utc>) -> Judgement {
-    // 数え始めは、いちばん新しく見つけた時刻。新しく増えたら別の異常として、もう一度鳴らす
     let mismatch = state
         .mismatches
         .iter()
-        .filter(|m| m.user_id == user)
-        .map(|m| m.found_at)
-        .max()
+        .find(|m| m.user_id == user)
+        .map(|m| state.alert_since.get(&user).copied().unwrap_or(m.found_at))
         .map(|at| ("originals_mismatch", at));
     let last = state
         .completed
@@ -726,11 +722,13 @@ pub async fn alerts(
     let state = app.originals_check.snapshot();
     let mut alerts = Vec::new();
     for (domain, current) in judge(&state, user, now) {
-        // 状態を失った後と時計が戻った後は、確かめ直すまで「直った」とは言えない。開いている異常をそのまま返す
+        // 状態を失った後は、確かめ直すまで「直った」とは言えない。開いている異常をそのまま返す
         let unknown = current.is_none()
             && match domain {
-                DOMAIN_MISMATCH => state.completed.is_none(),
-                _ => state.first_attempt.is_none(),
+                DOMAIN_MISMATCH => {
+                    state.completed.is_none() && !state.alert_since.contains_key(&user)
+                }
+                _ => state.completed.is_none() && state.first_attempt.is_none(),
             };
         alerts.extend(
             crate::server_alert_store::record_originals(

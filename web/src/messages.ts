@@ -877,7 +877,7 @@ const ja = {
     failed: "原本の確かめの結果を読み出せませんでした（問題が無いのではありません）",
     never: "まだ一度も確かめ終えていません",
     last: (at: string, checked: number): string => `最後に確かめ終えた時刻 ${at}（原本 ${checked} 件）`,
-    unreadable: (since: string): string => `${since} から原本の置き場を読めません。置き場のドライブがつながっているか確かめてください`,
+    unreadable: (since: string): string => `${since} から原本の置き場を読めません。置き場のドライブがつながっているか確かめてください。つながっているのに出るときは、置き場が別のフォルダになったか、原本が失われています（docs/storage.md）`,
     none: "食い違いはありません",
     found: (count: number): string => `食い違い ${count} 件。バックアップの写しから戻せます（写しは 30 日で消えます。手順は docs/storage.md）。戻すと 1 時間ほどで一覧から消えます`,
     more: (count: number): string => `ほか ${count} 件`,
