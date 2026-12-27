@@ -769,6 +769,19 @@ public static class AshiatoRestorePrivilege {{
       if (!CreateDirectory(path, ref attributes)) throw new Win32Exception(Marshal.GetLastWin32Error());
     }} finally {{ LocalFree(descriptor); }}
   }}
+  public static void CreateFilePrivileged(string path, string sddl) {{
+    Enable("SeBackupPrivilege"); Enable("SeRestorePrivilege");
+    IntPtr descriptor;
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptor(sddl, 1, out descriptor, IntPtr.Zero)) throw new Win32Exception(Marshal.GetLastWin32Error());
+    IntPtr attributes = IntPtr.Zero;
+    try {{
+      attributes = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(SecurityAttributes)));
+      Marshal.StructureToPtr(new SecurityAttributes {{ Length = (uint)Marshal.SizeOf(typeof(SecurityAttributes)), Descriptor = descriptor, Inherit = 0 }}, attributes, false);
+      IntPtr handle = CreateFile(path, 0x40000000, 0, attributes, 1, 0x80, IntPtr.Zero);
+      if (handle == new IntPtr(-1)) throw new Win32Exception(Marshal.GetLastWin32Error());
+      CloseHandle(handle);
+    }} finally {{ if (attributes != IntPtr.Zero) Marshal.FreeHGlobal(attributes); LocalFree(descriptor); }}
+  }}
   public static void CreatePrivileged(string path, string sddl) {{
     Enable("SeBackupPrivilege"); Enable("SeRestorePrivilege");
     Create(path, sddl);
@@ -860,6 +873,24 @@ pub(crate) fn create_directory_command(path: &str, entries: &[AclEntry]) -> Setu
         crate::backup_dir::quoted(path),
         crate::backup_dir::quoted(&format!("O:BAD:P{entries}"))
     ))
+}
+
+/// 新しい空のファイルを、最初から Administrators を持ち主にして作る（既にあれば失敗する）。作ってから替えると、
+/// その間に持ち主として開かれたハンドルが、替えた後も権限を書き換えられる。権限の項目は書かず、親から継ぐ
+/// （C# の側は `CREATE_NEW` = 1 と `GENERIC_WRITE` で開く）。
+pub fn create_admin_owned_file_command(path: &Path) -> SetupCommand {
+    privileged_acl_script(&format!(
+        "[AshiatoRestorePrivilege]::CreateFilePrivileged({}, 'O:BA')",
+        crate::backup_dir::quoted(&path.display().to_string())
+    ))
+}
+
+/// 新しいフォルダを、最初から管理者と SYSTEM だけの形で作る（既にあれば失敗する）。
+pub fn create_admin_only_directory_command(path: &Path) -> SetupCommand {
+    create_directory_command(
+        &path.display().to_string(),
+        &[administrators_entry(), system_entry()],
+    )
 }
 
 fn settings_directory(layout: &Layout) -> String {

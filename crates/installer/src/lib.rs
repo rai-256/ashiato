@@ -2187,6 +2187,21 @@ mod tests {
         let temporary =
             commands::temporary_database_directory_command(&release, "S-1-5-21-admin").line();
         assert!(temporary.contains(r"'C:\ProgramData\ashiato\settings\temporary-db'"));
+        // 秘密のファイルは、作る時から管理者が持ち主（作ってから替えると、その間に割り込める）
+        let file = commands::create_admin_owned_file_command(Path::new(
+            r"C:\ProgramData\ashiato\settings\server.json.writing",
+        ))
+        .line();
+        assert!(file.contains(
+            r"::CreateFilePrivileged('C:\ProgramData\ashiato\settings\server.json.writing', 'O:BA')"
+        ));
+        let staging = commands::create_admin_only_directory_command(Path::new(
+            r"C:\ProgramData\ashiato\settings\.owner-staging-1",
+        ))
+        .line();
+        assert!(
+            staging.contains("O:BAD:P(A;OICI;0x1f01ff;;;S-1-5-32-544)(A;OICI;0x1f01ff;;;S-1-5-18)")
+        );
         // フォルダは読みだけ。書けるのはログのファイルだけ
         assert!(temporary.contains("(A;OICI;0x1200a9;;;S-1-5-21-admin)"));
         assert_eq!(

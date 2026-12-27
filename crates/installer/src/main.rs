@@ -1094,11 +1094,7 @@ impl PwFile {
             &commands::staging_reader_grant_command(&pwfile.directory, invoking_sid),
             trace,
         )?;
-        fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&pwfile.file)
-            .and_then(|mut file| file.write_all(password.as_bytes()))
+        write_admin_owned(&pwfile.file, password.as_bytes())
             .map_err(|error| format!("DB の一時の合言葉を書けない: {error}"))?;
         Ok(pwfile)
     }
@@ -1165,7 +1161,7 @@ fn read_settings(path: &Path) -> Result<serde_json::Value, String> {
         .map_err(|error| format!("設定を読めない: {error}"))
 }
 
-/// 新しいファイルを作り、持ち主を Administrators に替えてから中身を書く。作った利用者が持ち主のままだと、
+/// 新しいファイルを、最初から Administrators を持ち主にして作り、中身を書く。作った利用者が持ち主だと、
 /// 権限の項目が無くても、普段の権限でそのファイルの権限を書き換えて読める（issue #620。CI run 52132192735 で実測）。
 fn write_admin_owned(path: &Path, contents: &[u8]) -> Result<(), String> {
     match fs::remove_file(path) {
@@ -1174,16 +1170,18 @@ fn write_admin_owned(path: &Path, contents: &[u8]) -> Result<(), String> {
         }
         _ => {}
     }
-    fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(path)
-        .map_err(|error| format!("ファイルを作れない: {error}"))?;
     if cfg!(windows) {
-        run(&commands::administrators_owner_command(path), false)?;
+        run(&commands::create_admin_owned_file_command(path), false)?;
+    } else {
+        fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(path)
+            .map_err(|error| format!("ファイルを作れない: {error}"))?;
     }
     let mut file = fs::OpenOptions::new()
         .write(true)
+        .truncate(true)
         .open(path)
         .map_err(|error| format!("作ったファイルを開けない: {error}"))?;
     file.write_all(contents)
@@ -1222,14 +1220,13 @@ fn admin_only_staging_dir(
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_nanos());
     let directory = settings_dir.join(format!("{prefix}{}-{stamp}", std::process::id()));
-    fs::create_dir(&directory).map_err(|error| format!("{label}の置き場を作れない: {error}"))?;
+    run(
+        &commands::create_admin_only_directory_command(&directory),
+        trace,
+    )
+    .map_err(|error| format!("{label}の置き場を作れない: {error}"))?;
     let prepared = (|| {
-        run(
-            &commands::admin_only_directory_acl_command(&directory),
-            trace,
-        )?;
         ensure_real_directory(&directory)?;
-        run(&commands::administrators_owner_command(&directory), trace)?;
         let empty = fs::read_dir(&directory)
             .map_err(|error| format!("{label}の置き場を読めない: {error}"))?
             .next()
