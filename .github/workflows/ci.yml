@@ -948,17 +948,6 @@ jobs:
           comm -23 "$RUNNER_TEMP/update-scenarios.expected" "$RUNNER_TEMP/update-scenarios.actual" |
             tee "$RUNNER_TEMP/update-scenarios.missing"
           test ! -s "$RUNNER_TEMP/update-scenarios.missing"
-      - shell: bash
-        run: |
-          tools/release/update-apply-install.sh \
-            package/package-windows-test-old/ashiato-server-*.zip package/package-windows-test-new/ashiato-server-*.zip \
-            package/package-windows-test-dev-old/ashiato-server-*.zip package/package-windows-test-dev-new/ashiato-server-*.zip \
-            package/package-windows-test-compat-old/ashiato-server-*.zip package/package-windows-test-compat-new/ashiato-server-*.zip |
-            tee "$RUNNER_TEMP/update-apply-install.log"
-          tools/release/update-apply-install.sh --list | sort -u > "$RUNNER_TEMP/update-apply-scenarios.expected"
-          tr -d '\r' < "$RUNNER_TEMP/update-apply-install.log" | sed -n 's/^== Scenario: //p' | sort -u > "$RUNNER_TEMP/update-apply-scenarios.actual"
-          comm -23 "$RUNNER_TEMP/update-apply-scenarios.expected" "$RUNNER_TEMP/update-apply-scenarios.actual" | tee "$RUNNER_TEMP/update-apply-scenarios.missing"
-          test ! -s "$RUNNER_TEMP/update-apply-scenarios.missing"
       # ST30: 要約の設定・写しの役割・サービスのサーバが取る組・置き場の選び直し（VHD のドライブ）を、
       # 配る zip と試験の zip で見る。出た印は --list と一致させる
       - name: 毎日のバックアップに要る整えと組の確かめ
@@ -1002,6 +991,38 @@ jobs:
         shell: bash
         env: { PYTHONIOENCODING: utf-8 }
         run: python harness2/scripts/check_scenarios.py . st55-server-installer
+
+  # 更新の適用と戻しの試験（36 の場面）。install-windows の半分を占めるので、別の runner で同時に走らせる。
+  # 場面ごとに PC を空へ戻してから始めるので（台本の reset_machine）、前の段の残りは要らない。
+  # 外向きの塞ぎと地域の設定（install-check.sh の段が置く ja-JP）だけは、分ける前と同じにここでも置く。
+  # どちらの job に置くかと段の順は tools/release/soak-install.sh --self-test が見る
+  install-windows-update-apply:
+    timeout-minutes: 90
+    needs: [changes, package-windows]
+    if: needs.changes.outputs.windows == 'true'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with: { persist-credentials: false }
+      - run: tools/release/windows-unzip.sh
+        shell: bash
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with: { pattern: package-windows-*, path: package }
+      - run: tools/release/update-check-install.sh --block-outbound
+        shell: bash
+      - run: powershell.exe -NoProfile -NonInteractive -Command 'Set-Culture ja-JP'
+        shell: bash
+      - shell: bash
+        run: |
+          tools/release/update-apply-install.sh \
+            package/package-windows-test-old/ashiato-server-*.zip package/package-windows-test-new/ashiato-server-*.zip \
+            package/package-windows-test-dev-old/ashiato-server-*.zip package/package-windows-test-dev-new/ashiato-server-*.zip \
+            package/package-windows-test-compat-old/ashiato-server-*.zip package/package-windows-test-compat-new/ashiato-server-*.zip |
+            tee "$RUNNER_TEMP/update-apply-install.log"
+          tools/release/update-apply-install.sh --list | sort -u > "$RUNNER_TEMP/update-apply-scenarios.expected"
+          tr -d '\r' < "$RUNNER_TEMP/update-apply-install.log" | sed -n 's/^== Scenario: //p' | sort -u > "$RUNNER_TEMP/update-apply-scenarios.actual"
+          comm -23 "$RUNNER_TEMP/update-apply-scenarios.expected" "$RUNNER_TEMP/update-apply-scenarios.actual" | tee "$RUNNER_TEMP/update-apply-scenarios.missing"
+          test ! -s "$RUNNER_TEMP/update-apply-scenarios.missing"
 
   package-artifacts:
     needs: [changes, package-linux, package-windows]
@@ -1122,7 +1143,7 @@ jobs:
   # always() が無いと、前の job が落ちたときにこの job も飛ばされ、GitHub は「飛ばした＝通った」と数える
   required:
     if: always()
-    needs: [changes, vulns, rust, collector-windows, build-stamp, collector-windows-runtime, web, e2e, android, android-instrumented, smoke, package-linux, package-windows, owner-migration-windows, install-windows, package-artifacts, chain]
+    needs: [changes, vulns, rust, collector-windows, build-stamp, collector-windows-runtime, web, e2e, android, android-instrumented, smoke, package-linux, package-windows, owner-migration-windows, install-windows, install-windows-update-apply, package-artifacts, chain]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
