@@ -346,7 +346,20 @@ fn is_temporary(path: &Path) -> bool {
 }
 
 pub(super) fn hash_file(path: &Path) -> anyhow::Result<String> {
-    let bytes = std::fs::read(path)
-        .with_context(|| format!("一覧で見つけた書庫を読めない: {}", path.display()))?;
-    Ok(format!("{:x}", Sha256::digest(bytes)))
+    use std::io::Read as _;
+    let context = || format!("一覧で見つけた書庫を読めない: {}", path.display());
+    let mut file = std::fs::File::open(path).with_context(context)?;
+    // 書庫は数十 GB になりうるので、全体をメモリへ載せない。
+    let mut hasher = Sha256::new();
+    let mut buffer = vec![0; 1 << 20];
+    loop {
+        let read = match file.read(&mut buffer) {
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            read => read.with_context(context)?,
+        };
+        if read == 0 {
+            return Ok(format!("{:x}", hasher.finalize()));
+        }
+        hasher.update(&buffer[..read]);
+    }
 }
