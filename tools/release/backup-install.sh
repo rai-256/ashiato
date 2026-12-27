@@ -1431,6 +1431,10 @@ check_restore_trial() {
   must_setup '戻せるかの試しの初めてのインストール' "$out" install
   wait_healthz
   make_offsite_key "$out"
+  # 前の段の別の鍵が資格情報ストアに残っていても、試しで打つ鍵で送らせる（run 52116295037 は残った鍵で送って key_mismatch）
+  timeout -k 10 600 env "ASHIATO_SETUP_TEST_KEY=$TEST_OFFSITE_KEY" "$SETUP" offsite-key enter >"$out" 2>&1 </dev/null ||
+    { ng_report 'offsite-key enter が失敗' '' 2 "$out"; exit 1; } # ng-observations: 直前の ng_report が理由と出力を出す
+  wait_healthz
   with_settings_write set_setting ASHIATO_OFFSITE_ALLOWED_NETS 127.0.0.0/8 || die '試験の許す網を設定に置けない'
   # runner の C: は余白（20 GiB）に足りないことがあるので、空きだけを差し込む（take_a_set と同じ理由）
   reg.exe add "$SERVICE_ENVIRONMENT_KEY" /v Environment /t REG_MULTI_SZ /d "ASHIATO_SERVER_TEST_BACKUP_SPACE=$ROOMY_DRIVE" /f >/dev/null ||
