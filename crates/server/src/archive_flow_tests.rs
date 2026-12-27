@@ -3290,8 +3290,11 @@ impl LateMarkFault {
     }
 
     async fn remove(self) {
+        // `DROP TRIGGER` は表に弱い鍵を取ってから強い鍵へ上げるので、並んで走る試験の
+        // 片付けどうしがデッドロックする。先に強い鍵を取って 1 本ずつにする。
         sqlx::raw_sql(&format!(
-            "DROP TRIGGER {name}_tg ON {table};
+            "LOCK TABLE {table} IN ACCESS EXCLUSIVE MODE;
+             DROP TRIGGER {name}_tg ON {table};
              DROP FUNCTION core.{name}_fn();
              DROP SEQUENCE core.{name}_seq;",
             name = self.name,
@@ -3616,7 +3619,8 @@ async fn archive_reparse_persistent_store_failure_is_ledgered_and_throttled() {
         assert_eq!(
             crate::archive::worker::reparse_older_versions(&inbox.pool, inbox.user)
                 .await
-                .unwrap(),
+                .unwrap()
+                .reread,
             0
         );
         assert_eq!(
@@ -3673,7 +3677,8 @@ async fn archive_reparse_success_clears_reread_failures() {
     assert_eq!(
         crate::archive::worker::reparse_older_versions(&inbox.pool, inbox.user)
             .await
-            .unwrap(),
+            .unwrap()
+            .reread,
         1
     );
     assert_eq!(inbox.read_rows_now(Some(&archive_sha)).await, 1);
@@ -5903,7 +5908,7 @@ async fn archive_youtube_reparse_other_sources_do_not_grow() {
         .await
         .unwrap();
 
-    assert_eq!(reread, 1, "読み直されていない");
+    assert_eq!(reread.reread, 1, "読み直されていない");
     assert_eq!(per_source(&inbox).await, before);
     assert_eq!(inbox.ledger_at_current(&sha, "read").await.len(), 1);
 }
@@ -6546,4 +6551,200 @@ async fn archive_flow_st24_worker_passes_stored_rows_to_the_withhold_sweep() {
         inbox.withhold_ledger(searched).await,
         vec![("withhold".to_string(), "user".to_string())]
     );
+}
+
+// ---- #575: 確認待ちのファイルを含む書庫の読み取りが途中で落ちても、読み終えたと扱わない ----
+
+/// 確認待ちの YouTube と、確認の要らない位置 7 件を持つ書庫を置く。
+fn put_mixed_archive(inbox: &Inbox) {
+    let youtube = ja_youtube(1).to_string();
+    inbox.put(
+        "takeout-mixed.zip",
+        &[
+            (MY_ACTIVITY_PATH, youtube.as_bytes()),
+            ("Timeline.json", ERASE_TIMELINE.as_bytes()),
+        ],
+    );
+}
+
+// Scenario: 確認待ちのファイルを含む書庫も格納が落ちたら次の走査で読み直される
+#[tokio::test]
+async fn archive_mixed_interrupted_read_is_read_again() {
+    let inbox = Inbox::new("mixed-interrupted").await;
+    let fault = LateMarkFault::install_store_first(&inbox, 1).await;
+    put_mixed_archive(&inbox);
+    inbox.spawn(true);
+    inbox
+        .until(
+            "落ちた書庫が次の走査で読み直されない",
+            || async { inbox.ledger_rows("read").await == 1 },
+        )
+        .await;
+
+    assert!(fault.fired().await >= 1, "格納が落ちていない");
+    fault.remove().await;
+    assert_eq!(inbox.archive_row_count().await, 7);
+    assert_eq!(pending_files(&inbox).await, 1);
+    assert_eq!(inbox.ledger_rows("pending_shape").await, 1);
+    inbox
+        .until(
+            "読み終えた書庫が取り込み済みへ移らない",
+            || async { !inbox.inbox.join("takeout-mixed.zip").exists() },
+        )
+        .await;
+}
+
+// Scenario: 確認待ちのファイルを含む書庫も格納に続けて失敗すると台帳に出る
+#[tokio::test]
+async fn archive_mixed_persistent_store_failure_is_ledgered() {
+    let inbox = Inbox::new("mixed-persistent").await;
+    let fault = LateMarkFault::install_store(&inbox).await;
+    put_mixed_archive(&inbox);
+    inbox.spawn(true);
+    inbox
+        .until("続けて落ちた書庫が台帳に出ない", || async {
+            inbox.ledger_rows("store_failed").await == 1
+        })
+        .await;
+
+    fault.remove().await;
+    assert_eq!(inbox.ledger_rows("read").await, 0);
+    assert_eq!(inbox.ledger_rows("pending_shape").await, 0);
+    assert!(inbox.inbox.join("takeout-mixed.zip").exists());
+}
+
+/// 落ちた後の読み直しでも、確認待ちのために作った写しは印の後に消える（残さない設定）。
+/// 1 回目で写しだけを作って落ちると、2 回目には「前から在った写し」に見えて消えずに残る。
+#[tokio::test]
+async fn archive_mixed_interrupted_read_still_removes_the_pending_copy() {
+    let inbox = Inbox::new("mixed-copy-off").await;
+    let fault = LateMarkFault::install_store_first(&inbox, 1).await;
+    pending_copy_is_removed_after_the_mark(inbox, fault).await;
+}
+
+/// 格納も写しも済み、台帳の書き込みだけが落ちた後でも同じ。
+#[tokio::test]
+async fn archive_mixed_interrupted_ledger_still_removes_the_pending_copy() {
+    let inbox = Inbox::new("mixed-ledger-off").await;
+    let fault = LateMarkFault::install_on(&inbox, "core.archive_ledger", "", 1).await;
+    pending_copy_is_removed_after_the_mark(inbox, fault).await;
+}
+
+async fn pending_copy_is_removed_after_the_mark(inbox: Inbox, fault: LateMarkFault) {
+    put_mixed_archive(&inbox);
+    inbox.spawn(false);
+    inbox
+        .until(
+            "落ちた書庫が次の走査で読み直されない",
+            || async { inbox.ledger_rows("read").await == 1 },
+        )
+        .await;
+    assert!(fault.fired().await >= 1, "書き込みが落ちていない");
+    fault.remove().await;
+    let stored: String =
+        sqlx::query_scalar("SELECT stored_path FROM core.archive_file WHERE user_id = $1")
+            .bind(inbox.user)
+            .fetch_one(&inbox.pool)
+            .await
+            .unwrap();
+    assert!(std::path::Path::new(&stored).exists());
+
+    confirm_hash(&inbox, &new_yt_hash(&ja_youtube(1))).await;
+    inbox
+        .until("印の後に写しが消えない", || async {
+            !std::path::Path::new(&stored).exists()
+        })
+        .await;
+    assert_eq!(inbox.events("c03-youtube-watch").await, 1);
+}
+
+/// 旧い版で「確認待ち」と「読み終えた」の両方の行を持つ書庫を、写しから読み直す途中で 1 回落とす。
+async fn interrupted_version_reread(name: &str, confirmed: bool) -> Inbox {
+    let inbox = Inbox::new(name).await;
+    let body = ja_youtube(1);
+    let youtube = body.to_string();
+    let sha = inbox
+        .seed_copies(&[
+            (MY_ACTIVITY_PATH, youtube.as_bytes()),
+            ("Timeline.json", ERASE_TIMELINE.as_bytes()),
+        ])
+        .await;
+    inbox
+        .old_pending(&sha, MY_ACTIVITY_PATH, youtube.as_bytes())
+        .await;
+    inbox.old_ledger(&sha, "read").await;
+    if confirmed {
+        confirm_hash(&inbox, &new_yt_hash(&body)).await;
+    }
+    let fault = LateMarkFault::install_store_first(&inbox, 1).await;
+    inbox.spawn(true);
+    inbox
+        .until(
+            "落ちた読み直しが次の走査でやり直されない",
+            || async {
+                inbox.archive_row_count().await >= 7
+                    && inbox.ledger_at_current(&sha, "read").await.len() == 1
+            },
+        )
+        .await;
+    assert!(fault.fired().await >= 1, "格納が落ちていない");
+    fault.remove().await;
+    inbox
+}
+
+// Scenario: 版の上げの読み直しが途中で落ちた書庫は確認待ちのファイルがあっても次の走査で読み直される
+#[tokio::test]
+async fn archive_mixed_interrupted_version_reread_is_retried() {
+    let inbox = interrupted_version_reread("mixed-reread", false).await;
+    assert_eq!(pending_files(&inbox).await, 1);
+    assert_eq!(yt_counts(&inbox).await, (0, 0, 0));
+}
+
+/// 新しい形に印があっても、確認待ちのファイルだけを読んで書庫を読み終えたことにしない。
+#[tokio::test]
+async fn archive_mixed_interrupted_version_reread_with_a_mark_is_retried() {
+    let inbox = interrupted_version_reread("mixed-reread-mark", true).await;
+    inbox
+        .until("印のある確認待ちが読まれない", || async {
+            pending_files(&inbox).await == 0 && yt_counts(&inbox).await == (1, 0, 0)
+        })
+        .await;
+}
+
+/// 読んでいる間に版の読み直しが同じ書庫の `read` の行を先に書いても、確認待ちのファイルを落とさない。
+/// `read` の行の衝突で台帳のトランザクションが落ちると、書庫は既読なのに確認待ちにも出なくなる。
+#[tokio::test]
+async fn archive_mixed_read_row_written_meanwhile_keeps_the_pending_file() {
+    let inbox = Inbox::new("mixed-meanwhile").await;
+    // 落とさず、1 件ごとに待たせるだけ。
+    let slow = LateMarkFault::install_with(&inbox, "core.event", "", 0, 0.3).await;
+    put_mixed_archive(&inbox);
+    let sha = sha256_hex(&std::fs::read(inbox.inbox.join("takeout-mixed.zip")).unwrap());
+    inbox.spawn(true);
+    inbox
+        .until("格納が始まらない", || async {
+            slow.fired().await >= 1
+        })
+        .await;
+    sqlx::query(
+        "INSERT INTO core.archive_ledger (user_id, sha256, parser_version, outcome)
+         VALUES ($1, $2, $3, 'read')",
+    )
+    .bind(inbox.user)
+    .bind(&sha)
+    .bind(crate::archive::PARSER_VERSION)
+    .execute(&inbox.pool)
+    .await
+    .unwrap();
+    assert!(
+        inbox.archive_row_count().await < 7,
+        "読み終える前に割り込めていない"
+    );
+    inbox
+        .until("確認待ちのファイルが一覧に出ない", || async {
+            pending_files(&inbox).await == 1
+        })
+        .await;
+    slow.remove().await;
+    assert_eq!(inbox.archive_row_count().await, 7);
 }
