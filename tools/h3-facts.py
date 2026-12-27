@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""PR の事実を GitHub から集めて、本文に貼れる形で出す（自己申告でなく、記録から書くため）。合否は決めない。
+"""PR の事実を GitHub から集めて、本文に貼れる形で出す。合否は決めない。
 
     python3 tools/h3-facts.py <PR の番号>
     python3 tools/h3-facts.py --self-test
 
-レビューが見た commit は、本文の「レビューが見た commit: <番号>」の行から読む（複数あれば最後）。
+レビューが見た commit だけは、本文の「レビューが見た commit: <番号>」の行から読む（複数あれば最後）。**書いた人の申告**で、
+本当に見たかは分からない。
 """
 import json
 import re
@@ -12,7 +13,9 @@ import subprocess
 import sys
 
 REPO = "rai-256/ashiato"
-SEEN = re.compile(r"レビューが見た commit[:：]\s*`?([0-9a-f]{7,40})")
+SEEN = re.compile(r"レビューが見た commit[*\s]*[:：][*\s`]*([0-9a-f]{7,40})")
+# 本体と同じファイルに試験を置く所（crates/installer など）があるので、消した行の中身でも見る
+TEST_LINE = re.compile(r"^-.*(#\[(\w+::)?test|#\[cfg\(test\)\]|@Test\b|\bassert\w*[!(.]|\bexpect\(|\b(it|test)\()", re.M)
 
 
 def pages(path: str) -> list:
@@ -40,6 +43,19 @@ def sizes(files: list[dict]) -> str:
     return "、".join(f"{k} {n} 個 +{a} −{d}" for k, (n, a, d) in sorted(total.items(), key=lambda x: -x[1][1])) or "なし"
 
 
+def cut_checks(files: list[dict]) -> str:
+    """試験と検査から行を消したファイル。「消した・書き換えた」だけを言う。弱くなったかは中身を読まないと分からない。"""
+    names, unknown = [], []
+    for f in files:
+        if not f["deletions"]:
+            continue
+        if kind(f["filename"]) in ("試験", "道具と検査") or TEST_LINE.search(f.get("patch") or ""):
+            names.append(f["filename"])
+        elif "patch" not in f and kind(f["filename"]) == "本体":
+            unknown.append(f["filename"])
+    return ("、".join(names) or "なし") + (f"（差分が大きくて見られない: {'、'.join(unknown)}）" if unknown else "")
+
+
 def ci(runs: list[dict]) -> str:
     """先頭の commit の CI。同じ名前は新しい方だけを見る。合否は required だけで言う。"""
     last = {r["name"]: r for r in sorted(runs, key=lambda r: r["id"])}
@@ -51,7 +67,8 @@ def ci(runs: list[dict]) -> str:
         key = ("走っている" if r["status"] != "completed" else "通った" if r["conclusion"] == "success"
                else "**飛ばした**" if r["conclusion"] in ("skipped", "neutral") else "**通っていない**")
         group.setdefault(key, []).append(name)
-    head = "まだ終わっていない" if not need or need["status"] != "completed" else "緑" if need["conclusion"] == "success" else "赤"
+    waiting = "走っている" in group or not need or need["status"] != "completed"   # 走らせ直しの間は、前の required が残る
+    head = "まだ終わっていない" if waiting else "緑" if need["conclusion"] == "success" else "赤"
     return f"{head}（{'／'.join(f'{k}: {", ".join(v)}' for k, v in group.items())}）"
 
 
@@ -60,13 +77,17 @@ def after_review(body: str, head: str, compare) -> str:
     if not seen:
         return "本文に「レビューが見た commit: <番号>」が無いので分からない"
     if head.startswith(seen[-1]):
-        return "なし（レビューは先頭の commit を見ている）"
-    diff = compare(seen[-1], head)
+        return f"なし（本文の申告では {seen[-1][:9]} まで見た）"
+    try:
+        diff = compare(seen[-1], head)
+    except subprocess.CalledProcessError:
+        return f"**{seen[-1]} と比べられない**（GitHub に無い commit か、番号の間違い）"
     if diff["status"] != "ahead":
         return f"**{seen[-1]} は今の枝の途中に無い**（枝を作り直したなら、見た中身と同じかを確かめる）"
     names = [f["filename"] for f in diff["files"]]
     more = f" ほか {len(names) - 12} 個" if len(names) > 12 else ""
-    return f"commit {diff['ahead_by']} つ。{sizes(diff['files'])}（{'、'.join(names[:12])}{more}）"
+    more += "。**ファイルが多く、300 個で切れている**" if len(names) >= 300 else ""
+    return f"本文の申告では {seen[-1][:9]} まで見た。その後に commit {diff['ahead_by']} つ。{sizes(diff['files'])}（{'、'.join(names[:12])}{more}）"
 
 
 def report(number: str) -> str:
@@ -74,13 +95,11 @@ def report(number: str) -> str:
     head = pr["head"]["sha"]
     files = [f for p in pages(f"pulls/{number}/files?per_page=100") for f in p]
     runs = [r for p in pages(f"commits/{head}/check-runs?per_page=100") for r in p["check_runs"]]
-    # 「書き換えた」だけを言う。弱くなったかは中身を読まないと分からない
-    old = [f["filename"] for f in files if kind(f["filename"]) == "試験" and f["deletions"]]
     return "\n".join([
         f"- 対象の commit: {head[:9]}",
         f"- CI: {ci(runs)}",
         f"- 変更の量: {sizes(files)}",
-        f"- 既存の行を消すか書き換えた試験のファイル: {'、'.join(old) or 'なし'}",
+        f"- 行を消すか書き換えた試験と検査: {cut_checks(files)}",
         f"- レビューの後の変更: {after_review(pr['body'], head, lambda a, b: pages(f'compare/{a}...{b}')[0])}"])
 
 
@@ -103,6 +122,16 @@ def self_test() -> None:
     assert ci([r(1, "rust", "failure"), r(2, "required", "failure"), r(3, "rust"), r(4, "required")]) == "緑（通った: rust）"
     assert ci([r(1, "rust")]).startswith("まだ終わっていない")      # required が無い間は、緑と言わない
     assert ci([r(1, "rust", None, "in_progress"), r(2, "required", None, "queued")]) == "まだ終わっていない（走っている: rust）"
+    assert ci([r(1, "rust", None, "in_progress"), r(2, "required")]).startswith("まだ終わっていない")   # 走らせ直しの途中
+    inner = {**f("crates/installer/src/a.rs", 0, 2), "patch": "@@\n-    #[test]\n-    fn a() {}"}
+    assert cut_checks([inner, f("tools/check-a.sh", 0, 1), f("crates/b_tests.rs", 3)]) == "crates/installer/src/a.rs、tools/check-a.sh"
+    assert cut_checks([{**f("crates/a.rs", 1, 1), "patch": "-let a = 1;\n+assert!(a)"}]) == "なし"
+    assert "見られない: crates/a.rs" in cut_checks([f("crates/a.rs", 1, 1)])
+
+    def gone(_a: str, _b: str) -> dict:
+        raise subprocess.CalledProcessError(1, "gh")
+
+    assert "比べられない" in after_review("**レビューが見た commit**: 1111111", "abcdef1234", gone)
     assert "分からない" in after_review("", "abcdef1234", ahead)
     assert after_review("レビューが見た commit: abcdef1", "abcdef1234", ahead).startswith("なし")
     assert "crates/a.rs" in after_review("レビューが見た commit: abcdef1\nレビューが見た commit: `2222222`", "abcdef1234", ahead)

@@ -7234,8 +7234,11 @@ async fn archive_mixed_version_reread_holds_in_every_state() {
             0
         };
         let waiting = i64::from(from_place || youtube == Copy::Good);
-        let settled = tokio::time::timeout(std::time::Duration::from_secs(25), async {
-            while inbox.archive_row_count().await != rows || pending_files(&inbox).await != waiting
+        // 何も入らないのが正しい組は、動く前から期待どおりに見える。3 周済むまでは合格にしない。
+        let settled = tokio::time::timeout(WAIT, async {
+            while inbox.counter().await.0 < 3
+                || inbox.archive_row_count().await != rows
+                || pending_files(&inbox).await != waiting
             {
                 tokio::time::sleep(std::time::Duration::from_millis(100)).await;
             }
@@ -7253,7 +7256,7 @@ async fn archive_mixed_version_reread_holds_in_every_state() {
         if place == Place::Unlisted {
             mode(&inbox.downloads, 0o700);
         }
-        (!settled || finished).then(|| {
+        (!settled || got != (rows, waiting) || finished).then(|| {
             format!(
                 "写し(YouTube {youtube:?}, 位置 {timeline:?}) 置き場 {place:?} 前に見た {seen}: \
                  (位置, 確認待ち) = {got:?}、期待 ({rows}, {waiting})、読み終えたとした {finished}"
