@@ -2355,7 +2355,9 @@ impl Inbox {
                         .filter_map(Result::ok)
                         .map(|entry| {
                             let path = entry.path();
-                            if path.is_dir() {
+                            if path.ends_with(".incoming") {
+                                0 // 書きかけと目印。写しではない
+                            } else if path.is_dir() {
                                 walk(&path)
                             } else {
                                 1
@@ -6788,6 +6790,16 @@ async fn archive_mixed_version_reread_prefers_the_archive_still_in_place() {
         .old_pending(&sha, MY_ACTIVITY_PATH, youtube.as_bytes())
         .await;
     inbox.old_ledger(&sha, "read").await;
+    sqlx::query(
+        "INSERT INTO core.archive_ledger_source (ledger_id, logical_source)
+         SELECT id, 'c03-timeline-visit' FROM core.archive_ledger
+          WHERE user_id = $1 AND sha256 = $2 AND outcome = 'read'",
+    )
+    .bind(inbox.user)
+    .bind(&sha)
+    .execute(&inbox.pool)
+    .await
+    .unwrap();
     crate::archive::scan::scan_once(&inbox.pool, &inbox.config(false), inbox.user)
         .await
         .unwrap();
@@ -6916,4 +6928,164 @@ async fn archive_mixed_persistent_pending_write_failure_is_ledgered() {
         .await;
     fault.remove().await;
     assert_eq!(inbox.ledger_rows("read").await, 0);
+}
+
+/// 前の版で読み終え、ダウンロードに残っている混ざった書庫。`copies` は前の版の読みが残した写し。
+async fn old_read_in_downloads(inbox: &Inbox, copies: &[(&str, &[u8])]) -> (String, PathBuf) {
+    put_mixed_archive(inbox);
+    let path = inbox.downloads.join("takeout-mixed.zip");
+    std::fs::rename(inbox.inbox.join("takeout-mixed.zip"), &path).unwrap();
+    let sha = sha256_hex(&std::fs::read(&path).unwrap());
+    for (inner, bytes) in copies {
+        let stored = crate::archive::worker::copy_known_file(&inbox.copies, bytes).unwrap();
+        crate::archive::worker::record_copy(
+            &inbox.pool,
+            inbox.user,
+            sha256_hex(bytes),
+            inner,
+            &stored,
+            &sha,
+        )
+        .await
+        .unwrap();
+    }
+    inbox.old_ledger(&sha, "read").await;
+    sqlx::query(
+        "INSERT INTO core.archive_ledger_source (ledger_id, logical_source)
+         SELECT id, 'c03-timeline-visit' FROM core.archive_ledger
+          WHERE user_id = $1 AND sha256 = $2 AND outcome = 'read'",
+    )
+    .bind(inbox.user)
+    .bind(&sha)
+    .execute(&inbox.pool)
+    .await
+    .unwrap();
+    (sha, path)
+}
+
+/// 止まっている間に置かれ、まだ一度も走査していない書庫でも、一部の写しだけで読み終えない。
+#[tokio::test]
+async fn archive_mixed_version_reread_sees_the_archive_on_the_first_scan() {
+    let inbox = Inbox::new("mixed-first-scan").await;
+    let youtube = ja_youtube(1).to_string();
+    let (sha, _) = old_read_in_downloads(&inbox, &[(MY_ACTIVITY_PATH, youtube.as_bytes())]).await;
+    inbox
+        .old_pending(&sha, MY_ACTIVITY_PATH, youtube.as_bytes())
+        .await;
+    inbox.spawn(false);
+    inbox
+        .until(
+            "置き場の書庫の残りが新しい版で読まれない",
+            || async { inbox.ledger_at_current(&sha, "read").await.len() == 1 },
+        )
+        .await;
+    assert_eq!(inbox.archive_row_count().await, 7);
+}
+
+/// 置き場の書庫が開けなくても、写しが揃っていれば写しから読む。
+#[tokio::test]
+async fn archive_mixed_version_reread_uses_complete_copies_when_the_place_is_gone() {
+    let inbox = Inbox::new("mixed-place-gone").await;
+    let youtube = ja_youtube(1).to_string();
+    let (sha, path) = old_read_in_downloads(
+        &inbox,
+        &[
+            (MY_ACTIVITY_PATH, youtube.as_bytes()),
+            ("Timeline.json", ERASE_TIMELINE.as_bytes()),
+        ],
+    )
+    .await;
+    crate::archive::scan::scan_once(&inbox.pool, &inbox.config(true), inbox.user)
+        .await
+        .unwrap();
+    // 置き場のフォルダごと消える。見た記録（sighting）は残る。
+    std::fs::remove_file(&path).unwrap();
+    std::fs::remove_dir(&inbox.downloads).unwrap();
+    inbox.spawn(true);
+    inbox
+        .until("揃った写しから読まれない", || async {
+            inbox.ledger_at_current(&sha, "read").await.len() == 1
+        })
+        .await;
+    assert_eq!(inbox.archive_row_count().await, 7);
+    assert_eq!(pending_files(&inbox).await, 1);
+}
+
+/// 読めない写しが 1 つあっても、ほかのファイルは入る。読み終えた事にはしない。
+#[tokio::test]
+async fn archive_mixed_version_reread_stores_the_rest_beside_an_unreadable_copy() {
+    let inbox = Inbox::new("mixed-rest-stored").await;
+    let youtube = ja_youtube(1).to_string();
+    let sha = inbox
+        .seed_copies(&[
+            ("A/unreadable.json", youtube.as_bytes()),
+            ("Timeline.json", ERASE_TIMELINE.as_bytes()),
+        ])
+        .await;
+    inbox.old_ledger(&sha, "read").await;
+    let copy = crate::archive::worker::copy_known_file(&inbox.copies, youtube.as_bytes()).unwrap();
+    std::fs::remove_file(&copy).unwrap();
+    std::fs::create_dir(&copy).unwrap();
+    let result = crate::archive::worker::reparse_older_versions(&inbox.pool, inbox.user)
+        .await
+        .unwrap();
+    assert_eq!(inbox.archive_row_count().await, 7);
+    assert!(result.unfinished.contains(&sha));
+    assert!(inbox.ledger_at_current(&sha, "read").await.is_empty());
+}
+
+/// 写しからの読み直しで台帳の書き込みが落ち続けても、数えて台帳に出す。
+#[tokio::test]
+async fn archive_mixed_version_reread_counts_ledger_failures() {
+    let inbox = Inbox::new("mixed-reread-ledger").await;
+    let youtube = ja_youtube(1).to_string();
+    let sha = inbox
+        .seed_copies(&[
+            (MY_ACTIVITY_PATH, youtube.as_bytes()),
+            ("Timeline.json", ERASE_TIMELINE.as_bytes()),
+        ])
+        .await;
+    inbox.old_ledger(&sha, "read").await;
+    let fault = LateMarkFault::install_on(&inbox, "core.archive_pending_shape", "", i64::MAX).await;
+    for _ in 0..3 {
+        crate::archive::worker::reparse_older_versions(&inbox.pool, inbox.user)
+            .await
+            .unwrap();
+    }
+    fault.remove().await;
+    assert_eq!(inbox.ledger_at_current(&sha, "store_failed").await.len(), 1);
+}
+
+/// 残さない設定で、写しを作った直後に強制終了しても、次の回がその写しを「確認待ちのために作った」と分かる。
+#[tokio::test]
+async fn archive_mixed_killed_read_still_removes_the_pending_copy() {
+    let inbox = Inbox::new("mixed-killed").await;
+    let body = ja_youtube(1);
+    let (stored, _) = crate::archive::worker::copy_pending_file(
+        &inbox.copies,
+        body.to_string().as_bytes(),
+        false,
+    )
+    .unwrap();
+    put_mixed_archive(&inbox);
+    inbox.spawn(false);
+    inbox
+        .until("確認待ちにならない", || async {
+            pending_files(&inbox).await == 1
+        })
+        .await;
+    confirm_hash(&inbox, &new_yt_hash(&body)).await;
+    inbox
+        .until("印の後に写しが消えない", || async {
+            !stored.exists()
+        })
+        .await;
+    inbox
+        .until("目印が残っている", || async {
+            std::fs::read_dir(inbox.copies.join(".incoming"))
+                .unwrap()
+                .count()
+                == 0
+        })
+        .await;
 }
