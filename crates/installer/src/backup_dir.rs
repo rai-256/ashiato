@@ -78,7 +78,7 @@ pub fn plain_path(resolved: &str) -> String {
 }
 
 /// PowerShell の単一引用符の中身にする（PowerShell は曲がった単一引用符も引用符と読む）。
-fn quoted(value: &str) -> String {
+pub(crate) fn quoted(value: &str) -> String {
     let mut text = String::from('\'');
     for c in value.chars() {
         if matches!(c, '\'' | '\u{2018}' | '\u{2019}' | '\u{201A}' | '\u{201B}') {
@@ -175,10 +175,7 @@ pub fn sets_write_acl_command(
     replace_command(layout, path, &entries, None)
 }
 
-/// 主体・権限・子への継ぎ方。
-type Entry = (String, u32, u32);
-
-fn sets_entries(layout: &Layout, owner_sid: &str) -> [Entry; 2] {
+fn sets_entries(layout: &Layout, owner_sid: &str) -> [commands::AclEntry; 2] {
     // OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE
     const CHILDREN: u32 = 1 | 2;
     [
@@ -196,26 +193,15 @@ fn sets_entries(layout: &Layout, owner_sid: &str) -> [Entry; 2] {
 fn replace_command(
     layout: &Layout,
     path: &str,
-    entries: &[Entry],
+    entries: &[commands::AclEntry],
     creator: Option<&str>,
 ) -> SetupCommand {
-    // 管理者（Administrators）と SYSTEM
     let service_sid = commands::service_sid(layout.server_service);
-    let trusted_owners = ["S-1-5-32-544", "S-1-5-18"]
+    let trusted_owners = [commands::ADMINISTRATORS, commands::SYSTEM, &service_sid]
         .into_iter()
-        .chain(std::iter::once(service_sid.as_str()))
         .chain(creator)
-        .map(quoted)
-        .collect::<Vec<_>>()
-        .join(",");
-    let list = |item: fn(&Entry) -> String| entries.iter().map(item).collect::<Vec<_>>().join(",");
-    commands::privileged_acl_script(&format!(
-        "[AshiatoRestorePrivilege]::Replace({}, [string[]]@({}), [uint32[]]@({}), [uint32[]]@({}), [string[]]@({trusted_owners}))",
-        quoted(path),
-        list(|(sid, _, _)| quoted(sid)),
-        list(|(_, mask, _)| mask.to_string()),
-        list(|(_, _, inherit)| inherit.to_string()),
-    ))
+        .collect::<Vec<_>>();
+    commands::replace_acl_command(path, entries, &trusted_owners)
 }
 
 /// 置き場の権限を SDDL（DACL だけ）で読む命令。

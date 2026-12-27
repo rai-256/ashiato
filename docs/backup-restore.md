@@ -139,13 +139,13 @@ Start-Service ashiato-server
 DB を戻すと、DB の役割の合言葉は組を取ったときのものになります。その後に合言葉が変わっていると、サーバは繋げません（`C:\ProgramData\ashiato\logs\server` で確かめます）。`repair` は設定のファイルがあると断るので、`server.json` を退けてから走らせます。
 
 ```powershell
-icacls "C:\ProgramData\ashiato" /grant "*S-1-5-32-544:(OI)(CI)F"
 Rename-Item "C:\ProgramData\ashiato\settings\server.json" "server.json.before-restore"
-icacls "C:\ProgramData\ashiato" /remove:g "*S-1-5-32-544"
 & "C:\Program Files\ashiato\ashiato-setup.exe" repair
 ```
 
-`repair` の前に、足した権限を必ず外してください（残っていると、`repair` が本人を 1 人に決められずに止まります）。`repair` は DB の役割の合言葉と設定を作り直します。記録は変えません（[install.md](install.md) の「秘密が欠けて止まったとき」）。
+名前を変えるのを断られたら、設定のフォルダを管理者が開けない前の版です。手順 3 の 1 行目で根に権限を足し、名前を変えた後に、手順 6 の 2 行目で外します。
+
+`repair` の前に、手順 3 で足した権限を必ず外してください（残っていると、`repair` が本人を 1 人に決められずに止まります）。`repair` は DB の役割の合言葉と設定を作り直します。記録は変えません（[install.md](install.md) の「秘密が欠けて止まったとき」）。
 
 **`repair` が作り直した設定は、組の置き場が既定に戻ります。** 別のフォルダを選んでいた場合は、`backup-dir` で選び直します（渡すのは `ashiato-backups` の親の、選んだフォルダです）。
 
@@ -154,6 +154,8 @@ icacls "C:\ProgramData\ashiato" /remove:g "*S-1-5-32-544"
 ```
 
 `server.json` に手で足していた鍵（原本の置き場の変更など）があれば、退けたファイルと見比べてください。退けたファイルには前の秘密が入っているので、確かめたら消します。
+
+**`repair` が要らなかったときも、`tools/prod-status.py` を使っているなら、同じ版のインストーラを 1 回走らせ直します。** 様子だけを読む役割の合言葉も、組を取ったときのものに戻っています。走らせ直すと、役割と合言葉が揃います（`repair` を走らせた場合は揃っています）。
 
 ## 8. 携帯と PC の合言葉を確かめる
 

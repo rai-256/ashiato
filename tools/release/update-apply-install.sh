@@ -7,6 +7,7 @@ trap 'rc_err=$?; [[ $- != *e* ]] || echo "NG: 予期しない失敗（行 $LINEN
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 . "$root/tools/release/test-label-env.sh"
+. "$root/tools/release/least-privilege-check.sh"
 # 走っている Scenario の置き場（落ちたときに出力と観測の末尾を出す。$work は終わりに消える）
 current_scenario_work=''
 die() {
@@ -617,6 +618,18 @@ observe_state_acl_after() {
   printf 'state-acl-after:\n%s\nstate-acl-after-end\n' "$(grep -Fi 'NT SERVICE\ashiato-updater' <<<"$acl_after" || true)"
 }
 
+# 前の版の開いた形から始め、終わりに設定のフォルダが絞られているのを見る場面（更新が通る・落ちて戻す・
+# 書く段の途中で、片付けを走らせずに止まる・止まった後に走らせ直す）
+scenario_from_open_settings() {
+  case "$1" in
+    '更新しても、秘密と設定と画面の合言葉は変わらない' | \
+      '更新の移行が落ちると、退避から DB を戻し、前の版のサーバが起きる' | \
+      '更新の途中で止まると、サービスは自分で起きない' | \
+      '移行の後に止まった更新は、走らせ直すと戻してからやり直し、新しい版で起きる') return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
 run_scenario() {
   local name="$1" old_zip="$2" new_zip="$3" root_work="$4" old_version="$5" new_version="$6" work output trace rc hook action final_zip final_destination retry_output retry_rc settings_before backups_before history_before failed_before service_env
   work="$root_work/${#name}-$RANDOM"; mkdir -p "$work/old" "$work/new"
@@ -627,6 +640,8 @@ run_scenario() {
   rc=0; install_zip "$old_zip" "$work/old" "$output" install || rc=$?
   (( rc == 0 )) || die_install "$rc" "$output" "前の版の初回インストールに失敗: $name"
   trace="$work/trace"
+  # issue #620: 本物の前の版の形（本人が設定を読める）から始める
+  if scenario_from_open_settings "$name"; then lp_make_old_settings; fi
   if scenario_prior_failed_update "$name"; then
     local prior_output="$work/prior.out" prior_rc=0
     mkdir -p "$work/prior"
@@ -692,6 +707,8 @@ run_scenario() {
     set -e
     (( retry_rc != 0 )) || die "途中で止まる初回の実行が成功した: $name"
     [[ -e 'C:/ProgramData/ashiato/update/state.json' ]] || die "途中で止まった印が残っていない: $name"
+    # 電源断と同じく片付けが走らない止まり方でも、設定のフォルダに利用者の項目を残さない
+    lp_assert_settings_closed "途中で止まった直後: $name"
     [[ "$name" == '移行の後に止まった更新は、前の版のインストーラで走らせ直すと前の版で起きる' ]] && final_zip="$old_zip"
     final_destination="$work/retry"
     mkdir -p "$final_destination"
@@ -770,6 +787,8 @@ run_scenario() {
   [[ -z "$retry_output" ]] || append_install_output "$retry_output" "$trace"
   append_install_output "$output" "$trace"
   assert_scenario_result "$name" "$output" "$trace" "$rc" "$old_version" "$new_version"
+  # issue #620: 更新が通った後も、落ちて前の版へ戻した後も、設定のフォルダは絞られている
+  if scenario_from_open_settings "$name"; then lp_assert_settings_closed "$name"; fi
   echo "== Scenario: $name"
   drop_scenario_extracts "$work"
 }
