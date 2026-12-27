@@ -491,11 +491,17 @@ async fn reconcile(
     let mut days = BTreeSet::new();
     let mut hidden = 0;
     for (source, s, e) in added {
+        // 始まりの時刻だけで決まるソースは、止めた時間の行だけを索引で引く（終わりを持つ書庫の位置だけは前から見る）
+        let from = if RANGED_LOCATION.contains(&source.as_str()) {
+            ""
+        } else {
+            "AND e.event_time >= $3"
+        };
         let rows: Vec<(Uuid, DateTime<Utc>, Option<String>)> = sqlx::query_as(&format!(
             "UPDATE core.event e SET deleted_at = now(), deleted_by = '{HIDDEN_BY}'
               WHERE e.user_id = $1 AND e.logical_source = $2 AND e.origin = 'collected'
                 AND e.deleted_at IS NULL
-                AND e.event_time < $4 AND {range_end} > $3
+                AND e.event_time < $4 AND {range_end} > $3 {from}
                 AND NOT ((e.logical_source, coalesce(e.payload->>'kind', '')) IN ({upkeep}))
               RETURNING e.id, e.event_time, e.external_id"
         ))

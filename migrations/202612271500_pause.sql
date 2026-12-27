@@ -48,6 +48,9 @@ CREATE TABLE IF NOT EXISTS core.pause_skipped_original (
   PRIMARY KEY (user_id, sha256)
 );
 
+-- 停止の指定が後から届いて隠した記録を引く（戻す時に、全部の記録を読まない）。
+CREATE INDEX IF NOT EXISTS event_hidden_by_pause ON core.event (user_id) WHERE deleted_by = 'user:pause';
+
 -- 書庫の 1 冊から、止めた時間だったので入れなかった件数（論理ソースごと）。
 ALTER TABLE core.archive_ledger_source
   ADD COLUMN IF NOT EXISTS paused_count integer NOT NULL DEFAULT 0 CHECK (paused_count >= 0);

@@ -5625,18 +5625,7 @@
               "null"
             ],
             "format": "uuid",
-            "description": "格納された記録の識別子。断られたときは null"
-          },
-          "skipped": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/Skipped",
-                "description": "受け付けたが入れなかった理由（`accepted` は真、`id` は null）。無ければ欄ごと無い"
-              }
-            ]
+            "description": "格納された記録の識別子。断られたときと、本人が収集を止めていた時間の記録で入れなかったとき（`accepted` は真）は null"
           }
         }
       },
@@ -8348,13 +8337,6 @@
         "enum": [
           "full",
           "incremental"
-        ]
-      },
-      "Skipped": {
-        "type": "string",
-        "description": "受け付けたのに入れなかった理由（issue #612）。収集アプリは未送信から取り除いてよい。",
-        "enum": [
-          "paused"
         ]
       },
       "SourceAchievement": {
