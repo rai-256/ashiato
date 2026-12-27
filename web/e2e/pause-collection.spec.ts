@@ -25,8 +25,8 @@ async function resumeAll(page: Page): Promise<void> {
 test.beforeEach(({ page }) => resumeAll(page));
 test.afterEach(({ page }) => resumeAll(page));
 
-/** 収集アプリと同じ形の記録を 1 件送り、入れられなかった理由（入れば `null`）を返す。 */
-async function send(page: Page, source: string, at: Date): Promise<string | null> {
+/** 収集アプリと同じ形の記録を 1 件送り、入ったか・止めていて入らなかったかを返す（どちらも受理される）。 */
+async function send(page: Page, source: string, at: Date): Promise<"stored" | "paused"> {
   const payload = { kind: "foreground", nonce: crypto.randomUUID() };
   const res = await page.request.post("/api/ingest", {
     data: [{
@@ -35,9 +35,9 @@ async function send(page: Page, source: string, at: Date): Promise<string | null
       schema_version: 1, raw: JSON.stringify(payload), payload,
     }],
   });
-  const [result] = (await res.json()) as { accepted: boolean; skipped?: string }[];
+  const [result] = (await res.json()) as { accepted: boolean; id: string | null }[];
   expect(result?.accepted).toBe(true);
-  return result?.skipped ?? null;
+  return result?.id == null ? "paused" : "stored";
 }
 
 const panel = (page: Page): Locator => page.getByTestId("pause-section");
@@ -57,10 +57,10 @@ test("選んだ種類だけが止まり、延ばして、途中で再開する�
   await expect(row).toContainText("止めている: 携帯のアプリ利用、PC のウィンドウ");
   await expect(panel(page).getByRole("status")).toContainText("まで止めました");
   expect(await send(page, "c02-window", new Date())).toBe("paused");
-  expect(await send(page, "c01-location", new Date())).toBeNull();
+  expect(await send(page, "c01-location", new Date())).toBe("stored");
   // 止めたのは 3 時間。4 時間後の記録は入り、延ばした後は入らない
   const inFour = new Date(Date.now() + 4 * HOUR);
-  expect(await send(page, "c02-window", inFour)).toBeNull();
+  expect(await send(page, "c02-window", inFour)).toBe("stored");
   const before = await row.textContent();
   await row.getByLabel("終わりを延ばす先").fill(await page.evaluate((ms) => {
     const at = new Date(ms + 9 * 3_600_000);
@@ -74,7 +74,7 @@ test("選んだ種類だけが止まり、延ばして、途中で再開する�
   await page.reload();
   await row.getByRole("button", { name: /を再開する$/ }).click();
   await expect(panel(page).getByTestId("pause-none")).toBeVisible();
-  expect(await send(page, "c02-window", new Date())).toBeNull();
+  expect(await send(page, "c02-window", new Date())).toBe("stored");
 });
 
 test("稼働状況の見出しと今日のセルに出て、週の文字に時刻が出る", async ({ page }) => {

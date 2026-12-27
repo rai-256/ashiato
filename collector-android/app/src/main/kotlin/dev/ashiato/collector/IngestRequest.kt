@@ -113,8 +113,6 @@ data class IngestResult(
     /** 未送信から取り除いてよいか。**収集側はこれだけを見る**。**既定値を置かない** */
     val accepted: Boolean,
     val error: String? = null,
-    /** 受け付けたが入れなかった理由（`paused` = 本人が止めていた時間の記録）。取り除くかは `accepted` だけで決める */
-    val skipped: String? = null,
 )
 
 /** 契約どおりの JSON を作る唯一の入口。欄名の食い違いをここ 1 か所に閉じる。 */

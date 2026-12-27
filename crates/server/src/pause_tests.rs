@@ -181,11 +181,11 @@ impl Bench {
 }
 
 fn is_paused(result: &Value) -> bool {
-    result["accepted"] == true && result["skipped"] == "paused" && result["id"].is_null()
+    result["accepted"] == true && result["error"].is_null() && result["id"].is_null()
 }
 
 fn is_stored(result: &Value) -> bool {
-    result["accepted"] == true && result.get("skipped").is_none() && result["id"].is_string()
+    result["accepted"] == true && result["id"].is_string()
 }
 
 // ------------------------------------------------------------------ 操作から時間を出す

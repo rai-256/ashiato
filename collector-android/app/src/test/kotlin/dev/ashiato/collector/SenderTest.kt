@@ -99,7 +99,7 @@ class SenderTest {
     fun `止めていた時間の記録は受理として未送信から消える`() {
         val outbox = testOutbox(tmp.newFolder())
         listOf("a", "b").forEach { outbox.add(req(it)) }
-        val paused = """{"id":null,"duplicate":false,"accepted":true,"error":null,"skipped":"paused"}"""
+        val paused = """{"id":null,"duplicate":false,"accepted":true,"error":null}"""
         val transport = FakeTransport { Outcome.Responded(200, "[$paused,$paused]") }
 
         val flushed = sender(outbox, transport).flush()

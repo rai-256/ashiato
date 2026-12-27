@@ -1075,7 +1075,7 @@ mod tests {
         o.add(req(2)).unwrap();
         let reply = Reply {
             status: 200,
-            body: r#"[{"id":null,"duplicate":false,"accepted":true,"error":null,"skipped":"paused"},
+            body: r#"[{"id":null,"duplicate":false,"accepted":true,"error":null},
                       {"id":"00000000-0000-0000-0000-000000000002","duplicate":false,"accepted":true,"error":null}]"#
                 .into(),
             headers: Default::default(),

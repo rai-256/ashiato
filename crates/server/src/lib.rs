@@ -1649,7 +1649,7 @@ fn default_sensitivity(logical_source: &str) -> i32 {
 /// （design D12）。断られた項目には `id` が無い場合がある。
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct IngestResult {
-    /// 格納された記録の識別子。断られたときは null
+    /// 格納された記録の識別子。断られたときと、本人が収集を止めていた時間の記録で入れなかったとき（`accepted` は真）は null
     id: Option<uuid::Uuid>,
     /// 既に同じ 1 件があったか。再送しても行が増えないことの確認に使う（FR-22）
     duplicate: bool,
@@ -1657,17 +1657,10 @@ pub struct IngestResult {
     accepted: bool,
     /// 断った理由の種別。受け付けたときは null
     error: Option<IngestError>,
-    /// 受け付けたが入れなかった理由（`accepted` は真、`id` は null）。無ければ欄ごと無い
-    #[serde(skip_serializing_if = "Option::is_none")]
-    skipped: Option<Skipped>,
-}
-
-/// 受け付けたのに入れなかった理由（issue #612）。収集アプリは未送信から取り除いてよい。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, utoipa::ToSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum Skipped {
-    /// 本人がその種類の収集を止めていた時間の記録
-    Paused,
+    /// 止めていた時間の記録なので入れなかった（issue #612）。応答には載せない —— 収集アプリは `accepted` だけを見る。
+    /// 読む側からは「`accepted` が真で `id` が null」がこれに当たる
+    #[serde(skip)]
+    paused: bool,
 }
 
 impl IngestResult {
@@ -1678,7 +1671,7 @@ impl IngestResult {
             duplicate: false,
             accepted: true,
             error: None,
-            skipped: Some(Skipped::Paused),
+            paused: true,
         }
     }
 
@@ -1688,7 +1681,7 @@ impl IngestResult {
             duplicate,
             accepted: true,
             error: None,
-            skipped: None,
+            paused: false,
         }
     }
 
@@ -1698,7 +1691,7 @@ impl IngestResult {
             duplicate: false,
             accepted: false,
             error: Some(error),
-            skipped: None,
+            paused: false,
         }
     }
 }
@@ -1799,7 +1792,7 @@ async fn store_with(app: &App, request: IngestRequest) -> anyhow::Result<StoreOu
     let result = ingest_request(app, request, Writer::Internal, Settle::Later, None)
         .await
         .map_err(|(_, message)| anyhow::anyhow!(message))?;
-    if result.skipped.is_some() {
+    if result.paused {
         return Ok(StoreOutcome::Paused);
     }
     match (result.id, result.duplicate, result.error) {
@@ -3077,7 +3070,7 @@ async fn rebuild_stays_after_ingest(
         std::collections::HashMap::new();
     let mut days = std::collections::BTreeSet::new();
     for (item, result) in items.iter().zip(results) {
-        if !result.accepted || result.skipped.is_some() {
+        if !result.accepted || result.paused {
             continue;
         }
         let Ok(req) = serde_json::from_value::<IngestRequest>(item.clone()) else {
@@ -6048,7 +6041,6 @@ pub(crate) async fn run_inner() -> anyhow::Result<()> {
     components(schemas(
         IngestResult,
         IngestError,
-        Skipped,
         pause::PauseOpRequest,
         pause::PauseOpResult,
         pause::PauseError,
