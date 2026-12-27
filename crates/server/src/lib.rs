@@ -218,6 +218,10 @@ pub mod migration_ledger;
 mod migration_ledger_tests;
 pub mod net_guard;
 pub mod offsite;
+/// 受け取った原本が、置いた中身のまま残っているかの毎週の確かめ（#611）。
+pub mod originals_check;
+#[cfg(test)]
+mod originals_check_tests;
 /// 収集の途切れの判定（ST14 / design D1）。DB に触らない。
 pub mod outage;
 /// `GET /outages` と台帳を本物の DB で見る（ST14 Task 7）。
@@ -941,6 +945,8 @@ pub struct App {
     exports: export::ExportJobs,
     /// 原本の置き場 D-02 の設定（ST09 / design D10）。
     media: media::MediaConfig,
+    /// 原本の毎週の確かめの結果（#611）。確かめの仕事と同じ実体。
+    originals_check: originals_check::OriginalsCheck,
     /// 原本とバックアップのドライブの空きの監視の設定（CH30 D7（仮））。測らない設定なら `None`。
     storage_watch: Option<storage_watch::WatchConfig>,
     /// 状態の口が読むバックアップの置き場の設定（ST30 / design D28（仮））。設定を読めなければ `None`。
@@ -1011,6 +1017,7 @@ impl App {
             export: export::ExportConfig::from_env(),
             exports: export::ExportJobs::default(),
             media: media::MediaConfig::none(),
+            originals_check: originals_check::OriginalsCheck::default(),
             storage_watch: None,
             backup: None,
             backup_state: backup::BackupState::Off,
@@ -1058,6 +1065,14 @@ impl App {
     /// 原本の置き場を差し替えた複製（起動の環境変数と試験）。
     pub fn with_media(self, media: media::MediaConfig) -> Self {
         Self { media, ..self }
+    }
+
+    /// 原本の確かめの結果を差し替えた複製（起動処理と試験）。
+    pub fn with_originals_check(self, originals_check: originals_check::OriginalsCheck) -> Self {
+        Self {
+            originals_check,
+            ..self
+        }
     }
 
     /// 空きの監視の設定を差し替えた複製（`GET /media/storage` が測る先と記録の場所。起動の環境変数と試験）。
@@ -4816,6 +4831,11 @@ pub async fn server_alerts_get(
             .map_err(|e| internal_at("server_alerts.judge", e))?,
         );
     }
+    alerts.extend(
+        originals_check::alerts(&app, user, now, q.device_id.as_deref())
+            .await
+            .map_err(|e| internal_at("server_alerts.originals", e))?,
+    );
     Ok(Json(ServerAlertsResponse {
         status: ServerAlertsStatus::Ready,
         judged_at: now,
@@ -5390,6 +5410,7 @@ fn api_router(app: App) -> Router {
         .route("/media/missing", post(media_missing::missing_post_route))
         .route("/media/summary", get(media_summary::summary_get))
         .route("/media/storage", get(storage_watch::storage_get))
+        .route("/media/originals-check", get(originals_check::check_get))
         // この経路だけ本文の上限が 1 GiB（ほかの経路の 2 MB は変えない。design D10）
         .route(
             "/media/originals/{sha256}",
@@ -5835,8 +5856,22 @@ pub(crate) async fn run_inner() -> anyhow::Result<()> {
     // 状態の口は切っていても読める。設定を読めないことは `backup::start` がログに残す
     let backup_config = backup::run::BackupConfig::from_values(server_channel, &settings);
     // 原本とバックアップの置き場のドライブの空きを、起動時と 1 日 1 回測って残す（CH30 D7（仮））
-    let watch = storage_watch::from_settings(server_channel, &settings, media_dir, &backup_config);
+    let watch =
+        storage_watch::from_settings(server_channel, &settings, media_dir.clone(), &backup_config);
     let backup_config = backup_config.ok();
+    // 受け取った原本が残っているかを毎週確かめる（#611）。拠点内のバックアップを切っていても走る
+    let originals_state_file = originals_check::state_file(server_channel, &settings);
+    let originals_check = originals_check::OriginalsCheck::load(originals_state_file.as_deref());
+    drop(originals_check::spawn(originals_check::Checker {
+        pool: state.pool.clone(),
+        media_dir,
+        state: originals_check.clone(),
+        state_file: originals_state_file,
+        schedule: originals_check::schedule_of(backup_config.clone()),
+        maintenance: maintenance.clone(),
+        clock: std::sync::Arc::new(chrono::Utc::now),
+        booted_at: chrono::Utc::now(),
+    }));
     if let Some(watch) = &watch {
         drop(storage_watch::spawn(
             watch.clone(),
@@ -5848,7 +5883,8 @@ pub(crate) async fn run_inner() -> anyhow::Result<()> {
         .with_backup_state(backup_started.into_state())
         .with_backup(backup_config)
         .with_backup_sender(backup_sender)
-        .with_storage_watch(watch);
+        .with_storage_watch(watch)
+        .with_originals_check(originals_check);
     state.maintenance = maintenance;
     // 1 時間ごとの受け付けた件数の行（要求が無い時間も書く。CH35 D10（仮））。`run` が終わると止まる
     let _tally_job = ingest_tally::spawn_hourly(state.tally.clone());
@@ -5919,6 +5955,7 @@ pub(crate) async fn run_inner() -> anyhow::Result<()> {
         media_missing::missing_post,
         media_summary::summary_get,
         storage_watch::storage_get,
+        originals_check::check_get,
         events,
         coverage_get,
         achievement_get,
@@ -6003,6 +6040,9 @@ pub(crate) async fn run_inner() -> anyhow::Result<()> {
         storage_watch::TooLargeVideos,
         storage_watch::TooLargeVideo,
         storage_watch::Level,
+        originals_check::OriginalsCheckView,
+        originals_check::MismatchView,
+        originals_check::Problem,
         coverage::SourceCoverage,
         coverage::DayCell,
         coverage::Interval,

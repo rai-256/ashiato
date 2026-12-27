@@ -42,7 +42,7 @@ const FREE_REUSE_SECS: i64 = 60;
 
 /// 置き場の設定の名前。
 pub const DIR_SETTING: &str = "ASHIATO_MEDIA_DIR";
-const INCOMING: &str = ".incoming";
+pub(crate) const INCOMING: &str = ".incoming";
 /// 作るフォルダとファイルの権限（Unix）。原本は撮影位置と時刻を持つので、持ち主だけが読める
 /// （書き出しの `ensure_dir` / `create_private_file` と同じ。既にあるものの権限は変えない。review/code.md R19）。
 #[cfg(unix)]
@@ -747,7 +747,9 @@ async fn put_inner(
         return Err(Failure::HashMismatch);
     }
 
-    let record = find_record(app, user_id, &sha256).await?;
+    let record = find_record(&app.pool, user_id, &sha256)
+        .await
+        .map_err(|e| Failure::Internal(internal_at("media.record", e)))?;
     let Some(record) = record else {
         return Err(Failure::RecordMissing);
     };
@@ -794,10 +796,10 @@ struct RecordRow {
 
 /// その利用者の生きている画像の記録のうち、内容ハッシュが合う最も古い受理のもの。
 async fn find_record(
-    app: &App,
+    pool: &sqlx::PgPool,
     user_id: uuid::Uuid,
     sha256: &str,
-) -> Result<Option<RecordRow>, Failure> {
+) -> Result<Option<RecordRow>, sqlx::Error> {
     let row: Option<(String, DateTime<Utc>, i32, Option<String>)> = sqlx::query_as(
         "SELECT logical_source, event_time, tz_offset_min, payload->>'display_name'
            FROM core.event
@@ -808,9 +810,8 @@ async fn find_record(
     .bind(user_id)
     .bind(sha256)
     .bind(&ORIGINAL_SOURCES[..])
-    .fetch_optional(&app.pool)
-    .await
-    .map_err(|e| Failure::Internal(internal_at("media.record", e)))?;
+    .fetch_optional(pool)
+    .await?;
     Ok(row.map(
         |(logical_source, event_time, tz_offset_min, name)| RecordRow {
             logical_source,
@@ -845,6 +846,25 @@ async fn on_disk(
     sha256: &str,
     size: i64,
 ) -> Result<bool, Failure> {
+    let paths = original_paths(&app.pool, user_id, sha256)
+        .await
+        .map_err(|e| Failure::Internal(internal_at("media.versions", e)))?;
+    for path in paths {
+        if let Ok(meta) = tokio::fs::metadata(root.join(path)).await {
+            if meta.is_file() && i64::try_from(meta.len()).is_ok_and(|n| n == size) {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
+/// 原本を置いたはずの場所（置き場からの相対）の候補。記録の今の版と前の版の全部から組む（[`on_disk`]）。
+pub(crate) async fn original_paths(
+    pool: &sqlx::PgPool,
+    user_id: uuid::Uuid,
+    sha256: &str,
+) -> Result<Vec<PathBuf>, sqlx::Error> {
     let versions: Vec<(DateTime<Utc>, i32, Option<String>)> = sqlx::query_as(
         "SELECT e.event_time, e.tz_offset_min, e.payload->>'display_name'
            FROM core.event e
@@ -859,20 +879,45 @@ async fn on_disk(
     .bind(user_id)
     .bind(sha256)
     .bind(&ORIGINAL_SOURCES[..])
-    .fetch_all(&app.pool)
-    .await
-    .map_err(|e| Failure::Internal(internal_at("media.versions", e)))?;
-    for (event_time, tz_offset_min, name) in versions {
-        let (folder, names) = layout(event_time, tz_offset_min, &name.unwrap_or_default(), sha256);
-        for name in names {
-            if let Ok(meta) = tokio::fs::metadata(root.join(&folder).join(name)).await {
-                if meta.is_file() && i64::try_from(meta.len()).is_ok_and(|n| n == size) {
-                    return Ok(true);
-                }
-            }
+    .fetch_all(pool)
+    .await?;
+    Ok(versions
+        .into_iter()
+        .flat_map(|(event_time, tz_offset_min, name)| {
+            let (folder, names) =
+                layout(event_time, tz_offset_min, &name.unwrap_or_default(), sha256);
+            names.map(|name| folder.join(name))
+        })
+        .collect())
+}
+
+/// 画面に出す、原本 1 つの元の記録と置き場所。
+pub(crate) struct OriginalPlace {
+    pub logical_source: String,
+    pub event_time: DateTime<Utc>,
+    /// 置き場からの相対（区切りは `/`）
+    pub path: String,
+}
+
+/// 生きている記録が指す原本の置き場所（最初に試す名前）。
+pub(crate) async fn original_place(
+    pool: &sqlx::PgPool,
+    user_id: uuid::Uuid,
+    sha256: &str,
+) -> Result<Option<OriginalPlace>, sqlx::Error> {
+    Ok(find_record(pool, user_id, sha256).await?.map(|record| {
+        let (folder, [name, ..]) = layout(
+            record.event_time,
+            record.tz_offset_min,
+            &record.display_name,
+            sha256,
+        );
+        OriginalPlace {
+            logical_source: record.logical_source,
+            event_time: record.event_time,
+            path: format!("{}/{name}", folder.to_string_lossy().replace('\\', "/")),
         }
-    }
-    Ok(false)
+    }))
 }
 
 /// 問い合わせの答え: 受け取りの行があり、置いたファイルも残っているか。
@@ -889,7 +934,10 @@ async fn received_and_on_disk(
     let Some(root) = app.media.dir() else {
         return Ok(false);
     };
-    match find_record(app, user_id, sha256).await? {
+    match find_record(&app.pool, user_id, sha256)
+        .await
+        .map_err(|e| Failure::Internal(internal_at("media.record", e)))?
+    {
         Some(_) => on_disk(app, root, user_id, sha256, size).await,
         None => Ok(true),
     }
@@ -966,7 +1014,7 @@ async fn sync_dir(_dir: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-async fn file_sha256(path: &Path) -> std::io::Result<String> {
+pub(crate) async fn file_sha256(path: &Path) -> std::io::Result<String> {
     use tokio::io::AsyncReadExt as _;
     let mut file = tokio::fs::File::open(path).await?;
     let mut hasher = Sha256::new();

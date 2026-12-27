@@ -64,6 +64,9 @@ class ServerAlertNotifier(private val context: Context, private val log: (String
         const val TITLE_UNREADABLE = "バックアップの状態を読めません"
         private val FORMAT = DateTimeFormatter.ofPattern("M/d HH:mm")
         fun title(alert: ServerAlert) = when (ServerAlertKind.parse(alert.kind)) {
+            ServerAlertKind.ORIGINALS_MISMATCH -> "写真か動画の原本が見つからないか、変わっています"
+            ServerAlertKind.ORIGINALS_UNREADABLE -> "写真と動画の原本の置き場を読めません"
+            ServerAlertKind.ORIGINALS_CHECK_STALE -> "原本が残っているかを確かめられていません"
             ServerAlertKind.STALE -> TITLE_STALE
             ServerAlertKind.CHOSEN_UNAVAILABLE -> TITLE_CHOSEN_UNAVAILABLE
             ServerAlertKind.BACKUP_OFF_LONG -> "拠点内のバックアップを切っています"
@@ -76,6 +79,13 @@ class ServerAlertNotifier(private val context: Context, private val log: (String
             alert: ServerAlert,
             zone: ZoneId = ZoneId.systemDefault(),
         ): String = when (ServerAlertKind.parse(alert.kind)) {
+            ServerAlertKind.ORIGINALS_MISMATCH ->
+                "自宅の原本に食い違いがあります。画面の稼働状況の「原本の確かめ」に一覧があります"
+            ServerAlertKind.ORIGINALS_UNREADABLE ->
+                "写真と動画の原本の置き場のドライブが、PC につながっているか確かめてください"
+            ServerAlertKind.ORIGINALS_CHECK_STALE -> alert.lastSuccessAt?.let {
+                "写真と動画の原本を最後に確かめ終えたのは ${FORMAT.withZone(zone).format(it)} です"
+            } ?: "写真と動画の原本を、まだ一度も確かめ終えていません"
             ServerAlertKind.UNREADABLE, null -> "サーバのバックアップの設定か状態の記録を確かめてください"
             ServerAlertKind.BACKUP_OFF_LONG ->
                 "${FORMAT.withZone(zone).format(alert.since)} から取っていません。設定のバックアップで入れ直せます"

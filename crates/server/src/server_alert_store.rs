@@ -64,6 +64,57 @@ async fn judge_and_record_in_domain(
     judged: Judged,
     domain_override: Option<&str>,
 ) -> Result<Vec<ServerAlert>, sqlx::Error> {
+    let Judged::Ready(alert) = judged else {
+        return Ok(Vec::new());
+    };
+    let named = alert.map(|alert| (kind_name(alert.kind), alert));
+    let domain = domain_override.unwrap_or_else(|| named.map_or("backup", |((d, _), _)| d));
+    let active = named.map(|((_, kind), alert)| Active {
+        kind,
+        since: alert.since.unwrap_or(now),
+        last_success_at: alert.last_success_at,
+        reopen_when_newer: false,
+    });
+    record_in_domain(pool, user, now, device_id, domain, active).await
+}
+
+/// 原本の確かめの異常を台帳へ反映する（#611）。`current` は種類と数え始め。数え始めが進んだら（新しい食い違いが増えたら）、
+/// 前の異常を閉じて別の異常として始める —— 端末は異常ごとに 1 回しか鳴らないので、残っている古い食い違いに新しい分が隠れない。
+pub async fn record_originals(
+    pool: &sqlx::PgPool,
+    user: uuid::Uuid,
+    now: DateTime<Utc>,
+    device_id: Option<&str>,
+    domain: &str,
+    current: Option<(&'static str, DateTime<Utc>)>,
+    last_success_at: Option<DateTime<Utc>>,
+) -> Result<Vec<ServerAlert>, sqlx::Error> {
+    let active = current.map(|(kind, since)| Active {
+        kind,
+        since,
+        last_success_at,
+        reopen_when_newer: domain == crate::originals_check::DOMAIN_MISMATCH,
+    });
+    record_in_domain(pool, user, now, device_id, domain, active).await
+}
+
+/// 台帳へ反映する、いまの異常 1 つ。
+struct Active {
+    kind: &'static str,
+    since: DateTime<Utc>,
+    last_success_at: Option<DateTime<Utc>>,
+    /// 同じ種類でも、数え始めが進んだら別の異常にする
+    reopen_when_newer: bool,
+}
+
+async fn record_in_domain(
+    pool: &sqlx::PgPool,
+    user: uuid::Uuid,
+    now: DateTime<Utc>,
+    device_id: Option<&str>,
+    domain: &str,
+    active: Option<Active>,
+) -> Result<Vec<ServerAlert>, sqlx::Error> {
     let mut tx = pool.begin().await?;
     sqlx::query(
         "SELECT pg_advisory_xact_lock(hashtextextended('server_alert_ledger:' || $1::text, 0))",
@@ -72,20 +123,7 @@ async fn judge_and_record_in_domain(
     .execute(&mut *tx)
     .await?;
 
-    if matches!(judged, Judged::Pending) {
-        tx.commit().await?;
-        return Ok(Vec::new());
-    }
-
-    let domain = match domain_override {
-        Some(domain) => domain,
-        None => match judged {
-            Judged::Ready(Some(alert)) => kind_name(alert.kind).0,
-            _ => "backup",
-        },
-    };
-
-    let current: Option<(i64, String, DateTime<Utc>)> = sqlx::query_as(
+    let mut current: Option<(i64, String, DateTime<Utc>)> = sqlx::query_as(
         "SELECT opened.id, latest.kind, latest.counted_from
            FROM core.server_alert_ledger opened
            JOIN LATERAL (
@@ -107,27 +145,35 @@ async fn judge_and_record_in_domain(
     .fetch_optional(&mut *tx)
     .await?;
 
-    let active = match judged {
-        Judged::Ready(None) => {
-            if let Some((id, _, _)) = current {
-                sqlx::query(
-                    "INSERT INTO core.server_alert_ledger (user_id, alert_id, event, domain, judged_at)
-                     VALUES ($1, $2, 'closed', $3, $4)",
-                )
-                .bind(user)
-                .bind(id)
-                .bind(domain)
-                .bind(now)
-                .execute(&mut *tx)
-                .await?;
-            }
+    let ended = match (&current, &active) {
+        (Some(_), None) => true,
+        (Some((_, _, since)), Some(active)) => active.reopen_when_newer && *since < active.since,
+        (None, _) => false,
+    };
+    if ended {
+        if let Some((id, _, _)) = current.take() {
+            sqlx::query(
+                "INSERT INTO core.server_alert_ledger (user_id, alert_id, event, domain, judged_at)
+                 VALUES ($1, $2, 'closed', $3, $4)",
+            )
+            .bind(user)
+            .bind(id)
+            .bind(domain)
+            .bind(now)
+            .execute(&mut *tx)
+            .await?;
+        }
+    }
+
+    let active = match active {
+        None => {
             tx.commit().await?;
             return Ok(Vec::new());
         }
-        Judged::Ready(Some(alert)) => {
-            let kind = kind_name(alert.kind).1;
-            let counted_from = alert.since.unwrap_or(now);
-            let last_success_at = alert.last_success_at;
+        Some(active) => {
+            let kind = active.kind;
+            let counted_from = active.since;
+            let last_success_at = active.last_success_at;
             match current {
                 Some((id, current_kind, current_since)) if current_kind == kind => {
                     (id, current_kind, current_since, last_success_at)
@@ -166,7 +212,6 @@ async fn judge_and_record_in_domain(
                 }
             }
         }
-        Judged::Pending => unreachable!(),
     };
 
     if let Some(device_id) = device_id {

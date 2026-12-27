@@ -15,8 +15,19 @@ const DOMAINS: Record<(typeof KINDS)[number], "backup" | "offsite"> = {
   offsite_no_source: "offsite",
 };
 
+/** 原本の確かめ（#611）の種類と領域。 */
+const ORIGINALS = {
+  originals_mismatch: "originals",
+  originals_unreadable: "originals_check",
+  originals_check_stale: "originals_check",
+} as const;
+const ORIGINAL_KINDS = Object.keys(ORIGINALS) as (keyof typeof ORIGINALS)[];
+
+type Kind = (typeof KINDS)[number] | keyof typeof ORIGINALS;
+const DOMAIN_OF: Record<Kind, string> = { ...DOMAINS, ...ORIGINALS };
+
 /** 帯に出すサーバの異常の 1 件。 */
-export type ServerAlertLine = { alertId: number; kind: (typeof KINDS)[number]; lastSuccessAt: string | null };
+export type ServerAlertLine = { alertId: number; kind: Kind; lastSuccessAt: string | null };
 
 /**
  * `GET /server-alerts` の応答から、帯に出す件を取り出す（CH39 / design D10（仮））。
@@ -32,8 +43,8 @@ export function parseServerAlerts(body: unknown): ServerAlertLine[] | null {
   for (const a of b.alerts as unknown[]) {
     if (typeof a !== "object" || a === null) continue;
     const r = a as { alert_id?: unknown; domain?: unknown; kind?: unknown; last_success_at?: unknown };
-    const kind = KINDS.find((k) => k === r.kind);
-    if (typeof r.alert_id !== "number" || kind === undefined || r.domain !== DOMAINS[kind]) continue;
+    const kind = [...KINDS, ...ORIGINAL_KINDS].find((k) => k === r.kind);
+    if (typeof r.alert_id !== "number" || kind === undefined || r.domain !== DOMAIN_OF[kind]) continue;
     const at = r.last_success_at;
     if (at !== null && (typeof at !== "string" || Number.isNaN(Date.parse(at)))) continue;
     lines.push({ alertId: r.alert_id, kind, lastSuccessAt: at });
