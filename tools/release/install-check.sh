@@ -1094,7 +1094,7 @@ check_release_zip() {
   echo '== Scenario: 配る DB は合言葉なしの接続を通さない'
   local role
   for role in ashiato ashiato_app ashiato_owner; do
-    if PGPASSWORD='' PGPASSFILE=NUL "$(psql_bin)" -X -w -h 127.0.0.1 -p 55400 -U "$role" -d postgres -c 'select 1' >/dev/null 2>&1; then
+    if PGPASSWORD='' PGPASSFILE=NUL "$(psql_bin)" -X -w -h 127.0.0.1 -p 55400 -U "$role" -d ashiato -c 'select 1' >/dev/null 2>&1; then
       die "合言葉なしで $role として入れた"
     fi
   done

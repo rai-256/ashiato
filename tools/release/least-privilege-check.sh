@@ -101,7 +101,7 @@ LP_REFUSED=(
 # 読むだけの役割: 接続のファイルは本人の読みと管理者だけ・集計は全部読める・記録と書き込みは DB が断る。
 # $1 = いつの後か、$2 = 本人の SID、残り = 合言葉が出ていないことを見る出力のファイル
 lp_assert_status_role() {
-  local when="$1" owner="$2" entries view sql out rc file password db; local -a logs=(); shift 2
+  local when="$1" owner="$2" entries view sql out rc file password db sid; local -a logs=(); shift 2
   entries=("$owner=$LP_READ" "$LP_ADMINISTRATORS=$LP_FULL" "$LP_SYSTEM=$LP_FULL")
   lp_assert_shape "$(lp_acl_shape "$LP_STATE/status-reader")" "$(lp_expected protected 3 "${entries[@]}")" "$when: 様子を読む接続のフォルダ"
   lp_assert_shape "$(lp_acl_shape "$LP_READER")" "$(lp_expected inherits 0 "${entries[@]}")" "$when: 様子を読む接続のファイル"
@@ -125,7 +125,9 @@ lp_assert_status_role() {
   password="$(lp_status_password)"
   [[ "${#password}" -ge 32 ]] || die "$when: 様子を読む役割の合言葉が短い（${#password} 文字）"
   # ログは本人とサービスだけが読める。走らせている利用者が本人でない回は、出力だけを見る
-  if [[ "$(lp_current_sid)" == "$owner" ]]; then
+  sid="$(lp_current_sid)"
+  [[ "$sid" =~ ^S-1-5-21(-[0-9]+){4}$ ]] || die "$when: 走らせている利用者の SID を読めない: $sid"
+  if [[ "$sid" == "$owner" ]]; then
     logs=("$LP_STATE"/logs/server/*.log "$LP_STATE"/logs/db/*.log)
   else
     echo "記録: $when: 走らせている利用者が本人でないので、ログの中は見ない"
