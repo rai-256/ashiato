@@ -854,7 +854,7 @@ def check(value):
     for stage in stages:
         assert main.index('update-check-install.sh --block-outbound') < main.index(stage) <= main.rindex(stage) < main.index('soak-install.sh package/')
     assert 'update-apply-install.sh' not in main and 'soak-install.sh' not in apply
-    assert apply.index('update-check-install.sh --block-outbound') < apply.index('update-apply-install.sh \\')
+    assert apply.index('update-check-install.sh --block-outbound') < apply.index('Set-Culture ja-JP') < apply.index('backup-install.sh --leave-offsite-key package/package-windows-test-new/') < apply.index('update-apply-install.sh \\') < apply.index('test -s C:/ProgramData/ashiato/offsite/key.json')
     assert 'update-apply-install.sh --list' in apply and 'comm -23' in apply and 'test ! -s' in apply
     assert re.search(r'(?m)^    timeout-minutes: \d+$', job(value, 'install-windows-update-apply'))
     assert '- name: 配るサーバと試験の PC の収集アプリを外につながる状態で置く' in value
@@ -892,6 +892,8 @@ for name in ('install-windows', 'install-windows-update-apply'):
     must_fail('update-check-install.sh --block-outbound', 'update-check-install.sh --no-block-outbound', name)
 # 更新の適用の試験の突き合わせ・時間の上限・試験そのものを消した写し
 must_fail('test ! -s', 'true', 'install-windows-update-apply')
+must_fail('backup-install.sh --leave-offsite-key', 'true', 'install-windows-update-apply')
+must_fail('test -s C:/ProgramData', 'true C:/ProgramData', 'install-windows-update-apply')
 must_fail('    timeout-minutes: 90\n', '', 'install-windows-update-apply')
 must_fail('update-apply-install.sh \\', 'true \\', 'install-windows-update-apply')
 # 置く段を、ほかの試験の段より前へ動かした写し

@@ -994,7 +994,7 @@ jobs:
 
   # 更新の適用と戻しの試験（36 の場面）。install-windows の半分を占めるので、別の runner で同時に走らせる。
   # 場面ごとに PC を空へ戻してから始めるので（台本の reset_machine）、前の段の残りは要らない。
-  # 外向きの塞ぎと地域の設定（install-check.sh の段が置く ja-JP）だけは、分ける前と同じにここでも置く。
+  # 前の段から受け継いでいた 3 つ（外向きの塞ぎ・地域の設定 ja-JP・拠点外の鍵）は、ここでも置く。
   # どちらの job に置くかと段の順は tools/release/soak-install.sh --self-test が見る
   install-windows-update-apply:
     timeout-minutes: 90
@@ -1012,6 +1012,9 @@ jobs:
         shell: bash
       - run: powershell.exe -NoProfile -NonInteractive -Command 'Set-Culture ja-JP'
         shell: bash
+      # 分ける前は、install-check.sh が残した拠点外の鍵を持つ PC で更新と戻しの全部の場面が走っていた。同じ形にしてから始める
+      - run: tools/release/backup-install.sh --leave-offsite-key package/package-windows-test-new/ashiato-server-*.zip
+        shell: bash
       - shell: bash
         run: |
           tools/release/update-apply-install.sh \
@@ -1023,6 +1026,9 @@ jobs:
           tr -d '\r' < "$RUNNER_TEMP/update-apply-install.log" | sed -n 's/^== Scenario: //p' | sort -u > "$RUNNER_TEMP/update-apply-scenarios.actual"
           comm -23 "$RUNNER_TEMP/update-apply-scenarios.expected" "$RUNNER_TEMP/update-apply-scenarios.actual" | tee "$RUNNER_TEMP/update-apply-scenarios.missing"
           test ! -s "$RUNNER_TEMP/update-apply-scenarios.missing"
+      # 場面ごとに状態の置き場を消しても鍵が残っていたこと（key.json は、サーバが起きるたびに資格情報ストアの鍵から書く）
+      - run: test -s C:/ProgramData/ashiato/offsite/key.json
+        shell: bash
 
   package-artifacts:
     needs: [changes, package-linux, package-windows]
