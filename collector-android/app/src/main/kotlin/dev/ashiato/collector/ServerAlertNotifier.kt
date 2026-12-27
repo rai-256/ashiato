@@ -33,7 +33,7 @@ class ServerAlertNotifier(private val context: Context, private val log: (String
             )
         }
         val mostSevere = alerts.maxBy { ServerAlertKind.parse(it.kind)?.weight ?: 0 }
-        val body = alerts.joinToString("\n", transform = ::body)
+        val body = bodyOf(alerts, mostSevere)
         val builder = NotificationCompat.Builder(context, CHANNEL)
             .setContentTitle(title(mostSevere))
             .setContentText(body)
@@ -68,7 +68,14 @@ class ServerAlertNotifier(private val context: Context, private val log: (String
             ServerAlertKind.CHOSEN_UNAVAILABLE -> TITLE_CHOSEN_UNAVAILABLE
             ServerAlertKind.BACKUP_OFF_LONG -> "拠点内のバックアップを切っています"
             ServerAlertKind.OFFSITE_OFF_LONG -> "拠点外へのバックアップを切っています"
+            ServerAlertKind.RESTORE_TRIAL_DUE -> "バックアップから戻せるか、試す時期です"
             ServerAlertKind.UNREADABLE, null -> TITLE_UNREADABLE
+        }
+
+        /** 通知の本文。試す時期の知らせは、ほかの題の下に並ぶと何の事か分からないので題を添える。 */
+        fun bodyOf(alerts: List<ServerAlert>, titled: ServerAlert): String = alerts.joinToString("\n") {
+            val untitled = it != titled && it.kind == ServerAlertKind.RESTORE_TRIAL_DUE.wire
+            if (untitled) "${title(it)}（${body(it)}）" else body(it)
         }
 
         /** 日時は端末の時刻帯の `M/D HH:mm`（spec。`zone` は試験が固定する）。 */
@@ -81,6 +88,9 @@ class ServerAlertNotifier(private val context: Context, private val log: (String
                 "${FORMAT.withZone(zone).format(alert.since)} から取っていません。設定のバックアップで入れ直せます"
             ServerAlertKind.OFFSITE_OFF_LONG ->
                 "${FORMAT.withZone(zone).format(alert.since)} から送っていません。設定のバックアップで入れ直せます"
+            ServerAlertKind.RESTORE_TRIAL_DUE -> alert.lastSuccessAt?.let {
+                "前に戻せたのは ${FORMAT.withZone(zone).format(it)} です。設定のバックアップから試せます"
+            } ?: "まだ一度も試していません。設定のバックアップから試せます"
             ServerAlertKind.STALE -> alert.lastSuccessAt?.let {
                 "最後に取れたのは ${FORMAT.withZone(zone).format(it)} です"
             }

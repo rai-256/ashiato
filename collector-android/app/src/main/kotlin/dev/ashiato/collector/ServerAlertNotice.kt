@@ -27,6 +27,9 @@ enum class ServerAlertKind(val wire: String, val weight: Int) {
     UNREADABLE("backup_unreadable", 2),
     BACKUP_OFF_LONG("backup_off_long", OFF_LONG_WEIGHT),
     OFFSITE_OFF_LONG("offsite_off_long", OFF_LONG_WEIGHT),
+
+    /** 戻せるかを試す時期（#610）。異常ではないので一番軽い。 */
+    RESTORE_TRIAL_DUE("restore_trial_due", 0),
     ;
 
     companion object { fun parse(wire: String) = entries.firstOrNull { it.wire == wire } }
@@ -70,6 +73,19 @@ class ServerAlertNotice(private val prefs: SharedPreferences) {
         private const val SOUNDED = "sounded"
         private const val SHOWN = "shown"
 
+        /** 知っている種類で、その種類の領域のものか。 */
+        private fun isKnown(alert: ServerAlert): Boolean = when (ServerAlertKind.parse(alert.kind)) {
+            null -> false
+            ServerAlertKind.OFFSITE_OFF_LONG -> alert.domain == "offsite"
+            ServerAlertKind.RESTORE_TRIAL_DUE -> alert.domain == "restore_trial"
+            else -> alert.domain == "backup"
+        }
+
+        /** 試す時期の知らせだけが前から続いているか。続いていれば出し直さない（本人が払ったら戻さない）。 */
+        private fun isOnlyOldTrial(known: List<ServerAlert>, state: ServerAlertNoticeState): Boolean =
+            known.all { it.kind == ServerAlertKind.RESTORE_TRIAL_DUE.wire } &&
+                known.map { it.alertId }.toSet() == state.sounded.keys
+
         @Suppress("ReturnCount")
         fun decide(
             state: ServerAlertNoticeState,
@@ -82,12 +98,7 @@ class ServerAlertNotice(private val prefs: SharedPreferences) {
             val all = result.alerts
             val ids = all.map { it.alertId }.toSet()
             val known = all
-                .filter {
-                    ServerAlertKind.parse(it.kind) != null && when (it.kind) {
-                        "offsite_off_long" -> it.domain == "offsite"
-                        else -> it.domain == "backup"
-                    }
-                }
+                .filter(::isKnown)
                 .filterNot {
                     storageLevel == StorageLevel.BACKUP_STOPPED &&
                         it.kind == ServerAlertKind.STALE.wire
@@ -102,6 +113,9 @@ class ServerAlertNotice(private val prefs: SharedPreferences) {
                 val now = ServerAlertKind.parse(alert.kind)!!
                 val old = state.sounded[alert.alertId]
                 old == null || now.weight > old.weight
+            }
+            if (isOnlyOldTrial(known, state)) {
+                return ServerAlertNoticeDecision(ServerAlertNoticeAction.Nothing, state)
             }
             val nextSound = state.sounded.toMutableMap()
             if (sound) {
