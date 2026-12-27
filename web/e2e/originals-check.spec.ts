@@ -23,7 +23,7 @@ async function open(page: Page, respond: unknown, status = 200): Promise<void> {
 test("食い違いの件数と、どのファイルかが出る", async ({ page }) => {
   await open(page, found);
   const panel = page.getByTestId("originals-check");
-  await expect(panel).toContainText("最後に確かめ終えた時刻 2026/12/13 03:20（原本 1234 件）");
+  await expect(panel).toContainText("最後に確かめ終えた時刻 2026-12-13 03:20（原本 1234 件）");
   await expect(panel).toContainText("食い違い 201 件");
   await expect(panel.getByTestId("originals-check-item")).toHaveText([
     /写真・.*・2026\/12\/20261201-120405_a\.jpg: ありません/,

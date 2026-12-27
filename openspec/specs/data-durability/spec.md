@@ -2585,14 +2585,14 @@ THE SYSTEM SHALL 判定を、問い合わせのたびに状態の記録と予定
 ### Requirement: サーバの異常の一覧を、収集アプリの資格情報か画面のログインで読める
 
 THE SYSTEM SHALL 読み出しのエンドポイント `GET /server-alerts`（問い合わせの文字列 `device_id`・`user_id` は省略できる）で、判定の様子（`ready` 判定済み／`pending` 判定を待っている）と判定した時刻と、`ready` のときサーバの異常の一覧を返す。
-THE SYSTEM SHALL 一覧の 1 件に、異常の識別子・領域（`backup`・`offsite`）・種類・数え始めた時刻（`backup_unreadable` では、その異常が始まったと判定した時刻。本人が切っている間の種類では切った時刻）・最後に取れた組の時刻（`backup_chosen_unavailable` では選んだ置き場に最後に取れた組の時刻。`backup_unreadable`・本人が切っている間の種類と、無いときは空）だけを持たせる。
+THE SYSTEM SHALL 一覧の 1 件に、異常の識別子・領域（`backup`・`offsite`・`originals`・`originals_check`）・種類・数え始めた時刻（`backup_unreadable` では、その異常が始まったと判定した時刻。本人が切っている間の種類では切った時刻）・最後に取れた組の時刻（`backup_chosen_unavailable` では選んだ置き場に最後に取れた組の時刻。`backup_unreadable`・本人が切っている間の種類と、無いときは空）だけを持たせる。
 THE SYSTEM SHALL 異常の識別子を、同じ領域の異常が続く間は種類が変わっても同じにし、直ってからまた起きたら別にする。
 THE SYSTEM SHALL このエンドポイントの要求に、収集アプリの資格情報か画面のログインを要求し、衛星の資格情報を断る。
 THE SYSTEM SHALL このエンドポイントの応答に、記録の値・原本のファイルの名前・置き場のフォルダの場所・DB の誤りの本文・失敗の種類を載せない。
 THE SYSTEM SHALL 読む側に、知らない領域と知らない種類の 1 件を飛ばさせる（後から領域と種類を足しても、前の版の収集アプリと画面が落ちない）。
 
 導出元: CH39。★ CH45（領域 `offsite` と、本人が切っている間の種類。CH45 design D15（仮））。深掘り Q4（答え待ち・推奨: 種類つきの一覧のエンドポイントを足し、途切れと同じ契機で読む）・Q1。design D1（仮）・D5（仮）。
-拠点外の写し（ST31）と週次の突き合わせ（ST10）は、領域（例: `offsite`・`reconcile`）と種類を足して同じ一覧に載せる。CH30 の空きのレベルはこの change では `GET /media/storage` に置いたまま変えない。
+拠点外の写し（ST31）と週次の突き合わせ（ST10）は、領域と種類を足して同じ一覧に載せる（拠点外は `offsite`、突き合わせは `originals` と `originals_check`。種類は「原本の食い違いと、確かめられていない事を、サーバの異常として知らせる」）。CH30 の空きのレベルはこの change では `GET /media/storage` に置いたまま変えない。
 `GET /backup-status` は画面のログインにだけ返したまま変えない（置き場の数・大きさを収集アプリに渡さない）。
 
 #### Scenario: 選んだ置き場に届かない 1 件は、選んだ置き場に最後に取れた時刻を持つ
