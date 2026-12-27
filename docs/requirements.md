@@ -833,7 +833,7 @@ NFR の数字を一律に「目安」とは扱わない。区分ごとに重さ�
   ★ 2026-10-24 補足。整合の確認 `docs/audit/2026-10-24-st23-q8-consistency.md` の C5。ST23 の深掘り Q8 の決定（FR-50）で、確認の後に及ぶ先が後から届く分だけではなくなった。
 - **FR-53**: THE SYSTEM SHALL 収集の停止を、ソース単位かつ期間指定（開始日と終了日）で
   受け付ける。
-  ★ 2026-12-27 置き換え。種類（5 つ）と**時刻**を選んで止める。正典は `openspec/specs/collection-coverage/spec.md` の「収集を種類と時刻を選んで止める」（issue #612）。
+  → issue #612 で FR-53 の「開始日と終了日」を、種類と時刻で選ぶ形に、`openspec/specs/collection-coverage/spec.md` へ置き換え。以後は spec を正とする。
 
 #### ビュー（V-01）
 

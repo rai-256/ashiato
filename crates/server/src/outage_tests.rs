@@ -421,7 +421,7 @@ async fn st14_inputs_device_stop_covering_now_and_last_stop_end() {
     assert!(s.stopped_now);
     assert!(judge(&[s], now).is_empty());
     // 停止が 2 時間前に終わった
-    // Scenario: 停止が終わった時刻から数え直す
+    // 種類を選んで止める前の形の停止（`note` の無い行）は、終わった時刻から数え直す
     let name2 = location(&pool).await;
     put_collected(&pool, u, &name2, &rfc(now, Duration::days(3)), json!({})).await;
     testdb::put_span(

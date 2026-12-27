@@ -356,6 +356,7 @@ async fn every_registered_source_is_assigned() {
 // ------------------------------------------------------------------ 守り
 
 /// 境目は [始まり, 終わり)。前後の記録と、選んでいない種類は残る。日本時間で指定しても同じ瞬間を見る。
+// Scenario: 止めた時間の記録は再開した後にも入らない
 #[tokio::test]
 async fn only_the_chosen_kind_inside_the_span_is_kept_out() {
     let b = Bench::new().await;
@@ -406,6 +407,7 @@ async fn resending_a_paused_record_is_accepted_and_never_stored() {
 }
 
 /// 止める前に取った記録は、止めている間に遅れて届いても入る。もう入っている記録の送り直しは重複のまま。
+// Scenario: 止める前の記録は、止めている間に遅れて届いても入る
 #[tokio::test]
 async fn records_from_before_the_pause_still_arrive_late() {
     let b = Bench::new().await;
@@ -469,6 +471,7 @@ async fn extending_and_resuming_move_the_end() {
 }
 
 /// 書庫（Google の書き出し）から入る同じ種類の分も入れない。訪問と移動は、止めた時間に一部でもかかれば入れない。
+// Scenario: 止める直前に始まった移動は書庫から入らない
 #[tokio::test]
 async fn archive_items_of_the_paused_kind_are_kept_out() {
     let b = Bench::new().await;
@@ -781,6 +784,7 @@ async fn ingest_and_stop_race_leaves_nothing_visible() {
 
 /// 圏外で止めた分が後から届くと、その間にもう入っていた PC の記録を隠す（本文は残す）。前後と別の種類は動かさない。
 /// 続いて「途中で再開していた」が届くと、再開した後の分は戻る。
+// Scenario: 圏外の携帯で早めに再開した事が後から届く
 #[tokio::test]
 async fn a_late_phone_pause_hides_what_already_arrived() {
     let b = Bench::new().await;
@@ -1169,6 +1173,8 @@ impl Bench {
 }
 
 /// 止めている間は鳴らず、終わった後は「止めていなかった時間」だけで数える（想定間隔 6 時間 × 3 = 18 時間）。
+// Scenario: 止めていた時間は経過に数えない
+// Scenario: 毎晩止めていても、壊れた収集アプリの途切れは隠れない
 #[tokio::test]
 async fn paused_time_never_rings_but_does_not_hide_a_dead_collector() {
     let b = Bench::new().await;
@@ -1254,6 +1260,7 @@ async fn upkeep_list_matches_the_database_rule() {
 }
 
 /// 書庫の「2 か月に 1 回」の知らせは、短い停止で延びない。止めている間は鳴らない。
+// Scenario: 短い停止は書庫の知らせを延ばさない
 #[tokio::test]
 async fn a_short_pause_does_not_postpone_the_archive_reminder() {
     let b = Bench::new().await;

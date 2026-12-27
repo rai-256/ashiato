@@ -565,7 +565,7 @@ mod tests {
         assert_eq!(out[0].last_alive_at, now() - Duration::hours(19));
     }
 
-    // Scenario: 停止が終わった時刻から数え直す
+    // 種類を選んで止める前の形の停止（`note` の無い行）は、終わった時刻から数え直す
     #[test]
     fn st14_judge_counts_again_from_stop_end() {
         let s = SourceInput {
