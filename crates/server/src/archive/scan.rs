@@ -345,7 +345,7 @@ fn is_temporary(path: &Path) -> bool {
         || name.ends_with('~')
 }
 
-fn hash_file(path: &Path) -> anyhow::Result<String> {
+pub(super) fn hash_file(path: &Path) -> anyhow::Result<String> {
     let bytes = std::fs::read(path)
         .with_context(|| format!("一覧で見つけた書庫を読めない: {}", path.display()))?;
     Ok(format!("{:x}", Sha256::digest(bytes)))

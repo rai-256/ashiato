@@ -7089,3 +7089,69 @@ async fn archive_mixed_killed_read_still_removes_the_pending_copy() {
         })
         .await;
 }
+
+/// 置き場の書庫が開けても、中身が傷んでいれば写しにある分を入れる。
+#[tokio::test]
+async fn archive_mixed_version_reread_uses_copies_when_the_archive_is_damaged() {
+    let inbox = Inbox::new("mixed-damaged").await;
+    let (_, path) = old_read_with_all_copies(&inbox).await;
+    // 大きさと更新時刻は同じまま、中身だけが傷む（走査は前のハッシュを使い続ける）。
+    let modified = std::fs::metadata(&path).unwrap().modified().unwrap();
+    let size = std::fs::read(&path).unwrap().len();
+    std::fs::write(&path, vec![0; size]).unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_modified(modified)
+        .unwrap();
+    inbox.spawn(true);
+    inbox
+        .until("写しにある分が入らない", || async {
+            inbox.archive_row_count().await == 7 && pending_files(&inbox).await == 1
+        })
+        .await;
+}
+
+/// 置き場の一覧だけが取れず、中のファイルは開けるときも、写しにある分を入れて失敗を台帳に出す。
+#[cfg(unix)]
+#[tokio::test]
+async fn archive_mixed_version_reread_uses_copies_when_the_place_cannot_be_listed() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let inbox = Inbox::new("mixed-unlisted").await;
+    let (sha, _) = old_read_with_all_copies(&inbox).await;
+    let allow = |mode| {
+        std::fs::set_permissions(&inbox.downloads, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    allow(0o300);
+    if std::fs::read_dir(&inbox.downloads).is_ok() {
+        allow(0o700);
+        eprintln!("権限の効かない利用者（root）なので見ない");
+        return;
+    }
+    inbox.spawn(true);
+    inbox
+        .until("続けて読めない書庫が台帳に出ない", || async {
+            inbox.ledger_at_current(&sha, "store_failed").await.len() == 1
+        })
+        .await;
+    allow(0o700);
+    assert_eq!(inbox.archive_row_count().await, 7);
+}
+
+/// 前の版で読み終え、写しが全部あり、ダウンロードに在るのを一度見た書庫。
+async fn old_read_with_all_copies(inbox: &Inbox) -> (String, PathBuf) {
+    let youtube = ja_youtube(1).to_string();
+    let old = old_read_in_downloads(
+        inbox,
+        &[
+            (MY_ACTIVITY_PATH, youtube.as_bytes()),
+            ("Timeline.json", ERASE_TIMELINE.as_bytes()),
+        ],
+    )
+    .await;
+    crate::archive::scan::scan_once(&inbox.pool, &inbox.config(true), inbox.user)
+        .await
+        .unwrap();
+    old
+}

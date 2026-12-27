@@ -244,29 +244,40 @@ async fn count_reread_failure(
 /// 書庫が置き場（専用・ダウンロード）に在るか。
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Place {
-    /// 在って、開ける。
+    /// 在って読める（か、読み手が 1 時間の待ちの後に読む）。
     Readable,
-    /// 在るはずだが開けない（置き場のフォルダごと読めないときも。走査はその行を残す）。
+    /// 在るはずだが読めない（フォルダごと読めない・中身が傷んだときも）。
     Unreadable,
     Absent,
 }
 
-/// 直前の走査の一覧（`archive_sighting`）から、書庫が置き場に在って開けるかを見る。
+/// 直前の走査の一覧（`archive_sighting`）から、書庫が置き場に在って読めるかを見る。
+///
+/// **開けるだけでは読めると決めない**（#575）。一覧の取れないフォルダの書庫は読み手へ送られず、中身の
+/// 傷んだ書庫は読めない。どちらも写しを使わないと、写しにある分まで入らない。中身を読むのは版が上がって
+/// まだ読み直していない書庫だけで、読み手が待ちに入っている間は読まない。
 async fn place_of(
     pool: &sqlx::PgPool,
     user_id: uuid::Uuid,
     sha256: &str,
 ) -> Result<Place, sqlx::Error> {
-    let paths: Vec<String> = sqlx::query_scalar(
-        "SELECT path FROM core.archive_sighting WHERE user_id = $1 AND sha256 = $2",
+    let seen: Vec<(String, bool)> = sqlx::query_as(
+        "SELECT path, COALESCE(retry_after > now(), false)
+           FROM core.archive_sighting WHERE user_id = $1 AND sha256 = $2",
     )
     .bind(user_id)
     .bind(sha256)
     .fetch_all(pool)
     .await?;
-    Ok(if paths.is_empty() {
+    let readable = |(path, waiting): &(String, bool)| {
+        let path = std::path::Path::new(path);
+        path.parent()
+            .is_some_and(|dir| std::fs::read_dir(dir).is_ok())
+            && (*waiting || super::scan::hash_file(path).is_ok_and(|found| found == sha256))
+    };
+    Ok(if seen.is_empty() {
         Place::Absent
-    } else if paths.iter().any(|path| std::fs::File::open(path).is_ok()) {
+    } else if seen.iter().any(readable) {
         Place::Readable
     } else {
         Place::Unreadable
