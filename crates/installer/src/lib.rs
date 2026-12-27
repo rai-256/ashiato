@@ -2087,18 +2087,22 @@ mod tests {
     fn st55_repair_commands_close_temporary_entry() {
         let start = commands::repair_start_command(
             &layout::Layout::release(),
-            std::path::Path::new(r"C:\ProgramData\ashiato\settings\repair.pg_hba.conf"),
-            std::path::Path::new(r"C:\ProgramData\ashiato\settings\repair.pg_ident.conf"),
-            std::path::Path::new(r"C:\ProgramData\ashiato\settings\repair-db.log"),
+            std::path::Path::new(
+                r"C:\ProgramData\ashiato\settings\temporary-db\repair.pg_hba.conf",
+            ),
+            std::path::Path::new(
+                r"C:\ProgramData\ashiato\settings\temporary-db\repair.pg_ident.conf",
+            ),
+            std::path::Path::new(r"C:\ProgramData\ashiato\settings\temporary-db\repair-db.log"),
             49152,
         )
         .line();
         // 一時の起動はログを集める子を起こさず、上がった利用者が書ける置き場へ書く（logs\db は書けない。review R32）
-        assert!(start.contains(r"-l C:\ProgramData\ashiato\settings\repair-db.log"));
+        assert!(start.contains(r"-l C:\ProgramData\ashiato\settings\temporary-db\repair-db.log"));
         assert!(start.contains("-c logging_collector=off"));
         assert!(start.contains(r#"pg_ctl.exe" start"#) && start.contains("hba_file="));
         assert!(start.contains("-p 49152"));
-        assert!(start.contains("C:/ProgramData/ashiato/settings/repair.pg_hba.conf"));
+        assert!(start.contains("C:/ProgramData/ashiato/settings/temporary-db/repair.pg_hba.conf"));
         assert!(!start.contains("password") && !start.contains("token"));
         let hba = commands::repair_hba_contents();
         assert_eq!(hba.matches("sspi").count(), 1);
@@ -2157,18 +2161,38 @@ mod tests {
             ]
         );
         let grant = commands::temporary_write_acl_commands(&release, "S-1-5-21-admin");
-        assert_eq!(grant.len(), 9);
-        // 設定のフォルダだけは、書く前に本人の読みを外す（issue #620）
-        let mut grant = grant;
-        let tighten = grant.remove(2).line();
-        assert!(tighten.contains(&format!(
-            r"::Replace('C:\ProgramData\ashiato\settings', [string[]]@('{}','S-1-5-32-544','S-1-5-18','S-1-5-21-admin'),",
+        assert_eq!(grant.len(), 8);
+        // 設定のフォルダには、書く間も走らせた利用者の項目を足さない（途中で止まると残る。issue #620）
+        let (settings, others) = grant.split_at(4);
+        assert!(!lines(settings).contains("S-1-5-21-admin"));
+        assert!(settings[0]
+            .line()
+            .contains("'S-1-5-32-544', 1245631, 1, 3)"));
+        assert_eq!(
+            settings[1].args,
+            [
+                "/F",
+                r"C:\ProgramData\ashiato\settings",
+                "/A",
+                "/R",
+                "/D",
+                "Y"
+            ]
+        );
+        assert!(settings[2].line().contains(&format!(
+            r"::Replace('C:\ProgramData\ashiato\settings', [string[]]@('{}','S-1-5-32-544','S-1-5-18'),",
             commands::service_sid("ashiato-server")
         )));
-        for (commands, path) in grant
-            .chunks(4)
-            .zip(commands::temporary_write_paths(&release))
-        {
+        // 一時の DB は管理者の権限を落として動くので、秘密の無いフォルダにだけ利用者の項目を付ける
+        let temporary =
+            commands::temporary_database_directory_command(&release, "S-1-5-21-admin").line();
+        assert!(temporary.contains(r"'C:\ProgramData\ashiato\settings\temporary-db'"));
+        assert!(temporary.contains("(A;OICI;0x1301bf;;;S-1-5-21-admin)"));
+        for (commands, path) in others.chunks(4).zip(
+            commands::temporary_write_paths(&release)
+                .into_iter()
+                .skip(1),
+        ) {
             // 別管理者 B は所有者になっても `icacls /grant` を実行できなかった。最初の ACL 更新は
             // 同じプロセスが backup/restore 用のハンドルで既存 DACL に ACE を加える。この形なら
             // 特権を有効にした親から、通常のハンドルで開く子プロセスへ失敗を持ち込まない。

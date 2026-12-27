@@ -689,7 +689,7 @@ db_listeners() {
 
 assert_no_temporary_entry() { # いつの後か
   local file commands
-  for file in repair.pg_hba.conf repair.pg_ident.conf repair-db.log; do
+  for file in temporary-db repair.pg_hba.conf repair.pg_ident.conf repair-db.log; do
     [[ ! -e "$STATE/settings/$file" ]] || die "$1: 一時のファイルが残った: $file"
   done
   commands="$(powershell.exe -NoProfile -NonInteractive -Command \
@@ -750,7 +750,7 @@ check_update_unrepresentable() {
   assert_equal "$(status_role_count)" 0 '飛ばした更新の後の様子を読む役割の数'
   [[ ! -e "$LP_READER" ]] || die '飛ばした更新の後に、様子を読む接続のファイルがある'
   lp_assert_settings_closed '飛ばした更新の後'
-  for file in repair.pg_hba.conf repair.pg_ident.conf repair-db.log; do
+  for file in temporary-db repair.pg_hba.conf repair.pg_ident.conf repair-db.log; do
     [[ ! -e "$STATE/settings/$file" ]] || die "飛ばした更新の後に一時のファイルがある: $file"
   done
   # 表せる名前の管理者で走らせ直すと整う

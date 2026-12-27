@@ -866,22 +866,48 @@ fn settings_directory(layout: &Layout) -> String {
     format!(r"{}\settings", layout.state_dir)
 }
 
+/// 一時の DB の接続規則とログのフォルダ。DB は管理者の権限を落として動くので、走らせている利用者の項目が要る。
+/// 設定のフォルダにその項目を足さないよう、秘密の無いこのフォルダだけに付ける（issue #620）。
+pub fn temporary_database_directory(layout: &Layout) -> PathBuf {
+    PathBuf::from(format!(r"{}\temporary-db", settings_directory(layout)))
+}
+
+pub fn temporary_database_directory_command(layout: &Layout, sid: &str) -> SetupCommand {
+    create_directory_command(
+        &temporary_database_directory(layout).display().to_string(),
+        &[
+            administrators_entry(),
+            system_entry(),
+            (sid.to_owned(), MODIFY, INHERIT),
+        ],
+    )
+}
+
 /// 設定のフォルダを、サーバのサービスの書きと管理者・SYSTEM だけにする命令（issue #620。本人の普段の権限では
 /// 開けない）。`server.json` はサーバも同じフォルダに書き直すので、ファイルでなくフォルダの権限で絞る。
-/// `writer` は、書く段の間だけ書きを足すインストーラの利用者。
-fn settings_directory_acl_command(layout: &Layout, writer: Option<&str>) -> SetupCommand {
+/// 上がったインストーラは管理者の項目で書く。利用者の項目は書く間も足さない（途中で止まると残るので）。
+fn close_settings_directory_commands(layout: &Layout) -> [SetupCommand; 2] {
     let service = service_sid(layout.server_service);
-    let mut entries = vec![
-        (service.clone(), MODIFY, INHERIT),
-        administrators_entry(),
-        system_entry(),
-    ];
-    entries.extend(writer.map(|sid| (sid.to_owned(), MODIFY, INHERIT)));
-    replace_acl_command(
-        &settings_directory(layout),
-        &entries,
-        &[ADMINISTRATORS, SYSTEM, &service],
-    )
+    let path = settings_directory(layout);
+    [
+        replace_acl_command(
+            &path,
+            &[
+                (service.clone(), MODIFY, INHERIT),
+                administrators_entry(),
+                system_entry(),
+            ],
+            &[ADMINISTRATORS, SYSTEM, &service],
+        ),
+        // 中のファイルが受け継いだ項目も今の形にそろえる（`owner.json` は受け継がないので変わらない）
+        icacls([
+            path,
+            "/inheritance:r".into(),
+            "/grant:r".into(),
+            format!("*{ADMINISTRATORS}:(OI)(CI)F"),
+            format!("*{SYSTEM}:(OI)(CI)F"),
+        ]),
+    ]
 }
 
 /// 一時の書き（M・子へ継ぐ）を特権で足す。
@@ -906,49 +932,40 @@ fn root_traverse_revoke_command(layout: &Layout, sid: &str) -> SetupCommand {
 /// 一時の書きを足す。走らせ直した管理者には、まず書込みを足す。先に `/reset` すると、本人以外の
 /// 管理者は権限が無い状態で ACL の変更を求められて止まる。前の回の明示の ACE は終了時の `/reset` で消す。
 pub fn temporary_write_acl_commands(layout: &Layout, sid: &str) -> Vec<SetupCommand> {
+    // 持ち主を、子も含めて Administrators へ戻す。`icacls /setowner` は SeTakeOwnershipPrivilege を有効にせず、
+    // WRITE_OWNER の無い初回のインストールでも拒まれた（run 42051778199）。特権を自分で有効にする `takeown /A` を使う。
+    let take_ownership = |path: &str| {
+        SetupCommand::new(
+            "takeown",
+            ["/F", path, "/A", "/R", "/D", "Y"].map(ToOwned::to_owned),
+        )
+    };
     temporary_write_paths(layout)
         .into_iter()
         .flat_map(|path| {
-            // 設定のフォルダは、書く前に本人の読みを外す（初回の秘密を、絞った後に書く。前の版の形もここで替わる）
-            let tighten = (path == settings_directory(layout))
-                .then(|| settings_directory_acl_command(layout, Some(sid)));
-            let [grant, own, rest @ ..] = [
-                // 既存の状態では本人だけが ACL に載る。管理者 B が所有者になっても、暗黙の
-                // WRITE_DAC に頼る `icacls /grant` は終了コード 5 になった（run 42153449016）。
-                // 最初の一時 ACL は管理者の SeRestorePrivilege で付ける。これで親を読めるので、
-                // 子も含めた所有者の回復と一時 ACL の付与ができる。
+            // 既存の状態では本人だけが ACL に載る。管理者 B が所有者になっても、暗黙の
+            // WRITE_DAC に頼る `icacls /grant` は終了コード 5 になった（run 42153449016）。
+            // 最初の ACL は管理者の SeRestorePrivilege で付ける。これで親を読めるので、
+            // 子も含めた所有者の回復と、次の ACL の付与ができる。
+            if path == settings_directory(layout) {
+                // 書く前に絞る（初回の秘密を、絞った後に書く。前の版の形もここで替わる）
+                let mut commands = vec![
+                    restore_privileged_grant_command(path.clone(), ADMINISTRATORS),
+                    take_ownership(&path),
+                ];
+                commands.extend(close_settings_directory_commands(layout));
+                return commands;
+            }
+            vec![
                 restore_privileged_grant_command(path.clone(), sid),
-                SetupCommand::new(
-                    "takeown",
-                    [
-                        "/F".to_owned(),
-                        path.clone(),
-                        "/A".to_owned(),
-                        "/R".to_owned(),
-                        "/D".to_owned(),
-                        "Y".to_owned(),
-                    ],
-                ),
-                // 上の一時の書込みで子を列挙できるので、Administrators を持ち主に戻す。前の回の
-                // 管理者が持ち主だった `server.json` などにも今回の書込みを届かせる。
+                take_ownership(&path),
+                // 上の一時の書込みで子を列挙できるので、Administrators を持ち主に戻した後、前の回の
+                // 管理者が持ち主だった物にも今回の書込みを届かせる。
                 icacls([path.clone(), "/grant".into(), format!("*{sid}:(OI)(CI)M")]),
                 // 一時の書込みを足せた後は、子を含む持ち主を Administrators へ戻す。`/reset` が
                 // ACE を外しても今回の管理者が持ち主のまま残り、ACL を戻せる状態にならないようにする。
-                // `icacls /setowner` は SeTakeOwnershipPrivilege を有効にせず、WRITE_OWNER の無い
-                // 初回のインストールでも拒まれた（run 42051778199）。特権を自分で有効にする `takeown /A` で戻す。
-                SetupCommand::new(
-                    "takeown",
-                    [
-                        "/F".to_owned(),
-                        path,
-                        "/A".to_owned(),
-                        "/R".to_owned(),
-                        "/D".to_owned(),
-                        "Y".to_owned(),
-                    ],
-                ),
-            ];
-            [grant, own].into_iter().chain(tighten).chain(rest)
+                take_ownership(&path),
+            ]
         })
         .collect()
 }
@@ -960,17 +977,7 @@ pub fn remove_temporary_write_acl_commands(layout: &Layout) -> Vec<SetupCommand>
         .into_iter()
         .flat_map(|path| {
             if path == settings_directory(layout) {
-                vec![
-                    settings_directory_acl_command(layout, None),
-                    // 中のファイルが受け継いだ項目も今の形にそろえる（`owner.json` は受け継がないので変わらない）
-                    icacls([
-                        path,
-                        "/inheritance:r".into(),
-                        "/grant:r".into(),
-                        format!("*{ADMINISTRATORS}:(OI)(CI)F"),
-                        format!("*{SYSTEM}:(OI)(CI)F"),
-                    ]),
-                ]
+                close_settings_directory_commands(layout).to_vec()
             } else {
                 vec![icacls([path, "/reset".into()])]
             }

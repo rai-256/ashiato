@@ -654,6 +654,7 @@ impl Drop for TemporaryPostmaster<'_> {
 
 /// 一時の DB の接続規則（`hba_file`・`ident_file`）とログ。途中で落ちても残さない（Drop）。
 struct TemporaryRules {
+    directory: PathBuf,
     hba: PathBuf,
     ident: PathBuf,
     log: PathBuf,
@@ -662,26 +663,42 @@ struct TemporaryRules {
 
 impl TemporaryRules {
     fn paths(layout: &layout::Layout) -> Self {
-        let settings = PathBuf::from(layout.state_dir).join("settings");
+        let directory = commands::temporary_database_directory(layout);
         Self {
-            hba: settings.join("repair.pg_hba.conf"),
-            ident: settings.join("repair.pg_ident.conf"),
-            log: settings.join("repair-db.log"),
+            hba: directory.join("repair.pg_hba.conf"),
+            ident: directory.join("repair.pg_ident.conf"),
+            log: directory.join("repair-db.log"),
+            directory,
             active: false,
         }
     }
 
-    fn write(layout: &layout::Layout, ident_bytes: &[u8]) -> Result<Self, String> {
-        let mut rules = Self::paths(layout);
-        let _ = fs::remove_file(&rules.hba);
-        let _ = fs::remove_file(&rules.ident);
-        // 前の回の残り（リンクを含む）を消してから pg_ctl に作らせる。消せなければ止まる
-        match fs::remove_file(&rules.log) {
-            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
-                return Err(format!("一時の DB のログを消せない: {error}"));
-            }
-            _ => {}
+    /// 前の版は、同じ名前のファイルを設定のフォルダに直に置いた。途中で止まった跡があれば消す。
+    fn remove_older_files(layout: &layout::Layout) {
+        let settings = PathBuf::from(layout.state_dir).join("settings");
+        for name in [
+            "repair.pg_hba.conf",
+            "repair.pg_ident.conf",
+            "repair-db.log",
+        ] {
+            let _ = fs::remove_file(settings.join(name));
         }
+    }
+
+    fn write(
+        layout: &layout::Layout,
+        invoking: &str,
+        ident_bytes: &[u8],
+        trace: bool,
+    ) -> Result<Self, String> {
+        let mut rules = Self::paths(layout);
+        Self::remove_older_files(layout);
+        // 前の回の残り（リンクを含む）はフォルダごと消してから作る。消せなければ、作る命令が「ある」で止まる
+        discard_directory(&rules.directory);
+        run(
+            &commands::temporary_database_directory_command(layout, invoking),
+            trace,
+        )?;
         rules.active = true;
         fs::write(&rules.hba, commands::repair_hba_contents())
             .map_err(|error| format!("一時の接続規則を書けない: {error}"))?;
@@ -718,7 +735,15 @@ impl TemporaryRules {
         fs::remove_file(&self.hba).map_err(|error| format!("一時の接続規則を消せない: {error}"))?;
         fs::remove_file(&self.ident)
             .map_err(|error| format!("一時の利用者規則を消せない: {error}"))?;
-        let _ = fs::remove_file(&self.log);
+        // 規則は上で消した。止めた直後の DB がログを掴んでいることがあるので、少し待ってやり直す
+        // （残っても秘密は無く、次に使う前に消す）
+        for _ in 0..20 {
+            discard_directory(&self.directory);
+            if !present(&self.directory) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(250));
+        }
         self.active = false;
         Ok(())
     }
@@ -727,9 +752,7 @@ impl TemporaryRules {
 impl Drop for TemporaryRules {
     fn drop(&mut self) {
         if self.active {
-            for path in [&self.hba, &self.ident, &self.log] {
-                let _ = fs::remove_file(path);
-            }
+            discard_directory(&self.directory);
         }
     }
 }
@@ -738,10 +761,14 @@ impl Drop for TemporaryRules {
 /// 残したままだと、更新の戻しが DB のサービスを起こせない。
 fn discard_stale_temporary_database(layout: &layout::Layout, trace: bool) -> Result<(), String> {
     let mut rules = TemporaryRules::paths(layout);
-    if !present(&rules.hba) {
+    let older = PathBuf::from(layout.state_dir)
+        .join("settings")
+        .join("repair.pg_hba.conf");
+    if !present(&rules.directory) && !present(&older) {
         return Ok(());
     }
     run_all(&commands::repair_cleanup_commands(layout), trace)?;
+    TemporaryRules::remove_older_files(layout);
     rules.active = true;
     Ok(())
 }
@@ -899,7 +926,7 @@ fn run_backup_database_steps(
             }
             Step::AppendDatabaseSettings => append_backup_settings(layout, trace)?,
             Step::WriteTemporaryRules => {
-                rules = Some(TemporaryRules::write(layout, ident_bytes)?);
+                rules = Some(TemporaryRules::write(layout, invoking, ident_bytes, trace)?);
             }
             Step::StartTemporaryDatabase => {
                 let rules = rules.as_ref().ok_or("一時の接続規則が無い")?;
@@ -1149,7 +1176,7 @@ const OWNER_STAGING_PREFIX: &str = ".owner-staging-";
 const INITDB_STAGING_PREFIX: &str = ".initdb-staging-";
 
 /// 設定の置き場の下に、管理者と SYSTEM だけが開ける新しいフォルダを作って返す。前の回の同じ頭の置き場は先に消す。
-/// 設定の置き場はサーバのアカウントと本人が受け継ぐので、秘密をそこに直に作ると読まれる。新しいフォルダを
+/// 設定の置き場はサーバのアカウントが受け継ぐので、秘密をそこに直に作ると読まれる。新しいフォルダを
 /// 作って継承を切り、空であることを確かめてから使う（中のファイルは作られたときから絞った形を受け継ぐ。
 /// design D4。deep.md Q11・review R48・R76）。
 fn admin_only_staging_dir(
@@ -3901,7 +3928,7 @@ fn repair_rewrite(
         &generated.owner_settings_json(layout),
         trace,
     )?;
-    let rules = TemporaryRules::write(layout, &ident_bytes)?;
+    let rules = TemporaryRules::write(layout, &invoking, &ident_bytes, trace)?;
     // ここから先で落ちても、一時の DB（上がった利用者を信じる接続規則で動く）を残さない（review R52）
     let temporary_postmaster = rules.start(layout, trace)?;
     let status_password = save_status_password(layout, &owner, trace)?;
@@ -4096,8 +4123,7 @@ fn offsite_key_command(layout: &layout::Layout, refs: &[&str], trace: bool) -> R
         }
     }
     let handoff = offsite::handoff_path(layout);
-    // 設定の置き場に書けるのはサーバのサービスと管理者・SYSTEM だけなので、引き継ぎと設定を書く間だけ一時の書きを足す
-    // （`password` と同じ D21。無いと上がった管理者でも引き継ぎを作れなかった。CI run 50259996761）
+    // 前の版の形では、上がった管理者でも引き継ぎを作れなかった（CI run 50259996761）。書く前に今の形へ替える（D21）
     let temporary = TemporaryWrite::grant(layout, &current_user_sid()?, trace)?;
     if let Some(parent) = handoff.parent() {
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;

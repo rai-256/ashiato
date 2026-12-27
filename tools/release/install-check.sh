@@ -1488,7 +1488,7 @@ check_installed_pc() {
   assert_no_secret_in "$(cat "$out")" 'repair の出力' "$(setting API_TOKEN)" "$old_token"
 
   echo '== Scenario: repair の後に合言葉なしの入口と一時の番号が残らない'
-  [[ ! -e "$STATE/settings/repair.pg_hba.conf" && ! -e "$STATE/settings/repair.pg_ident.conf" ]] || die '一時の接続の規則が残った'
+  [[ ! -e "$STATE/settings/temporary-db" && ! -e "$STATE/settings/repair.pg_hba.conf" && ! -e "$STATE/settings/repair.pg_ident.conf" ]] || die '一時の接続の規則が残った'
   ! powershell.exe -NoProfile -NonInteractive -Command "Get-CimInstance Win32_Process -Filter \"Name='postgres.exe'\" | Select-Object -ExpandProperty CommandLine" |
     grep -Fi 'hba_file' >/dev/null || die 'DB が一時の接続の規則で動いている'
   assert_no_trust "$(tr -d '\r' <"$STATE/db/17/pg_hba.conf")"
@@ -1518,8 +1518,8 @@ check_installed_pc() {
   with_settings_write mv "$SETTINGS" "$WORK/settings.away3"
   if ! run_as_admin "$ADMIN_NONASCII" "$ADMIN_NONASCII_PASSWORD" "\"C:\\Users\\Public\\ashiato-install-check-zip\\ashiato-setup.exe\" repair --profile \"$(win "$PROFILE_U")\" --downloads \"$(win "$DOWNLOADS_U")\" < C:\\Users\\Public\\ashiato-install-check.in > C:\\Users\\Public\\ashiato-install-check.out 2>&1"; then
     cat 'C:/Users/Public/ashiato-install-check.out' >&2
-    if [[ -f "$STATE/settings/repair.pg_ident.conf" ]]; then xxd "$STATE/settings/repair.pg_ident.conf" >&2; fi
-    if [[ -f "$STATE/settings/repair-db.log" ]]; then tail -n 20 "$STATE/settings/repair-db.log" >&2; fi
+    if [[ -f "$STATE/settings/temporary-db/repair.pg_ident.conf" ]]; then xxd "$STATE/settings/temporary-db/repair.pg_ident.conf" >&2; fi
+    if [[ -f "$STATE/settings/temporary-db/repair-db.log" ]]; then tail -n 20 "$STATE/settings/temporary-db/repair-db.log" >&2; fi
     die '英字でない名前の管理者の repair が失敗'
   fi
   wait_healthz 150
@@ -1852,7 +1852,7 @@ check_test_zip() {
   with_settings_write mv "$SETTINGS" "$WORK/settings.away"
   if ASHIATO_SETUP_TEST_STOP_AT=repair-roles install_with "$PW1" repair >"$out" 2>&1; then die 'repair の役割の段の停止で進んだ'; fi
   install_with "$PW1" repair >"$out" 2>&1 || { cat "$out" >&2; die '途中で落ちた後の repair が失敗'; }
-  [[ ! -e "$STATE/settings/repair.pg_hba.conf" && ! -e "$STATE/settings/server.json.repair" ]] && ! compgen -G "$STATE/settings/.owner-staging-*" >/dev/null ||
+  [[ ! -e "$STATE/settings/temporary-db" && ! -e "$STATE/settings/repair.pg_hba.conf" && ! -e "$STATE/settings/server.json.repair" ]] && ! compgen -G "$STATE/settings/.owner-staging-*" >/dev/null ||
     die 'repair の一時のファイルが残った'
   wait_healthz 150
   [[ -n "$(login "$PW1")" ]] || die 'もう一度の repair の後にログインできない'

@@ -618,9 +618,16 @@ observe_state_acl_after() {
   printf 'state-acl-after:\n%s\nstate-acl-after-end\n' "$(grep -Fi 'NT SERVICE\ashiato-updater' <<<"$acl_after" || true)"
 }
 
-# 前の版の開いた形から始め、終わりに設定のフォルダが絞られているのを見る場面（更新が通る・落ちて戻す）
+# 前の版の開いた形から始め、終わりに設定のフォルダが絞られているのを見る場面（更新が通る・落ちて戻す・
+# 書く段の途中で、片付けを走らせずに止まる・止まった後に走らせ直す）
 scenario_from_open_settings() {
-  [[ "$1" == '更新しても、秘密と設定と画面の合言葉は変わらない' || "$1" == '更新の移行が落ちると、退避から DB を戻し、前の版のサーバが起きる' ]]
+  case "$1" in
+    '更新しても、秘密と設定と画面の合言葉は変わらない' | \
+      '更新の移行が落ちると、退避から DB を戻し、前の版のサーバが起きる' | \
+      '更新の途中で止まると、サービスは自分で起きない' | \
+      '移行の後に止まった更新は、走らせ直すと戻してからやり直し、新しい版で起きる') return 0 ;;
+    *) return 1 ;;
+  esac
 }
 
 run_scenario() {
@@ -700,6 +707,8 @@ run_scenario() {
     set -e
     (( retry_rc != 0 )) || die "途中で止まる初回の実行が成功した: $name"
     [[ -e 'C:/ProgramData/ashiato/update/state.json' ]] || die "途中で止まった印が残っていない: $name"
+    # 電源断と同じく片付けが走らない止まり方でも、設定のフォルダに利用者の項目を残さない
+    lp_assert_settings_closed "途中で止まった直後: $name"
     [[ "$name" == '移行の後に止まった更新は、前の版のインストーラで走らせ直すと前の版で起きる' ]] && final_zip="$old_zip"
     final_destination="$work/retry"
     mkdir -p "$final_destination"
