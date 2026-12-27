@@ -6,6 +6,7 @@
 
 - **本文ごと消した記録の本文が戻ります。** 組を取った後に本文ごと消した記録は、本文が戻り、その消去の行は戻りません（ST23 C9）。消し直すものは、戻す前に控えてください。
 - **組を取った後の書き出しは、書き出しの台帳に戻りません**（ST33 R23）。書き出したファイルは残りますが、台帳には載っていない状態になります。
+- **「衛星に出さない」の印も、組を取った時点に戻ります。** 組を取った後に印を付けた記録は印なしに戻り、承認した衛星（AI を含む）が読めるようになります。後で付けた印を覚えているなら、サーバを起こした後、衛星が読む前に付け直してください（戻す前の DB を残していれば、そこに印の台帳があります）。
 - 組を取った後に受け取った記録・原本・書庫の写しは戻りません。収集アプリは、送り終えた記録を送り直しません。
 - 組に設定のファイルと合言葉は入っていません。`settings\server.json` はいまのものを使います。
 - 組を取った時と同じ版のサーバで戻すことを前提にします。DB の大きい版（17）が違うと戻せません。組を取った後に版を上げていた場合の戻し方は、まだ決めていません（ST32）。
@@ -18,6 +19,35 @@
 
 1. 紙を持って保管機器のコンソール（またはPCなしで入れる管理端末）から `rest-server` の保管庫を確認し、別の PC に restic と鍵を渡して取得する。
 2. 紙と外付けディスクを別の PC に持ち、保管機器の URL と鍵で同梱の `restic` を使って取得する。
+
+### 拠点外の最新の写しを、別の場所へ取り出す
+
+いまの記録には触らず、空のフォルダへ取り出します。別の PC でも、サーバの Windows の zip を開けば同じ道具（`restic\restic.exe` と `pgsql\bin`）が入っています。保管機器の私設網につながっていて、写しがまるごと入る空きが要ります。
+
+```powershell
+$app = "C:\Program Files\ashiato"          # 別の PC では、zip を開いたフォルダ
+$out = "D:\ashiato-restore"                # 空のフォルダ（いまの状態の置き場の中にしない）
+$env:RESTIC_REST_USERNAME = "ashiato"
+$env:RESTIC_REST_PASSWORD = Read-Host "rest-server のパスワード"
+$repo = "rest:https://保管機器の名前/ashiato/"
+& "$app\restic\restic.exe" -r $repo restore latest --tag full --target $out --verify
+Remove-Item Env:RESTIC_REST_PASSWORD
+```
+
+`enter password for repository` と聞かれたら、紙に書いた鍵を打ちます。`wrong password or no key found` と出たら、その紙はこの保管庫の鍵ではありません。
+
+**`--tag full` を外さないでください。** 保管庫には、送っている途中の区切りの写し（印 `part`）もあり、外すと一部のファイルしか無い写しを「最新」として取り出すことがあります。
+
+rest-server のパスワードは紙に書かない決まりなので（[install.md](install.md)）、パスワード管理器を PC の外からも開けることが前提です。開けなければ、上の 1（機器のコンソール）で取り出します。
+
+取り出した組は、`$out` の下に、送ったときの場所の並びのまま入ります。拠点外へ送るのは完全の組だけなので、ほかの組と組み直さずに、DB の写しが欠けていないかを確かめられます。
+
+```powershell
+$db = (Get-ChildItem $out -Recurse -Filter backup_manifest | Select-Object -First 1).DirectoryName
+& "$app\pgsql\bin\pg_verifybackup.exe" $db
+```
+
+`backup successfully verified` と出れば、DB の写しは揃っています。この取り出しと確かめは、Linux の `restic`・`rest-server`・PostgreSQL 17 と偽データで確かめました（2026-12-27）。Windows ではまだ確かめていません。
 
 状態 API に `repo_mismatch` が出ているときは、`docs/install.md` の「紙に書くもの」の手順で原因を見分けます。元の保管庫が見えない間に `offsite-repo new` を走らせた後でなければ、サーバの鍵が保管庫を作った紙と違います。そのときは保管庫を作り直さず、保管庫を作った紙を `offsite-key enter` で入れ直します。
 
