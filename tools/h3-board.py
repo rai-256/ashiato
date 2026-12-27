@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """harness3 の管理盤。GitHub と手元の作業フォルダを読んで 1 ページに並べるだけ（書き込まない・状態を持たない）。
 
-    python3 tools/h3-board.py              http://127.0.0.1:8791
+    python3 tools/h3-board.py              http://127.0.0.1:8795
     python3 tools/h3-board.py --self-test
 
 判断とマージは GitHub と会話でする。ここから操作はしない。
@@ -20,14 +20,14 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 OWNER, NAME = "rai-256", "ashiato"
-PORT = int(os.environ.get("H3_BOARD_PORT", "8791"))
+PORT = int(os.environ.get("H3_BOARD_PORT", "8795"))
 QUERY = """
 query($o:String!,$n:String!){repository(owner:$o,name:$n){
   open:pullRequests(states:OPEN,first:50,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{...pr
     body mergeable commits(last:1){nodes{commit{statusCheckRollup{contexts(first:80){nodes{
       __typename ... on CheckRun{name status conclusion startedAt}}}}}}}}}
   merged:pullRequests(states:MERGED,first:40,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{...pr mergedAt}}
-  issues(states:OPEN,labels:["着手待ち"],first:30){nodes{number title url}}}}
+  issues(states:OPEN,labels:["harness3","着手待ち"],first:30){nodes{number title url}}}}
 fragment pr on PullRequest{number title url isDraft headRefName isCrossRepository updatedAt}
 """
 NOTHING = re.compile(r"(今は|特に)?(なし|無し|ない|無い|ありません)([。（(].*)?")
