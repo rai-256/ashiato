@@ -80,36 +80,42 @@ test("選んだ種類だけが止まり、延ばして、途中で再開する�
 test("稼働状況の見出しと今日のセルに出て、週の文字に時刻が出る", async ({ page }) => {
   await page.goto("/#/coverage");
   await expect(page.getByTestId("to-pause")).toHaveText("収集を止める");
+  const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Tokyo" }).format(new Date());
+  const marks = (source: string): Locator => page.locator(`section[data-source='${source}'] [data-day='${today}'] [data-stop-mark]`);
+  // 止めた跡は再開しても残るので、選んでいない種類は「前と変わらない」で見る
+  await expect(page.locator(`section[data-source='c02-window'] [data-day='${today}']`)).toHaveCount(1);
+  const others = await marks("c02-window").count();
   await page.getByTestId("to-pause").click();
   await stopNow(page, ["位置"], "1 時間");
   await page.goto("/#/coverage");
   await page.reload();
   await expect(page.getByTestId("to-pause")).toHaveText("Ⅱ 止めている: 位置");
   const grid = page.locator("section[data-source='c01-location']");
-  const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Tokyo" }).format(new Date());
-  const cell = grid.locator(`[data-day='${today}']`);
-  await expect(cell.locator("[data-stop-mark]")).toHaveCount(1);
+  await expect(marks("c01-location")).toHaveCount(1);
   await grid.locator("button[data-week]").first().click();
   await expect(grid.getByTestId("week-detail")).toContainText(/意図的な停止（\d\d:\d\d〜\d\d:\d\d）/);
-  // 選んでいない種類には印が無い
-  await expect(page.locator(`section[data-source='c02-window'] [data-day='${today}'] [data-stop-mark]`)).toHaveCount(0);
+  await expect(marks("c02-window")).toHaveCount(others);
 });
 
 test("過ぎた週: 一部だけ止めた日と丸ごと止めた日に同じ印が付き、途絶の日には付かない", async ({ page }) => {
+  const names: string[] = [];
   await page.route("**/api/coverage?from=*", async (route) => {
     const res = await route.fetch();
     const body = (await res.json()) as { logical_source: string; days: Record<string, unknown>[] }[];
     const days = body.find((s) => s.logical_source === "c01-location")?.days ?? [];
     const [part, full, dead] = days.slice(-14, -11);
+    names.splice(0, 3, ...[part, full, dead].map((d) => String(d?.day)));
     Object.assign(part ?? {}, { state: "recorded", stopped_ranges: [{ from: "10:00", to: "13:00" }] });
     Object.assign(full ?? {}, { state: "stopped", stopped_ranges: [{ from: "00:00", to: "24:00" }] });
     Object.assign(dead ?? {}, { state: "outage", stopped_ranges: [] });
     await route.fulfill({ response: res, json: body });
   });
   await page.goto("/#/coverage");
-  const cells = page.locator("section[data-source='c01-location'] [data-stop-mark]");
-  await expect(cells).toHaveCount(2);
-  const mark = await cells.first().boundingBox();
+  const grid = page.locator("section[data-source='c01-location']");
+  await expect(grid).toBeVisible();
+  const marks = names.map((day) => grid.locator(`[data-day='${day}'] [data-stop-mark]`));
+  for (const [i, count] of [1, 1, 0].entries()) await expect(marks[i] as Locator).toHaveCount(count);
+  const mark = await (marks[0] as Locator).boundingBox();
   expect(mark?.width).toBeGreaterThanOrEqual(8);
   expect(mark?.height).toBeGreaterThanOrEqual(10);
 });
