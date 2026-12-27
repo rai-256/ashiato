@@ -144,7 +144,7 @@ export function App(): React.ReactElement {
           {m.title}
         </h1>
         {/* 止めている間は、何を止めているかをここに出す（issue #612）。読めなければそう言う */}
-        <a href="#/settings" data-testid="to-pause" {...{ [FOCUS_ATTR]: "" }} style={linkStyle(c)}>
+        <a href="#/settings/pause" data-testid="to-pause" {...{ [FOCUS_ATTR]: "" }} style={linkStyle(c)}>
           {pauseLinkText(pauses)}
         </a>
       </header>

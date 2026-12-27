@@ -52,12 +52,14 @@ async function stopNow(page: Page, kinds: string[], length: string): Promise<voi
 }
 
 test("選んだ種類だけが止まり、延ばして、途中で再開すると入るようになる", async ({ page }) => {
-  await stopNow(page, ["PC のウィンドウ", "携帯のアプリ利用"], "3 時間");
+  // 位置の記録はここでは入れない（途切れの帯の spec が、位置が途切れている DB を前提にしている）
+  await stopNow(page, ["PC のウィンドウ", "位置"], "3 時間");
   const row = panel(page).getByTestId("pause-open").getByRole("listitem");
-  await expect(row).toContainText("止めている: 携帯のアプリ利用、PC のウィンドウ");
+  await expect(row).toContainText("止めている: 位置、PC のウィンドウ");
   await expect(panel(page).getByRole("status")).toContainText("まで止めました");
   expect(await send(page, "c02-window", new Date())).toBe("paused");
-  expect(await send(page, "c01-location", new Date())).toBe("stored");
+  expect(await send(page, "c01-location", new Date())).toBe("paused");
+  expect(await send(page, "c01-app-usage", new Date())).toBe("stored");
   // 止めたのは 3 時間。4 時間後の記録は入り、延ばした後は入らない
   const inFour = new Date(Date.now() + 4 * HOUR);
   expect(await send(page, "c02-window", inFour)).toBe("stored");
