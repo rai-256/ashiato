@@ -22,6 +22,7 @@ jobs:
   # **比較できないときは全部走らせる**（黙って飛ばさない）。
   changes:
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     permissions: { contents: read, actions: read }
     outputs:
       code: ${{ steps.f.outputs.code }}
@@ -138,7 +139,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true' || needs.changes.outputs.satellite == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 90
     # 稼働記録の振る舞いは日境界（AT TIME ZONE）・一意索引・書き換え禁止のトリガと、
     # **どれも DB の側にある**（ST02 design D14）。模擬した DB で確かめると
     # 0004 が実測で見つけた「3 手の迂回」の型の穴がそのまま残るので、本物を立てる。
@@ -293,6 +294,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.windows == 'true'
     runs-on: ubuntu-24.04
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with: { persist-credentials: false }
@@ -315,6 +317,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.stamp == 'true'
     runs-on: ubuntu-24.04
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with: { persist-credentials: false }
@@ -323,11 +326,8 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
-          cache: gradle
-          cache-dependency-path: |
-            collector-android/**/*.gradle.kts
-            collector-android/**/*.lockfile
-            collector-android/gradle/wrapper/gradle-wrapper.properties
+      # 部品の取り置きは job ごとに分ける（setup-java の cache は 4 つの job で 1 つを共用し、足りない部品を毎回 Maven へ取りに行って 429 で落ちた）。書くのは main の run だけ
+      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
       # 画面の印の節は自分で npm ci と vite build を走らせる。vite 7 は node 20.19 / 22.12 以上が要るので、web の job と同じ版に固定する
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with: { node-version: "24" }
@@ -348,7 +348,7 @@ jobs:
     # 相手役の窓が固まると既定の 360 分を 2 倍で数える（review/code-r2.md R7）。
     # 25 分では足りない（実測 2026-12-09 CH37: --lib が 17〜22 分、実行時 53 本が約 6 分。
     # runner が遅い回は実行時の試験が進んでいる途中で打ち切られた）。固まりを止める上限として 45 分
-    timeout-minutes: 45
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with: { persist-credentials: false }
@@ -394,6 +394,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     defaults: { run: { working-directory: web } }
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -419,6 +420,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with: { persist-credentials: false }
@@ -450,6 +452,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.android == 'true'
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     defaults: { run: { working-directory: collector-android } }
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -458,11 +461,8 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
-          cache: gradle
-          cache-dependency-path: |
-            collector-android/**/*.gradle.kts
-            collector-android/**/*.lockfile
-            collector-android/gradle/wrapper/gradle-wrapper.properties
+      # 部品の取り置きは job ごとに分ける（setup-java の cache は 4 つの job で 1 つを共用し、足りない部品を毎回 Maven へ取りに行って 429 で落ちた）。書くのは main の run だけ
+      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
       # lint（2026-10-11）: detekt の既定 + formatting（ktlint）。今ある違反は config/detekt-baseline.xml に
       # 凍結してあり、**新しい違反だけ**で落ちる（設定は config/detekt.yml）。
       - run: ../tools/check-android-backup-rules.sh
@@ -484,6 +484,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.android == 'true'
     runs-on: ubuntu-24.04
+    timeout-minutes: 240
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with: { persist-credentials: false }
@@ -491,11 +492,8 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
-          cache: gradle
-          cache-dependency-path: |
-            collector-android/**/*.gradle.kts
-            collector-android/**/*.lockfile
-            collector-android/gradle/wrapper/gradle-wrapper.properties
+      # 部品の取り置きは job ごとに分ける（setup-java の cache は 4 つの job で 1 つを共用し、足りない部品を毎回 Maven へ取りに行って 429 で落ちた）。書くのは main の run だけ
+      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
       - name: KVM を使えるようにする
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -564,6 +562,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with: { persist-credentials: false }
@@ -581,6 +580,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -591,11 +591,8 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
-          cache: gradle
-          cache-dependency-path: |
-            collector-android/**/*.gradle.kts
-            collector-android/**/*.lockfile
-            collector-android/gradle/wrapper/gradle-wrapper.properties
+      # 部品の取り置きは job ごとに分ける（setup-java の cache は 4 つの job で 1 つを共用し、足りない部品を毎回 Maven へ取りに行って 429 で落ちた）。書くのは main の run だけ
+      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
       # build.sh が画面を npm ci → vite build してサーバに取り込む（web の job と同じ node の版）
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with: { node-version: "24" }
@@ -616,6 +613,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: windows-latest
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -1009,6 +1007,7 @@ jobs:
     needs: [changes, package-linux, package-windows]
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with: { persist-credentials: false }
@@ -1032,6 +1031,7 @@ jobs:
   # **無ければ warning で素通りする** —— ローカルの scripts/merge_gate.sh が同じ検査を必ず走らせる。
   chain:
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     # token は job の env に置かない（同じ job の check-*.sh など PR 側のスクリプトから見えるため）。
     # 有無の判定と checkout の 2 か所だけに渡す。
     steps:

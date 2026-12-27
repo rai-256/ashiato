@@ -110,6 +110,24 @@ assert_updater_acl_text() {
   grep -Eqi 'BUILTIN\\Administrators.*F|NT AUTHORITY\\SYSTEM.*F' <<<"$check_acl" || die 'check.json の管理者または SYSTEM の ACL が無い'
 }
 
+# 状態の置き場の ACL を読む。/T の途中で DB などのファイルが消えると /C 付きでも rc≠0 になるので 3 回まで読み直し、
+# それでも rc≠0 なら何も出さない（下の判定が落とす。update-apply-install.sh の observe_state_acl_after と同じ理由）
+read_state_acl() {
+  local acl attempt
+  for attempt in 1 2 3; do
+    if acl="$(windows_icacls 'C:\ProgramData\ashiato' /T /C)"; then printf '%s\n' "$acl"; return 0; fi
+    (( attempt < 3 )) && sleep "${STATE_ACL_RETRY_SLEEP:-2}"
+  done
+  return 0
+}
+
+# 状態の置き場の ACL に更新係がいないこと。調べられなかった（空・途中で落ちた）ときは、いないと読まずに落とす
+assert_state_acl_text() {
+  local acl="$1"
+  grep -Fqi 'NT SERVICE\ashiato-server' <<<"$acl" || die '状態の置き場の ACL を読めていない（サーバの行が無い）'
+  ! grep -Fqi 'NT SERVICE\ashiato-updater' <<<"$acl" || die '状態の ACL に更新係がある'
+}
+
 assert_trace_start_after_notice() {
   local trace="$1" notice start
   notice="$(grep -n '更新の確認: 有効' "$trace" | tail -n1 | cut -d: -f1)"
@@ -265,7 +283,7 @@ check_zip() {
   [[ "$(state_code ashiato-updater)" == 4 ]] || die '更新係が実行中でない'
 
   echo '== Scenario: 更新係のアカウントは状態の置き場を読めない'
-  ! windows_icacls 'C:\ProgramData\ashiato' /T | grep -Fi 'NT SERVICE\ashiato-updater' >/dev/null || die '状態の ACL に更新係がある'
+  assert_state_acl_text "$(read_state_acl)"
 
   echo '== Scenario: 更新係の置き場は、サーバが読めて書けない'
   local updater_acl="$(windows_icacls "$(win "$UPDATER_DIR")")"
@@ -425,6 +443,14 @@ EOF
   expect_fail assert_updater_acl_text "$bad_acl"
   bad_acl=$'C:\\ProgramData\\ashiato-updater NT SERVICE\\ashiato-updater:(OI)(CI)(M)\nC:\\ProgramData\\ashiato-updater NT SERVICE\\ashiato-server:(OI)(CI)(M)'
   expect_fail assert_updater_acl_text "$bad_acl"
+  assert_state_acl_text $'C:\\ProgramData\\ashiato NT SERVICE\\ashiato-server:(OI)(CI)(M)'
+  : >"$work/acl-calls"
+  windows_icacls_once() { echo x >>"$work/acl-calls"; echo 'NT SERVICE\ashiato-server:(OI)(CI)(RX)'; [[ "$(wc -l <"$work/acl-calls")" -ge 2 ]]; }
+  [[ "$(windows_icacls() { windows_icacls_once; }; STATE_ACL_RETRY_SLEEP=0 read_state_acl)" == *ashiato-server* ]] || die '1 回の失敗の後に読み直していない'
+  [[ -z "$(windows_icacls() { echo 'NT SERVICE\ashiato-server:(R)'; return 5; }; STATE_ACL_RETRY_SLEEP=0 read_state_acl)" ]] || die '3 回とも失敗したのに中身を出した'
+  expect_fail assert_state_acl_text ''
+  expect_fail assert_state_acl_text $'C:\\ProgramData\\ashiato BUILTIN\\Administrators:(F)'
+  expect_fail assert_state_acl_text $'C:\\ProgramData\\ashiato NT SERVICE\\ashiato-server:(OI)(CI)(M)\nC:\\ProgramData\\ashiato NT SERVICE\\ashiato-updater:(R)'
   printf '{"enabled": false, "since": "2027-01-01T00:00:00Z"}\n' >"$work/check.json"
   assert_disabled_setting "$work/check.json"
   printf '{"enabled": true}\n' >"$work/check.json"
