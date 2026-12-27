@@ -75,11 +75,13 @@ async fn judge_and_record_in_domain(
         last_success_at: alert.last_success_at,
         reopen_when_newer: false,
     });
-    record_in_domain(pool, user, now, device_id, domain, active).await
+    record_in_domain(pool, user, now, device_id, domain, active, false).await
 }
 
 /// 原本の確かめの異常を台帳へ反映する（#611）。`current` は種類と数え始め。数え始めが進んだら（新しい食い違いが増えたら）、
 /// 前の異常を閉じて別の異常として始める —— 端末は異常ごとに 1 回しか鳴らないので、残っている古い食い違いに新しい分が隠れない。
+/// `unknown` は、まだ確かめていないので異常が無いとは言えない事（開いている異常を閉じずに返す）。
+#[allow(clippy::too_many_arguments)]
 pub async fn record_originals(
     pool: &sqlx::PgPool,
     user: uuid::Uuid,
@@ -87,6 +89,7 @@ pub async fn record_originals(
     device_id: Option<&str>,
     domain: &str,
     current: Option<(&'static str, DateTime<Utc>)>,
+    unknown: bool,
     last_success_at: Option<DateTime<Utc>>,
 ) -> Result<Vec<ServerAlert>, sqlx::Error> {
     let active = current.map(|(kind, since)| Active {
@@ -95,7 +98,7 @@ pub async fn record_originals(
         last_success_at,
         reopen_when_newer: domain == crate::originals_check::DOMAIN_MISMATCH,
     });
-    record_in_domain(pool, user, now, device_id, domain, active).await
+    record_in_domain(pool, user, now, device_id, domain, active, unknown).await
 }
 
 /// 台帳へ反映する、いまの異常 1 つ。
@@ -114,6 +117,7 @@ async fn record_in_domain(
     device_id: Option<&str>,
     domain: &str,
     active: Option<Active>,
+    unknown: bool,
 ) -> Result<Vec<ServerAlert>, sqlx::Error> {
     let mut tx = pool.begin().await?;
     sqlx::query(
@@ -146,8 +150,11 @@ async fn record_in_domain(
     .await?;
 
     let ended = match (&current, &active) {
-        (Some(_), None) => true,
-        (Some((_, _, since)), Some(active)) => active.reopen_when_newer && *since < active.since,
+        (Some(_), None) => !unknown,
+        // 今より先の数え始めは、時計が進んでいた間に開いた物。比べられないので、開き直す
+        (Some((_, _, since)), Some(active)) => {
+            active.reopen_when_newer && (*since < active.since || *since > now)
+        }
         (None, _) => false,
     };
     if ended {
@@ -166,10 +173,13 @@ async fn record_in_domain(
     }
 
     let active = match active {
-        None => {
-            tx.commit().await?;
-            return Ok(Vec::new());
-        }
+        None => match current {
+            Some((id, kind, since)) => (id, kind, since, None),
+            None => {
+                tx.commit().await?;
+                return Ok(Vec::new());
+            }
+        },
         Some(active) => {
             let kind = active.kind;
             let counted_from = active.since;

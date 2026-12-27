@@ -9,8 +9,8 @@ const found = {
   place_unreadable_since: null,
   mismatch_count: 201,
   mismatches: [
-    { problem: "missing", logical_source: "c01-photo", captured_at: "2026-12-01T03:04:05Z", path: "2026/12/20261201-120405_a.jpg", found_at: "2026-12-12T18:20:00Z" },
-    { problem: "changed", logical_source: "c01-video", captured_at: "2026-12-02T03:04:05Z", path: "2026/12/20261202-120405_v.mp4", found_at: "2026-12-12T18:20:00Z" },
+    { problem: "missing", logical_source: "c01-photo", captured_at: "2026-12-01T03:04:05Z", paths: ["2026/12/20261201-120405_a.jpg", "2026/12/20261201-120405_b.jpg"], found_at: "2026-12-12T18:20:00Z" },
+    { problem: "changed", logical_source: "c01-video", captured_at: "2026-12-02T03:04:05Z", paths: ["2026/12/20261202-120405_v.mp4"], found_at: "2026-12-12T18:20:00Z" },
   ],
 };
 
@@ -26,7 +26,7 @@ test("食い違いの件数と、どのファイルかが出る", async ({ page 
   await expect(panel).toContainText("最後に確かめ終えた時刻 2026-12-13 03:20（原本 1234 件）");
   await expect(panel).toContainText("食い違い 201 件");
   await expect(panel.getByTestId("originals-check-item")).toHaveText([
-    /写真・.*・2026\/12\/20261201-120405_a\.jpg: ありません/,
+    /写真・.*・2026\/12\/20261201-120405_a\.jpg か 2026\/12\/20261201-120405_b\.jpg: ありません/,
     /動画・.*・2026\/12\/20261202-120405_v\.mp4: 中身が変わっています/,
   ]);
   await expect(panel).toContainText("ほか 199 件");

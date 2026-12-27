@@ -869,7 +869,6 @@ const ja = {
     reminderNotSaved: "通知の時刻を保存できませんでした。入れた時刻はそのまま残っています",
   },
 
-  /** 稼働状況の「原本の置き場」の欄（MediaStoragePanel.tsx / mediaStorage.ts。CH30 / design D10） */
   /** 稼働状況の「原本の確かめ」の欄（OriginalsCheckPanel.tsx。#611） */
   originalsCheck: {
     title: "原本の確かめ",
@@ -883,9 +882,10 @@ const ja = {
     found: (count: number): string => `食い違い ${count} 件。バックアップの写しから戻せます（写しは 30 日で消えます。手順は docs/storage.md）。戻すと 1 時間ほどで一覧から消えます`,
     more: (count: number): string => `ほか ${count} 件`,
     problem: { missing: "ありません", changed: "中身が変わっています", unreadable: "読めません" } as Record<string, string>,
-    item: (source: string, at: string, path: string, problem: string): string => `${source}・${at} 撮影・${path}: ${problem}`,
+    item: (source: string, at: string, paths: string[], problem: string): string => `${source}・${at} 撮影・${paths.join(" か ")}: ${problem}`,
   },
 
+  /** 稼働状況の「原本の置き場」の欄（MediaStoragePanel.tsx / mediaStorage.ts。CH30 / design D10） */
   mediaStorage: {
     title: "原本の置き場",
     loading: "原本の置き場を読み込み中…",

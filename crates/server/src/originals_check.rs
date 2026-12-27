@@ -4,16 +4,18 @@
 //! - 確かめるのは、受け取りの行（`core.media_original`）があり、生きている記録が指す原本だけ。まだ届いていない原本と
 //!   端末が報告した欠けは「食い違い」ではないので数えない（量の画面が別に出す）
 //! - 見る場所は受け口と同じ並びの名前（[`crate::media::original_paths`]）。中身は全部読んでハッシュを比べる
+//! - 食い違いは、見つけたその場で状態に足す。確かめは何時間もかかりうるので、終わるまで待つと、途中で止まる PC では伝わらない
 //! - 食い違いは、1 時間ごとにそこだけ見直す。写しから戻せば、次の週を待たずに知らせが消える
 //! - 原本にも記録にも書かない。書くのは状態のファイル 1 つ（内容ハッシュを持つので、持ち主だけが読める）
 //!
 //! ログには件数と種別だけを出す（ファイル名・置き場・ハッシュは出さない）。
 
 use std::collections::{BTreeMap, HashSet};
+use std::future::Future;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ashiato_build_stamp::Channel;
 use axum::extract::{Query, State};
@@ -26,7 +28,7 @@ use sqlx::PgPool;
 
 use crate::backup::plan::Schedule;
 use crate::backup::run::BackupConfig;
-use crate::media::{file_sha256, original_paths, ORIGINAL_SOURCES};
+use crate::media::{file_sha256, original_paths, NAMES, ORIGINAL_SOURCES};
 use crate::purge_compaction::{Clock, MaintenanceLock, POLL};
 use crate::{authorize, internal_at, App};
 
@@ -38,6 +40,10 @@ const BOOT_WAIT: TimeDelta = TimeDelta::minutes(10);
 const RETRY: TimeDelta = TimeDelta::hours(1);
 /// 最後に終えてからこれを超えたら「確かめられていない」と知らせる。毎週の 2 回分と 1 日の余り。
 const STALE_AFTER: TimeDelta = TimeDelta::days(15);
+/// 同じ置き場かを見るために覚える原本の数。1 つの年や月のフォルダが消えても、残りで置き場だと分かる程度
+const WITNESSES: usize = 20;
+/// 確かめている間に、見つけた食い違いを状態のファイルへ書く間（大量に消えた時に書き続けない）。
+const WRITE_EVERY: Duration = Duration::from_secs(60);
 /// 画面に返す食い違いの行の上限（件数は全部を数える）。
 const MAX_ITEMS: usize = 200;
 
@@ -64,6 +70,10 @@ pub struct Mismatch {
     pub user_id: uuid::Uuid,
     pub sha256: String,
     pub problem: Problem,
+    /// その原本があるはずの場所（置き場からの相対。区切りは `/`）。無くなった後で名前の候補が複数あれば全部
+    #[serde(default)]
+    pub paths: Vec<String>,
+    /// 見つけた回を始めた時刻。1 回の確かめで見つけた物は同じ時刻になり、知らせは 1 つにまとまる
     pub found_at: DateTime<Utc>,
 }
 
@@ -87,6 +97,30 @@ pub struct CheckState {
     pub place_unreadable_since: Option<DateTime<Utc>>,
     #[serde(default)]
     pub mismatches: Vec<Mismatch>,
+    /// 最後に確かめ終えた回に無事だった原本のうち、全体から均等に選んだ [`WITNESSES`] 個のハッシュ。
+    /// 次に置き場を開く時、同じ置き場かをこれで見る
+    #[serde(default)]
+    pub witnesses: Vec<String>,
+}
+
+impl CheckState {
+    /// 今より先の時刻を信じない。時計が進んでいた間の時刻を残すと、戻った後の新しい食い違いや
+    /// 「確かめられていない」が、その時刻が来るまで隠れる。確かめ終えた事は取り消し、ほかは今に直す。
+    fn without_future(mut self, now: DateTime<Utc>) -> Self {
+        if self.completed.is_some_and(|c| c.started_at > now) {
+            self.completed = None;
+            self.first_attempt = Some(now);
+        }
+        if let Some(completed) = &mut self.completed {
+            completed.finished_at = completed.finished_at.min(now);
+        }
+        self.first_attempt = self.first_attempt.map(|at| at.min(now));
+        self.place_unreadable_since = self.place_unreadable_since.map(|at| at.min(now));
+        for m in &mut self.mismatches {
+            m.found_at = m.found_at.min(now);
+        }
+        self
+    }
 }
 
 /// 確かめの仕事と読み出しが共有する状態。ファイルに書けなくても、動いている間はここから知らせる。
@@ -125,11 +159,35 @@ impl OriginalsCheck {
     }
 
     fn update(&self, file: Option<&Path>, change: impl FnOnce(&mut CheckState)) {
-        let next = {
-            let mut state = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-            change(&mut state);
-            state.clone()
-        };
+        change(&mut self.0.lock().unwrap_or_else(PoisonError::into_inner));
+        self.write(file);
+    }
+
+    /// 確かめている途中で見つけた物を足す（書くのは [`OriginalsCheck::write`]）。
+    fn add(&self, found: Vec<Found>, at: DateTime<Utc>) {
+        let mut state = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        for f in found {
+            let before = state
+                .mismatches
+                .iter_mut()
+                .find(|m| m.user_id == f.user_id && m.sha256 == f.sha256);
+            if let Some(before) = before {
+                before.problem = f.problem;
+                before.paths = f.paths;
+            } else {
+                state.mismatches.push(Mismatch {
+                    user_id: f.user_id,
+                    sha256: f.sha256,
+                    problem: f.problem,
+                    paths: f.paths,
+                    found_at: at,
+                });
+            }
+        }
+    }
+
+    fn write(&self, file: Option<&Path>) {
+        let next = self.snapshot();
         if let Some(Err(e)) = file.map(|file| crate::storage_watch::write_json(file, &next)) {
             tracing::warn!(
                 kind = "originals_check_state",
@@ -178,11 +236,11 @@ fn last_slot(schedule: Schedule, now: DateTime<Utc>) -> DateTime<Utc> {
         + AFTER_FULL_BACKUP
 }
 
-/// まだこの週の分を終えていないか。終えた時刻が今より先（時計が戻った）なら、終えていないとみなす。
+/// まだこの週の分を終えていないか。
 fn is_due(state: &CheckState, schedule: Schedule, now: DateTime<Utc>) -> bool {
     state
         .completed
-        .is_none_or(|c| c.started_at > now || c.started_at < last_slot(schedule, now))
+        .is_none_or(|c| c.started_at < last_slot(schedule, now))
 }
 
 /// `since` から `span` たったか。`since` が今より先（時計が戻った）なら、たったとみなす。
@@ -197,7 +255,7 @@ fn elapsed(since: Option<DateTime<Utc>>, span: TimeDelta, now: DateTime<Utc>) ->
 /// 終えられなかった理由。
 #[derive(Debug)]
 enum Stopped {
-    /// 置き場が決まっていない・開けない・空になっている
+    /// 置き場が決まっていない・開けない・前からある原本が 1 つも無い（別のフォルダになっている）
     Place,
     Db(sqlx::Error),
 }
@@ -206,19 +264,6 @@ impl From<sqlx::Error> for Stopped {
     fn from(e: sqlx::Error) -> Self {
         Self::Db(e)
     }
-}
-
-/// 置き場を開けて、受け取った物のフォルダが 1 つはあるか。外したドライブの空の差し込み口を「全部消えた」と読まない。
-async fn place_is_readable(root: &Path) -> bool {
-    let Ok(mut entries) = tokio::fs::read_dir(root).await else {
-        return false;
-    };
-    while let Ok(Some(entry)) = entries.next_entry().await {
-        if entry.file_name() != crate::media::INCOMING {
-            return true;
-        }
-    }
-    false
 }
 
 /// 確かめる原本。`only` があればそのハッシュだけ。
@@ -241,99 +286,160 @@ async fn targets(
     .await
 }
 
-/// 原本 1 つを読んで比べる。`known` は受け取った原本のハッシュの全部で、同じ名前を取っている別の原本を
-/// 「中身が違う」と読まないために使う。
-async fn inspect(
-    pool: &PgPool,
-    root: &Path,
-    known: &HashSet<String>,
-    user: uuid::Uuid,
-    sha256: &str,
-) -> Result<Option<Problem>, sqlx::Error> {
-    let mut problem = Problem::Missing;
-    for path in original_paths(pool, user, sha256).await? {
-        match file_sha256(&root.join(path)).await {
-            Ok(found) if found == sha256 => return Ok(None),
-            Ok(found) => {
-                if !known.contains(&found) && problem == Problem::Missing {
-                    problem = Problem::Changed;
+/// 見つけた食い違い 1 つ。
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Found {
+    user_id: uuid::Uuid,
+    sha256: String,
+    problem: Problem,
+    paths: Vec<String>,
+}
+
+fn shown(path: &Path) -> String {
+    path.to_string_lossy().replace('\\', "/")
+}
+
+/// 置き場の今の様子。
+struct Place<'a> {
+    pool: &'a PgPool,
+    root: &'a Path,
+    /// 受け取った原本のハッシュの全部。同じ名前を取っている別の原本を「中身が違う」と読まないために使う
+    known: HashSet<String>,
+    /// ここにあるはずの原本（[`Place::open`]）
+    expected: Vec<(uuid::Uuid, String)>,
+    /// 置き場にある事を見た、`expected` のうちの 1 つ
+    witness: PathBuf,
+}
+
+impl<'a> Place<'a> {
+    /// 置き場を開く。前に確かめ終えた時に無事だった原本（まだ終えていなければ、受け取った原本の全部）が
+    /// 1 つも無ければ、置き場ではない。外したドライブの空の差し込み口を「全部消えた」と読まない。
+    /// 新しく届いた 1 枚があっても、置き場が元に戻ったとは読まない。
+    async fn open(
+        pool: &'a PgPool,
+        root: Option<&'a Path>,
+        witnesses: &[String],
+    ) -> Result<Self, Stopped> {
+        let root = root.ok_or(Stopped::Place)?;
+        let mut expected = targets(pool, Some(witnesses)).await?;
+        if expected.is_empty() {
+            expected = targets(pool, None).await?;
+        }
+        let known = sqlx::query_scalar("SELECT sha256 FROM core.media_original")
+            .fetch_all(pool)
+            .await?
+            .into_iter()
+            .collect();
+        let mut place = Self {
+            pool,
+            root,
+            known,
+            expected,
+            witness: PathBuf::new(),
+        };
+        place.find_witness().await?;
+        Ok(place)
+    }
+
+    async fn find_witness(&mut self) -> Result<(), Stopped> {
+        for (user, sha256) in &self.expected {
+            for path in original_paths(self.pool, *user, sha256).await? {
+                let path = self.root.join(path);
+                if tokio::fs::metadata(&path).await.is_ok_and(|m| m.is_file()) {
+                    self.witness = path;
+                    return Ok(());
                 }
             }
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-            Err(_) => problem = Problem::Unreadable,
         }
-    }
-    Ok(Some(problem))
-}
-
-async fn inspect_all(
-    pool: &PgPool,
-    root: &Path,
-    known: &HashSet<String>,
-    targets: Vec<(uuid::Uuid, String)>,
-) -> Result<Vec<(uuid::Uuid, String, Problem)>, sqlx::Error> {
-    let mut found = Vec::new();
-    for (user, sha256) in targets {
-        let started = std::time::Instant::now();
-        if let Some(problem) = inspect(pool, root, known, user, &sha256).await? {
-            found.push((user, sha256, problem));
-        }
-        // 読んだ時間と同じだけ休む。昼に取り直す回でも、ドライブを占めない
-        tokio::time::sleep(started.elapsed().min(Duration::from_secs(60))).await;
-    }
-    Ok(found)
-}
-
-/// 食い違いに見えた物だけを、記録が生きているかから見直す。確かめている間に消された記録・置き直された原本・
-/// 一時の読めない失敗を、食い違いに数えない。
-async fn confirm(
-    pool: &PgPool,
-    root: &Path,
-    known: &HashSet<String>,
-    suspects: &[String],
-) -> Result<Vec<(uuid::Uuid, String, Problem)>, Stopped> {
-    let found = if suspects.is_empty() {
-        Vec::new()
-    } else {
-        inspect_all(pool, root, known, targets(pool, Some(suspects)).await?).await?
-    };
-    // 途中でドライブが外れたら、残りが全部「無い」に見える。その回の結果は使わない
-    if place_is_readable(root).await {
-        Ok(found)
-    } else {
         Err(Stopped::Place)
     }
+
+    /// まだ置き場につながっているか。途中でドライブが外れると、残りが全部「無い」に見える。
+    async fn still_here(&mut self) -> Result<(), Stopped> {
+        if tokio::fs::metadata(&self.witness).await.is_ok() {
+            return Ok(());
+        }
+        self.find_witness().await
+    }
+
+    /// 原本 1 つを読んで比べる。
+    async fn inspect(
+        &self,
+        user_id: uuid::Uuid,
+        sha256: &str,
+    ) -> Result<Option<Found>, sqlx::Error> {
+        let mut empty = Vec::new();
+        let mut broken: Option<(Problem, String)> = None;
+        for names in original_paths(self.pool, user_id, sha256)
+            .await?
+            .chunks(NAMES)
+        {
+            // 置いた時に空いていた最初の名前。別の原本が取っている名前には置いていない
+            let mut free = None;
+            for path in names {
+                match file_sha256(&self.root.join(path)).await {
+                    Ok(found) if found == sha256 => return Ok(None),
+                    Ok(found) if self.known.contains(&found) => {}
+                    Ok(_) => {
+                        broken.get_or_insert((Problem::Changed, shown(path)));
+                    }
+                    Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                        free.get_or_insert_with(|| shown(path));
+                    }
+                    Err(_) => broken = Some((Problem::Unreadable, shown(path))),
+                }
+            }
+            empty.extend(free);
+        }
+        let (problem, paths) = match broken {
+            Some((problem, path)) => (problem, vec![path]),
+            None => {
+                let mut seen = HashSet::new();
+                empty.retain(|path| seen.insert(path.clone()));
+                empty.sort();
+                (Problem::Missing, empty)
+            }
+        };
+        Ok(Some(Found {
+            user_id,
+            sha256: sha256.to_owned(),
+            problem,
+            paths,
+        }))
+    }
+
+    /// 食い違いに見えた物だけを、記録が生きているかから見直す。確かめている間に消された記録・置き直された原本・
+    /// 一時の読めない失敗を、食い違いに数えない。
+    async fn confirm(&mut self, suspects: &[String]) -> Result<Vec<Found>, Stopped> {
+        let mut found = Vec::new();
+        for (user, sha256) in targets(self.pool, Some(suspects)).await? {
+            found.extend(paced(self.inspect(user, &sha256)).await?);
+        }
+        self.still_here().await?;
+        Ok(found)
+    }
 }
 
-async fn known_hashes(pool: &PgPool) -> Result<HashSet<String>, sqlx::Error> {
-    Ok(sqlx::query_scalar("SELECT sha256 FROM core.media_original")
-        .fetch_all(pool)
-        .await?
-        .into_iter()
-        .collect())
+/// 最後まで確かめた結果。
+#[derive(Debug, Default)]
+struct Checked {
+    checked: u64,
+    found: Vec<Found>,
+    witnesses: Vec<String>,
 }
 
-/// 全部を確かめる。返すのは、確かめた数と食い違い。
-async fn check_all(
-    pool: &PgPool,
-    root: Option<&Path>,
-) -> Result<(u64, Vec<(uuid::Uuid, String, Problem)>), Stopped> {
-    let all = targets(pool, None).await?;
-    if all.is_empty() {
-        return Ok((0, Vec::new()));
-    }
-    let root = root.ok_or(Stopped::Place)?;
-    if !place_is_readable(root).await {
-        return Err(Stopped::Place);
-    }
-    let checked = all.len() as u64;
-    let known = known_hashes(pool).await?;
-    let suspects: Vec<String> = inspect_all(pool, root, &known, all)
-        .await?
-        .into_iter()
-        .map(|(_, sha256, _)| sha256)
-        .collect();
-    Ok((checked, confirm(pool, root, &known, &suspects).await?))
+/// 全体から均等に [`WITNESSES`] 個を選ぶ。
+fn spread(sound: Vec<String>) -> Vec<String> {
+    let step = sound.len().div_ceil(WITNESSES).max(1);
+    sound.into_iter().step_by(step).collect()
+}
+
+/// 読んだ時間と同じだけ休む。昼に取り直す回でも、ドライブを占めない。
+async fn paced<T>(work: impl Future<Output = T>) -> T {
+    let started = Instant::now();
+    let done = work.await;
+    tokio::time::sleep(started.elapsed()).await;
+    done
 }
 
 // ---------------------------------------------------------------------------
@@ -378,12 +484,18 @@ impl Checker {
     /// 見直し 1 回。要るときだけ確かめる。
     pub async fn review(&self, tried: &mut Tried) {
         let now = self.now();
+        let state = self.state.snapshot();
+        let sane = state.clone().without_future(now);
+        if sane != state {
+            self.state
+                .update(self.state_file.as_deref(), |s| *s = sane.clone());
+        }
+        let state = sane;
         // 起きた時刻も秒にそろえる。端数が残ると、同じ秒のうちは「時計が戻った」に見えて待たない
         let booted_at = self.booted_at.trunc_subsecs(0);
         if !elapsed(Some(booted_at), BOOT_WAIT, now) || self.maintenance.try_lock().is_err() {
             return;
         }
-        let state = self.state.snapshot();
         if is_due(&state, (self.schedule)(), now) {
             if elapsed(tried.full, RETRY, now) {
                 tried.full = Some(now);
@@ -400,19 +512,75 @@ impl Checker {
         }
     }
 
+    /// 全部を確かめる。食い違いは、見つけるたびに状態にも足す。
+    async fn check_all(&self, started_at: DateTime<Utc>) -> Result<Checked, Stopped> {
+        let file = self.state_file.as_deref();
+        let all = targets(&self.pool, None).await?;
+        if all.is_empty() {
+            return Ok(Checked::default());
+        }
+        let state = self.state.snapshot();
+        let mut place =
+            Place::open(&self.pool, self.media_dir.as_deref(), &state.witnesses).await?;
+        if state.place_unreadable_since.is_some() {
+            self.state.update(file, |s| s.place_unreadable_since = None);
+        }
+        // 前の食い違いを先に見直す。途中で止まる回が続いても、戻した物は消える
+        let before: Vec<String> = state.mismatches.iter().map(|m| m.sha256.clone()).collect();
+        if !before.is_empty() {
+            let found = place.confirm(&before).await?;
+            self.state.update(file, |s| {
+                s.mismatches = merge(&s.mismatches, found, started_at);
+            });
+        }
+        let checked = all.len() as u64;
+        let mut suspects = Vec::new();
+        let mut sound = Vec::new();
+        let mut written: Option<Instant> = None;
+        for (user, sha256) in all {
+            if paced(place.inspect(user, &sha256)).await?.is_none() {
+                sound.push(sha256);
+                continue;
+            }
+            let mut found = place.confirm(std::slice::from_ref(&sha256)).await?;
+            suspects.push(sha256);
+            // 読めないだけの物は一時の事がある（ほかのソフトが開いている）。最後の見直しまで待つ
+            found.retain(|f| f.problem != Problem::Unreadable);
+            if found.is_empty() {
+                continue;
+            }
+            self.state.add(found, started_at);
+            if written.is_none_or(|at| at.elapsed() >= WRITE_EVERY) {
+                self.state.write(file);
+                written = Some(Instant::now());
+            }
+        }
+        let found = place.confirm(&suspects).await?;
+        Ok(Checked {
+            checked,
+            found,
+            witnesses: spread(sound),
+        })
+    }
+
     async fn run_full(&self, started_at: DateTime<Utc>) {
         let file = self.state_file.as_deref();
         if self.state.snapshot().first_attempt.is_none() {
             self.state
                 .update(file, |s| s.first_attempt = Some(started_at));
         }
-        match check_all(&self.pool, self.media_dir.as_deref()).await {
-            Ok((checked, found)) => {
+        match self.check_all(started_at).await {
+            Ok(Checked {
+                checked,
+                found,
+                witnesses,
+            }) => {
                 let finished_at = self.now();
                 let count = found.len();
                 self.state.update(file, |s| {
-                    s.mismatches = merge(&s.mismatches, found, finished_at);
+                    s.mismatches = merge(&s.mismatches, found, started_at);
                     s.place_unreadable_since = None;
+                    s.witnesses = witnesses;
                     s.completed = Some(Completed {
                         started_at,
                         finished_at,
@@ -445,13 +613,13 @@ impl Checker {
 
     /// 前に見つけた食い違いだけを見直し、直った物を外す。
     async fn recheck(&self, before: &[Mismatch]) {
-        let Some(root) = self.media_dir.as_deref() else {
-            return;
-        };
         let suspects: Vec<String> = before.iter().map(|m| m.sha256.clone()).collect();
         let found = async {
-            let known = known_hashes(&self.pool).await?;
-            confirm(&self.pool, root, &known, &suspects).await
+            let witnesses = self.state.snapshot().witnesses;
+            Place::open(&self.pool, self.media_dir.as_deref(), &witnesses)
+                .await?
+                .confirm(&suspects)
+                .await
         }
         .await;
         match found {
@@ -473,25 +641,22 @@ impl Checker {
 }
 
 /// 前から続く食い違いは、見つけた時刻を保つ。
-fn merge(
-    before: &[Mismatch],
-    found: Vec<(uuid::Uuid, String, Problem)>,
-    now: DateTime<Utc>,
-) -> Vec<Mismatch> {
+fn merge(before: &[Mismatch], found: Vec<Found>, now: DateTime<Utc>) -> Vec<Mismatch> {
     let since: BTreeMap<_, _> = before
         .iter()
         .map(|m| ((m.user_id, m.sha256.as_str()), m.found_at))
         .collect();
     found
         .into_iter()
-        .map(|(user_id, sha256, problem)| Mismatch {
+        .map(|f| Mismatch {
             found_at: since
-                .get(&(user_id, sha256.as_str()))
+                .get(&(f.user_id, f.sha256.as_str()))
                 .copied()
                 .unwrap_or(now),
-            user_id,
-            sha256,
-            problem,
+            user_id: f.user_id,
+            sha256: f.sha256,
+            problem: f.problem,
+            paths: f.paths,
         })
         .collect()
 }
@@ -561,6 +726,12 @@ pub async fn alerts(
     let state = app.originals_check.snapshot();
     let mut alerts = Vec::new();
     for (domain, current) in judge(&state, user, now) {
+        // 状態を失った後と時計が戻った後は、確かめ直すまで「直った」とは言えない。開いている異常をそのまま返す
+        let unknown = current.is_none()
+            && match domain {
+                DOMAIN_MISMATCH => state.completed.is_none(),
+                _ => state.first_attempt.is_none(),
+            };
         alerts.extend(
             crate::server_alert_store::record_originals(
                 &app.pool,
@@ -569,6 +740,7 @@ pub async fn alerts(
                 device_id,
                 domain,
                 current,
+                unknown,
                 state.completed.map(|c| c.finished_at),
             )
             .await?,
@@ -592,8 +764,9 @@ pub struct MismatchView {
     pub problem: Problem,
     pub logical_source: String,
     pub captured_at: DateTime<Utc>,
-    /// 原本の置き場からの相対の場所（`<年>/<月>/<名前>`）。バックアップの組の `media` の下も同じ並び
-    pub path: String,
+    /// あるはずの場所（原本の置き場からの相対。`<年>/<月>/<名前>`）。バックアップの組の `media` の下も同じ並び。
+    /// 受け取った後に名前か時刻の変わった記録の原本が無いときは、候補を全部並べる
+    pub paths: Vec<String>,
     pub found_at: DateTime<Utc>,
 }
 
@@ -631,17 +804,18 @@ pub async fn check_get(
         .collect();
     let mut mismatches = Vec::new();
     for m in mine.iter().take(MAX_ITEMS) {
-        let Some(found) = crate::media::original_place(&app.pool, user, &m.sha256)
-            .await
-            .map_err(|e| internal_at("originals_check.place", e))?
+        let Some((logical_source, captured_at)) =
+            crate::media::original_record(&app.pool, user, &m.sha256)
+                .await
+                .map_err(|e| internal_at("originals_check.place", e))?
         else {
             continue; // 見直しの前に記録が消された
         };
         mismatches.push(MismatchView {
             problem: m.problem,
-            logical_source: found.logical_source,
-            captured_at: found.event_time,
-            path: found.path,
+            logical_source,
+            captured_at,
+            paths: m.paths.clone(),
             found_at: m.found_at,
         });
     }

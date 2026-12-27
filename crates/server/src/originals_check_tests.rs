@@ -106,6 +106,21 @@ impl Site {
         self.checker.review(&mut self.tried).await;
     }
 
+    /// 見直しを始め、`sha` の食い違いが `listed` になった所で止める（電源を切った代わり）。
+    async fn cut_when(&mut self, sha: &str, listed: bool) {
+        let state = self.checker.state.clone();
+        let seen = async {
+            while state.snapshot().mismatches.iter().any(|m| m.sha256 == sha) != listed {
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+        };
+        tokio::select! {
+            () = self.checker.review(&mut self.tried) => panic!("止める前に終わった"),
+            () = seen => {}
+            () = tokio::time::sleep(std::time::Duration::from_secs(60)) => panic!("変わらない"),
+        }
+    }
+
     /// この利用者の食い違い（ハッシュと種類）。
     fn found(&self) -> Vec<(String, Problem)> {
         let mut found: Vec<_> = self
@@ -433,7 +448,216 @@ async fn originals_check_list_is_for_the_screen_only() {
     let item = &body["mismatches"][0];
     assert_eq!(item["problem"], "missing");
     assert_eq!(item["logical_source"], "c01-video");
-    assert_eq!(item["path"], "2026/12/20261201-120405_旅行.mp4");
+    assert_eq!(item["paths"], json!(["2026/12/20261201-120405_旅行.mp4"]));
     let root = site.tmp.root().to_string_lossy().into_owned();
     assert!(!body.to_string().contains(&root));
+}
+
+async fn list(site: &Site) -> Value {
+    let uri = format!("/media/originals-check?user_id={}", site.user);
+    site.get(&uri, true).await.1["mismatches"].clone()
+}
+
+/// 置き場からの相対の場所（画面に出る形）。
+fn relative(site: &Site, path: &std::path::Path) -> String {
+    let path = path.strip_prefix(site.tmp.root()).unwrap();
+    path.to_string_lossy().replace('\\', "/")
+}
+
+/// 置き場を同じ場所の空のフォルダに替え、元の置き場を退けた場所を返す。
+fn swap_for_an_empty_folder(site: &Site) -> PathBuf {
+    let away = site.tmp.root().with_file_name("away");
+    std::fs::rename(site.tmp.root(), &away).unwrap();
+    std::fs::create_dir_all(site.tmp.root()).unwrap();
+    away
+}
+
+// Scenario: 一覧は、同じ名前の無事な原本でなく、壊れた原本の場所を指す
+#[tokio::test]
+async fn originals_check_points_at_the_broken_one_of_two_same_named_files() {
+    for lost in [false, true] {
+        let mut site = Site::new().await;
+        site.stored("c01-photo", "same.jpg").await;
+        let (_, bad) = site.stored("c01-photo", "same.jpg").await;
+        if lost {
+            std::fs::remove_file(&bad).unwrap();
+        } else {
+            let mut bytes = std::fs::read(&bad).unwrap();
+            bytes[0] ^= 1;
+            std::fs::write(&bad, bytes).unwrap();
+        }
+        site.review().await;
+        let list = list(&site).await;
+        assert_eq!(list.as_array().unwrap().len(), 1);
+        assert_eq!(list[0]["paths"], json!([relative(&site, &bad)]));
+    }
+}
+
+// Scenario: 受け取った後に名前の変わった原本が消えたら、置いてあった場所も候補に出す
+#[tokio::test]
+async fn originals_check_lists_the_old_place_of_a_renamed_original() {
+    let mut site = Site::new().await;
+    site.stored("c01-photo", "kept.jpg").await;
+    let (sha, path) = site.stored("c01-photo", "before.jpg").await;
+    let mut item = record(
+        site.user,
+        "c01-photo",
+        &sha,
+        "after.jpg",
+        "2026-12-01T03:04:05Z",
+        json!({}),
+    );
+    item["raw"] = json!(format!("{sha}-2"));
+    store(&site.app, vec![item]).await;
+    std::fs::remove_file(&path).unwrap();
+    site.review().await;
+    let was = relative(&site, &path);
+    let renamed = was.replace("before", "after");
+    assert_eq!(list(&site).await[0]["paths"], json!([renamed, was]));
+}
+
+// Scenario: 確かめが途中で止まっても、それまでに見つけた食い違いを知らせ、戻した物は消える
+#[tokio::test]
+async fn originals_check_keeps_what_it_found_when_the_run_is_cut() {
+    let mut site = Site::new().await;
+    let (sha, gone) = site.stored("c01-photo", "gone.jpg").await;
+    let bytes = std::fs::read(&gone).unwrap();
+    // DB はほかの試験と共有で、同じ名前だとほかの試験の原本を探す時にもこれを読むので、名前を分ける
+    let (_, big) = site.stored("c01-video", "long.mp4").await;
+    std::fs::remove_file(&gone).unwrap();
+    // 残りの読みが長い（止めるまでに終わらない）
+    std::fs::File::create(&big)
+        .unwrap()
+        .set_len(64 << 30)
+        .unwrap();
+    let cut = |site: &mut Site| {
+        site.tried = Tried::default();
+        site.advance(TimeDelta::days(1));
+    };
+    let long = std::time::Duration::from_secs(5);
+    site.cut_when(&sha, true).await;
+    assert_eq!(site.found(), vec![(sha.clone(), Problem::Missing)]);
+    let first = site.alerts().await;
+    assert_eq!(first[0].0, "originals_mismatch");
+    // 終わる前から、状態のファイルにある（中身はほかの試験の利用者の分の事もある）
+    let file = site.checker.state_file.clone().unwrap();
+    let kept = OriginalsCheck::load(Some(&file)).snapshot();
+    assert!(!kept.mismatches.is_empty(), "見つけた所で書いていない");
+    // 次の回も途中で止まる。同じ食い違いでは鳴らし直さない
+    cut(&mut site);
+    assert!(tokio::time::timeout(long, site.review()).await.is_err());
+    assert_eq!(site.alerts().await, first);
+    std::fs::write(&gone, bytes).unwrap();
+    cut(&mut site);
+    site.cut_when(&sha, false).await;
+    assert!(site.found().iter().all(|(found, _)| *found != sha));
+}
+
+// Scenario: 時計が進んでいた間に見つけた食い違いが残っていても、戻った後の新しい食い違いを知らせる
+#[tokio::test]
+async fn originals_check_rings_for_a_new_mismatch_after_the_clock_goes_back() {
+    let mut site = Site::new().await;
+    let (_, old) = site.stored("c01-photo", "old.jpg").await;
+    let (_, new) = site.stored("c01-photo", "new.jpg").await;
+    site.stored("c01-photo", "kept.jpg").await;
+    std::fs::remove_file(old).unwrap();
+    site.set("2028-01-01T00:00:00Z");
+    site.review().await;
+    let ahead = site.alerts().await;
+    site.set(FRIDAY);
+    // 確かめ直すまでの間も、直ったとは言わない
+    assert_eq!(site.alerts().await[0].0, "originals_mismatch");
+    site.review().await;
+    let back = site.alerts().await;
+    std::fs::remove_file(new).unwrap();
+    site.set(SUNDAY_0300);
+    site.review().await;
+    assert_eq!(site.found().len(), 2);
+    let after = site.alerts().await;
+    assert_ne!(after[0].1, back[0].1, "新しい食い違いで鳴らない");
+    assert_ne!(after[0].1, ahead[0].1);
+}
+
+// Scenario: 時計が進んでいた間に始めた確かめを終えられないままでも、15 日で知らせる
+#[tokio::test]
+async fn originals_check_goes_stale_even_if_the_first_attempt_was_in_the_future() {
+    let mut site = Site::new().await;
+    let ahead = CheckState {
+        first_attempt: Some(at(FRIDAY) + TimeDelta::days(365)),
+        ..CheckState::default()
+    };
+    let file = site.checker.state_file.clone().unwrap();
+    std::fs::write(&file, serde_json::to_vec(&ahead).unwrap()).unwrap();
+    site.checker.state = OriginalsCheck::load(Some(&file));
+    site.app = site
+        .app
+        .clone()
+        .with_originals_check(site.checker.state.clone());
+    // バックアップの錠が空かないので、一度も確かめられない
+    let lock = site.checker.maintenance.clone();
+    let _held = lock.lock().await;
+    site.review().await;
+    assert!(site.kinds().await.is_empty());
+    site.advance(TimeDelta::days(60));
+    site.review().await;
+    assert_eq!(site.kinds().await, ["originals_check_stale"]);
+}
+
+// Scenario: 置き場が別のフォルダに替わったまま新しい原本が届いても、前からの原本が全部消えたとは言わない
+// Scenario: 置き場をつなぎ直したら、確かめ終えるのを待たずに「読めない」の知らせが消える
+#[tokio::test]
+async fn originals_check_is_not_fooled_by_a_new_upload_into_an_empty_place() {
+    let mut site = Site::new().await;
+    for i in 0..5 {
+        site.stored("c01-photo", &format!("p{i}.jpg")).await;
+    }
+    let (_, big) = site.stored("c01-video", "big.mp4").await;
+    site.review().await;
+    assert!(site.found().is_empty());
+    let away = swap_for_an_empty_folder(&site);
+    site.set(SUNDAY_0300);
+    site.stored("c01-photo", "new.jpg").await;
+    site.review().await;
+    assert_eq!(site.kinds().await, ["originals_unreadable"]);
+    assert!(site.found().is_empty());
+
+    std::fs::remove_dir_all(site.tmp.root()).unwrap();
+    std::fs::rename(away, site.tmp.root()).unwrap();
+    std::fs::File::create(big)
+        .unwrap()
+        .set_len(64 << 30)
+        .unwrap();
+    site.advance(TimeDelta::hours(1));
+    let long = std::time::Duration::from_secs(5);
+    assert!(tokio::time::timeout(long, site.review()).await.is_err());
+    assert!(!site
+        .kinds()
+        .await
+        .contains(&"originals_unreadable".to_owned()));
+}
+
+// Scenario: 状態のファイルを失っても、確かめ直すまで知らせを「直った」と閉じない
+#[tokio::test]
+async fn originals_check_keeps_the_alert_open_when_its_state_is_lost() {
+    let mut site = Site::new().await;
+    let (_, gone) = site.stored("c01-photo", "gone.jpg").await;
+    site.stored("c01-photo", "kept.jpg").await;
+    let bytes = std::fs::read(&gone).unwrap();
+    std::fs::remove_file(&gone).unwrap();
+    site.review().await;
+    let first = site.alerts().await;
+    assert_eq!(first.len(), 1);
+    let file = site.checker.state_file.clone().unwrap();
+    std::fs::write(&file, b"{").unwrap();
+    site.checker.state = OriginalsCheck::load(Some(&file));
+    site.app = site
+        .app
+        .clone()
+        .with_originals_check(site.checker.state.clone());
+    site.tried = Tried::default();
+    assert_eq!(site.alerts().await, first);
+    // 確かめ直して無事なら閉じる
+    std::fs::write(&gone, bytes).unwrap();
+    site.review().await;
+    assert!(site.alerts().await.is_empty());
 }

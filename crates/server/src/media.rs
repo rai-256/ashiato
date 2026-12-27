@@ -42,7 +42,9 @@ const FREE_REUSE_SECS: i64 = 60;
 
 /// 置き場の設定の名前。
 pub const DIR_SETTING: &str = "ASHIATO_MEDIA_DIR";
-pub(crate) const INCOMING: &str = ".incoming";
+const INCOMING: &str = ".incoming";
+/// 1 つの原本の名前の候補の数（[`layout`]。先に空いている名前へ置く）。
+pub(crate) const NAMES: usize = 3;
 /// 作るフォルダとファイルの権限（Unix）。原本は撮影位置と時刻を持つので、持ち主だけが読める
 /// （書き出しの `ensure_dir` / `create_private_file` と同じ。既にあるものの権限は変えない。review/code.md R19）。
 #[cfg(unix)]
@@ -475,7 +477,7 @@ fn layout(
     tz_offset_min: i32,
     display_name: &str,
     sha256: &str,
-) -> (PathBuf, [String; 3]) {
+) -> (PathBuf, [String; NAMES]) {
     let offset =
         FixedOffset::east_opt(tz_offset_min.saturating_mul(60)).unwrap_or_else(|| Utc.fix());
     let local = event_time.with_timezone(&offset);
@@ -859,7 +861,8 @@ async fn on_disk(
     Ok(false)
 }
 
-/// 原本を置いたはずの場所（置き場からの相対）の候補。記録の今の版と前の版の全部から組む（[`on_disk`]）。
+/// 原本を置いたはずの場所（置き場からの相対）の候補。記録の今の版と前の版の全部から、
+/// 版ごとに [`NAMES`] 個ずつ組む（[`on_disk`]）。
 pub(crate) async fn original_paths(
     pool: &sqlx::PgPool,
     user_id: uuid::Uuid,
@@ -891,33 +894,15 @@ pub(crate) async fn original_paths(
         .collect())
 }
 
-/// 画面に出す、原本 1 つの元の記録と置き場所。
-pub(crate) struct OriginalPlace {
-    pub logical_source: String,
-    pub event_time: DateTime<Utc>,
-    /// 置き場からの相対（区切りは `/`）
-    pub path: String,
-}
-
-/// 生きている記録が指す原本の置き場所（最初に試す名前）。
-pub(crate) async fn original_place(
+/// 生きている記録が指す原本の、ソースと時刻（画面に出す）。
+pub(crate) async fn original_record(
     pool: &sqlx::PgPool,
     user_id: uuid::Uuid,
     sha256: &str,
-) -> Result<Option<OriginalPlace>, sqlx::Error> {
-    Ok(find_record(pool, user_id, sha256).await?.map(|record| {
-        let (folder, [name, ..]) = layout(
-            record.event_time,
-            record.tz_offset_min,
-            &record.display_name,
-            sha256,
-        );
-        OriginalPlace {
-            logical_source: record.logical_source,
-            event_time: record.event_time,
-            path: format!("{}/{name}", folder.to_string_lossy().replace('\\', "/")),
-        }
-    }))
+) -> Result<Option<(String, DateTime<Utc>)>, sqlx::Error> {
+    Ok(find_record(pool, user_id, sha256)
+        .await?
+        .map(|record| (record.logical_source, record.event_time)))
 }
 
 /// 問い合わせの答え: 受け取りの行があり、置いたファイルも残っているか。

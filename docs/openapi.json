@@ -6461,7 +6461,7 @@
           "problem",
           "logical_source",
           "captured_at",
-          "path",
+          "paths",
           "found_at"
         ],
         "properties": {
@@ -6476,9 +6476,12 @@
           "logical_source": {
             "type": "string"
           },
-          "path": {
-            "type": "string",
-            "description": "原本の置き場からの相対の場所（`<年>/<月>/<名前>`）。バックアップの組の `media` の下も同じ並び"
+          "paths": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "あるはずの場所（原本の置き場からの相対。`<年>/<月>/<名前>`）。バックアップの組の `media` の下も同じ並び。\n受け取った後に名前か時刻の変わった記録の原本が無いときは、候補を全部並べる"
           },
           "problem": {
             "$ref": "#/components/schemas/Problem"
