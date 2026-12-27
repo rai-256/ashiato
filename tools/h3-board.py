@@ -121,19 +121,28 @@ def local_only(merged: set[str]) -> list[dict]:
     return out
 
 
-def live_sessions() -> dict[str, str]:
-    """この管理盤から始めて、いま動いている会話 {名前: 開く URL（まだ無ければ空）}。題名は後で変わるので、起動の引数で見分ける。"""
-    out = {}
+def sessions() -> list[dict]:
+    """この PC で動いている Claude の会話 [{name, url, busy}]。name は管理盤から始めた物だけ（題名は後で変わるので、起動の引数で見分ける）。"""
+    out = []
     for f in SESSIONS.glob("*.json"):
         try:
             args = Path(f"/proc/{int(f.stem)}/cmdline").read_text().split("\0")
-            name = args[args.index("--remote-control") + 1]
-            bridge = str(json.loads(f.read_text()).get("bridgeSessionId") or "")
-        except (OSError, ValueError, IndexError):
+            d = json.loads(f.read_text())
+        except (OSError, ValueError):
             continue
-        if name.startswith("h3-"):
-            out[name] = f"https://claude.ai/code/{bridge}" if re.fullmatch(r"session_\w+", bridge) else ""
-    return dict(sorted(out.items()))
+        if "claude" not in args[0]:     # 終わった会話の番号を、別のプログラムが使っている
+            continue
+        name = args[args.index("--remote-control") + 1] if "--remote-control" in args[:-1] else ""
+        bridge = str(d.get("bridgeSessionId") or "")
+        out.append({"name": name if name.startswith("h3-") else "", "busy": d.get("status") == "busy",
+                    "url": f"https://claude.ai/code/{bridge}" if re.fullmatch(r"session_\w+", bridge) else ""})
+    return sorted(out, key=lambda s: s["name"])
+
+
+def settle(prs: list[dict], live: list[dict]) -> list[dict]:
+    """会話がまだ作業中の PR は、本人待ちが書いてあっても本人の番にしない（後で聞く事を先に書いてあるだけ）。"""
+    busy = {s["url"] for s in live if s["busy"] and s["url"]} | {s["name"] for s in live if s["busy"] and s["name"]}
+    return [{**p, "badge": "作業中", "mine": False, "working": True} if p["session"] in busy or f"h3-pr{p['number']}" in busy else p for p in prs]
 
 
 def request_for(kind: str, number: str, d: dict) -> tuple[str, str]:
@@ -156,7 +165,7 @@ STARTED: dict[str, float] = {}
 
 def start(name: str, prompt: str) -> None:
     """herdr の新しい workspace で Claude を Remote Control つきで起こす（harness2 の操作盤と同じ形）。同じ名前が動いていれば何もしない。"""
-    if name in live_sessions() or time.time() - STARTED.get(name, 0) < 60:
+    if name in {s["name"] for s in sessions()} or time.time() - STARTED.get(name, 0) < 60:
         return
     main = run("git", "worktree", "list", "--porcelain").splitlines()[0].removeprefix("worktree ")
     made = json.loads(run("herdr", "workspace", "create", "--cwd", main, "--label", name, "--no-focus"))
@@ -227,7 +236,7 @@ def opener(kind: str, number: object, label: str) -> str:
 
 def render_started(name: str) -> str:
     """始めた直後の画面。会話の URL は数秒後に決まるので、決まるまで読み直す。"""
-    url = live_sessions().get(name)
+    url = next((s["url"] for s in sessions() if name and s["name"] == name), "")
     waited = time.time() - STARTED.get(name, 0)
     if url:
         body = f'<p>この PC で会話が動いています。</p><div class="o"><a href="{e(url)}">会話を開く</a></div>'
@@ -238,8 +247,9 @@ def render_started(name: str) -> str:
     return shell("会話を始める", f'<p class="s">{e(name)}</p>{body}<p><a href="/">管理盤に戻る</a></p>', 60 if url or waited >= 45 else 2)
 
 
-def render(d: dict | None, error: str = "", live: dict[str, str] | None = None) -> str:
-    live = live or {}
+def render(d: dict | None, error: str = "", live: list[dict] | None = None) -> str:
+    live = live or []
+    names = {s["name"] for s in live}
 
     def copy(text: str, label: str) -> str:
         return f'<button type="button" data-p="{e(text)}">{e(label)}</button>'
@@ -252,30 +262,34 @@ def render(d: dict | None, error: str = "", live: dict[str, str] | None = None) 
         links = [f'<a href="{e(p["url"])}">PR を開く</a>']
         if p["session"]:
             links.append(f'<a href="{e(p["session"])}">作った会話</a>')
-        if f"h3-pr{p['number']}" not in live:
+        if f"h3-pr{p['number']}" not in names and not p.get("working"):
             links.append(opener("pr", p["number"], "新しい会話で続ける"))
-        if p.get("prompt"):
+        if p.get("prompt") and not p.get("working"):
             links.append(copy(p["prompt"], "頼む文を写す"))
-        ask = f'<div class="q">{e(p["ask"])}</div>' if p["ask"] else ""
+        ask = f'<div class="q">{e(p["ask"])}</div>' if p["ask"] and p["mine"] else f'<p class="s">終わったら聞く事: {e(p["ask"])}</p>' if p["ask"] else ""
         return (f'<li><div class="t"><span class="b {tone}">{e(p["badge"])}</span>#{p["number"]} {e(p["title"])}</div>'
                 f'<p class="s">{e(p["note"])}・{e(age(p["updatedAt"]))}前に更新</p>{ask}<div class="o">{"".join(links)}</div></li>')
+
+    def talk_row(s: dict) -> str:
+        return (f'<li><div class="t"><span class="b {"" if s["busy"] else "w"}">{"作業中" if s["busy"] else "返事待ち"}</span>{e(s["name"])}</div><div class="o">'
+                + (f'<a href="{e(s["url"])}">会話を開く</a>' if s["url"] else '<span class="s">URL を待っている</span>') + "</div></li>")
     body = f'<div class="top">{opener("new", "", "新しい会話を開く")}</div>'
     if error:
         body += f'<p class="err">最新を読めなかった。{"下は前に読めた時の物。" if d else ""}<br>{e(error)}</p>'
     if d:
-        mine, rest = [p for p in d["prs"] if p["mine"]], [p for p in d["prs"] if not p["mine"]]
-        body += section("あなたの番", [pr_row(p) for p in mine], "いま待っている物はありません。")
-        body += section("進んでいる", [
-            f'<li><div class="t"><span class="b">会話中</span>{e(name)}</div><div class="o">'
-            + (f'<a href="{e(url)}">会話を開く</a>' if url else '<span class="s">URL を待っている</span>') + "</div></li>"
-            for name, url in live.items()] + [pr_row(p) for p in rest] + [
+        prs = settle(d["prs"], live)
+        mine, rest = [p for p in prs if p["mine"]], [p for p in prs if not p["mine"]]
+        talks = [s for s in live if s["name"] and (not s["url"] or s["url"] not in {p["session"] for p in prs})]     # PR がある会話は PR の行に出る
+        yours = [s for s in talks if not s["busy"] and s["url"] and not s["name"].startswith("h3-new-")]
+        body += section("あなたの番", [pr_row(p) for p in mine] + [talk_row(s) for s in yours], "いま待っている物はありません。")
+        body += section("進んでいる", [talk_row(s) for s in talks if s not in yours] + [pr_row(p) for p in rest] + [
             f'<li><div class="t"><span class="b">この PC だけ</span>{e(w["branch"])}</div>'
             f'<p class="s">{e(w["note"])}（{e(w["path"])}）</p></li>'
             for w in d["local"]], "進んでいる題はありません。")
         body += section("次に始める候補", [
             f'<li><div class="t">#{i["number"]} {e(i["title"])}</div><div class="o"><a href="{e(i["url"])}">issue を開く</a>'
             + opener("issue", i["number"], "会話を始める") + copy(start_text(i["number"]), "文だけ写す") + "</div></li>"
-            for i in d["issues"] if f"h3-{i['number']}" not in live], "着手待ちの issue はありません。")
+            for i in d["issues"] if f"h3-{i['number']}" not in names], "着手待ちの issue はありません。")
         body += section("最近 main に入った物", [
             f'<li><a href="{e(p["url"])}">#{p["number"]}</a> {e(p["title"])} <span class="s">{e(age(p["mergedAt"]))}前</span></li>' for p in d["merged"]], "まだありません。")
         stamp = f"{dt.datetime.fromtimestamp(d['at']):%H:%M:%S} に読んだ・1 分ごとに更新"
@@ -295,7 +309,7 @@ def page() -> str:
                 LAST.update(data=collect(), error="")
             except Exception as ex:     # noqa: BLE001  読めない事を画面に出す（黙って古い物を見せない）
                 LAST["error"] = f"{type(ex).__name__}: {(getattr(ex, 'stderr', '') or str(ex))[-300:]}"
-        return render(LAST["data"], LAST["error"], live_sessions())
+        return render(LAST["data"], LAST["error"], sessions())
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -386,8 +400,15 @@ def self_test() -> None:
         except ValueError:
             continue
         raise AssertionError(bad)
-    shown = render(data, live={"h3-2": "https://claude.ai/code/session_1"})
-    assert "会話中" in shown and 'name="n" value="2"' not in shown, "会話中の題を候補にも出している"
+    talk = {"name": "h3-2", "url": "https://claude.ai/code/session_1", "busy": True}
+    asking = {**data, "prs": [classify(pr("## 本人待ち\n取り込み" + sign, draft=True))]}
+    empty = "いま待っている物はありません。"
+    for d, live, yours in ((data | {"prs": []}, [talk], False), (data | {"prs": []}, [{**talk, "busy": False}], True),
+                           (asking, [], True), (asking, [{**talk, "name": ""}], False), (asking, [{**talk, "name": "", "busy": False}], True),
+                           (asking, [{"name": "h3-pr1", "url": "", "busy": True}], False)):
+        shown = render(d, live=live)
+        assert (empty not in shown) == yours, ("あなたの番の出し分け", live)
+        assert ('name="n" value="2"' in shown) == (not any(s["name"] == "h3-2" for s in live)), "会話中の題を候補にも出している"
     print("OK: h3-board の self-test")
 
 
