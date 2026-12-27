@@ -14,7 +14,7 @@ import {
   type PauseKind,
   type PauseOp,
 } from "./pauses";
-import { FOCUS_ATTR } from "./scheme";
+import { FOCUS_ATTR, useScheme } from "./scheme";
 import { destructiveStyle, inputStyle, primaryStyle, sectionStyle } from "./surface";
 import { font, MIN_TARGET_PX, SPACE, TYPE, tone, type SchemeColors } from "./tokens";
 
@@ -26,6 +26,8 @@ const LENGTHS = [1, 3, 8, 24] as const;
 
 /** 収集を止める・延ばす・再開する（issue #612）。設定の先頭に置く。 */
 export function PausePanel({ colors: c }: { colors: SchemeColors }): React.ReactElement {
+  // 日時の欄の印などブラウザの部品も、画面の明暗に合わせる
+  const scheme = useScheme();
   const { open, failed, reload } = usePauses();
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -58,7 +60,7 @@ export function PausePanel({ colors: c }: { colors: SchemeColors }): React.React
   };
 
   return (
-    <section data-testid="pause-section" aria-labelledby="pause-title" style={sectionStyle(c, c.surface1)}>
+    <section data-testid="pause-section" aria-labelledby="pause-title" style={{ ...sectionStyle(c, c.surface1), colorScheme: scheme }}>
       <h2 id="pause-title" style={{ font: font(TYPE.body, 600), margin: "0 0 6px" }}>{m.title}</h2>
       <p style={{ margin: "0 0 4px" }}>{m.lead}</p>
       <ul style={{ margin: "0 0 8px", paddingLeft: 20, font: font(TYPE.caption), color: tone(c.text) }}>
