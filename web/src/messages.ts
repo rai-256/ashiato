@@ -403,7 +403,7 @@ const ja = {
     daysLong: (days: number): string => `（約 ${days} 日間）`,
     /** 7 日を超える停止を送る前の確かめ */
     longAsk: (kinds: string, to: string, days: number, left: number): string =>
-      `${kinds}を、${to} まで、約 ${days} 日間止めます（終わりまで、あと約 ${left} 日）。その間の記録は残らず、再開した後にも戻りません。年と日付は合っていますか。`,
+      `${kinds}を、${to} まで、約 ${days} 日間止めます${left < 1 ? "" : `（終わりまで、あと約 ${left} 日）`}。その間の記録は残らず、再開した後にも戻りません。年と日付は合っていますか。`,
     longStop: "この長さで止める",
     longExtend: "この長さまで延ばす",
     longBack: "やめて直す",

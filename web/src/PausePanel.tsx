@@ -43,6 +43,8 @@ export function PausePanel({ colors: c }: { colors: SchemeColors }): React.React
     if (busy) return false;
     setBusy(true);
     const again = unanswered.current?.key === key ? unanswered.current : null;
+    // 押し直すまでに始まりが過ぎていたら「今から」に替える（番号と終わりは変えない。サーバは、省いた始まりを照合しない）
+    if (again?.op.action === "start" && op.action === "start" && op.start_at === null) again.op = { ...again.op, start_at: null };
     const call = again ?? { key, pauseId: pauseId ?? crypto.randomUUID(), id: crypto.randomUUID(), op };
     const { error, answered } = await sendPauseOp(call.op, call.pauseId, call.id);
     const kinds = open?.find((p) => p.pause_id === call.pauseId)?.kinds ?? [];

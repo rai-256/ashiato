@@ -299,6 +299,28 @@ test("確かめを読む間に始まりが過ぎても、今から止まる", as
   await expect(panel(page).getByTestId("pause-open").getByRole("listitem")).toContainText("止めている: PC のウィンドウ");
 });
 
+test("送れなかった長い停止を、始まりが過ぎてから押し直すと、同じ番号で今から止まる", async ({ page }) => {
+  await page.clock.install();
+  await pickRange(page, jst(Date.now() + 3 * 60_000), jst(Date.now() + 9 * 24 * HOUR));
+  const sent: { id: string; start_at: string | null }[] = [];
+  let down = true;
+  await page.route("**/api/pauses", async (route) => {
+    if (route.request().method() === "POST") sent.push((route.request().postDataJSON() as typeof sent)[0] as (typeof sent)[0]);
+    return down ? route.abort() : route.continue();
+  });
+  const go = panel(page).getByRole("button", { name: "この長さで止める" });
+  await go.click();
+  await expect(panel(page).getByRole("status")).toContainText("操作に失敗しました");
+  await panel(page).getByRole("button", { name: "止める", exact: true }).click();
+  await expect(go).toBeVisible();
+  down = false;
+  await page.clock.fastForward(5 * 60_000);
+  await go.click();
+  await expect(panel(page).getByRole("status")).toContainText("まで止めました: PC のウィンドウ");
+  expect(sent.map((op) => op.start_at === null)).toEqual([false, true]);
+  expect(sent[1]?.id).toBe(sent[0]?.id);
+});
+
 test("過ぎた時刻からの短い停止は、サーバが断った理由が出る", async ({ page }) => {
   await pickRange(page, jst(Date.now() - 2 * HOUR), jst(Date.now() + HOUR));
   await expect(panel(page).getByRole("status")).toContainText("さかのぼって止められません");
