@@ -2306,6 +2306,7 @@ mod tests {
     fn st31_send_cleanup_removes_parts_for_the_completed_set() {
         let snapshots = vec![
             super::super::restic::ResticJson {
+                paths: None,
                 message_type: None,
                 id: Some("current-part".into()),
                 snapshots: None,
@@ -2313,6 +2314,7 @@ mod tests {
                 time: None,
             },
             super::super::restic::ResticJson {
+                paths: None,
                 message_type: None,
                 id: Some("old-part".into()),
                 snapshots: None,

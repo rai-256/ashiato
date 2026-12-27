@@ -261,6 +261,17 @@ pub(super) fn output_until(
     })
 }
 
+/// 送ったときの場所を、写しの中の場所の書き方にする（`C:\a\b` は `/C/a/b`）。
+fn inside_snapshot(folder: &str) -> String {
+    let plain = folder.strip_prefix(r"\\?\").unwrap_or(folder);
+    match plain.split_once(':') {
+        Some((drive, rest)) if drive.len() == 1 => {
+            format!("/{drive}{}", rest.replace('\\', "/"))
+        }
+        _ => plain.to_owned(),
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResticJson {
     pub message_type: Option<String>,
@@ -268,6 +279,8 @@ pub struct ResticJson {
     pub snapshots: Option<u64>,
     pub tags: Option<Vec<String>>,
     pub time: Option<DateTime<Utc>>,
+    /// 送ったときの場所。
+    pub paths: Option<Vec<String>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -277,6 +290,7 @@ struct ResticLine {
     snapshots: Option<u64>,
     tags: Option<Vec<String>>,
     time: Option<DateTime<Utc>>,
+    paths: Option<Vec<String>>,
 }
 
 #[derive(Clone)]
@@ -362,16 +376,19 @@ impl Restic {
             .ok_or_else(|| anyhow::Error::new(ResticError(ResticFailure::VerifyFailed)))
     }
 
-    /// 写しを `target` へ取り出し、書いた中身を保管庫と照らす。
+    /// 写しの中の `folder`（送ったときの場所）の中身だけを `target` へ取り出し、書いた中身を保管庫と照らす。
     pub(super) fn restore(
         &self,
         snapshot: &str,
+        folder: &str,
         target: &Path,
         give_up: impl Fn() -> bool,
     ) -> Result<()> {
         let mut command = self.command()?;
         command
-            .args(["restore", snapshot, "--verify", "--quiet"])
+            .arg("restore")
+            .arg(format!("{snapshot}:{}", inside_snapshot(folder)))
+            .args(["--verify", "--quiet"])
             .arg("--target")
             .arg(target);
         self.finished(&mut command, LONG_LIMIT, give_up).map(|_| ())
@@ -625,6 +642,7 @@ impl Restic {
                 id: parsed.id,
                 snapshots: parsed.snapshots,
                 tags: parsed.tags,
+                paths: parsed.paths,
                 time: parsed.time,
             })
             .collect();
@@ -829,6 +847,20 @@ mod tests {
 
     // 時間の上限で打ち切った `check`・`prune` は、その操作の失敗として記録する（review R117）
     #[test]
+    fn a_sent_folder_is_named_the_way_the_snapshot_names_it() {
+        for (sent, inside) in [
+            (
+                r"C:\ProgramData\ashiato\backups",
+                "/C/ProgramData/ashiato/backups",
+            ),
+            (r"\\?\E:\sets\a b", "/E/sets/a b"),
+            ("/srv/state/set", "/srv/state/set"),
+        ] {
+            assert_eq!(inside_snapshot(sent), inside);
+        }
+    }
+
+    #[test]
     fn st31_restic_timed_out_check_and_prune_keep_their_failure_kind() {
         use std::io::ErrorKind;
         assert_eq!(
@@ -869,6 +901,7 @@ fn parse_json_lines(output: &[u8], _failure: ResticFailure) -> Result<Vec<Restic
                     id: parsed.id,
                     snapshots: parsed.snapshots,
                     tags: parsed.tags,
+                    paths: parsed.paths,
                     time: parsed.time,
                 })
                 .collect()

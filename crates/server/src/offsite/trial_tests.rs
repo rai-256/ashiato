@@ -84,8 +84,8 @@ impl Trial {
         trial.site.tool_file(
             "snapshots",
             &json!([
-                {"id": "older", "tags": ["full"], "time": "2026-11-21T17:00:00Z"},
-                {"id": "newest", "tags": ["full"], "time": "2026-11-28T17:00:00Z"},
+                {"id": "older", "tags": ["full"], "time": "2026-11-21T17:00:00Z", "paths": ["/srv/state/set"]},
+                {"id": "newest", "tags": ["full"], "time": "2026-11-28T17:00:00Z", "paths": ["/srv/state/set"]},
                 {"id": "piece", "tags": ["part"], "time": "2026-11-29T17:00:00Z"},
             ])
             .to_string(),
@@ -421,7 +421,7 @@ async fn restore_trial_success_records_the_copy_and_clears_the_prompt() {
         .filter(|call| call.contains(" restore "))
         .collect();
     assert_eq!(restores.len(), 1);
-    assert!(restores[0].contains(" --no-lock restore newest --verify "));
+    assert!(restores[0].contains(" --no-lock restore newest:/srv/state/set --verify "));
     assert!(!trial_dir(&trial.state()).exists(), "一時の場所が残った");
 }
 
@@ -616,7 +616,7 @@ async fn restore_trial_failures_keep_the_prompt_and_say_why() {
     );
     trial.site.tool_file(
         "snapshots",
-        r#"[{"id":"newest","tags":["full"],"time":"2026-11-28T17:00:00Z"}]"#,
+        r#"[{"id":"newest","tags":["full"],"time":"2026-11-28T17:00:00Z","paths":["/srv/state/set"]}]"#,
     );
 
     // 直れば戻せて、前の失敗は消える
@@ -655,7 +655,7 @@ async fn restore_trial_runs_alone_and_does_not_block_local_backups() {
     let app = trial.app(NOW);
     let (status, _) = press(&app, TYPED).await;
     assert_eq!(status, StatusCode::ACCEPTED);
-    let half = trial_dir(&trial.state()).join("out/srv/state/half");
+    let half = trial_dir(&trial.state()).join("out/half");
     wait("取り出しが始まらない", || half.exists()).await;
     assert_ne!(trial_status(&app).await["running_since"], Value::Null);
 
@@ -705,7 +705,7 @@ async fn restore_trial_gives_its_space_to_the_local_backup() {
     trial.site.tool_file("restic_mode", "hang");
     let app = trial.app(NOW);
     press(&app, TYPED).await;
-    let half = trial_dir(&trial.state()).join("out/srv/state/half");
+    let half = trial_dir(&trial.state()).join("out/half");
     wait("取り出しが始まらない", || half.exists()).await;
     // 取り出した分（疎なファイルで大きく見せる）だけ、空きが余白より少ない
     fs::File::create(half.with_file_name("big"))

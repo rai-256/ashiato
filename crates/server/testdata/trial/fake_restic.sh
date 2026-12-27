@@ -27,12 +27,12 @@ case "$command" in
   snapshots) cat "$dir/snapshots" ;;
   stats) echo '{"total_size":1000000,"total_file_count":3,"snapshots_count":1}' ;;
   restore)
-    mkdir -p "$target/srv/state" || exit 1
+    mkdir -p "$target" || exit 1
     case "$mode" in
       no-space) echo 'Fatal: write: no space left on device' >&2; exit 1 ;;
       corrupt) echo 'Fatal: ciphertext verification failed' >&2; exit 1 ;;
-      hang) echo half > "$target/srv/state/half"; exec sleep 300 ;;
+      hang) echo half > "$target/half"; exec sleep 300 ;;
     esac
-    cp -a "$(cat "$dir/snapshot")" "$target/srv/state/" ;;
+    cp -a "$(cat "$dir/snapshot")/." "$target/" ;;
   *) echo "知らない呼び方: $*" >&2; exit 9 ;;
 esac

@@ -326,15 +326,15 @@ fn remove_dir(dir: &Path) -> io::Result<()> {
 }
 
 fn clean(state_root: &Path) -> bool {
-    let removed = remove_dir(&trial_dir(state_root)).is_ok();
-    if !removed {
+    let removed = remove_dir(&trial_dir(state_root));
+    if removed.is_err() {
         tracing::warn!(
             kind = "restore_trial",
             reason = "cleanup_failed",
             "試しの一時の場所を消せない（次の起動か次の試しで消す）"
         );
     }
-    removed
+    removed.is_ok()
 }
 
 /// 走っている試し。拠点内の回は画面の口を知らないので、状態の置き場で引く。
@@ -577,13 +577,19 @@ fn restore_and_open(
     restic
         .repository_id()
         .map_err(|error| restic_reason(&error, TrialFailureReason::Failed))?;
-    let snapshot = newest_full(
+    let (snapshot, paths) = newest_full(
         restic
             .snapshots()
             .map_err(|error| restic_reason(&error, TrialFailureReason::Damaged))?,
         now,
     )
     .ok_or(TrialFailureReason::NoCopy)?;
+    // 全体の写しは組のフォルダ 1 つ。丸ごと取り出すと親のフォルダの権限まで写り、Windows では
+    // サービスが読むだけの `C:\ProgramData\ashiato` の形になって、後で消せない（run 52130292345）
+    let folder = match paths.as_deref() {
+        Some([folder]) => folder.as_str(),
+        _ => return Err(TrialFailureReason::Damaged.into()),
+    };
     let size = restic
         .restore_size(&snapshot)
         .map_err(|error| restic_reason(&error, TrialFailureReason::Damaged))?;
@@ -613,7 +619,7 @@ fn restore_and_open(
         }
         squeezed.load(Ordering::SeqCst)
     };
-    if let Err(error) = restic.restore(&snapshot, &out, crowded) {
+    if let Err(error) = restic.restore(&snapshot, folder, &out, crowded) {
         return Err(if squeezed.load(Ordering::SeqCst) {
             short_of_space(free())
         } else {
@@ -623,9 +629,8 @@ fn restore_and_open(
             }
         });
     }
-    let set = find_set(&out).ok_or(TrialFailureReason::Damaged)?;
-    let manifest = check_set(&set).ok_or(TrialFailureReason::Damaged)?;
-    let records = open_database(config, &set.join(DB_SUBDIR), || {
+    let manifest = check_set(&out).ok_or(TrialFailureReason::Damaged)?;
+    let records = open_database(config, &out.join(DB_SUBDIR), || {
         config.stop.is_requested() || cancel.load(Ordering::SeqCst) || crowded()
     })
     .map_err(|stop| {
@@ -639,7 +644,10 @@ fn restore_and_open(
 }
 
 /// 最も新しい完全の写し。時計が狂った回の先の日付の写しは、ほかに無いときだけ選ぶ。
-fn newest_full(snapshots: Vec<restic::ResticJson>, now: DateTime<Utc>) -> Option<String> {
+fn newest_full(
+    snapshots: Vec<restic::ResticJson>,
+    now: DateTime<Utc>,
+) -> Option<(String, Option<Vec<String>>)> {
     snapshots
         .into_iter()
         .filter(|snapshot| {
@@ -648,25 +656,9 @@ fn newest_full(snapshots: Vec<restic::ResticJson>, now: DateTime<Utc>) -> Option
                 .as_ref()
                 .is_some_and(|tags| tags.iter().any(|tag| tag == "full"))
         })
-        .filter_map(|snapshot| Some((snapshot.time?, snapshot.id?)))
-        .max_by_key(|(time, _)| (*time <= now + CLOCK_SLACK, *time))
-        .map(|(_, id)| id)
-}
-
-/// 取り出した先から組のフォルダを探す。送ったときの絶対の場所の並びのまま入るので、1 本道を下りる。
-fn find_set(out: &Path) -> Option<PathBuf> {
-    let mut dir = out.to_path_buf();
-    loop {
-        if fs::symlink_metadata(dir.join(SET_MANIFEST)).is_ok_and(|meta| meta.is_file()) {
-            return Some(dir);
-        }
-        let mut entries = fs::read_dir(&dir).ok()?;
-        let only = entries.next()?.ok()?;
-        if entries.next().is_some() || !only.file_type().ok()?.is_dir() {
-            return None;
-        }
-        dir = only.path();
-    }
+        .filter_map(|snapshot| Some((snapshot.time?, snapshot.id?, snapshot.paths)))
+        .max_by_key(|(time, ..)| (*time <= now + CLOCK_SLACK, *time))
+        .map(|(_, id, paths)| (id, paths))
 }
 
 /// 組の目録と、取り出した中身を突き合わせる。中身そのものは restic の `--verify` が保管庫と照らしている。
