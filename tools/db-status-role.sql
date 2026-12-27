@@ -21,3 +21,7 @@ DROP OWNED BY ashiato_status;
 REVOKE EXECUTE ON FUNCTION pg_catalog.lo_creat(integer), pg_catalog.lo_create(oid), pg_catalog.lo_from_bytea(oid, bytea) FROM PUBLIC;
 SELECT format('GRANT TEMPORARY ON DATABASE %I TO ashiato_app', current_database()) \gexec
 SELECT format('REVOKE TEMPORARY ON DATABASE %I FROM PUBLIC', current_database()) \gexec
+-- 記録の無い DB にも入れない。入れると上の絞りの外で物を作れ、template1 に作った物は次に作る DB へ写る。
+-- つなぐのは表の所有者（更新の戻しで DB を作る）だけ。写しを取る役割の複製の接続は、DB の権限を見ない
+GRANT CONNECT ON DATABASE postgres TO ashiato_owner;
+REVOKE CONNECT ON DATABASE postgres, template1 FROM PUBLIC;

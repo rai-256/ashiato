@@ -44,6 +44,8 @@ lp_assert_settings_closed() {
   entries=("$(lp_service_sid ashiato-server)=$LP_MODIFY" "$LP_ADMINISTRATORS=$LP_FULL" "$LP_SYSTEM=$LP_FULL")
   lp_assert_shape "$(lp_acl_shape "$LP_STATE/settings")" "$(lp_expected protected 3 "${entries[@]}")" "$when: 設定のフォルダ"
   lp_assert_shape "$(lp_acl_shape "$LP_STATE/settings/server.json")" "$(lp_expected inherits 0 "${entries[@]}")" "$when: 設定のファイル"
+  lp_assert_trusted_owner "$LP_STATE/settings" "$when"
+  lp_assert_trusted_owner "$LP_STATE/settings/server.json" "$when"
 }
 
 # 前の版で、サーバが設定を書き直した後（画面で合言葉を変えた後など）の形にする: フォルダは根（本人が読める）を受け継ぎ、
@@ -68,7 +70,7 @@ lp_secret_values() { [[ ! -e "$LP_READER" ]] || lp_status_password; }
 lp_sql() {
   PGPASSWORD="$(lp_status_password)" PGPASSFILE=NUL PGOPTIONS="${2:-}" \
     "$LP_PROGRAM/pgsql/bin/psql.exe" -X -A -t -q -w -v ON_ERROR_STOP=1 -v VERBOSITY=sqlstate \
-    -h 127.0.0.1 -p "$LP_PORT" -U ashiato_status -d ashiato -c "$1" 2>&1 | tr -d '\r'
+    -h 127.0.0.1 -p "$LP_PORT" -U ashiato_status -d "${3:-ashiato}" -c "$1" 2>&1 | tr -d '\r'
 }
 lp_assert_refused() { # 出力 rc 文
   [[ "$2" != 0 ]] || die "読むだけの役割で通った: $3"
@@ -99,10 +101,12 @@ LP_REFUSED=(
 # 読むだけの役割: 接続のファイルは本人の読みと管理者だけ・集計は全部読める・記録と書き込みは DB が断る。
 # $1 = いつの後か、$2 = 本人の SID、残り = 合言葉が出ていないことを見る出力のファイル
 lp_assert_status_role() {
-  local when="$1" owner="$2" entries view sql out rc file password; shift 2
+  local when="$1" owner="$2" entries view sql out rc file password db; local -a logs=(); shift 2
   entries=("$owner=$LP_READ" "$LP_ADMINISTRATORS=$LP_FULL" "$LP_SYSTEM=$LP_FULL")
   lp_assert_shape "$(lp_acl_shape "$LP_STATE/status-reader")" "$(lp_expected protected 3 "${entries[@]}")" "$when: 様子を読む接続のフォルダ"
   lp_assert_shape "$(lp_acl_shape "$LP_READER")" "$(lp_expected inherits 0 "${entries[@]}")" "$when: 様子を読む接続のファイル"
+  lp_assert_trusted_owner "$LP_STATE/status-reader" "$when"
+  lp_assert_trusted_owner "$LP_READER" "$when"
   for view in "${LP_VIEWS[@]}"; do
     out="$(lp_sql "SELECT count(*) FROM status.$view")" || die "$when: 集計 $view を読めない: $out"
     [[ "$out" =~ ^[0-9]+$ ]] || die "$when: 集計 $view の答えが数でない: $out"
@@ -113,12 +117,37 @@ lp_assert_status_role() {
     out="$(lp_sql "$sql" '-c default_transaction_read_only=off')" || rc=$?
     lp_assert_refused "$out" "$rc" "$sql"
   done
+  for db in postgres template1; do
+    rc=0
+    out="$(lp_sql 'SELECT 1' '' "$db")" || rc=$?
+    [[ "$rc" != 0 ]] && grep -Fq 'permission denied for database' <<<"$out" || die "$when: 読むだけの役割が DB $db に入れた（rc=$rc）: $out"
+  done
   password="$(lp_status_password)"
   [[ "${#password}" -ge 32 ]] || die "$when: 様子を読む役割の合言葉が短い（${#password} 文字）"
-  for file in "$@" "$LP_STATE"/logs/server/* "$LP_STATE"/logs/db/*; do
-    [[ -f "$file" ]] || continue
-    ! grep -Fq -- "$password" "$file" || die "$when: 様子を読む役割の合言葉がある: $file"
-  done
+  # ログは本人とサービスだけが読める。走らせている利用者が本人でない回は、出力だけを見る
+  if [[ "$(lp_current_sid)" == "$owner" ]]; then
+    logs=("$LP_STATE"/logs/server/*.log "$LP_STATE"/logs/db/*.log)
+  else
+    echo "記録: $when: 走らせている利用者が本人でないので、ログの中は見ない"
+  fi
+  for file in "$@" "${logs[@]}"; do lp_assert_absent "$password" "$file" "$when"; done
+}
+# ファイルに合言葉が無い。読めない・無いのを「合言葉が無い」と読まない
+lp_assert_absent() { # 合言葉 ファイル いつ
+  local rc=0
+  grep -Fq -- "$1" "$2" 2>/dev/null || rc=$?
+  [[ "$rc" != 0 ]] || die "$3: 様子を読む役割の合言葉がある: $2"
+  [[ "$rc" == 1 ]] || die "$3: 合言葉が無いことを見るファイルを読めない: $2"
+}
+lp_current_sid() {
+  powershell.exe -NoProfile -NonInteractive -Command '[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value' | tr -d '\r'
+}
+# 持ち主は、権限の項目が無くても権限を書き換えられる。本人が持ち主でないこと
+lp_assert_trusted_owner() { # 場所 いつ
+  local owner sid
+  owner="$(LP_PATH="$1" powershell.exe -NoProfile -NonInteractive -Command '(Get-Acl -LiteralPath $env:LP_PATH).GetOwner([System.Security.Principal.SecurityIdentifier]).Value' | tr -d '\r')"
+  for sid in "$LP_ADMINISTRATORS" "$LP_SYSTEM" "$(lp_service_sid ashiato-server)"; do [[ "$owner" != "$sid" ]] || return 0; done
+  die "$2: 持ち主が管理者・SYSTEM・サーバのサービスでない: $1（$owner）"
 }
 
 lp_self_test() {
@@ -133,6 +162,11 @@ lp_self_test() {
   ! ( lp_assert_refused '1' 0 x ) 2>/dev/null || die '通った文で落ちない'
   ! ( lp_assert_refused 'ERROR:  42P01' 1 x ) 2>/dev/null || die '権限でない理由で落ちない'
   ! ( lp_assert_refused 'psql: error: connection refused' 2 x ) 2>/dev/null || die 'つながらないのを、断られたと読んだ'
+  out="$(mktemp)"; printf 'x secret-1 y\n' >"$out"
+  ! ( lp_assert_absent secret-1 "$out" x ) 2>/dev/null || die '合言葉のあるファイルで落ちない'
+  ( lp_assert_absent secret-2 "$out" x ) || die '合言葉の無いファイルで落ちた'
+  rm -f "$out"
+  ! ( lp_assert_absent secret-1 "$out" x ) 2>/dev/null || die '無いファイルを、合言葉が無いと読んだ'
   [[ "$(lp_service_sid ashiato-server)" =~ ^S-1-5-80(-[0-9]+){5}$ ]] || die 'サービスの SID の形が違う'
   out="$(LP_READER="$(mktemp -u)"; lp_secret_values)" && [[ -z "$out" ]] || die '無いファイルで何か出した'
   echo 'OK: least-privilege-check self-test'

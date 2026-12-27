@@ -200,7 +200,7 @@ def report(psql, prod: bool) -> int:
     else:
         db = [section(title, lambda: query(psql, columns, sql)) for title, columns, sql in QUERIES]
         if prod and not any(db):
-            print("  DB の集計が 1 つも取れない。DB が動いているなら、同じ版のインストーラを走らせ直すと揃う（docs/running.md「本番の様子を見る」）")
+            print("  DB の集計が 1 つも取れない。更新が落ちて前の版に戻った後なら、次に更新が通るまで出ない（前の版のインストーラは走らせない）。ほかの時の直し方は docs/running.md「本番の様子を見る」")
         good += db
     if prod:
         good.append(section(f"サーバのログの起動拒否・警告・エラー（{LOG_DAYS} 日）", lambda: recent_log(STATE / "logs/server")))

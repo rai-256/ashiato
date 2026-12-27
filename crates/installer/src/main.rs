@@ -3222,18 +3222,21 @@ fn install(
     // (11) 画面の合言葉（照らすための値が無ければ）。サーバは照らすための値が無いと起動しないので、
     // (10) より前に決める
     let settings = read_settings(&settings_path)?;
+    // 打たれるのを待つ間は、一時の書きを残さない（窓を閉じられると外す段が走らず、上がった利用者の書きが残る。#620）
+    temporary.finish(trace)?;
     if settings["WEB_PASSWORD_VERIFIER"]
         .as_str()
         .unwrap_or_default()
         .is_empty()
     {
         let verifier = read_web_passwords(&generated.api_token, &generated.web_session_key)?;
-        write_settings(
-            &settings_path,
-            &secrets::replace_web_password_verifier(&settings, &verifier),
-        )?;
+        with_temporary_write(layout, &identity.invoking, trace, || {
+            write_settings(
+                &settings_path,
+                &secrets::replace_web_password_verifier(&settings, &verifier),
+            )
+        })?;
     }
-    temporary.finish(trace)?;
 
     // (10) サーバの開始（起こし直し）
     run(
@@ -3781,21 +3784,26 @@ fn select_backup_dir(
 
 fn password(layout: &layout::Layout, trace: bool) -> Result<(), String> {
     let settings_path = commands::settings_path(layout);
-    let temporary = TemporaryWrite::grant(layout, &current_user_sid()?, trace)?;
-    let settings = read_settings(&settings_path)?;
+    let invoking = current_user_sid()?;
+    let settings =
+        with_temporary_write(layout, &invoking, trace, || read_settings(&settings_path))?;
+    // 打たれるのを待つ間は、一時の書きを残さない（窓を閉じられると外す段が走らない。#620）
     let verifier = read_web_passwords(
         settings["API_TOKEN"].as_str().unwrap_or_default(),
         settings["WEB_SESSION_KEY"].as_str().unwrap_or_default(),
     )?;
-    run(
-        &commands::stop_service_and_wait_command(layout.server_service),
-        trace,
-    )?;
-    write_settings(
-        &settings_path,
-        &secrets::replace_web_password_verifier(&settings, &verifier),
-    )?;
-    temporary.finish(trace)?;
+    with_temporary_write(layout, &invoking, trace, || {
+        run(
+            &commands::stop_service_and_wait_command(layout.server_service),
+            trace,
+        )?;
+        // 待つ間にサーバが書き直していれば、その値を残す
+        let settings = read_settings(&settings_path)?;
+        write_settings(
+            &settings_path,
+            &secrets::replace_web_password_verifier(&settings, &verifier),
+        )
+    })?;
     ensure_running(layout.server_service, trace)?;
     if !wait_for_port(layout.server_port, Duration::from_secs(180)) {
         return Err("決め直した後にサーバが起きない".into());
