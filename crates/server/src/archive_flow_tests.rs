@@ -6136,7 +6136,19 @@ async fn archive_ledger_atomic_next_scan_rereads_and_shows_last_day() {
             inbox.events("c03-youtube-watch").await == 1
         })
         .await;
-    tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+    // 台帳の失敗も数える（#575）。3 回続くと 1 時間待つので、落ちたのを見たらすぐつなぐ。
+    inbox
+        .until("台帳の失敗が数えられない", || async {
+            sqlx::query_scalar::<_, bool>(
+                "SELECT EXISTS(SELECT 1 FROM core.archive_sighting
+                                WHERE user_id = $1 AND consecutive_failures >= 1)",
+            )
+            .bind(inbox.user)
+            .fetch_one(&inbox.pool)
+            .await
+            .unwrap()
+        })
+        .await;
     assert_eq!(inbox.ledger_rows("read").await, 0);
     assert_eq!(inbox.last_event_on("c03-youtube-watch").await, None);
 
@@ -6747,4 +6759,161 @@ async fn archive_mixed_read_row_written_meanwhile_keeps_the_pending_file() {
         .await;
     slow.remove().await;
     assert_eq!(inbox.archive_row_count().await, 7);
+}
+
+/// 書庫が置き場に残っていれば、版の読み直しは写しからでなく置き場から行う。
+/// 写しは一部しか無いことがあり（残さない設定・途中で落ちた読み）、写しだけで読み終えると残りが入らない。
+#[tokio::test]
+async fn archive_mixed_version_reread_prefers_the_archive_still_in_place() {
+    let inbox = Inbox::new("mixed-in-place").await;
+    let youtube = ja_youtube(1).to_string();
+    put_mixed_archive(&inbox);
+    let path = inbox.downloads.join("takeout-mixed.zip");
+    std::fs::rename(inbox.inbox.join("takeout-mixed.zip"), &path).unwrap();
+    let sha = sha256_hex(&std::fs::read(&path).unwrap());
+    // 前の版の読みが残した物: 確認待ちの YouTube の写しだけ。
+    let stored =
+        crate::archive::worker::copy_known_file(&inbox.copies, youtube.as_bytes()).unwrap();
+    crate::archive::worker::record_copy(
+        &inbox.pool,
+        inbox.user,
+        sha256_hex(youtube.as_bytes()),
+        MY_ACTIVITY_PATH,
+        &stored,
+        &sha,
+    )
+    .await
+    .unwrap();
+    inbox
+        .old_pending(&sha, MY_ACTIVITY_PATH, youtube.as_bytes())
+        .await;
+    inbox.old_ledger(&sha, "read").await;
+    crate::archive::scan::scan_once(&inbox.pool, &inbox.config(false), inbox.user)
+        .await
+        .unwrap();
+
+    inbox.spawn(false);
+    inbox
+        .until(
+            "置き場の書庫の残りが新しい版で読まれない",
+            || async { inbox.ledger_at_current(&sha, "read").await.len() == 1 },
+        )
+        .await;
+    assert_eq!(inbox.archive_row_count().await, 7);
+    assert_eq!(pending_files(&inbox).await, 1);
+}
+
+/// 写しを一時的に読めないだけのファイルを飛ばして、読み終えたことにしない。
+#[tokio::test]
+async fn archive_mixed_version_reread_waits_for_an_unreadable_copy() {
+    let inbox = Inbox::new("mixed-copy-unreadable").await;
+    let youtube = ja_youtube(1).to_string();
+    let sha = inbox
+        .seed_copies(&[
+            (MY_ACTIVITY_PATH, youtube.as_bytes()),
+            ("Timeline.json", ERASE_TIMELINE.as_bytes()),
+        ])
+        .await;
+    inbox.old_ledger(&sha, "read").await;
+    let copy =
+        crate::archive::worker::copy_known_file(&inbox.copies, ERASE_TIMELINE.as_bytes()).unwrap();
+    // 在るのに読めない写し（権限は root で走る CI では効かないので、フォルダに置き換える）。
+    std::fs::remove_file(&copy).unwrap();
+    std::fs::create_dir(&copy).unwrap();
+    let first = crate::archive::worker::reparse_older_versions(&inbox.pool, inbox.user)
+        .await
+        .unwrap();
+    assert!(first.unfinished.contains(&sha));
+    assert!(inbox
+        .ledger_at_current(&sha, "pending_shape")
+        .await
+        .is_empty());
+
+    std::fs::remove_dir(&copy).unwrap();
+    std::fs::write(&copy, ERASE_TIMELINE).unwrap();
+    crate::archive::worker::reparse_older_versions(&inbox.pool, inbox.user)
+        .await
+        .unwrap();
+    assert_eq!(inbox.archive_row_count().await, 7);
+}
+
+/// 落ち続けて 1 時間待っている書庫にも、確認待ちの取り直しが「確認待ち」の行を足さない。
+#[tokio::test]
+async fn archive_mixed_version_reread_on_hold_is_not_marked_as_read() {
+    let inbox = Inbox::new("mixed-hold").await;
+    let youtube = ja_youtube(1).to_string();
+    let sha = inbox
+        .seed_copies(&[
+            (MY_ACTIVITY_PATH, youtube.as_bytes()),
+            ("Timeline.json", ERASE_TIMELINE.as_bytes()),
+        ])
+        .await;
+    inbox
+        .old_pending(&sha, MY_ACTIVITY_PATH, youtube.as_bytes())
+        .await;
+    inbox.old_ledger(&sha, "read").await;
+    sqlx::query(
+        "INSERT INTO core.archive_reread_failure (user_id, sha256, consecutive_failures, retry_after)
+         VALUES ($1, $2, 3, now() + interval '1 hour')",
+    )
+    .bind(inbox.user)
+    .bind(&sha)
+    .execute(&inbox.pool)
+    .await
+    .unwrap();
+    inbox.spawn(true);
+    inbox
+        .until("走査が 2 回回らない", || async {
+            inbox.counter().await.0 >= 2
+        })
+        .await;
+    assert!(inbox
+        .ledger_at_current(&sha, "pending_shape")
+        .await
+        .is_empty());
+}
+
+/// 写しを書いている途中で止まって残った欠けた写しを、使い回さない。
+#[tokio::test]
+async fn archive_mixed_a_half_written_copy_is_replaced() {
+    let inbox = Inbox::new("mixed-half-copy").await;
+    let body = ja_youtube(1);
+    let youtube = body.to_string();
+    let copy = crate::archive::worker::copy_known_file(&inbox.copies, youtube.as_bytes()).unwrap();
+    std::fs::write(&copy, &youtube.as_bytes()[..10]).unwrap();
+    confirm_after_pending(&inbox, &body).await;
+    assert_eq!(std::fs::read(&copy).unwrap(), youtube.as_bytes());
+}
+
+/// 混ざった書庫を読ませ、確認待ちになってから印を置き、YouTube が入るまで待つ。
+async fn confirm_after_pending(inbox: &Inbox, body: &serde_json::Value) {
+    put_mixed_archive(inbox);
+    inbox.spawn(true);
+    inbox
+        .until("確認待ちにならない", || async {
+            pending_files(inbox).await == 1
+        })
+        .await;
+    confirm_hash(inbox, &new_yt_hash(body)).await;
+    inbox
+        .until("印の後に YouTube が入らない", || async {
+            yt_counts(inbox).await == (1, 0, 0)
+        })
+        .await;
+}
+
+/// 格納の後の段（確認待ちの一覧への書き込み）が落ち続けても、数えて台帳に出す。
+#[tokio::test]
+async fn archive_mixed_persistent_pending_write_failure_is_ledgered() {
+    let inbox = Inbox::new("mixed-pending-write").await;
+    let fault = LateMarkFault::install_on(&inbox, "core.archive_pending_shape", "", i64::MAX).await;
+    put_mixed_archive(&inbox);
+    inbox.spawn(true);
+    inbox
+        .until("続けて落ちた書庫が台帳に出ない", || async {
+            inbox.ledger_rows("store_failed").await == 1
+        })
+        .await;
+    fault.remove().await;
+    assert_eq!(inbox.ledger_rows("read").await, 0);
 }
