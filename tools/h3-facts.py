@@ -15,7 +15,7 @@ import sys
 REPO = "rai-256/ashiato"
 SEEN = re.compile(r"レビューが見た commit[*\s]*[:：][*\s`]*([0-9a-f]{7,40})")
 # 本体と同じファイルに試験を置く所（crates/installer など）があるので、消した行の中身でも見る
-TEST_LINE = re.compile(r"^-.*(#\[(\w+::)?test|#\[cfg\(test\)\]|@Test\b|\bassert\w*[!(.]|\bexpect\(|\b(it|test)\()", re.M)
+TEST_LINE = re.compile(r"^-.*(#\[(\w+::)?test|#\[cfg\(test\)\]|@Test\b|\bassert\w*[!(.]|(?<!\.)\bexpect\(|\b(it|test)\()", re.M)
 
 
 def pages(path: str) -> list:
@@ -53,7 +53,7 @@ def cut_checks(files: list[dict]) -> str:
             names.append(f["filename"])
         elif "patch" not in f and kind(f["filename"]) == "本体":
             unknown.append(f["filename"])
-    return ("、".join(names) or "なし") + (f"（差分が大きくて見られない: {'、'.join(unknown)}）" if unknown else "")
+    return ("、".join(names) or "見つからない（本体と同じファイルの試験は、試験の印か assert のある行だけを見た）") + (f"（差分が大きくて見られない: {'、'.join(unknown)}）" if unknown else "")
 
 
 def ci(runs: list[dict]) -> str:
@@ -67,7 +67,8 @@ def ci(runs: list[dict]) -> str:
         key = ("走っている" if r["status"] != "completed" else "通った" if r["conclusion"] == "success"
                else "**飛ばした**" if r["conclusion"] in ("skipped", "neutral") else "**通っていない**")
         group.setdefault(key, []).append(name)
-    waiting = "走っている" in group or not need or need["status"] != "completed"   # 走らせ直しの間は、前の required が残る
+    # 走らせ直しの間は、前の required が残る。required は最後に始まるので、それより新しい job があれば途中
+    waiting = "走っている" in group or not need or need["status"] != "completed" or any(r["id"] > need["id"] for r in last.values())
     head = "まだ終わっていない" if waiting else "緑" if need["conclusion"] == "success" else "赤"
     return f"{head}（{'／'.join(f'{k}: {", ".join(v)}' for k, v in group.items())}）"
 
@@ -123,9 +124,10 @@ def self_test() -> None:
     assert ci([r(1, "rust")]).startswith("まだ終わっていない")      # required が無い間は、緑と言わない
     assert ci([r(1, "rust", None, "in_progress"), r(2, "required", None, "queued")]) == "まだ終わっていない（走っている: rust）"
     assert ci([r(1, "rust", None, "in_progress"), r(2, "required")]).startswith("まだ終わっていない")   # 走らせ直しの途中
+    assert ci([r(1, "changes"), r(2, "required"), r(3, "changes")]).startswith("まだ終わっていない")   # 次の job が現れる前
     inner = {**f("crates/installer/src/a.rs", 0, 2), "patch": "@@\n-    #[test]\n-    fn a() {}"}
     assert cut_checks([inner, f("tools/check-a.sh", 0, 1), f("crates/b_tests.rs", 3)]) == "crates/installer/src/a.rs、tools/check-a.sh"
-    assert cut_checks([{**f("crates/a.rs", 1, 1), "patch": "-let a = 1;\n+assert!(a)"}]) == "なし"
+    assert cut_checks([{**f("crates/a.rs", 1, 1), "patch": "-let a = 1;\n+assert!(a)"}]) .startswith("見つからない")
     assert "見られない: crates/a.rs" in cut_checks([f("crates/a.rs", 1, 1)])
 
     def gone(_a: str, _b: str) -> dict:
