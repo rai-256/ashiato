@@ -21,8 +21,12 @@ pub(crate) fn env_lock() -> std::sync::MutexGuard<'static, ()> {
 }
 
 /// 試験が触る環境変数を覚え、落ちても（panic でも）抜けるときに元へ戻す（CH29 code.md R5・R8）。
-/// `env_lock()` の後に置く（逆の順で落ちるので、鍵を放す前に戻る）。
-pub(crate) struct EnvRestore(Vec<(&'static str, Option<std::ffi::OsString>)>);
+/// `env_lock()` の後に置く（逆の順で落ちるので、鍵を放す前に戻る）。構造体の欄に持つときは `locked` を使う。
+pub(crate) struct EnvRestore(
+    Vec<(&'static str, Option<std::ffi::OsString>)>,
+    /// `locked` の鍵。`Drop` の本体（元へ戻す）が済んでから放れる。
+    Option<std::sync::MutexGuard<'static, ()>>,
+);
 
 impl EnvRestore {
     pub(crate) fn save(keys: &[&'static str]) -> Self {
@@ -30,7 +34,17 @@ impl EnvRestore {
             keys.iter()
                 .map(|key| (*key, std::env::var_os(key)))
                 .collect(),
+            None,
         )
+    }
+
+    /// 鍵を取ってから覚え、戻してから放す。鍵と別の欄に持つと、欄の順しだいで放すのが先になり、
+    /// 待っていた試験が書き換わった値を「元の値」として覚える（以後ずっと残る）。
+    pub(crate) fn locked(keys: &[&'static str]) -> Self {
+        let lock = env_lock();
+        let mut saved = Self::save(keys);
+        saved.1 = Some(lock);
+        saved
     }
 }
 
