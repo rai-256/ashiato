@@ -8,9 +8,9 @@ docker compose exec -T db psql -qtA -v ON_ERROR_STOP=1 -U ashiato_owner -d ashia
 
 echo "== issue #612: 停止の操作の台帳は追記のみ"
 H3P_USER='00000000-0000-0000-0000-000000000000'
-app_psql -c "INSERT INTO core.pause_op (id, user_id, pause_id, action, kinds, start_at, end_at, acted_at, via)
+app_psql -c "INSERT INTO core.pause_op (id, user_id, pause_id, action, kinds, start_at, end_at, acted_at, order_at, via)
              VALUES ('61261261-0000-4000-8000-000000000001', '$H3P_USER', '61261261-0000-4000-8000-000000000002',
-                     'start', '{location}', '2026-12-27T00:00:00Z', '2026-12-27T03:00:00Z', '2026-12-27T00:00:00Z', 'web');" >/dev/null \
+                     'start', '{location}', '2026-12-27T00:00:00Z', '2026-12-27T03:00:00Z', '2026-12-27T00:00:00Z', '2026-12-27T00:00:00Z', 'web');" >/dev/null \
   || { echo "  NG 停止の操作を足せない"; fail=1; }
 for H3P_SQL in "UPDATE core.pause_op SET end_at = '2026-12-27T01:00:00Z'" "DELETE FROM core.pause_op" "TRUNCATE core.pause_op"; do
   for H3P_CONN in psql app_psql; do
@@ -22,8 +22,8 @@ for H3P_SQL in "UPDATE core.pause_op SET end_at = '2026-12-27T01:00:00Z'" "DELET
   done
 done
 # 終わりの無い停止は、口を通さなくても入らない
-if psql -c "INSERT INTO core.pause_op (id, user_id, pause_id, action, kinds, start_at, acted_at, via)
-            VALUES (gen_random_uuid(), '$H3P_USER', gen_random_uuid(), 'start', '{location}', now(), now(), 'web');" >/dev/null 2>&1; then
+if psql -c "INSERT INTO core.pause_op (id, user_id, pause_id, action, kinds, start_at, acted_at, order_at, via)
+            VALUES (gen_random_uuid(), '$H3P_USER', gen_random_uuid(), 'start', '{location}', now(), now(), now(), 'web');" >/dev/null 2>&1; then
   echo "  NG 終わりの無い停止が入った"; fail=1
 else
   echo "  OK 終わりの無い停止は DB が拒む"

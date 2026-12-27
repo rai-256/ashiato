@@ -380,6 +380,7 @@ const ja = {
     notes: [
       "写真と動画は携帯に残ります。Google の書き出しファイルから後で入る同じ種類の分も入りません。",
       "位置だけを止めても、写真に付いた撮影位置と、Google のほかの履歴（検索など）に付いた位置は、その記録と一緒に残ります。",
+      "短く止めても丸ごと入らない物があります。アプリ利用の「1 日の集計」は止めた日の分が、Google の書き出しファイルの訪問と移動は、止めた時間に少しでもかかる分が入りません。",
       "時間が来ると自動で再開します。過ぎた時間をさかのぼって止めることはできません。",
     ],
     kind: {
@@ -397,6 +398,15 @@ const ja = {
     active: (kinds: string): string => `止めている: ${kinds}`,
     scheduled: (kinds: string): string => `これから止める: ${kinds}`,
     span: (from: string, to: string): string => `${from} 〜 ${to}`,
+    /** 7 日を超える停止の一覧に添える */
+    daysLeft: (days: number): string => `（あと約 ${days} 日）`,
+    daysLong: (days: number): string => `（約 ${days} 日間）`,
+    /** 7 日を超える停止を送る前の確かめ */
+    longAsk: (kinds: string, to: string, days: number, left: number): string =>
+      `${kinds}を、${to} まで、約 ${days} 日間止めます（終わりまで、あと約 ${left} 日）。その間の記録は残らず、再開した後にも戻りません。年と日付は合っていますか。`,
+    longStop: "この長さで止める",
+    longExtend: "この長さまで延ばす",
+    longBack: "やめて直す",
     resume: "再開する",
     resumeOf: (kinds: string): string => `${kinds}を再開する`,
     resumed: (kinds: string): string => `再開しました: ${kinds}`,

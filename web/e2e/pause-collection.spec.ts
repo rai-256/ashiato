@@ -138,7 +138,7 @@ test.describe("ブラウザの時間帯が日本でないとき", () => {
     await stop.click();
     const row = panel(page).getByTestId("pause-open").getByRole("listitem");
     await expect(row).toContainText("これから止める: 写真・動画・スクリーンショット");
-    await expect(row).toContainText("12/25 00:00 〜 12/26 24:00");
+    await expect(row).toContainText("2036/12/25 00:00 〜 2036/12/26 24:00");
     const got = (await (await page.request.get("/api/pauses")).json()) as { open: { start_at: string }[] };
     expect(got.open[0]?.start_at).toBe("2036-12-24T15:00:00Z");
     await row.getByRole("button", { name: /予定を取り消す$/ }).click();
@@ -210,4 +210,91 @@ test("幅 360 px でも横にあふれず、操作する所の大きさが足り
     const box = await panel(page).getByRole("button", { name }).boundingBox();
     expect(Math.min(box?.width ?? 0, box?.height ?? 0)).toBeGreaterThanOrEqual(44);
   }
+});
+
+/** 日本の時刻の入力欄の値（`YYYY-MM-DDTHH:MM`）。 */
+const jst = (at: number): string => new Date(at + 9 * HOUR).toISOString().slice(0, 16);
+/** 入力欄の値を、年を付けた画面の書き方にする（`2037-01-03T10:00` → `2037/1/3 10:00`）。 */
+const shown = (value: string): string => {
+  const [year, month, day] = value.slice(0, 10).split("-").map(Number);
+  return `${year}/${month}/${day} ${value.slice(11)}`;
+};
+
+/** 日時を選んで「止める」を押すところまで。 */
+async function pickRange(page: Page, from: string, to: string): Promise<void> {
+  await page.goto("/#/settings");
+  await expect(panel(page).getByTestId("pause-none")).toBeVisible();
+  await panel(page).getByRole("checkbox", { name: "PC のウィンドウ" }).check();
+  await panel(page).getByRole("radio", { name: "日時を選ぶ" }).check();
+  await panel(page).getByLabel("始まり").fill(from);
+  await panel(page).getByLabel("終わり", { exact: true }).fill(to);
+  await panel(page).getByRole("button", { name: "止める", exact: true }).click();
+}
+
+// Scenario: 終わりの年を打ち間違えた停止は、送る前に年と日数が出る
+test("終わりの年を 10 年先に打ち間違えると、年と日数を見せて確かめるまで止めない", async ({ page }) => {
+  const from = jst(Date.now() + HOUR);
+  const wrong = `${Number(from.slice(0, 4)) + 10}-01-20T10:00`;
+  await pickRange(page, from, wrong);
+  const ask = panel(page).getByTestId("pause-long");
+  await expect(ask).toContainText(`${shown(wrong)} まで`);
+  await expect(ask).toContainText(/約 3[3-6]\d\d 日間止めます（終わりまで、あと約 3[3-6]\d\d 日）/);
+  const stop = panel(page).getByRole("button", { name: "止める", exact: true });
+  await expect(stop).toBeDisabled(); // 二度押しで通り抜けない
+  const open = async (): Promise<unknown[]> => ((await (await page.request.get("/api/pauses")).json()) as { open: unknown[] }).open;
+  expect(await open()).toEqual([]);
+
+  // 直して 2 時間の停止にすると、確かめは消え、そのまま止まる
+  await panel(page).getByLabel("終わり", { exact: true }).fill(jst(Date.now() + 3 * HOUR));
+  await expect(ask).toHaveCount(0);
+  await stop.click();
+  await expect(panel(page).getByRole("status")).toContainText("に止めます: PC のウィンドウ");
+  expect(await open()).toHaveLength(1);
+});
+
+test("長い停止も、確かめれば止まり、一覧に年と日数が出る。やめると何も送らない", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 740 });
+  const from = jst(Date.now() + HOUR);
+  const to = `${Number(from.slice(0, 4)) + 10}-01-20T10:00`;
+  await pickRange(page, from, to);
+  const ask = panel(page).getByTestId("pause-long");
+  await ask.getByRole("button", { name: "やめて直す" }).click();
+  await expect(ask).toHaveCount(0);
+  await expect(panel(page).getByTestId("pause-none")).toBeVisible();
+  await expect(panel(page).getByLabel("終わり", { exact: true })).toHaveValue(to); // 入れた物は残る
+  await panel(page).getByRole("button", { name: "止める", exact: true }).click();
+  const go = ask.getByRole("button", { name: "この長さで止める" });
+  const box = await go.boundingBox();
+  expect(Math.min(box?.width ?? 0, box?.height ?? 0)).toBeGreaterThanOrEqual(44);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+  await go.click();
+  const row = panel(page).getByTestId("pause-open").getByRole("listitem");
+  await expect(row).toContainText(`〜 ${shown(to)}（約 3`);
+  await expect(panel(page).getByRole("status")).toContainText(`〜 ${shown(to)} に止めます`);
+});
+
+test("延ばす先の年を打ち間違えても、確かめるまで延ばさない", async ({ page }) => {
+  await stopNow(page, ["PC のウィンドウ"], "3 時間");
+  const row = panel(page).getByTestId("pause-open").getByRole("listitem");
+  const field = row.getByLabel("終わりを延ばす先");
+  const wrong = `${Number(jst(Date.now()).slice(0, 4)) + 10}-01-20T10:00`;
+  await field.fill(wrong);
+  await row.getByRole("button", { name: /終わりを延ばす$/ }).click();
+  const ask = row.getByTestId("pause-long");
+  await expect(ask).toContainText(shown(wrong));
+  expect(await send(page, "c02-window", new Date(Date.now() + 5 * HOUR))).toBe("stored");
+  await ask.getByRole("button", { name: "この長さまで延ばす" }).click();
+  await expect(row).toContainText(`〜 ${shown(wrong)}（あと約 3`);
+  await expect(panel(page).getByRole("status")).toContainText(`${shown(wrong)} まで延ばしました`);
+});
+
+test("過ぎた時刻からの短い停止は、サーバが断った理由が出る", async ({ page }) => {
+  await pickRange(page, jst(Date.now() - 2 * HOUR), jst(Date.now() + HOUR));
+  await expect(panel(page).getByRole("status")).toContainText("さかのぼって止められません");
+  await expect(panel(page).getByTestId("pause-none")).toBeVisible();
+});
+
+test("止める前に読める所に、丸ごと入らなくなる物が書いてある", async ({ page }) => {
+  await page.goto("/#/settings");
+  await expect(panel(page)).toContainText("「1 日の集計」は止めた日の分が");
 });

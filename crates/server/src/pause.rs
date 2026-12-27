@@ -2,7 +2,8 @@
 //! 収集を、種類と時刻を選んで止める（issue #612）。
 //!
 //! - **正本は操作の台帳 `core.pause_op`（追記のみ）。** 止める・延ばす・再開するを、操作した時刻の順に当て直して
-//!   止めている時間を出す（`replay`）。圏外の携帯の操作が後から届いても、届いた順に依らず同じ答えになる
+//!   止めている時間を出す（`replay`）。圏外の携帯の操作が後から届いても、届いた順に依らず同じ答えになる。
+//!   端末の時計はずれているので、**並べる順だけは**サーバの時計に直した時刻で決める（`settle`）
 //! - 出した時間は `core.coverage_span`（`kind = 'stopped'`・`note = 'pause'`）へ写す。稼働状況・途切れの判定・達成率・
 //!   1 日の画面・書き出しは前からこの表を読んでいる。**取り込みの守り（`covers`）も同じ行を見る**ので、
 //!   画面に「意図的な停止」と出る時間と、入れない時間がずれない
@@ -139,8 +140,42 @@ pub enum Action {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Op {
     pub seq: i64,
+    /// 操作した時刻（止める時間の端になる）。端末の操作は端末の時計の値 —— 端末の記録も同じ時計なので、直すと食い違う
     pub at: DateTime<Utc>,
+    /// 操作した時刻をサーバの時計に直した値。**並べる順だけ**に使う
+    pub order: DateTime<Utc>,
+    /// どの時計の `at` か。0 はサーバ（画面）、端末ごとに 1 から
+    pub clock: usize,
     pub action: Action,
+}
+
+/// 操作を、押した順に並べる（始まりの行は必ず最初）。
+///
+/// 別の時計どうしは、サーバの時計に直した時刻で比べる（時計の遅れた携帯の再開を、その前の画面の延長より前と取り違えない）。
+/// 直した時刻は、端末が送ってから届くまでにかかった分だけ後ろへずれる。同じ端末の中では `at` の順を正として、
+/// 先に押した操作の時刻を、後に押した操作の時刻まで戻す（届くのにかかった時間で、同じ端末の操作が入れ替わらない）。
+fn settle(ops: &[Op]) -> Vec<Op> {
+    let mut sorted = ops.to_vec();
+    sorted.sort_by_key(|o| (o.at, o.seq));
+    let mut earliest: BTreeMap<usize, DateTime<Utc>> = BTreeMap::new();
+    for op in sorted.iter_mut().rev().filter(|o| o.clock != 0) {
+        let bound = earliest.entry(op.clock).or_insert(op.order);
+        *bound = op.order.min(*bound);
+        op.order = *bound;
+    }
+    // 同じ時刻なら画面の操作が後（画面は、もう届いている操作を見た後に押している）
+    sorted.sort_by_key(|o| {
+        let web = o.clock == 0;
+        let within = if web { DateTime::UNIX_EPOCH } else { o.at };
+        (
+            !matches!(o.action, Action::Start { .. }),
+            o.order,
+            web,
+            within,
+            o.seq,
+        )
+    });
+    sorted
 }
 
 /// 1 つの停止の操作を、操作した時刻の順に当て直して、止めている時間を出す。**届いた順には依らない。**
@@ -152,9 +187,7 @@ pub fn replay(ops: &[Op]) -> Vec<Interval> {
     let mut start_at = None;
     let mut out: Vec<Interval> = Vec::new();
     // 始まりの行を必ず最初に当てる（端末の時計が戻って、延長が始まりより前の時刻を名乗っても落とさない）
-    let mut sorted: Vec<&Op> = ops.iter().collect();
-    sorted.sort_by_key(|o| (!matches!(o.action, Action::Start { .. }), o.at, o.seq));
-    for op in sorted {
+    for op in settle(ops) {
         match op.action {
             Action::Start { start, end } => {
                 start_at = Some(start);
@@ -316,18 +349,25 @@ type OpRow = (
     Option<DateTime<Utc>>,
     Option<DateTime<Utc>>,
     DateTime<Utc>,
+    DateTime<Utc>,
+    Option<String>,
 );
 
 async fn load(db: impl sqlx::PgExecutor<'_>, user: Uuid) -> sqlx::Result<BTreeMap<Uuid, Pause>> {
     let rows: Vec<OpRow> = sqlx::query_as(
-        "SELECT seq, pause_id, action, kinds, start_at, end_at, acted_at
+        "SELECT seq, pause_id, action, kinds, start_at, end_at, acted_at, order_at, device_id
            FROM core.pause_op WHERE user_id = $1 ORDER BY seq",
     )
     .bind(user)
     .fetch_all(db)
     .await?;
     let mut grouped: BTreeMap<Uuid, (BTreeSet<PauseKind>, Vec<Op>)> = BTreeMap::new();
-    for (seq, pause_id, action, kinds, start, end, at) in rows {
+    let mut clocks: BTreeMap<String, usize> = BTreeMap::new();
+    for (seq, pause_id, action, kinds, start, end, at, order, device) in rows {
+        let clock = device.map_or(0, |d| {
+            let next = clocks.len() + 1;
+            *clocks.entry(d).or_insert(next)
+        });
         let entry = grouped.entry(pause_id).or_default();
         entry
             .0
@@ -337,7 +377,13 @@ async fn load(db: impl sqlx::PgExecutor<'_>, user: Uuid) -> sqlx::Result<BTreeMa
             ("extend", _, Some(end)) => Action::Extend { end },
             _ => Action::Resume,
         };
-        entry.1.push(Op { seq, at, action });
+        entry.1.push(Op {
+            seq,
+            at,
+            order,
+            clock,
+            action,
+        });
     }
     Ok(grouped
         .into_iter()
@@ -616,7 +662,7 @@ pub struct PauseOpRequest {
     /// 端末で操作した時刻。収集アプリは必ず書く。画面のログインでは読まない（サーバの時計を使う）
     #[serde(default)]
     pub at: Option<DateTime<Utc>>,
-    /// 端末がこの操作を送る時の、端末の時刻。収集アプリは必ず書く（送り直しのたびに書き直す）。時計のずれを見る
+    /// 端末がこの操作を送る時の、`at` と同じ時計の時刻。収集アプリは必ず書く（送り直しのたびに書き直す）。時計のずれを見る
     #[serde(default)]
     pub sent_at: Option<DateTime<Utc>>,
     #[serde(default)]
@@ -682,11 +728,19 @@ struct Checked {
     end: Option<DateTime<Utc>>,
     /// 操作した時刻。**端末の値は丸めない** —— 丸めると、すぐ届いたか後で届いたかで答えが変わる
     at: DateTime<Utc>,
+    /// 操作した時刻をサーバの時計に直した値（並べる順）
+    order: DateTime<Utc>,
 }
 
-fn check(req: &PauseOpRequest, via: Writer, now: DateTime<Utc>) -> Result<Checked, PauseError> {
+/// `received` は求めが届いた時刻。まとめて届いた操作の間で、処理にかかった時間を時計のずれと取り違えない。
+fn check(
+    req: &PauseOpRequest,
+    via: Writer,
+    now: DateTime<Utc>,
+    received: DateTime<Utc>,
+) -> Result<Checked, PauseError> {
     let device = via == Writer::Collector;
-    let claimed = if device {
+    let (claimed, order) = if device {
         if req
             .device_id
             .as_deref()
@@ -702,9 +756,9 @@ fn check(req: &PauseOpRequest, via: Writer, now: DateTime<Utc>) -> Result<Checke
         {
             return Err(PauseError::ClockSkew);
         }
-        at
+        (at, micros(at + (received - sent)))
     } else {
-        now
+        (now, now)
     };
     let end = req.end_at.map(micros);
     let mut out = Checked {
@@ -712,6 +766,7 @@ fn check(req: &PauseOpRequest, via: Writer, now: DateTime<Utc>) -> Result<Checke
         start: None,
         end: None,
         at: claimed,
+        order,
     };
     match req.action.as_str() {
         "start" => {
@@ -768,7 +823,12 @@ type StoredOp = (
     Option<DateTime<Utc>>,
 );
 
-async fn op_one(app: &App, req: &PauseOpRequest, via: Writer) -> Result<PauseOpResult, Failed> {
+async fn op_one(
+    app: &App,
+    req: &PauseOpRequest,
+    via: Writer,
+    received: DateTime<Utc>,
+) -> Result<PauseOpResult, Failed> {
     let now = micros(app.now());
     let db = |e| internal_at("pause.op", e);
     let mut tx = app.pool.begin().await.map_err(db)?;
@@ -806,7 +866,7 @@ async fn op_one(app: &App, req: &PauseOpRequest, via: Writer) -> Result<PauseOpR
         });
     }
 
-    let mut checked = match check(req, via, now) {
+    let mut checked = match check(req, via, now, received) {
         Ok(c) => c,
         Err(error) => return Ok(refused(Some(req.id), error)),
     };
@@ -834,22 +894,22 @@ async fn op_one(app: &App, req: &PauseOpRequest, via: Writer) -> Result<PauseOpR
         if let Err(error) = state {
             return Ok(refused(Some(req.id), error));
         }
-        // 画面の操作は、もう届いている操作を見た後の物。進んだ時計の端末の操作より後に並べる
+        // 画面の操作は、もう届いている操作を見た後の物。どれよりも後に並べる
         let latest: Option<DateTime<Utc>> =
-            sqlx::query_scalar("SELECT max(acted_at) FROM core.pause_op WHERE pause_id = $1")
+            sqlx::query_scalar("SELECT max(order_at) FROM core.pause_op WHERE pause_id = $1")
                 .bind(req.pause_id)
                 .fetch_one(&mut *tx)
                 .await
                 .map_err(db)?;
-        if let Some(latest) = latest.filter(|l| *l > checked.at) {
-            checked.at = latest; // 同じ時刻は受けた順（`seq`）で後になる
+        if let Some(latest) = latest.filter(|l| *l > checked.order) {
+            checked.order = latest; // 同じ時刻なら画面の操作が後になる（`settle`）
         }
     }
 
     sqlx::query(
         "INSERT INTO core.pause_op
-           (id, user_id, pause_id, action, kinds, start_at, end_at, acted_at, device_at, via, device_id, received_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)",
+           (id, user_id, pause_id, action, kinds, start_at, end_at, acted_at, device_at, via, device_id, received_at, order_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)",
     )
     .bind(req.id)
     .bind(req.user_id)
@@ -863,6 +923,7 @@ async fn op_one(app: &App, req: &PauseOpRequest, via: Writer) -> Result<PauseOpR
     .bind(if via == Writer::Collector { "collector" } else { "web" })
     .bind(req.device_id.as_deref().filter(|_| via == Writer::Collector))
     .bind(now)
+    .bind(checked.order)
     .execute(&mut *tx)
     .await
     .map_err(db)?;
@@ -917,6 +978,7 @@ pub async fn pauses_post(
     headers: HeaderMap,
     body: Result<Json<serde_json::Value>, axum::extract::rejection::JsonRejection>,
 ) -> Result<(StatusCode, Json<Vec<PauseOpResult>>), crate::contract_version::Refusal> {
+    let received = app.now();
     let caller = crate::contract_version::authorize_versioned(&app, &headers).await?;
     let Json(body) = body?;
     // 画面でも収集アプリでもない資格情報（衛星）は、読み出しの記録の層が先に断っている
@@ -945,7 +1007,7 @@ pub async fn pauses_post(
                 Ok(req) => {
                     let app = app.clone();
                     crate::web_session::run_through("pause.op", async move {
-                        op_one(&app, &req, via).await
+                        op_one(&app, &req, via, received).await
                     })
                     .await??
                 }

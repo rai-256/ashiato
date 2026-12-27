@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-ashiato-play-services
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { msg } from "./messages";
 import {
   activeKinds,
+  daysBetween,
   fromInput,
+  isLong,
   kindNames,
   momentText,
   PAUSE_KINDS,
   sendPauseOp,
+  spanText,
   toInput,
   usePauses,
   type OpenPause,
@@ -15,7 +18,7 @@ import {
   type PauseOp,
 } from "./pauses";
 import { FOCUS_ATTR, useScheme } from "./scheme";
-import { destructiveStyle, inputStyle, primaryStyle, sectionStyle } from "./surface";
+import { controlStyle, destructiveStyle, inputStyle, primaryStyle, sectionStyle } from "./surface";
 import { font, MIN_TARGET_PX, SPACE, TYPE, tone, type SchemeColors } from "./tokens";
 
 const m = msg("pause");
@@ -23,6 +26,8 @@ const common = msg("common");
 const HOUR_MS = 3_600_000;
 /** 「今から」の長さの選択肢（時間）。ほかの長さは「日時を選ぶ」で指定する。 */
 const LENGTHS = [1, 3, 8, 24] as const;
+/** 選んだ始まりが過ぎていても「今から」とみなす幅（サーバの `START_GRACE` と同じ） */
+const START_GRACE_MS = 60_000;
 
 /** 収集を止める・延ばす・再開する（issue #612）。設定の先頭に置く。 */
 export function PausePanel({ colors: c }: { colors: SchemeColors }): React.ReactElement {
@@ -79,7 +84,7 @@ export function PausePanel({ colors: c }: { colors: SchemeColors }): React.React
         </ul>
       )}
 
-      <StartForm c={c} busy={busy} send={send} />
+      <StartForm c={c} busy={busy} send={send} say={setNotice} />
       <p role="status" data-testid="pause-notice" style={{ margin: "8px 0 0", minHeight: "1.4em" }}>{notice}</p>
     </section>
   );
@@ -91,6 +96,34 @@ function startedText(p: OpenPause): string {
   return p.state === "active" ? m.started(kindNames(p.kinds), end) : m.reserved(kindNames(p.kinds), momentText(p.start_at), end);
 }
 
+/**
+ * 7 日を超える停止を送る前の確かめ（年の打ち間違いで、何年も捨て続けない）。長さと残りの日数を見せ、別のボタンで進む。
+ * 元のボタンは、二度押しでここを通り抜けないよう、出ている間は押せない。
+ */
+function LongConfirm({ c, busy, text, go, onGo, onBack }: {
+  c: SchemeColors; busy: boolean; text: string; go: string; onGo: () => void; onBack: () => void;
+}): React.ReactElement {
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => box.current?.focus(), []);
+  return (
+    <div
+      ref={box}
+      role="group"
+      tabIndex={-1}
+      aria-label={text}
+      data-testid="pause-long"
+      {...{ [FOCUS_ATTR]: "" }}
+      style={{ border: `1px solid ${tone(c.line)}`, borderRadius: 8, padding: 8, marginTop: 8, flexBasis: "100%" }}
+    >
+      <p style={{ margin: "0 0 8px", fontWeight: 600 }}>{text}</p>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: SPACE.targetGap }}>
+        <button type="button" disabled={busy} {...{ [FOCUS_ATTR]: "" }} style={destructiveStyle(c)} onClick={onGo}>{go}</button>
+        <button type="button" disabled={busy} {...{ [FOCUS_ATTR]: "" }} style={controlStyle(c)} onClick={onBack}>{m.longBack}</button>
+      </div>
+    </div>
+  );
+}
+
 /** `key` は「同じ操作の押し直し」を見分ける。`pauseId` が `null` なら新しい停止 */
 type Send = (key: string, op: PauseOp, pauseId: string | null, done: string) => Promise<boolean>;
 
@@ -99,13 +132,21 @@ function OpenRow({ pause, c, busy, send }: { pause: OpenPause; c: SchemeColors; 
   const end = fromInput(until);
   const active = pause.state === "active";
   const names = kindNames(pause.kinds);
+  /** 確かめを出した時の入力。欄を変えたら確かめ直す */
+  const [asked, setAsked] = useState<string | null>(null);
+  const asking = end !== null && asked === until;
+  const extend = (): void => {
+    if (end === null) return;
+    setAsked(null);
+    void send(`extend ${pause.pause_id} ${until}`, { action: "extend", end_at: end.toISOString() }, pause.pause_id, m.extended(names, momentText(end.toISOString(), true)));
+  };
   return (
     <li data-pause={pause.pause_id} data-state={pause.state} style={{ border: `1px solid ${tone(c.line)}`, borderRadius: 8, padding: 8 }}>
       <p style={{ margin: "0 0 4px", fontWeight: 600 }}>
         <span aria-hidden="true">{m.mark}</span>
         {active ? m.active(names) : m.scheduled(names)}
       </p>
-      <p style={{ margin: "0 0 8px" }}>{m.span(momentText(pause.start_at), momentText(pause.end_at, true))}</p>
+      <p style={{ margin: "0 0 8px" }}>{spanText(pause)}</p>
       <div style={{ display: "flex", flexWrap: "wrap", gap: SPACE.targetGap, alignItems: "end" }}>
         <button
           type="button"
@@ -123,22 +164,34 @@ function OpenRow({ pause, c, busy, send }: { pause: OpenPause; c: SchemeColors; 
         </label>
         <button
           type="button"
-          disabled={busy || end === null}
+          disabled={busy || end === null || asking}
           aria-label={m.extendOf(names)}
           {...{ [FOCUS_ATTR]: "" }}
           style={destructiveStyle(c)}
           onClick={() => {
-            if (end !== null) void send(`extend ${pause.pause_id} ${until}`, { action: "extend", end_at: end.toISOString() }, pause.pause_id, m.extended(names, momentText(end.toISOString(), true)));
+            // 今の終わりより後でない延長は、サーバが断る（確かめを挟まない）
+            if (end !== null && end.getTime() > Date.parse(pause.end_at) && isLong(Date.parse(pause.start_at), end.getTime())) setAsked(until);
+            else extend();
           }}
         >
           {m.extend}
         </button>
+        {asking && (
+          <LongConfirm
+            c={c}
+            busy={busy}
+            text={m.longAsk(names, momentText(end.toISOString(), true), daysBetween(Date.parse(pause.start_at), end.getTime()), daysBetween(Date.now(), end.getTime()))}
+            go={m.longExtend}
+            onGo={extend}
+            onBack={() => setAsked(null)}
+          />
+        )}
       </div>
     </li>
   );
 }
 
-function StartForm({ c, busy, send }: { c: SchemeColors; busy: boolean; send: Send }): React.ReactElement {
+function StartForm({ c, busy, send, say }: { c: SchemeColors; busy: boolean; send: Send; say: (text: string) => void }): React.ReactElement {
   const [kinds, setKinds] = useState<PauseKind[]>([]);
   const [mode, setMode] = useState<"now" | "range">("now");
   const [hours, setHours] = useState<number>(LENGTHS[0]);
@@ -153,9 +206,25 @@ function StartForm({ c, busy, send }: { c: SchemeColors; busy: boolean; send: Se
     : mode === "range" && start !== null && end !== null && end <= start ? m.endBeforeStart
     : null;
 
-  const submit = async (e: React.FormEvent): Promise<void> => {
+  /** 確かめを出した時の入力。種類か日時を変えたら確かめ直す */
+  const [asked, setAsked] = useState<string | null>(null);
+  const picked = `${kinds.join()} ${from} ${to}`;
+  const asking = mode === "range" && reason === null && start !== null && end !== null && asked === picked;
+
+  const submit = (e: React.FormEvent): void => {
     e.preventDefault();
-    if (reason !== null || busy) return;
+    if (reason !== null || busy || asking) return;
+    if (mode === "range" && start !== null && end !== null && isLong(start.getTime(), end.getTime())) {
+      // 過ぎた始まりは、確かめても断られるだけなので先に言う
+      if (start.getTime() < Date.now() - START_GRACE_MS) say(m.refused.past_start ?? m.failed);
+      else setAsked(picked);
+      return;
+    }
+    void stop();
+  };
+
+  const stop = async (): Promise<void> => {
+    setAsked(null);
     const now = mode === "now";
     const endAt = now ? new Date(Date.now() + hours * HOUR_MS) : end;
     if (endAt === null) return;
@@ -176,7 +245,7 @@ function StartForm({ c, busy, send }: { c: SchemeColors; busy: boolean; send: Se
   const box: React.CSSProperties = { width: MIN_TARGET_PX, height: MIN_TARGET_PX, margin: 0, accentColor: tone(c.accentFill) };
   const field: React.CSSProperties = { border: "none", margin: "0 0 10px", padding: 0, minWidth: 0 };
   return (
-    <form data-testid="pause-form" onSubmit={(e) => void submit(e)}>
+    <form data-testid="pause-form" onSubmit={submit}>
       <fieldset style={field}>
         <legend style={{ font: font(TYPE.caption, 600), padding: 0, marginBottom: 4 }}>{m.what}</legend>
         <div style={{ display: "flex", flexWrap: "wrap", gap: SPACE.targetGap }}>
@@ -227,8 +296,18 @@ function StartForm({ c, busy, send }: { c: SchemeColors; busy: boolean; send: Se
         )}
       </fieldset>
       <div style={{ display: "flex", flexWrap: "wrap", gap: SPACE.targetGap, alignItems: "center" }}>
-        <button type="submit" disabled={busy || reason !== null} {...{ [FOCUS_ATTR]: "" }} style={destructiveStyle(c)}>{m.stop}</button>
+        <button type="submit" disabled={busy || reason !== null || asking} {...{ [FOCUS_ATTR]: "" }} style={destructiveStyle(c)}>{m.stop}</button>
         <span aria-live="polite" data-testid="pause-reason" style={{ font: font(TYPE.caption) }}>{reason}</span>
+        {asking && (
+          <LongConfirm
+            c={c}
+            busy={busy}
+            text={m.longAsk(kindNames(kinds), momentText(end.toISOString(), true), daysBetween(start.getTime(), end.getTime()), daysBetween(Date.now(), end.getTime()))}
+            go={m.longStop}
+            onGo={() => void stop()}
+            onBack={() => setAsked(null)}
+          />
+        )}
       </div>
     </form>
   );

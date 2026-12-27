@@ -101,15 +101,35 @@ export function fromInput(value: string): Date | null {
   return Number.isNaN(at.getTime()) ? null : at;
 }
 
-/** `12/27 15:00`。ちょうど 0 時の終わりは前の日の `24:00` と書く（`26 日まで止める` を `27 日 0:00` と読ませない）。 */
-export function momentText(iso: string, end = false): string {
+/**
+ * `12/27 15:00`。**今年でなければ年を付ける**（`2037/1/3 10:00`。年の打ち間違いに気づけるように）。
+ * ちょうど 0 時の終わりは前の日の `24:00` と書く（`26 日まで止める` を `27 日 0:00` と読ませない）。
+ */
+export function momentText(iso: string, end = false, now: Date = new Date()): string {
   const at = new Date(iso);
   const p = parts(at);
-  if (end && p.hour === "00" && p.minute === "00") {
-    const before = parts(new Date(at.getTime() - 60_000));
-    return `${Number(before.month)}/${Number(before.day)} 24:00`;
-  }
-  return `${Number(p.month)}/${Number(p.day)} ${p.hour}:${p.minute}`;
+  const midnight = end && p.hour === "00" && p.minute === "00";
+  const day = midnight ? parts(new Date(at.getTime() - 60_000)) : p;
+  const year = day.year === parts(now).year ? "" : `${Number(day.year)}/`;
+  return `${year}${Number(day.month)}/${Number(day.day)} ${midnight ? "24:00" : `${p.hour}:${p.minute}`}`;
+}
+
+const DAY_MS = 86_400_000;
+/** これを超える長さの停止は、送る前に長さを見せて確かめる（issue #612 の PR のレビュー。禁じはしない）。 */
+const LONG_MS = 7 * DAY_MS;
+
+/** 長い停止か。 */
+export const isLong = (from: number, to: number): boolean => to - from > LONG_MS;
+
+/** 長さの日数（四捨五入）。 */
+export const daysBetween = (from: number, to: number): number => Math.round((to - from) / DAY_MS);
+
+/** 一覧の時間の 1 行。長い停止には、続いているなら残りの日数、予定なら長さの日数を添える。 */
+export function spanText(p: OpenPause, now: Date = new Date()): string {
+  const [start, end] = [Date.parse(p.start_at), Date.parse(p.end_at)];
+  const text = m.span(momentText(p.start_at, false, now), momentText(p.end_at, true, now));
+  if (!isLong(start, end)) return text;
+  return text + (p.state === "active" ? m.daysLeft(daysBetween(now.getTime(), end)) : m.daysLong(daysBetween(start, end)));
 }
 
 export const kindNames = (kinds: PauseKind[]): string => kinds.map((k) => m.kind[k] ?? k).join(m.kindSeparator);

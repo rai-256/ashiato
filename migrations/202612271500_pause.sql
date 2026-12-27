@@ -12,7 +12,8 @@ CREATE TABLE IF NOT EXISTS core.pause_op (
   kinds       text[] NOT NULL DEFAULT '{}',  -- start だけが持つ
   start_at    timestamptz NULL,              -- start だけが持つ
   end_at      timestamptz NULL,              -- start と extend が持つ
-  acted_at    timestamptz NOT NULL,          -- 操作した時刻（並べる順。端末の操作は端末の値のまま）
+  acted_at    timestamptz NOT NULL,          -- 操作した時刻（止める時間の端になる。端末の操作は端末の値のまま）
+  order_at    timestamptz NOT NULL,          -- 操作した時刻をサーバの時計に直した値（並べる順だけに使う）
   device_at   timestamptz NULL,              -- 端末が名乗った操作の時刻（送り直しの照合に使う）
   via         text NOT NULL CHECK (via IN ('web', 'collector')),
   device_id   text NULL,

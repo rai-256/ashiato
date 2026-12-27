@@ -213,6 +213,8 @@ fn replay_keeps_its_promises_for_every_combination() {
     let start = Op {
         seq: 1,
         at: at(0),
+        order: at(0),
+        clock: 0,
         action: Action::Start {
             start: at(first),
             end: at(until),
@@ -224,6 +226,8 @@ fn replay_keeps_its_promises_for_every_combination() {
             let op = |seq, m: &(i64, Action)| Op {
                 seq,
                 at: at(m.0),
+                order: at(m.0),
+                clock: 0,
                 action: m.1,
             };
             let spans = replay(&[start, op(2, a), op(3, b)]);
@@ -263,7 +267,13 @@ fn replay_keeps_its_promises_for_every_combination() {
 
 #[test]
 fn shorter_extension_never_shortens() {
-    let op = |seq, at, action| Op { seq, at, action };
+    let op = |seq, at, action| Op {
+        seq,
+        at,
+        order: at,
+        clock: 0,
+        action,
+    };
     let (s, e) = (noon(), noon() + h(5));
     let spans = replay(&[
         op(1, s, Action::Start { start: s, end: e }),
@@ -1465,5 +1475,212 @@ async fn coverage_shows_partial_and_full_stops() {
     assert_eq!(
         b.cell("c02-window", "2027-06-11").await["stopped_ranges"],
         json!([])
+    );
+}
+
+// ------------------------------------------------------------------ 端末の時計のずれ
+
+impl Bench {
+    /// 時計が `skew` ずれた携帯が、本当の時刻 `acted` に押し、`self.now` に届いた操作。
+    fn skewed(
+        &self,
+        device: &str,
+        pause: Uuid,
+        action: &str,
+        acted: DateTime<Utc>,
+        skew: Duration,
+    ) -> Value {
+        let mut op = self.phone_op(pause, action, acted + skew);
+        op["sent_at"] = json!(self.now + skew);
+        op["device_id"] = json!(device);
+        op
+    }
+
+    async fn location_spans(&self) -> Value {
+        let uri = format!("/pauses?user_id={}", self.user);
+        let (_, got) = self.send(true, Method::GET, &uri, Value::Null).await;
+        got["kinds"][0]["spans"].clone()
+    }
+}
+
+/// 画面で延ばした後に、時計が 15 分遅い携帯で再開する。すぐ届いても、圏外で後から届いても、送り直しても、再開が効く。
+// Scenario: 画面で延ばした後の、時計の遅れた携帯からの再開が効く
+#[tokio::test]
+async fn a_slow_phone_can_resume_after_a_web_extension() {
+    for skew in [-15_i64, -50, 0, 15, 50] {
+        for late in [false, true] {
+            let b = Bench::new().await;
+            let pause = b.stop(&["location"], None, noon() + h(3)).await;
+            let web = b.at(noon() + h(2));
+            let longer = web.web_op(pause, "extend", Some(noon() + h(8)));
+            assert_eq!(web.op(true, longer).await["accepted"], true);
+            let pressed = noon() + h(2) + Duration::minutes(5);
+            let there = b.at(if late { noon() + h(6) } else { pressed });
+            let skew = Duration::minutes(skew);
+            let mut resume = there.skewed("phone-01", pause, "resume", pressed, skew);
+            assert_eq!(there.op(false, resume.clone()).await["accepted"], true);
+            assert!(
+                is_stored(&there.location(noon() + h(4)).await),
+                "再開が効いていない: ずれ {skew}・後から届く {late}"
+            );
+            let spans = there.location_spans().await;
+            resume["sent_at"] = json!(there.now + skew + Duration::minutes(3));
+            let again = b.at(there.now + Duration::minutes(3));
+            assert_eq!(again.op(false, resume).await["duplicate"], true);
+            assert_eq!(again.location_spans().await, spans);
+        }
+    }
+}
+
+/// 画面と、時計のずれた 2 台の携帯の操作を、全部の順と組み合わせで当てる。作りに依らない約束だけを見る:
+/// 届いた順（`seq`）に依らない・届くのにかかった時間で同じ端末の操作が入れ替わらない・最後に押したのが再開なら、その後は止めない。
+#[test]
+fn skewed_clocks_keep_the_order_of_presses() {
+    let at = |n: i64| noon() + Duration::minutes(n);
+    let start = Op {
+        seq: 9,
+        at: at(0),
+        order: at(0),
+        clock: 0,
+        action: Action::Start {
+            start: at(0),
+            end: at(600),
+        },
+    };
+    let mut seen = 0;
+    let acts = [Action::Resume, Action::Extend { end: at(900) }];
+    // 3 手を 5 分おきに押す。どの時計・どの操作・どれだけずれているか・届くのに何分かかるかを全部
+    for skews in [[0, 0], [-15, 0], [-50, 20], [15, -30], [50, 50]] {
+        for code in 0..27 * 8 * 8 {
+            let digit = |base: usize, n: u32, of: usize| of / base.pow(n) % base;
+            let (clocks, picks, slow) = (code % 27, code / 27 % 8, code / (27 * 8));
+            let build = |delay: i64| -> Vec<Op> {
+                (0..3_u32)
+                    .map(|n| {
+                        let pressed = 60 + 5 * i64::from(n);
+                        let clock = digit(3, n, clocks);
+                        let skew = if clock == 0 { 0 } else { skews[clock - 1] };
+                        let late = if clock == 0 {
+                            0
+                        } else {
+                            delay * digit(2, n, slow) as i64
+                        };
+                        Op {
+                            seq: i64::from(n) + 10,
+                            at: at(pressed + skew),
+                            order: at(pressed + late),
+                            clock,
+                            action: acts[digit(2, n, picks)],
+                        }
+                    })
+                    .collect()
+            };
+            let answer = |ops: &[Op], seqs: [i64; 3]| {
+                let mut all = vec![start];
+                all.extend(ops.iter().zip(seqs).map(|(o, seq)| Op { seq, ..*o }));
+                replay(&all)
+            };
+            let ops = build(0);
+            let want = answer(&ops, [10, 11, 12]);
+            for seqs in [[12, 11, 10], [11, 12, 10], [1, 3, 2]] {
+                assert_eq!(answer(&ops, seqs), want, "届いた順で変わる: {ops:?}");
+            }
+            // 最後に押した操作だけで、その後（ずれの幅より後）が決まる
+            let after = at(400);
+            assert_eq!(
+                want.iter().any(|(s, e)| *s <= after && after < *e),
+                ops[2].action != Action::Resume,
+                "最後に押した操作が効いていない: {ops:?} {want:?}"
+            );
+            // 1 台だけなら、届くのに 12 分かかった操作があっても入れ替わらない
+            if (0..3).all(|n| digit(3, n, clocks) == 1) {
+                assert_eq!(answer(&build(12), [10, 11, 12]), want);
+            }
+            seen += 1;
+        }
+    }
+    assert!(seen > 1000, "組み合わせが少ない: {seen}");
+}
+
+/// 時計の遅れた携帯で、画面で再開した後に改めて延ばす（止める側の操作も、受理したのに効かない事が無い）。
+#[tokio::test]
+async fn a_slow_phone_can_stop_again_after_a_web_resume() {
+    let b = Bench::new().await;
+    let pause = b.stop(&["location"], None, noon() + h(3)).await;
+    let web = b.at(noon() + h(1));
+    let resume = web.web_op(pause, "resume", None);
+    assert_eq!(web.op(true, resume).await["accepted"], true);
+    let pressed = noon() + h(1) + Duration::minutes(5);
+    let there = b.at(pressed);
+    let mut extend = there.skewed("phone-01", pause, "extend", pressed, Duration::minutes(-15));
+    extend["end_at"] = json!(noon() + h(6));
+    assert_eq!(there.op(false, extend).await["accepted"], true);
+    assert!(is_paused(&there.location(noon() + h(4)).await));
+}
+
+/// 同じ端末の「延ばす → 再開」が、片方だけ届くのに時間がかかっても、入れ替わらない。2 台の端末のずれは別々に見る。
+#[tokio::test]
+async fn transit_time_does_not_swap_presses() {
+    for first_arrives_last in [false, true] {
+        let b = Bench::new().await;
+        let pause = b.stop(&["location"], None, noon() + h(3)).await;
+        let there = b.at(noon() + h(1));
+        let (fast, slow) = (Duration::minutes(20), Duration::minutes(-40));
+        let mut extend = there.skewed("phone-01", pause, "extend", noon() + h(1), fast);
+        extend["end_at"] = json!(noon() + h(8));
+        let resumed = noon() + h(1) + Duration::seconds(5);
+        // 延ばす操作は、送ってから 40 秒かかって届く
+        let arrive = |op: Value, secs: i64| {
+            let b = b.at(noon() + h(1) + Duration::seconds(secs));
+            async move { assert_eq!(b.op(false, op).await["accepted"], true) }
+        };
+        let resume = b
+            .at(resumed)
+            .skewed("phone-01", pause, "resume", resumed, fast);
+        if first_arrives_last {
+            arrive(resume, 5).await;
+            arrive(extend, 40).await;
+        } else {
+            arrive(extend, 40).await;
+            arrive(resume, 45).await;
+        }
+        assert!(is_stored(&there.location(noon() + h(4)).await));
+        // もう 1 台の、時計の遅れた端末が延ばし直す
+        let again = noon() + h(1) + Duration::minutes(10);
+        let mut other = b.at(again).skewed("phone-02", pause, "extend", again, slow);
+        other["end_at"] = json!(noon() + h(8));
+        arrive(other, 600).await;
+        assert!(is_paused(&there.location(noon() + h(5)).await));
+    }
+}
+
+/// 止めた時間に保存した写真と同じ中身を、再開した後に保存し直したら、新しい記録の原本は受け取る（記録が先に届いていれば）。
+#[tokio::test]
+async fn the_same_photo_saved_after_the_pause_keeps_its_original() {
+    let tmp = media_tests::Tmp::new();
+    let b = Bench::with(media_tests::app_with(tmp.made()).await).await;
+    b.stop(&["media"], None, noon() + h(3)).await;
+    let bytes = media_tests::unique_bytes("again");
+    let sha = media_tests::sha_of(&bytes);
+    let uri = format!("/media/originals/{sha}?user_id={}", b.user);
+    let saved = |at: DateTime<Utc>| {
+        media_tests::record(
+            b.user,
+            "c01-photo",
+            &sha,
+            "a.jpg",
+            &at.to_rfc3339(),
+            json!({}),
+        )
+    };
+    assert!(is_paused(&b.ingest(saved(noon() + h(1))).await));
+    assert!(is_stored(&b.ingest(saved(noon() + h(4))).await));
+    assert_eq!(
+        b.original(Method::HEAD, &uri, &[]).await,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        b.original(Method::PUT, &uri, &bytes).await,
+        StatusCode::CREATED
     );
 }
