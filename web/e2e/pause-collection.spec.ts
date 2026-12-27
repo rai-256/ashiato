@@ -176,7 +176,7 @@ test("重なる停止の片方を再開すると、まだ止まっている種�
   await expect(panel(page).getByRole("status")).toContainText("別の停止がまだ続いています: 位置");
 });
 
-test("応答だけが失われて押し直しても、停止は二重にならない", async ({ page }) => {
+test("応答だけが失われても、止まった事を一覧から伝える", async ({ page }) => {
   await page.goto("/#/settings");
   await expect(panel(page).getByTestId("pause-none")).toBeVisible();
   let lose = true;
@@ -188,10 +188,9 @@ test("応答だけが失われて押し直しても、停止は二重になら�
   });
   await panel(page).getByRole("checkbox", { name: "PC のブラウザ履歴" }).check();
   const stop = panel(page).getByRole("button", { name: "止める", exact: true });
+  // 応答は失われたが、読み直した一覧に載っているので「止めた」と言う（失敗と言って押し直させない）
   await stop.click();
-  await expect(panel(page).getByRole("status")).toContainText("操作に失敗しました");
-  await stop.click();
-  await expect(panel(page).getByRole("status")).toContainText("まで止めました");
+  await expect(panel(page).getByRole("status")).toContainText("まで止めました: PC のブラウザ履歴");
   await expect(panel(page).getByTestId("pause-open").getByRole("listitem")).toHaveCount(1);
 });
 

@@ -40,6 +40,12 @@ const START_GRACE: Duration = Duration::minutes(1);
 /// 携帯がアプリ利用の読み取りで時計のずれを諦める幅（`USAGE_CLOCK_SKEW_TOLERANCE_MS`）と同じ 1 時間。
 const DEVICE_CLOCK_TOLERANCE: Duration = Duration::hours(1);
 
+/// この機能ができた日。これより前に「止めた」と名乗る端末は、時計が壊れている（送る時には直っていても、押した時に
+/// 工場出荷の日付へ戻っていた）。受けると、過去の記録が全部隠れる。
+fn feature_since() -> DateTime<Utc> {
+    DateTime::from_timestamp(1_798_297_200, 0).unwrap_or(DateTime::UNIX_EPOCH) // 2026-12-27 00:00（日本）
+}
+
 type Failed = (StatusCode, String);
 /// `[始まり, 終わり)`。
 pub type Interval = (DateTime<Utc>, DateTime<Utc>);
@@ -235,9 +241,11 @@ pub(crate) async fn covers(conn: &mut PgConnection, req: &IngestRequest) -> sqlx
         .execute(&mut *conn)
         .await?;
     sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM core.coverage_span
-                         WHERE user_id = $1 AND logical_source = $2 AND kind = 'stopped' AND note = $3
-                           AND core.pause_hits($2, $4, $5, $6, started_at, ended_at))",
+        // 過ぎた停止は貯まり続けるので、先に外枠で絞る（1 件ごとに全部の停止へ関数を当てない）
+        "SELECT EXISTS (SELECT 1 FROM core.pause_box($2, $4, $5, $6) b
+                          JOIN core.coverage_span c ON c.started_at < b.hi AND c.ended_at > b.lo
+                         WHERE c.user_id = $1 AND c.logical_source = $2 AND c.kind = 'stopped' AND c.note = $3
+                           AND core.pause_hits($2, $4, $5, $6, c.started_at, c.ended_at))",
     )
     .bind(req.user_id)
     .bind(&req.logical_source)
@@ -426,6 +434,18 @@ pub(crate) async fn resync_all(conn: &mut PgConnection) -> sqlx::Result<()> {
 const OPEN_CAUSE: &str =
     "d.action = 'erase' AND d.seq = (SELECT max(l.seq) FROM core.deletion_ledger l
       WHERE l.event_id = d.event_id AND l.cause_event_id = d.cause_event_id)";
+/// 記録 `{event}` に、まだ開いている原因が無いか。
+///
+/// **`NOT EXISTS` で書かない。** 結合に組み替えられ、台帳をまとめて書いた直後（統計がまだ無い）は件数の 2 乗の総当たりになる
+/// （3 万件で 60 秒を超えた）。`DISTINCT ON` を持つ問い合わせの値は組み替えられず、1 件ごとに索引で引く。
+fn no_open_cause(event: &str, only: &str) -> String {
+    format!(
+        "(SELECT count(*) FROM (
+             SELECT DISTINCT ON (d.cause_event_id) d.action FROM core.deletion_ledger d
+              WHERE d.event_id = {event} {only} ORDER BY d.cause_event_id, d.seq DESC) latest
+           WHERE latest.action = 'erase') = 0"
+    )
+}
 /// 停止を原因とする行か（`$1` は利用者）。
 const BY_PAUSE: &str =
     "d.cause_event_id IN (SELECT pause_id FROM core.pause_op WHERE user_id = $1 AND action = 'start')";
@@ -449,6 +469,8 @@ async fn reconcile(
         .await?;
     crate::withhold::lock_user(tx, user).await?;
 
+    let untouched = no_open_cause("e.id", &format!("AND {BY_PAUSE}"));
+    let free = no_open_cause("x.id", "");
     let mut days = BTreeSet::new();
     let mut hidden = 0;
     for (source, s, e) in added {
@@ -468,8 +490,7 @@ async fn reconcile(
                   WHERE e.user_id = $1 AND e.logical_source = $2 AND e.origin = 'collected' AND e.raw <> ''
                     AND {near}
                     AND core.pause_hits(e.logical_source, e.event_time, e.end_time, e.payload, $3, $4)
-                    AND NOT EXISTS (SELECT 1 FROM core.deletion_ledger d
-                                     WHERE d.event_id = e.id AND {BY_PAUSE} AND {OPEN_CAUSE})
+                    AND {untouched}
                   ORDER BY e.id FOR UPDATE),
              upd AS (
                  UPDATE core.event x SET deleted_at = now(), deleted_by = '{HIDDEN_BY}'
@@ -499,33 +520,42 @@ async fn reconcile(
             hidden += if was_visible { n } else { 0 };
         }
     }
-    let back: Vec<(NaiveDate, i64)> = sqlx::query_as(&format!(
-        "WITH gone AS MATERIALIZED (
-             SELECT e.id, e.logical_source, e.event_time, d.cause_event_id, d.mark
-               FROM core.deletion_ledger d JOIN core.event e ON e.id = d.event_id AND e.user_id = $1
-              WHERE {BY_PAUSE} AND {OPEN_CAUSE} AND e.raw <> ''
-                AND NOT EXISTS (SELECT 1 FROM core.coverage_span s
-                                 WHERE s.user_id = $1 AND s.logical_source = e.logical_source
-                                   AND s.kind = 'stopped' AND s.note = $2
-                                   AND core.pause_hits(e.logical_source, e.event_time, e.end_time, e.payload,
-                                                       s.started_at, s.ended_at))),
-         led AS (
-             INSERT INTO core.deletion_ledger
-               (event_id, user_id, logical_source, action, cause_event_id, mark, server_version)
-             SELECT id, $1, logical_source, 'restore', cause_event_id, mark, $3 FROM gone),
-         upd AS (
-             UPDATE core.event x SET deleted_at = NULL, deleted_by = NULL
-              WHERE x.id IN (SELECT id FROM gone) AND x.deleted_at IS NOT NULL
-                AND NOT EXISTS (SELECT 1 FROM core.deletion_ledger d
-                                 WHERE d.event_id = x.id AND {OPEN_CAUSE}
-                                   AND NOT EXISTS (SELECT 1 FROM gone g
-                                                    WHERE g.id = d.event_id AND g.cause_event_id = d.cause_event_id))
-             RETURNING x.event_time)
-         SELECT (event_time AT TIME ZONE '{DAY_TZ}')::date, count(*) FROM upd GROUP BY 1"
+    // 文を 2 つに分ける: 先に停止を原因とする行を閉じ、次の文で「開いた原因が残っていない記録」を戻す。
+    // 1 つの文にすると、閉じた分がまだ見えないので突き合わせが要り、件数の 2 乗で遅くなる
+    let closed: Vec<Uuid> = sqlx::query_scalar(&format!(
+        "WITH latest AS MATERIALIZED (
+             SELECT DISTINCT ON (d.event_id, d.cause_event_id) d.event_id, d.cause_event_id, d.action, d.mark
+               FROM core.deletion_ledger d WHERE {BY_PAUSE}
+              ORDER BY d.event_id, d.cause_event_id, d.seq DESC)
+         INSERT INTO core.deletion_ledger
+           (event_id, user_id, logical_source, action, cause_event_id, mark, server_version)
+         SELECT e.id, $1, e.logical_source, 'restore', l.cause_event_id, l.mark, $3
+           FROM latest l
+          -- OFFSET 0: 結合に組み替えさせず、1 件ごとに主キーで引く（上の `no_open_cause` と同じ理由）
+          CROSS JOIN LATERAL (SELECT id, logical_source, event_time, end_time, payload, raw FROM core.event
+                               WHERE id = l.event_id AND user_id = $1 OFFSET 0) e
+          WHERE l.action = 'erase' AND e.raw <> ''
+            AND NOT EXISTS (SELECT 1 FROM core.coverage_span s
+                             WHERE s.user_id = $1 AND s.logical_source = e.logical_source
+                               AND s.kind = 'stopped' AND s.note = $2
+                               AND core.pause_hits(e.logical_source, e.event_time, e.end_time, e.payload,
+                                                   s.started_at, s.ended_at))
+         RETURNING event_id"
     ))
     .bind(user)
     .bind(SPAN_NOTE)
     .bind(crate::BUILD_STAMP)
+    .fetch_all(&mut **tx)
+    .await?;
+    let back: Vec<(NaiveDate, i64)> = sqlx::query_as(&format!(
+        "WITH upd AS (
+             UPDATE core.event x SET deleted_at = NULL, deleted_by = NULL
+              WHERE x.id = ANY($1) AND x.deleted_at IS NOT NULL
+                AND {free}
+             RETURNING x.event_time)
+         SELECT (event_time AT TIME ZONE '{DAY_TZ}')::date, count(*) FROM upd GROUP BY 1"
+    ))
+    .bind(&closed)
     .fetch_all(&mut **tx)
     .await?;
     let restored = back.iter().map(|(_, n)| n).sum();
@@ -553,8 +583,8 @@ pub(crate) async fn release_moved(
     .await?;
     sqlx::query(&format!(
         "UPDATE core.event e SET deleted_at = NULL, deleted_by = NULL
-          WHERE e.id = $1 AND e.deleted_by = '{HIDDEN_BY}'
-            AND NOT EXISTS (SELECT 1 FROM core.deletion_ledger d WHERE d.event_id = e.id AND {OPEN_CAUSE})"
+          WHERE e.id = $1 AND e.deleted_by = '{HIDDEN_BY}' AND {}",
+        no_open_cause("e.id", "")
     ))
     .bind(event)
     .execute(conn)
@@ -610,7 +640,7 @@ pub enum PauseError {
     PastStart,
     /// 端末の操作に、操作した時刻・送った時刻・端末の識別子のどれかが無い
     MissingDevice,
-    /// 端末の時計が、サーバの時計と 1 時間を超えてずれている
+    /// 端末の時計が、サーバの時計と 1 時間を超えてずれている。または、操作した時刻がありえない
     ClockSkew,
     /// その停止が無い
     UnknownPause,
@@ -666,7 +696,10 @@ fn check(req: &PauseOpRequest, via: Writer, now: DateTime<Utc>) -> Result<Checke
         }
         let sent = req.sent_at.ok_or(PauseError::MissingDevice)?;
         let at = micros(req.at.ok_or(PauseError::MissingDevice)?);
-        if (sent - now).abs() > DEVICE_CLOCK_TOLERANCE || at > sent + START_GRACE {
+        if (sent - now).abs() > DEVICE_CLOCK_TOLERANCE
+            || at > sent + START_GRACE
+            || at < feature_since()
+        {
             return Err(PauseError::ClockSkew);
         }
         at
@@ -808,8 +841,8 @@ async fn op_one(app: &App, req: &PauseOpRequest, via: Writer) -> Result<PauseOpR
                 .fetch_one(&mut *tx)
                 .await
                 .map_err(db)?;
-        if let Some(latest) = latest.filter(|l| *l >= checked.at) {
-            checked.at = latest + Duration::microseconds(1);
+        if let Some(latest) = latest.filter(|l| *l > checked.at) {
+            checked.at = latest; // 同じ時刻は受けた順（`seq`）で後になる
         }
     }
 
@@ -908,7 +941,14 @@ pub async fn pauses_post(
                 refused(sent_id, PauseError::ContractUnsupported)
             }
             None => match serde_json::from_value::<PauseOpRequest>(item.clone()) {
-                Ok(req) => op_one(&app, &req, via).await?,
+                // 携帯が待ちきれずに切っても最後まで走らせる（巻き戻ると、送り直しがまた同じ所で切れて、いつまでも伝わらない）
+                Ok(req) => {
+                    let app = app.clone();
+                    crate::web_session::run_through("pause.op", async move {
+                        op_one(&app, &req, via).await
+                    })
+                    .await??
+                }
                 Err(_) => refused(sent_id, PauseError::Malformed),
             },
         });

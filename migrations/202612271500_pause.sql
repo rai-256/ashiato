@@ -55,6 +55,19 @@ CREATE TABLE IF NOT EXISTS core.pause_skipped_original (
 --   アプリ利用の集計: event_time は箱の終わり。日ごとの箱は一部でもかかれば当たる。週・月・年の箱は、最後に使った時刻などが
 --     止めた時間の中のときだけ当たる（かかるだけで捨てると、数時間の停止で 1 年ぶんの集計が消える）
 --   PC のウィンドウの、中身の無い幅（離席・停止・除外）: 止めた時間の後まで続くものは当たらない（後ろの時間の事情が消えるので）
+-- 記録が占める時間の外枠 [lo, hi)。当たる停止は必ずこれに重なる（取り込みは、これで停止を索引で絞ってから当たりを見る）。
+CREATE OR REPLACE FUNCTION core.pause_box(
+  src text, at timestamptz, until timestamptz, body jsonb, OUT lo timestamptz, OUT hi timestamptz
+) AS $fn$
+  SELECT
+    CASE WHEN src = 'c01-app-usage-rollup' THEN least(at, core.try_timestamptz(body->>'begin')) ELSE at END,
+    CASE WHEN src IN ('c03-timeline-visit', 'c03-timeline-move', 'c03-legacy-visit', 'c03-legacy-activity') THEN greatest(
+           at + interval '1 microsecond', until,
+           CASE WHEN body->>'end_time' ~ '^[0-9]{1,15}$' THEN to_timestamp((body->>'end_time')::bigint / 1000.0)
+                ELSE core.try_timestamptz(body->>'end_time') END)
+         ELSE at + interval '1 microsecond' END
+$fn$ LANGUAGE sql STABLE;
+
 CREATE OR REPLACE FUNCTION core.pause_hits(
   src text, at timestamptz, until timestamptz, body jsonb, s timestamptz, e timestamptz
 ) RETURNS boolean AS $fn$
@@ -62,15 +75,12 @@ CREATE OR REPLACE FUNCTION core.pause_hits(
     WHEN (src = 'c01-app-usage' AND body->>'kind' = 'gap')
       OR (src = 'c02-window' AND body->>'kind' = 'clock-skew') THEN false
     WHEN src IN ('c03-timeline-visit', 'c03-timeline-move', 'c03-legacy-visit', 'c03-legacy-activity') THEN
-      at < e AND greatest(
-        at + interval '1 microsecond', until,
-        CASE WHEN body->>'end_time' ~ '^[0-9]{1,15}$' THEN to_timestamp((body->>'end_time')::bigint / 1000.0)
-             ELSE core.try_timestamptz(body->>'end_time') END) > s
+      at < e AND (core.pause_box(src, at, until, body)).hi > s
     WHEN src = 'c01-app-usage-rollup' AND core.try_timestamptz(body->>'begin') IS NOT NULL THEN
-      CASE WHEN body->>'granularity' IN ('weekly', 'monthly', 'yearly') THEN EXISTS (
+      core.try_timestamptz(body->>'begin') < e AND at > s
+      AND (coalesce(body->>'granularity', '') NOT IN ('weekly', 'monthly', 'yearly') OR EXISTS (
              SELECT 1 FROM unnest(ARRAY['last_used', 'last_visible', 'last_foreground_service_used']) AS k(name)
-              WHERE core.try_timestamptz(body->>k.name) >= s AND core.try_timestamptz(body->>k.name) < e)
-           ELSE core.try_timestamptz(body->>'begin') < e AND at > s END
+              WHERE core.try_timestamptz(body->>k.name) >= s AND core.try_timestamptz(body->>k.name) < e))
     WHEN src = 'c02-window' AND core.try_timestamptz(body->>'range_end') > e THEN false
     ELSE at >= s AND at < e
   END

@@ -20,9 +20,9 @@ fn t(s: &str) -> DateTime<Utc> {
     s.parse().unwrap()
 }
 
-/// 判定の「今」。日本の 2026-06-10 12:00。
+/// 判定の「今」。日本の 2027-06-10 12:00。
 fn noon() -> DateTime<Utc> {
-    t("2026-06-10T03:00:00Z")
+    t("2027-06-10T03:00:00Z")
 }
 
 fn h(hours: i64) -> Duration {
@@ -365,7 +365,7 @@ async fn only_the_chosen_kind_inside_the_span_is_kept_out() {
         .op(
             true,
             json!({"id": Uuid::new_v4(), "user_id": b.user, "pause_id": Uuid::new_v4(), "action": "start",
-                   "kinds": ["location"], "start_at": "2026-06-10T13:00:00+09:00", "end_at": "2026-06-10T16:00:00+09:00"}),
+                   "kinds": ["location"], "start_at": "2027-06-10T13:00:00+09:00", "end_at": "2027-06-10T16:00:00+09:00"}),
         )
         .await;
     assert_eq!(got["accepted"], true, "{got}");
@@ -613,7 +613,9 @@ async fn usage_rollups_are_judged_by_their_box() {
 /// 1 日の画面は、止める直前のアプリを、止めている間ずっと使っていた事にしない。
 #[tokio::test]
 async fn sleep_past_the_pause_is_kept_and_usage_stops_at_the_pause() {
-    let b = Bench::new().await;
+    // 1 日の画面は本物の「今」で切るので、過ぎた日に置く
+    let noon = || t("2026-06-10T03:00:00Z");
+    let b = Bench::new().await.at(noon());
     let before = json!({"kind": "foreground", "app_name": "Browser", "process_name": "b", "exe_path": "b", "title": "x"});
     assert!(is_stored(
         &b.ingest(b.record("c02-window", noon() - h(1), before))
@@ -903,6 +905,16 @@ async fn a_fast_phone_clock_gives_one_answer() {
         true
     );
     assert!(is_stored(&one.location(noon() + h(1)).await));
+    // 長さの無い停止の跡を残さない
+    let (_, got) = b
+        .send(
+            true,
+            Method::GET,
+            &format!("/pauses?user_id={}", b.user),
+            Value::Null,
+        )
+        .await;
+    assert_eq!(got["kinds"][0]["spans"], json!([]));
 }
 
 /// 時計が大きく戻った携帯の「今から止める」で、過去の記録が全部隠れる事は無い。
@@ -914,6 +926,9 @@ async fn a_broken_phone_clock_is_refused() {
     start["kinds"] = json!(["location"]);
     start["end_at"] = json!(noon() + h(3));
     start["sent_at"] = json!("2020-01-01T00:00:00Z");
+    assert_eq!(b.op(false, start.clone()).await["error"], "clock_skew");
+    // 送る時には時計が直っていても、押した時の時刻がありえなければ受けない
+    start["sent_at"] = json!(noon());
     assert_eq!(b.op(false, start.clone()).await["error"], "clock_skew");
     start["at"] = json!(noon() + h(5));
     start["sent_at"] = json!(noon());
@@ -1034,6 +1049,127 @@ impl Bench {
             self.restore(stay).await;
         }
     }
+}
+
+/// 滞在を本文ごと消すと、停止でも隠れていた位置の本文も消える（消す → 停止が届く → 戻す → もう一度消す の後でも）。
+#[tokio::test]
+async fn purging_a_stay_reaches_locations_hidden_by_a_pause() {
+    let b = Bench::new().await;
+    b.hour_at_one_place().await;
+    b.erase_all().await;
+    // 5 分の停止（滞在は 1 つのままで、止めた時間が滞在の中に入る）
+    let pause = Uuid::new_v4();
+    b.late(pause, "start").await;
+    b.late(pause, "resume").await;
+    b.restore_all().await;
+    b.erase_all().await;
+    let stays: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM core.event WHERE user_id = $1 AND logical_source = 's01-stay' AND deleted_by = 'user'",
+    )
+    .bind(b.user)
+    .fetch_all(&b.app.pool)
+    .await
+    .unwrap();
+    for stay in stays {
+        let uri = format!("/stays/purge/preview?stay_id={stay}&user_id={}", b.user);
+        let (_, preview) = b.send(true, Method::GET, &uri, Value::Null).await;
+        let body = json!({"stay_id": stay, "user_id": b.user, "expected": preview["counts"]});
+        let (code, got) = b.send(true, Method::POST, "/stays/purge", body).await;
+        assert_eq!(code, StatusCode::OK, "{got}");
+    }
+    let bodies: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM core.event WHERE user_id = $1 AND logical_source = 'c01-location' AND raw <> ''",
+    )
+    .bind(b.user)
+    .fetch_one(&b.app.pool)
+    .await
+    .unwrap();
+    assert_eq!(bodies, 0);
+}
+
+/// 多くの記録を隠す・戻すのも、過ぎた停止が多い時の取り込みも、数に比例を超えて遅くならない。
+/// 時間でなく「終わるか」と中身で見る（1 件ごとの突き合わせに戻ると、試験の問い合わせの上限で落ちる）。
+#[tokio::test]
+async fn hiding_and_restoring_many_records_finishes() {
+    const RECORDS: i64 = 30_000;
+    let db = testdb::isolated().await;
+    let b = Bench::with(App::for_test(db.pool().await, TOKEN)).await;
+    sqlx::query(
+        "INSERT INTO core.event (id, user_id, logical_source, device_id, origin, event_time, tz_offset_min, tz_id,
+                                 schema_version, content_hash, raw, payload)
+         SELECT gen_random_uuid(), $1, 'c02-window', 'd', 'collected', $2 + i * interval '1 second', 540, 'Asia/Tokyo',
+                1, i::text, '{}', '{\"kind\":\"foreground\"}' FROM generate_series(1, $3) i",
+    )
+    .bind(b.user)
+    .bind(noon())
+    .bind(RECORDS)
+    .execute(&b.app.pool)
+    .await
+    .unwrap();
+    let late = b.at(noon() + h(10));
+    let pause = Uuid::new_v4();
+    let mut start = late.phone_op(pause, "start", noon());
+    start["kinds"] = json!(["pc_window"]);
+    start["end_at"] = json!(noon() + h(9));
+    let clock = std::time::Instant::now();
+    assert_eq!(late.op(false, start).await["accepted"], true);
+    let hide = clock.elapsed();
+    assert_eq!(late.live("c02-window").await.len(), 0);
+    let clock = std::time::Instant::now();
+    assert_eq!(
+        late.op(false, late.phone_op(pause, "resume", noon())).await["accepted"],
+        true
+    );
+    let restore = clock.elapsed();
+    assert_eq!(late.live("c02-window").await.len() as i64, RECORDS);
+    // 10 年ぶんの毎日の停止の後の、取り込みの判定 100 件
+    sqlx::query(
+        "INSERT INTO core.coverage_span (id, user_id, logical_source, kind, started_at, ended_at, note)
+         SELECT gen_random_uuid(), $1, 'c02-window', 'stopped', $2 - i * interval '1 day',
+                $2 - i * interval '1 day' + interval '8 hours', 'pause' FROM generate_series(1, 3650) i",
+    )
+    .bind(b.user)
+    .bind(noon())
+    .execute(&b.app.pool)
+    .await
+    .unwrap();
+    let req: IngestRequest = serde_json::from_value(b.record(
+        "c02-window",
+        noon() + h(1),
+        json!({"kind": "foreground"}),
+    ))
+    .unwrap();
+    let clock = std::time::Instant::now();
+    let mut tx = b.app.pool.begin().await.unwrap();
+    for _ in 0..100 {
+        assert!(!crate::pause::covers(&mut tx, &req).await.unwrap());
+    }
+    eprintln!(
+        "{RECORDS} 件: 隠す {hide:?} 戻す {restore:?} / 判定 100 件 {:?}",
+        clock.elapsed()
+    );
+}
+
+/// 当たる停止は必ず外枠に重なる（外枠で絞っても、当たりを落とさない）。
+#[tokio::test]
+async fn the_box_never_misses_a_hit() {
+    let pool = testdb::pool().await;
+    let missed: i64 = sqlx::query_scalar(
+        "WITH g AS (SELECT $1::timestamptz + n * interval '1 hour' AS t FROM generate_series(0, 6) n),
+              r AS (SELECT src, a.t AS at,
+                           jsonb_build_object('begin', x.t, 'end_time', x.t, 'range_end', x.t, 'granularity', gran,
+                                              'last_used', y.t, 'last_visible', '1970-01-01T00:00:00Z') AS body
+                      FROM g a, g x, g y,
+                           unnest(ARRAY['c03-timeline-visit','c01-app-usage-rollup','c02-window','c01-location']) src,
+                           unnest(ARRAY['daily','yearly']) gran)
+         SELECT count(*) FROM r CROSS JOIN LATERAL core.pause_box(src, at, NULL, body) b, g s, g e
+          WHERE s.t < e.t AND core.pause_hits(src, at, NULL, body, s.t, e.t) AND NOT (s.t < b.hi AND e.t > b.lo)",
+    )
+    .bind(noon())
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(missed, 0);
 }
 
 /// 隠した記録に、止めた時間の外へ動く更新が届いたら、更新を当てて見えるようにする（受理と答えて捨てない）。
@@ -1305,29 +1441,29 @@ async fn coverage_shows_partial_and_full_stops() {
         .unwrap();
     assert!(is_stored(&b.location(noon()).await));
     // 6/10 22:30:30 〜 6/12 0:00（日本時間）を、途中でつないだ 2 つの停止で覆う
-    let from = t("2026-06-10T13:30:30Z");
-    let mid = t("2026-06-11T03:00:00Z");
+    let from = t("2027-06-10T13:30:30Z");
+    let mid = t("2027-06-11T03:00:00Z");
     b.stop(&["location"], Some(from), mid).await;
-    b.stop(&["location"], Some(mid), t("2026-06-11T15:00:00Z"))
+    b.stop(&["location"], Some(mid), t("2027-06-11T15:00:00Z"))
         .await;
-    let first = b.cell("c01-location", "2026-06-10").await;
+    let first = b.cell("c01-location", "2027-06-10").await;
     assert_eq!(first["state"], "recorded");
     assert_eq!(
         first["stopped_ranges"],
         json!([{"from": "22:30", "to": "24:00"}])
     );
-    let full = b.cell("c01-location", "2026-06-11").await;
+    let full = b.cell("c01-location", "2027-06-11").await;
     assert_eq!(full["state"], "stopped");
     assert_eq!(
         full["stopped_ranges"],
         json!([{"from": "00:00", "to": "24:00"}])
     );
     assert_eq!(
-        b.cell("c01-location", "2026-06-12").await["stopped_ranges"],
+        b.cell("c01-location", "2027-06-12").await["stopped_ranges"],
         json!([])
     );
     assert_eq!(
-        b.cell("c02-window", "2026-06-11").await["stopped_ranges"],
+        b.cell("c02-window", "2027-06-11").await["stopped_ranges"],
         json!([])
     );
 }

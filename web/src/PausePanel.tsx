@@ -29,7 +29,7 @@ export function PausePanel({ colors: c }: { colors: SchemeColors }): React.React
   const { open, failed, reload } = usePauses();
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  /** 届いたか分からないまま終わった操作。同じ操作を押し直したら、同じ番号で送る */
+  /** 応答も一覧も読めず、届いたか分からないままの「止める」。押し直しでは同じ番号で送る（停止を二重にしない） */
   const unanswered = useRef<{ key: string; pauseId: string; id: string; op: PauseOp } | null>(null);
 
   const send: Send = async (key, op, pauseId, done) => {
@@ -38,13 +38,23 @@ export function PausePanel({ colors: c }: { colors: SchemeColors }): React.React
     const again = unanswered.current?.key === key ? unanswered.current : null;
     const call = again ?? { key, pauseId: pauseId ?? crypto.randomUUID(), id: crypto.randomUUID(), op };
     const { error, answered } = await sendPauseOp(call.op, call.pauseId, call.id);
-    unanswered.current = answered ? null : call;
-    const now = await reload();
     const kinds = open?.find((p) => p.pause_id === call.pauseId)?.kinds ?? [];
-    const still = op.action === "resume" && now !== null ? activeKinds(now).filter((k) => kinds.includes(k)) : [];
-    setNotice(error ?? (still.length === 0 ? done : m.stillStopped(done, kindNames(still))));
+    const now = await reload();
+    unanswered.current = answered || now !== null ? null : call;
+    // 「止める」は、応答ではなく読み直した一覧で決着させる（届いていたのに応答だけ失われた・押し直した時にはもう終わっていた）
+    const made = now?.find((p) => p.pause_id === call.pauseId);
+    let text = error ?? done;
+    if (op.action === "start" && now !== null) {
+      if (made !== undefined) text = startedText(made);
+      else if (error === null) text = m.refused.already_ended ?? m.failed;
+    }
+    if (op.action === "resume" && error === null && now !== null) {
+      const still = activeKinds(now).filter((k) => kinds.includes(k));
+      if (still.length > 0) text = m.stillStopped(done, kindNames(still));
+    }
+    setNotice(text);
     setBusy(false);
-    return error === null;
+    return error === null || made !== undefined;
   };
 
   return (
@@ -71,6 +81,12 @@ export function PausePanel({ colors: c }: { colors: SchemeColors }): React.React
       <p role="status" data-testid="pause-notice" style={{ margin: "8px 0 0", minHeight: "1.4em" }}>{notice}</p>
     </section>
   );
+}
+
+/** 止めた後の知らせ。時刻はサーバが受けた値から出す。 */
+function startedText(p: OpenPause): string {
+  const end = momentText(p.end_at, true);
+  return p.state === "active" ? m.started(kindNames(p.kinds), end) : m.reserved(kindNames(p.kinds), momentText(p.start_at), end);
 }
 
 /** `key` は「同じ操作の押し直し」を見分ける。`pauseId` が `null` なら新しい停止 */
