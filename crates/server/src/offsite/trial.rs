@@ -41,6 +41,8 @@ const SPACE_POLL: Duration = Duration::from_secs(5);
 /// 消せなかったときに試し直す回数と間（Windows は、終わった直後の子がファイルを握っていることがある）。
 const REMOVE_TRIES: u32 = 25;
 const REMOVE_WAIT: Duration = Duration::from_millis(200);
+/// 起動の後の片付けで消せなかったとき、次に試すまでの間。
+const CLEAN_RETRY: Duration = Duration::from_secs(2);
 
 /// 一時の場所で開くときの DB の設定。写しに入っていた設定は使わない。
 const TRIAL_CONF: &str = "# 戻せるかの試しのための設定。写しに入っていた設定は使わない\n\
@@ -336,8 +338,8 @@ fn clean(state_root: &Path) -> bool {
 }
 
 /// 起動の後に、前の試しの残りを片付ける。途中で止まっていた試しは「サーバが止まった」と残す。
-fn recover(state_root: &Path, now: DateTime<Utc>) {
-    clean(state_root);
+/// サーバだけが落とされたときは、取り残された restic が終わるまで書き続けて消せないことがあるので、消えるまで試す。
+fn recover(state_root: &Path, now: DateTime<Utc>, stopped: impl Fn() -> bool) {
     let mut record = read(state_root);
     if record.running.take().is_some() {
         record.last_failure = Some(failure(now, TrialFailureReason::Interrupted));
@@ -349,6 +351,9 @@ fn recover(state_root: &Path, now: DateTime<Utc>) {
             );
         }
     }
+    while !clean(state_root) && !stopped() {
+        std::thread::sleep(CLEAN_RETRY);
+    }
 }
 
 /// 起動の後の片付けを裏で起こす。終わるまで新しい試しは受けない。
@@ -357,8 +362,9 @@ pub fn spawn_recovery(gate: &TrialGate, config: &BackupConfig, now: DateTime<Utc
         return;
     };
     let state_root = config.offsite.state_dir.clone();
+    let stop = config.stop;
     drop(tokio::task::spawn_blocking(move || {
-        recover(&state_root, now);
+        recover(&state_root, now, || stop.is_requested());
         drop(permit);
     }));
 }

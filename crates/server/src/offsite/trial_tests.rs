@@ -656,6 +656,15 @@ async fn restore_trial_runs_alone_and_does_not_block_local_backups() {
     let (status, body) = press(&app, TYPED).await;
     assert_eq!(status, StatusCode::CONFLICT);
     assert!(body.contains("busy"));
+    let cookie = cookie(&app).await;
+    let uri = "/backup/offsite/send-now";
+    let (status, body) = send(&app, "POST", uri, Some(&cookie), "{}".into()).await;
+    assert_eq!(
+        status,
+        StatusCode::CONFLICT,
+        "試しの間の送りは待たせずに断る"
+    );
+    assert!(body.contains("busy"));
     // 拠点内の回は、試しの間も取れる
     trial.site.set_now(jst("2026-12-01T11:00:00"));
     crate::backup::run::run_once(
@@ -668,7 +677,6 @@ async fn restore_trial_runs_alone_and_does_not_block_local_backups() {
     .unwrap();
 
     // 取りやめると、子を止めて一時の場所を消す
-    let cookie = cookie(&app).await;
     let (status, _) = send(&app, "DELETE", TRIAL, Some(&cookie), String::new()).await;
     assert_eq!(status, StatusCode::ACCEPTED);
     wait("取りやめが終わらない", || {
