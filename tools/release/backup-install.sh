@@ -4,6 +4,7 @@
 # CI の job install-windows）。別のドライブは VHD で作る（`subst` は権限が元のドライブのものになる）。
 #
 #   tools/release/backup-install.sh <配る zip> <試験の旧 zip> <試験の新 zip>
+#   tools/release/backup-install.sh --leave-offsite-key <試験の zip>   拠点外の鍵だけが残った PC にする
 #   tools/release/backup-install.sh --self-test   偽の道具で確かめの論理だけを試す（Linux）
 #   tools/release/backup-install.sh --list        Scenario の名前
 #
@@ -17,7 +18,7 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # 試験の zip の公開鍵と署名ファイル（ST64 D8。正式版の系統の入った PC へ入れ直す回はラベルの守りを通る）
 . "$root/tools/release/test-label-env.sh"
 trap 'rc_err=$?; [[ $- != *e* ]] || ng_report "予期しない失敗（行 $LINENO・rc=$rc_err）: $BASH_COMMAND"' ERR
-usage() { echo "使い方: $0 <配る zip> <試験の旧 zip> <試験の新 zip> | --self-test | --list" >&2; exit 2; }
+usage() { echo "使い方: $0 <配る zip> <試験の旧 zip> <試験の新 zip> | --leave-offsite-key <試験の zip> | --self-test | --list" >&2; exit 2; }
 
 scenario_names=(
   '初めてのインストールで、変更の要約が有効になる'
@@ -1418,6 +1419,24 @@ run_windows_check() {
   echo 'OK: バックアップの実地の確かめ'
 }
 
+# 本物のインストーラとサーバに拠点外の鍵を持たせてから消し、鍵だけが資格情報ストアに残った PC にする
+# （install-check.sh の拠点外の段の後と同じ形。CI の install-windows-update-apply が更新の試験の前に走らせる）
+leave_offsite_key() {
+  [[ "$(uname -s)" == MINGW* || "$(uname -s)" == MSYS* ]] || die '実地の確かめは Windows（Git Bash）でだけ走る'
+  export MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' PYTHONUTF8=1 PYTHONIOENCODING=utf-8
+  [[ -f "$1" && "$1" == *package-windows-test* ]] || die "試験の zip が無い: $1"
+  WORK="$(mktemp -d "${TMPDIR:-/tmp}/ashiato-offsite-key.XXXXXX")"
+  trap 'rm -rf "$WORK"' EXIT
+  ng_inputs
+  clean_machine
+  unpack "$1" new
+  must_setup '鍵を残すためのインストール' "$WORK/install.out" install
+  wait_healthz
+  make_offsite_key "$WORK/key.out"
+  clean_machine
+  echo 'OK: 拠点外の鍵だけを残した'
+}
+
 # ---------------------------------------------------------------------------
 # 自己試験（偽の道具と値。Scenario の印は出さない）
 # ---------------------------------------------------------------------------
@@ -1640,5 +1659,6 @@ EOF
 
 [[ "${1:-}" == --list && $# == 1 ]] && { list_scenarios; exit 0; }
 [[ "${1:-}" == --self-test && $# == 1 ]] && { self_test; exit 0; }
+[[ "${1:-}" == --leave-offsite-key && $# == 2 ]] && { leave_offsite_key "$2"; exit 0; }
 [[ $# == 3 ]] || usage
 run_windows_check "$@"
