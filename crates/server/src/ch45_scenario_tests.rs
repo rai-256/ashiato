@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use tower::ServiceExt as _;
 
 use crate::satellite_authn_tests::{seed_credential, seed_satellite};
-use crate::st55_tests::{env_lock, EnvRestore};
+use crate::st55_tests::EnvRestore;
 use crate::{router, testdb, App};
 
 const TOKEN: &str = "test-token-0123456789abcdef";
@@ -25,7 +25,6 @@ const ENV_KEYS: &[&str] = &[
     "ASHIATO_SERVICE_MODE",
     "ASHIATO_SETTINGS_PATH",
     "ASHIATO_STATE_DIR",
-    "DATABASE_URL",
     "ASHIATO_BACKUP_DIR",
     "ASHIATO_BACKUP_TEST_DRIVES",
     "ASHIATO_BACKUP_TEST_ACL",
@@ -34,7 +33,6 @@ const ENV_KEYS: &[&str] = &[
 /// 配った形のサーバの置き場（`<状態>\settings\server.json` と `<状態>\backups\…`）。
 /// 環境の鍵を持つ間だけ使う（設定の口はプロセスの環境から設定のファイルを探す）。
 struct Site {
-    _lock: std::sync::MutexGuard<'static, ()>,
     _env: EnvRestore,
     dir: tempfile::TempDir,
     pool: sqlx::PgPool,
@@ -59,15 +57,12 @@ impl Site {
     }
 
     async fn bare() -> Self {
-        let lock = env_lock();
-        let env = EnvRestore::save(ENV_KEYS);
+        let env = EnvRestore::locked(ENV_KEYS);
         for key in ENV_KEYS {
             std::env::remove_var(key);
         }
         let pool = testdb::pool().await;
-        std::env::set_var("DATABASE_URL", testdb::url());
         Self {
-            _lock: lock,
             _env: env,
             dir: tempfile::tempdir().unwrap(),
             pool,
@@ -118,6 +113,8 @@ impl Site {
     /// サーバを起こす（設定はプロセスの環境と設定のファイルから読む。`main` と同じ組み立て）。
     fn boot(&self) -> App {
         let mut values: BTreeMap<String, String> = std::env::vars().collect();
+        // 環境は書き換えない（並んで走る試験の、アプリの役割の接続が所有者になる）
+        values.insert("DATABASE_URL".to_owned(), testdb::url());
         if let Some(path) = std::env::var_os("ASHIATO_SETTINGS_PATH") {
             values.extend(crate::service::load_settings(Path::new(&path)).unwrap().0);
         }
