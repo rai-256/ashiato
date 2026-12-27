@@ -27,11 +27,11 @@ impl NowGate {
     }
 }
 
-fn error(status: StatusCode, reason: &'static str) -> Response {
+pub(crate) fn error(status: StatusCode, reason: &'static str) -> Response {
     (status, Json(json!({"error": reason}))).into_response()
 }
 
-fn accepts_json_content_type(headers: &HeaderMap) -> bool {
+pub(crate) fn accepts_json_content_type(headers: &HeaderMap) -> bool {
     headers
         .get(axum::http::header::CONTENT_TYPE)
         .and_then(|value| value.to_str().ok())

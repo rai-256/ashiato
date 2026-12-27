@@ -46,7 +46,7 @@ use crate::update_status::read_bounded;
 
 /// 写しを取る役割（D25（仮））。
 const ROLE: &str = "ashiato_backup";
-const DB_SUBDIR: &str = "db";
+pub(crate) const DB_SUBDIR: &str = "db";
 /// DB の写しの目録（`pg_basebackup` が書く）。
 const DB_MANIFEST: &str = "backup_manifest";
 /// 組の目録。これがある組だけが取れた回。
@@ -156,6 +156,10 @@ pub struct BackupConfig {
     password: Option<String>,
     pub pg_basebackup: PathBuf,
     pub pg_verifybackup: PathBuf,
+    /// 戻せるかの試しで、取り出した DB を 1 人用の形で開く。
+    pub pg_postgres: PathBuf,
+    /// 記録の入っているデータベースの名前。
+    pub database: String,
     pub media_dir: Option<PathBuf>,
     pub archive_copy_dir: Option<PathBuf>,
     pub local_encryption: Option<EncryptionKey>,
@@ -346,6 +350,8 @@ impl BackupConfig {
             password: get("ASHIATO_BACKUP_ROLE_PASSWORD"),
             pg_basebackup: tool("PG_BASEBACKUP", "pg_basebackup"),
             pg_verifybackup: tool("PG_VERIFYBACKUP", "pg_verifybackup"),
+            pg_postgres: tool("PG_POSTGRES", "postgres"),
+            database: target.database,
             media_dir,
             archive_copy_dir: Some(copies).filter(|dir| !dir.as_os_str().is_empty()),
             local_encryption,

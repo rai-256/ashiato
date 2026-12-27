@@ -4,6 +4,8 @@ use chrono::{DateTime, Local, Utc};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::{error::Error, fmt};
 
 use anyhow::{Context, Result};
@@ -25,7 +27,7 @@ const QUICK_LIMIT: std::time::Duration = std::time::Duration::from_secs(30 * 60)
 /// 量に比例する restic（`backup`・`check --read-data-subset`・`prune`）の時間の上限。区切りは 2 GiB で、
 /// 昼の上限（既定 1024 KiB/s）でも 1 時間ほど、全体のスナップショットは組を読み直すだけ。1 日で終わらない回は
 /// 止まったとみなす（次の日の回と重ねない）。
-const LONG_LIMIT: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
+pub(super) const LONG_LIMIT: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
 
 /// 操作の時間の上限（試験の組み立てでは差し込みで短くできる）。
 fn limit_for(base: std::time::Duration) -> std::time::Duration {
@@ -118,7 +120,11 @@ impl ResticFailure {
             || text.contains("authentication")
         {
             Self::AuthFailed
-        } else if text.contains("507") || text.contains("no space") || text.contains("quota") {
+        } else if text.contains("507")
+            || text.contains("no space")
+            || text.contains("not enough space")
+            || text.contains("quota")
+        {
             Self::NoSpace
         } else if text.contains("connection")
             || text.contains("connect")
@@ -177,26 +183,29 @@ impl Drop for PathListFile {
 /// 上限を越えたら子を打ち切って `TimedOut` を返す（止まった restic を待ち続けない。review R108）。
 /// 知らせは呼び手から受け取り、プロセス全体の旗を直に読まない（同じ試験の binary で別の試験が立てた旗で
 /// 打ち切られない。review R100）。
-fn output_until_stopped(
+/// `input` は子の標準入力へ書いて閉じる（無ければ空）。
+pub(super) fn output_until(
     command: &mut crate::spawn::ChildCommand,
-    stop: &StopSignal,
-    limit: std::time::Duration,
-) -> std::io::Result<std::process::Output> {
-    output_until(command, || stop.is_requested(), limit_for(limit))
-}
-
-fn output_until(
-    command: &mut crate::spawn::ChildCommand,
+    input: Option<&[u8]>,
     stopped: impl Fn() -> bool,
     limit: std::time::Duration,
 ) -> std::io::Result<std::process::Output> {
     let started = std::time::Instant::now();
     use std::io::Read as _;
     command
-        .stdin(Stdio::null())
+        .stdin(if input.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let mut child = command.spawn()?;
+    if let (Some(input), Some(mut stdin)) = (input, child.stdin.take()) {
+        use std::io::Write as _;
+        // 先に終わった子には書けない。終わり方は下の待ちが見る
+        let _ = stdin.write_all(input);
+    }
     let read_all = |pipe: Option<Box<dyn std::io::Read + Send>>| {
         std::thread::spawn(move || {
             let mut bytes = Vec::new();
@@ -278,6 +287,8 @@ pub struct Restic {
     rest_password: String,
     key: OffsiteKey,
     stop: &'static StopSignal,
+    /// 本人が取りやめたら立つ旗（戻せるかの試しだけが持つ）。
+    cancel: Option<Arc<AtomicBool>>,
 }
 
 impl fmt::Debug for Restic {
@@ -308,7 +319,86 @@ impl Restic {
             rest_password: rest_password.to_owned(),
             key: key.clone(),
             stop,
+            cancel: None,
         }
+    }
+
+    /// `cancel` が立っても打ち切る実行器にする。
+    pub(super) fn with_cancel(self, cancel: Arc<AtomicBool>) -> Self {
+        Self {
+            cancel: Some(cancel),
+            ..self
+        }
+    }
+
+    fn stopped(&self) -> bool {
+        self.stop.is_requested()
+            || self
+                .cancel
+                .as_ref()
+                .is_some_and(|cancel| cancel.load(Ordering::SeqCst))
+    }
+
+    fn wait(
+        &self,
+        command: &mut crate::spawn::ChildCommand,
+        limit: std::time::Duration,
+    ) -> std::io::Result<std::process::Output> {
+        output_until(command, None, || self.stopped(), limit_for(limit))
+    }
+
+    /// 写しを取り出したときの大きさ（戻せるかの試しが、空きと比べる）。
+    pub(super) fn restore_size(&self, snapshot: &str) -> Result<u64> {
+        let mut command = self.command()?;
+        command.args(["stats", "--mode", "restore-size", "--no-lock", snapshot]);
+        let output = self.finished(&mut command, QUICK_LIMIT, || false)?;
+        serde_json::from_slice::<serde_json::Value>(&output.stdout)
+            .ok()
+            .and_then(|value| value.get("total_size")?.as_u64())
+            .ok_or_else(|| anyhow::Error::new(ResticError(ResticFailure::VerifyFailed)))
+    }
+
+    /// 写しを `target` へ取り出し、書いた中身を保管庫と照らす。保管庫には何も書かない（`--no-lock`）。
+    pub(super) fn restore(
+        &self,
+        snapshot: &str,
+        target: &Path,
+        give_up: impl Fn() -> bool,
+    ) -> Result<()> {
+        let mut command = self.command()?;
+        command
+            .args(["restore", snapshot, "--verify", "--no-lock", "--quiet"])
+            .arg("--target")
+            .arg(target);
+        self.finished(&mut command, LONG_LIMIT, give_up).map(|_| ())
+    }
+
+    /// 終わるまで待ち、失敗は種類だけにして返す（誤りの本文は出さない）。
+    fn finished(
+        &self,
+        command: &mut crate::spawn::ChildCommand,
+        limit: std::time::Duration,
+        give_up: impl Fn() -> bool,
+    ) -> Result<std::process::Output> {
+        let output = output_until(
+            command,
+            None,
+            || self.stopped() || give_up(),
+            limit_for(limit),
+        )
+        .map_err(|error| {
+            anyhow::Error::new(ResticError(match error.kind() {
+                std::io::ErrorKind::TimedOut => ResticFailure::Unreachable,
+                _ => ResticFailure::SendFailed,
+            }))
+        })?;
+        if !output.status.success() {
+            return Err(anyhow::Error::new(ResticError(ResticFailure::from_stderr(
+                output.status.code().unwrap_or(1),
+                &output.stderr,
+            ))));
+        }
+        Ok(output)
     }
 
     /// 残ったロックを、ほかの restic 操作より先に外す。
@@ -344,7 +434,8 @@ impl Restic {
     pub fn stats_bytes(&self) -> Result<u64> {
         let mut command = self.command()?;
         command.args(["stats", "--mode", "raw-data"]);
-        let output = output_until_stopped(&mut command, self.stop, QUICK_LIMIT)
+        let output = self
+            .wait(&mut command, QUICK_LIMIT)
             .map_err(|_| anyhow::Error::new(ResticError(ResticFailure::SendFailed)))?;
         if !output.status.success() {
             return Err(anyhow::Error::new(ResticError(ResticFailure::from_stderr(
@@ -364,7 +455,8 @@ impl Restic {
     pub fn repository_id(&self) -> Result<String> {
         let mut command = self.command()?;
         command.args(["cat", "config"]);
-        let output = output_until_stopped(&mut command, self.stop, QUICK_LIMIT)
+        let output = self
+            .wait(&mut command, QUICK_LIMIT)
             .map_err(|_| anyhow::Error::new(ResticError(ResticFailure::SendFailed)))?;
         if !output.status.success() {
             return Err(anyhow::Error::new(ResticError(ResticFailure::from_stderr(
@@ -443,7 +535,8 @@ impl Restic {
             .arg(list.path())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        let output = output_until_stopped(&mut command, self.stop, LONG_LIMIT)
+        let output = self
+            .wait(&mut command, LONG_LIMIT)
             .map_err(|_| anyhow::Error::new(ResticError(ResticFailure::SendFailed)))?;
         drop(list);
         self.finish_output(output, ResticFailure::SendFailed)
@@ -479,7 +572,7 @@ impl Restic {
         } else {
             QUICK_LIMIT
         };
-        let output = output_until_stopped(&mut command, self.stop, limit).map_err(|error| {
+        let output = self.wait(&mut command, limit).map_err(|error| {
             anyhow::Error::new(ResticError(unfinished_failure(error.kind(), failure)))
                 .context("restic を起こせない・時間の上限で打ち切った")
         })?;
@@ -670,6 +763,7 @@ mod tests {
         let started = std::time::Instant::now();
         let error = super::output_until(
             &mut command,
+            None,
             || polls.fetch_add(1, Ordering::SeqCst) >= 2,
             LONG_LIMIT,
         )
@@ -687,7 +781,7 @@ mod tests {
             std::fs::set_permissions(&echo, std::fs::Permissions::from_mode(0o700)).unwrap();
         }
         let mut command = crate::spawn::command(crate::spawn::Executable::Restic, &echo).unwrap();
-        let output = super::output_until(&mut command, || false, LONG_LIMIT).unwrap();
+        let output = super::output_until(&mut command, None, || false, LONG_LIMIT).unwrap();
         assert!(output.status.success());
         assert_eq!(output.stdout, b"out\n");
         assert_eq!(output.stderr, b"err\n");
@@ -710,6 +804,7 @@ mod tests {
         let started = std::time::Instant::now();
         let error = super::output_until(
             &mut command,
+            None,
             || false,
             std::time::Duration::from_millis(300),
         )
