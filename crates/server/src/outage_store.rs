@@ -57,13 +57,14 @@ type Row = (
 /// - 引き継いだソースは、行ができた時刻を最後に生きていた時刻の下限にする
 /// - 書庫（日数を持つソース）: 読み終えた台帳で、そのソースを運んだ最後の書庫の作られた時刻（無ければ置き場で見つけた時刻）。
 ///   台帳が 1 件も無ければ記録の届いた最後の時刻。形の確認待ち・項目が 0 件の書庫は台帳の側で数えない
-pub async fn inputs<'e>(
-    db: impl sqlx::PgExecutor<'e>,
+pub async fn inputs(
+    conn: &mut sqlx::PgConnection,
     user: uuid::Uuid,
     now: DateTime<Utc>,
 ) -> Result<Vec<SourceInput>, sqlx::Error> {
     let non_obs = non_observation_sql();
     let last_archive = LAST_ARCHIVE_AT_SQL;
+    let pause_note = crate::pause::SPAN_NOTE;
     let sql = format!(
         "WITH RECURSIVE anc(name, cur) AS (
              SELECT logical_source, logical_source FROM core.source
@@ -90,7 +91,8 @@ pub async fn inputs<'e>(
                            AND (c.ended_at IS NULL OR c.ended_at > $2)) AS stopped_now,
                 (SELECT max(c.ended_at) FROM core.coverage_span c
                   WHERE c.user_id = $1 AND c.logical_source = s.logical_source
-                    AND c.kind = 'stopped' AND c.ended_at <= $2) AS last_stop_end,
+                    AND c.kind = 'stopped' AND c.ended_at <= $2
+                    AND c.note IS DISTINCT FROM '{pause_note}') AS last_stop_end,
                 greatest(
                   (SELECT e.event_time FROM core.event e
                     WHERE e.user_id = $1 AND e.logical_source = s.logical_source
@@ -127,8 +129,23 @@ pub async fn inputs<'e>(
     let rows: Vec<Row> = sqlx::query_as(&sql)
         .bind(user)
         .bind(now)
-        .fetch_all(db)
+        .fetch_all(&mut *conn)
         .await?;
+    // 種類を選んで止めた時間（始まった分だけ。これから止める時間は途切れの長さに関わらない）
+    let spans: Vec<(String, DateTime<Utc>, DateTime<Utc>)> = sqlx::query_as(
+        "SELECT logical_source, started_at, ended_at FROM core.coverage_span
+          WHERE user_id = $1 AND kind = 'stopped' AND note = $3 AND started_at < $2",
+    )
+    .bind(user)
+    .bind(now)
+    .bind(pause_note)
+    .fetch_all(conn)
+    .await?;
+    let mut pauses: std::collections::HashMap<String, Vec<crate::pause::Interval>> =
+        std::collections::HashMap::new();
+    for (source, start, end) in spans {
+        pauses.entry(source).or_default().push((start, end));
+    }
     Ok(rows
         .into_iter()
         .map(
@@ -151,6 +168,7 @@ pub async fn inputs<'e>(
                 latest_unsent_oldest_at,
             )| SourceInput {
                 kind: SourceKind::of(&logical_source, alert_after_days),
+                pauses: pauses.remove(&logical_source).unwrap_or_default(),
                 logical_source,
                 display_name,
                 expected_gap_sec,
@@ -196,7 +214,7 @@ pub async fn judge_and_record(
         .bind(user)
         .execute(&mut *tx)
         .await?;
-    let found = inputs(&mut *tx, user, now).await?;
+    let found = inputs(&mut tx, user, now).await?;
     let mut outages = judge(&found, now);
     outages.sort_by(|a, b| {
         (&a.display_name, &a.logical_source).cmp(&(&b.display_name, &b.logical_source))

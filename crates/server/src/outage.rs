@@ -70,8 +70,10 @@ pub struct SourceInput {
     pub collection_started_on: Option<NaiveDate>,
     /// いまを覆う意図的な停止があるか
     pub stopped_now: bool,
-    /// 最後に終わった意図的な停止の終わり
+    /// 最後に終わった意図的な停止の終わり（種類を選んで止めた分は `pauses` が持つ）
     pub last_stop_end: Option<DateTime<Utc>>,
+    /// 種類を選んで止めた時間（issue #612。重ならない `[始まり, 終わり)`）。途切れの長さから、止めていた分だけを引く
+    pub pauses: Vec<crate::pause::Interval>,
     /// 観測の記録の最後の時刻（出来事の時刻。未来のものは受け取った時刻）
     pub last_record_at: Option<DateTime<Utc>>,
     /// 取得できる状態の生存信号の最後の時刻（未来のものは受け取った時刻）
@@ -181,7 +183,10 @@ pub fn judge(inputs: &[SourceInput], now: DateTime<Utc>) -> Vec<Outage> {
             let limit = limit_of(s);
             let alive = last_alive(s)?;
             // 止まっているが先（D5（仮））。書庫とサーバのソースは未送信を持たないので当てない（D1）
-            let (last_alive_at, reason) = if now - alive > limit {
+            // 止めていた時間は数えない。停止の終わりから数え直す形にはしない —— 毎晩止める人では、壊れた収集アプリの
+            // 途切れがいつまでも閾値に届かず、書庫の「2 か月に 1 回」の知らせも延び続ける（issue #612）
+            let silent = now - alive - crate::pause::overlap(&s.pauses, alive, now);
+            let (last_alive_at, reason) = if silent > limit {
                 (alive, Reason::Stopped)
             } else {
                 let unsent = s
@@ -229,6 +234,7 @@ mod tests {
             retired_on: None,
             collection_started_on: NaiveDate::from_ymd_opt(2026, 1, 1),
             stopped_now: false,
+            pauses: Vec::new(),
             last_stop_end: None,
             last_record_at: None,
             last_capturable_heartbeat_at: None,

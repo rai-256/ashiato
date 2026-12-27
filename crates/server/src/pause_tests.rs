@@ -1,0 +1,1021 @@
+// SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-ashiato-play-services
+//! 収集を種類と時刻を選んで止める（issue #612）を、router を通して本物の PostgreSQL で確かめる。
+#![allow(clippy::unwrap_used)]
+
+use axum::body::Body;
+use axum::http::{header, Method, Request, StatusCode};
+use chrono::{DateTime, Duration, Utc};
+use serde_json::{json, Value};
+use tower::ServiceExt as _;
+use uuid::Uuid;
+
+use crate::pause::{kind_of, merge, overlap, replay, Action, Interval, Op, PauseKind};
+use crate::{media_tests, router, testdb, App, IngestRequest, StoreOutcome};
+
+const TOKEN: &str = "test-token-0123456789abcdef";
+/// `App::for_test` の画面の合言葉。
+const PASSWORD: &str = "test-web-password-0123456789";
+
+fn t(s: &str) -> DateTime<Utc> {
+    s.parse().unwrap()
+}
+
+/// 判定の「今」。日本の 2026-06-10 12:00。
+fn noon() -> DateTime<Utc> {
+    t("2026-06-10T03:00:00Z")
+}
+
+fn h(hours: i64) -> Duration {
+    Duration::hours(hours)
+}
+
+struct Bench {
+    app: App,
+    user: Uuid,
+    cookie: String,
+}
+
+impl Bench {
+    async fn new() -> Self {
+        Self::with(App::for_test(testdb::pool().await, TOKEN)).await
+    }
+
+    async fn with(app: App) -> Self {
+        let cookie = testdb::web_cookie(&app, PASSWORD).await;
+        Self {
+            app: app.at(noon()),
+            user: Uuid::new_v4(),
+            cookie,
+        }
+    }
+
+    /// 時計を進める。
+    fn at(&self, now: DateTime<Utc>) -> Self {
+        Self {
+            app: self.app.clone().at(now),
+            user: self.user,
+            cookie: self.cookie.clone(),
+        }
+    }
+
+    async fn send(&self, web: bool, method: Method, uri: &str, body: Value) -> (StatusCode, Value) {
+        let req = Request::builder().method(method).uri(uri);
+        let req = if web {
+            req.header(header::COOKIE, &self.cookie)
+        } else {
+            req.header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
+        };
+        let req = req
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(if body.is_null() {
+                Body::empty()
+            } else {
+                Body::from(body.to_string())
+            })
+            .unwrap();
+        let res = router(self.app.clone()).oneshot(req).await.unwrap();
+        let status = res.status();
+        let bytes = axum::body::to_bytes(res.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        (
+            status,
+            serde_json::from_slice(&bytes)
+                .unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&bytes).into_owned())),
+        )
+    }
+
+    async fn op(&self, web: bool, op: Value) -> Value {
+        let (_, body) = self.send(web, Method::POST, "/pauses", json!([op])).await;
+        body[0].clone()
+    }
+
+    /// 画面から止める。止めた番号を返す。
+    async fn stop(&self, kinds: &[&str], start: Option<DateTime<Utc>>, end: DateTime<Utc>) -> Uuid {
+        let pause = Uuid::new_v4();
+        let got = self
+            .op(
+                true,
+                json!({"id": Uuid::new_v4(), "user_id": self.user, "pause_id": pause,
+                       "action": "start", "kinds": kinds, "start_at": start, "end_at": end}),
+            )
+            .await;
+        assert_eq!(got["accepted"], true, "{got}");
+        pause
+    }
+
+    fn web_op(&self, pause: Uuid, action: &str, end: Option<DateTime<Utc>>) -> Value {
+        json!({"id": Uuid::new_v4(), "user_id": self.user, "pause_id": pause, "action": action, "end_at": end})
+    }
+
+    /// 携帯から後で届く操作。
+    fn phone_op(&self, pause: Uuid, action: &str, at: DateTime<Utc>) -> Value {
+        json!({"id": Uuid::new_v4(), "user_id": self.user, "pause_id": pause, "action": action,
+               "at": at, "device_id": "phone-01"})
+    }
+
+    async fn ingest(&self, item: Value) -> Value {
+        let (_, body) = self
+            .send(false, Method::POST, "/ingest", json!([item]))
+            .await;
+        body[0].clone()
+    }
+
+    fn record(&self, source: &str, at: DateTime<Utc>, payload: Value) -> Value {
+        json!({"id": Uuid::new_v4(), "user_id": self.user, "logical_source": source,
+               "external_id": Value::Null, "device_id": "d", "origin": "collected", "event_time": at,
+               "tz_offset_min": 540, "tz_id": "Asia/Tokyo", "schema_version": 1,
+               "raw": payload.to_string(), "payload": payload})
+    }
+
+    async fn location(&self, at: DateTime<Utc>) -> Value {
+        self.ingest(self.record("c01-location", at, json!({"lat": 35.0, "lon": 139.0})))
+            .await
+    }
+
+    /// 書庫の読み手と同じ口で 1 件入れる。
+    async fn archive(&self, source: &str, at: DateTime<Utc>, payload: Value) -> StoreOutcome {
+        let mut req: IngestRequest =
+            serde_json::from_value(self.record(source, at, payload)).unwrap();
+        req.device_id = Some("s01-c03".into());
+        crate::store_one(&self.app.pool, req).await.unwrap()
+    }
+
+    /// 隠していない記録の時刻。
+    async fn live(&self, source: &str) -> Vec<DateTime<Utc>> {
+        sqlx::query_scalar(
+            "SELECT event_time FROM core.event WHERE user_id = $1 AND logical_source = $2
+                AND deleted_at IS NULL ORDER BY event_time",
+        )
+        .bind(self.user)
+        .bind(source)
+        .fetch_all(&self.app.pool)
+        .await
+        .unwrap()
+    }
+
+    async fn all(&self) -> i64 {
+        sqlx::query_scalar("SELECT count(*) FROM core.event WHERE user_id = $1")
+            .bind(self.user)
+            .fetch_one(&self.app.pool)
+            .await
+            .unwrap()
+    }
+
+    async fn cell(&self, source: &str, day: &str) -> Value {
+        let (_, body) = self
+            .send(
+                true,
+                Method::GET,
+                &format!("/coverage?from={day}&to={day}&user_id={}", self.user),
+                Value::Null,
+            )
+            .await;
+        body.as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["logical_source"] == source)
+            .unwrap()["days"][0]
+            .clone()
+    }
+}
+
+fn is_paused(result: &Value) -> bool {
+    result["accepted"] == true && result["skipped"] == "paused" && result["id"].is_null()
+}
+
+fn is_stored(result: &Value) -> bool {
+    result["accepted"] == true && result.get("skipped").is_none() && result["id"].is_string()
+}
+
+// ------------------------------------------------------------------ 操作から時間を出す
+
+/// 操作の組み合わせを全部作り、作りに依らない約束だけを見る（届いた順・後から延ばす・再開してから延ばす・始まる前の取り消し）。
+#[test]
+fn replay_keeps_its_promises_for_every_combination() {
+    let at = |n: i64| noon() + h(n);
+    let covered = |spans: &[Interval], n: i64| {
+        let x = at(n) + Duration::minutes(30);
+        spans.iter().any(|(s, e)| *s <= x && x < *e)
+    };
+    // 1 手: 時刻 0〜6 に「再開」か「1〜7 まで延ばす」
+    let mut moves = Vec::new();
+    for when in 0..7_i64 {
+        moves.push((when, Action::Resume));
+        for end in 1..8 {
+            moves.push((when, Action::Extend { end: at(end) }));
+        }
+    }
+    let (first, until) = (2_i64, 4_i64);
+    let start = Op {
+        seq: 1,
+        at: at(0),
+        action: Action::Start {
+            start: at(first),
+            end: at(until),
+        },
+    };
+    let mut seen = 0;
+    for a in &moves {
+        for b in moves.iter().filter(|b| b.0 > a.0) {
+            let op = |seq, m: &(i64, Action)| Op {
+                seq,
+                at: at(m.0),
+                action: m.1,
+            };
+            let spans = replay(&[start, op(2, a), op(3, b)]);
+            assert_eq!(
+                spans,
+                replay(&[op(2, b), op(3, a), Op { seq: 4, ..start }]),
+                "届いた順で答えが変わる: {a:?} {b:?}"
+            );
+            assert!(
+                (0..first).all(|n| !covered(&spans, n)),
+                "始まりより前を止めた: {a:?} {b:?}"
+            );
+            // 時刻 n に何が起きているかは、n までの最後の操作だけで決まる
+            for n in first..9 {
+                let last = [a, b].into_iter().rfind(|m| m.0 <= n);
+                let want = match last {
+                    None => n < until,
+                    Some((_, Action::Resume)) => false,
+                    Some((w, Action::Extend { end })) if at(n) < *end => {
+                        let _ = w;
+                        true
+                    }
+                    // 延ばした先が今の終わりより前なら、短くはならない（その前の計画が続く）
+                    Some(_) => covered(&spans, n),
+                };
+                assert_eq!(
+                    covered(&spans, n),
+                    want,
+                    "{n} 時間目: {a:?} {b:?} {spans:?}"
+                );
+            }
+            seen += 1;
+        }
+    }
+    assert!(seen > 1000, "組み合わせが少ない: {seen}");
+}
+
+#[test]
+fn shorter_extension_never_shortens() {
+    let op = |seq, at, action| Op { seq, at, action };
+    let (s, e) = (noon(), noon() + h(5));
+    let spans = replay(&[
+        op(1, s, Action::Start { start: s, end: e }),
+        op(2, s + h(1), Action::Extend { end: s + h(2) }),
+    ]);
+    assert_eq!(spans, vec![(s, e)]);
+}
+
+#[test]
+fn merge_joins_touching_spans_and_overlap_counts_once() {
+    let at = |n: i64| noon() + h(n);
+    let spans = merge(vec![
+        (at(3), at(5)),
+        (at(0), at(2)),
+        (at(2), at(3)),
+        (at(7), at(8)),
+    ]);
+    assert_eq!(spans, vec![(at(0), at(5)), (at(7), at(8))]);
+    assert_eq!(overlap(&spans, at(4), at(9)), h(2));
+    assert_eq!(overlap(&spans, at(5), at(7)), h(0));
+}
+
+/// 選ぶ 5 つと、登録簿の全部の論理ソースの対応。**新しいソースが増えたら、どちらに入るかをここで決める。**
+#[tokio::test]
+async fn every_registered_source_is_assigned() {
+    let pool = testdb::pool().await;
+    let rows: Vec<(String, String)> = sqlx::query_as(
+        "SELECT s.logical_source, k.name FROM core.source s JOIN core.data_kind k ON k.id = s.kind_id",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    let mut got = std::collections::BTreeMap::new();
+    // 試験が足す名前（乱数つき）は外す
+    for (source, kind) in rows.iter().filter(|(s, _)| {
+        (s.starts_with("c01-")
+            || s.starts_with("c02-")
+            || s.starts_with("c03-")
+            || s.starts_with("s01-"))
+            && !s.starts_with("c03-myactivity-")
+            && s.matches('-').count() <= 3
+            && !s
+                .chars()
+                .any(|c| c.is_ascii_digit() && !s.starts_with("c0") && !s.starts_with("s0"))
+    }) {
+        got.insert(source.clone(), kind_of(source, kind));
+    }
+    use PauseKind::*;
+    for (source, want) in [
+        ("c01-location", Some(Location)),
+        ("c03-timeline-visit", Some(Location)),
+        ("c03-timeline-move", Some(Location)),
+        ("c03-timeline-route", Some(Location)),
+        ("c03-timeline-signal", Some(Location)),
+        ("c03-legacy-location", Some(Location)),
+        ("c03-legacy-visit", Some(Location)),
+        ("c03-legacy-activity", Some(Location)),
+        ("c01-photo", Some(Media)),
+        ("c01-image", Some(Media)),
+        ("c01-screenshot", Some(Media)),
+        ("c01-video", Some(Media)),
+        ("c01-app-usage", Some(AppUsage)),
+        ("c01-app-usage-rollup", Some(AppUsage)),
+        ("c02-window", Some(PcWindow)),
+        ("c02-browser-history", Some(PcBrowser)),
+        ("c03-chrome-history", Some(PcBrowser)),
+        ("c03-youtube-watch", None),
+        ("c03-youtube-search", None),
+        ("c01-clock", None),
+        ("c01-health-permission", None),
+        ("s01-stay", None),
+        ("s01-feeling", None),
+        ("s01-place", None),
+        ("s01-attribute", None),
+        ("s01-archive-inbox", None),
+    ] {
+        assert_eq!(got.remove(source), Some(want), "{source}");
+    }
+    assert_eq!(
+        kind_of("c03-myactivity-chrome", "search-watch"),
+        Some(PcBrowser)
+    );
+    assert_eq!(
+        kind_of("c03-myactivity-android", "unclassified"),
+        Some(AppUsage)
+    );
+    assert_eq!(kind_of("c03-myactivity-search", "search-watch"), None);
+}
+
+// ------------------------------------------------------------------ 守り
+
+/// 境目は [始まり, 終わり)。前後の記録と、選んでいない種類は残る。日本時間で指定しても同じ瞬間を見る。
+#[tokio::test]
+async fn only_the_chosen_kind_inside_the_span_is_kept_out() {
+    let b = Bench::new().await;
+    let (s, e) = (noon() + h(1), noon() + h(4));
+    let got = b
+        .op(
+            true,
+            json!({"id": Uuid::new_v4(), "user_id": b.user, "pause_id": Uuid::new_v4(), "action": "start",
+                   "kinds": ["location"], "start_at": "2026-06-10T13:00:00+09:00", "end_at": "2026-06-10T16:00:00+09:00"}),
+        )
+        .await;
+    assert_eq!(got["accepted"], true, "{got}");
+    let us = Duration::microseconds(1);
+    let later = b.at(e + h(30));
+    for at in [s - us, e] {
+        assert!(is_stored(&later.location(at).await), "{at}");
+    }
+    for at in [s, s + us, e - us] {
+        assert!(is_paused(&later.location(at).await), "{at}");
+    }
+    assert_eq!(later.live("c01-location").await, vec![s - us, e]);
+    for source in ["c02-window", "c01-app-usage"] {
+        let item = later.record(source, s + h(1), json!({"kind": "foreground"}));
+        assert!(is_stored(&later.ingest(item).await), "{source}");
+    }
+}
+
+/// 止めた時間の記録は、何度送り直しても・再開した後でも入らず、毎回「受理」で返る（送り続けない）。
+/// 稼働記録の行も、断った記録の控えも残らない。
+#[tokio::test]
+async fn resending_a_paused_record_is_accepted_and_never_stored() {
+    let b = Bench::new().await;
+    b.stop(&["location"], None, noon() + h(3)).await;
+    let item = b.record("c01-location", noon() + h(1), json!({"lat": 1.0}));
+    for now in [noon() + h(1), noon() + h(3), noon() + h(24 * 40)] {
+        assert!(is_paused(&b.at(now).ingest(item.clone()).await), "{now}");
+    }
+    assert_eq!(b.all().await, 0);
+    for table in ["core.coverage", "core.rejected_item"] {
+        let n: i64 =
+            sqlx::query_scalar(&format!("SELECT count(*) FROM {table} WHERE user_id = $1"))
+                .bind(b.user)
+                .fetch_one(&b.app.pool)
+                .await
+                .unwrap();
+        assert_eq!(n, 0, "{table}");
+    }
+}
+
+/// 止める前に取った記録は、止めている間に遅れて届いても入る。もう入っている記録の送り直しは重複のまま。
+#[tokio::test]
+async fn records_from_before_the_pause_still_arrive_late() {
+    let b = Bench::new().await;
+    let sent = b.record("c01-location", noon() - h(2), json!({"lat": 2.0}));
+    assert!(is_stored(&b.ingest(sent.clone()).await));
+    b.stop(&["location"], None, noon() + h(3)).await;
+    let during = b.at(noon() + h(1));
+    let again = during.ingest(sent).await;
+    assert_eq!(
+        (&again["accepted"], &again["duplicate"]),
+        (&json!(true), &json!(true))
+    );
+    assert!(is_stored(&during.location(noon() - h(1)).await));
+    assert_eq!(b.all().await, 2);
+}
+
+/// 混ざった束でも、止めた分だけが抜けて、ほかは入る。
+#[tokio::test]
+async fn a_mixed_batch_keeps_the_rest() {
+    let b = Bench::new().await;
+    b.stop(&["location"], None, noon() + h(1)).await;
+    let items: Vec<Value> = [-1, 0, 1]
+        .map(|n| b.record("c01-location", noon() + h(n), json!({"n": n})))
+        .to_vec();
+    let (code, body) = b.send(false, Method::POST, "/ingest", json!(items)).await;
+    assert_eq!(code, StatusCode::OK);
+    assert!(
+        is_stored(&body[0]) && is_paused(&body[1]) && is_stored(&body[2]),
+        "{body}"
+    );
+}
+
+/// 延ばした分も入らない。途中で再開した後は入る。
+#[tokio::test]
+async fn extending_and_resuming_move_the_end() {
+    let b = Bench::new().await;
+    let pause = b.stop(&["location"], None, noon() + h(1)).await;
+    let half = b.at(noon() + Duration::minutes(30));
+    let got = half
+        .op(true, half.web_op(pause, "extend", Some(noon() + h(5))))
+        .await;
+    assert_eq!(got["accepted"], true, "{got}");
+    assert!(is_paused(
+        &b.at(noon() + h(2)).location(noon() + h(2)).await
+    ));
+
+    let three = b.at(noon() + h(3));
+    let got = three.op(true, three.web_op(pause, "resume", None)).await;
+    assert_eq!(got["accepted"], true, "{got}");
+    let us = Duration::microseconds(1);
+    assert!(is_paused(&three.location(noon() + h(3) - us).await));
+    assert!(is_stored(&three.location(noon() + h(3)).await));
+    assert!(is_stored(
+        &b.at(noon() + h(4)).location(noon() + h(4)).await
+    ));
+    // 終わった停止は、画面からは延ばせない・もう一度再開できない
+    for (action, end) in [("extend", Some(noon() + h(9))), ("resume", None)] {
+        let got = three.op(true, three.web_op(pause, action, end)).await;
+        assert_eq!(got["error"], "already_ended", "{action}");
+    }
+}
+
+/// 書庫（Google の書き出し）から入る同じ種類の分も入れない。訪問と移動は、止めた時間に一部でもかかれば入れない。
+#[tokio::test]
+async fn archive_items_of_the_paused_kind_are_kept_out() {
+    let b = Bench::new().await;
+    let (s, e) = (noon() + h(1), noon() + h(3));
+    b.stop(&["location", "pc_browser"], Some(s), e).await;
+    let end = |at: DateTime<Utc>| json!({"end_time": at.to_rfc3339()});
+    let ms = |at: DateTime<Utc>| json!({"end_time": at.timestamp_millis().to_string()});
+    let kept = |o: &StoreOutcome| matches!(o, StoreOutcome::Inserted(_));
+    let out = |o: &StoreOutcome| matches!(o, StoreOutcome::Paused);
+    // (ソース, 始まり, 中身, 入るか)
+    let cases = [
+        ("c03-timeline-route", s + h(1), json!({"n": 1}), false),
+        ("c03-timeline-route", e, json!({"n": 2}), true),
+        ("c03-timeline-visit", s - h(1), end(s), true),
+        ("c03-timeline-visit", s - h(1), end(s + h(1)), false),
+        ("c03-timeline-visit", s - h(9), end(e + h(9)), false),
+        ("c03-timeline-move", s + h(1), end(e + h(1)), false),
+        ("c03-timeline-move", e, end(e + h(1)), true),
+        ("c03-legacy-visit", s - h(1), ms(s + h(1)), false),
+        ("c03-legacy-visit", s - h(1), ms(s), true),
+        // 終わりが読めない・始まりより前なら、始まりだけで見る
+        (
+            "c03-legacy-activity",
+            s - h(1),
+            json!({"end_time": "x"}),
+            true,
+        ),
+        ("c03-timeline-visit", s - h(2), end(s - h(3)), true),
+        ("c03-chrome-history", s, json!({"url": "a"}), false),
+        ("c03-chrome-history", s - h(1), json!({"url": "b"}), true),
+        ("c03-youtube-watch", s, json!({"url": "c"}), true),
+    ];
+    for (source, at, payload, want) in cases {
+        let got = b.archive(source, at, payload.clone()).await;
+        assert!(
+            if want { kept(&got) } else { out(&got) },
+            "{source} {at} {payload} → {got:?}"
+        );
+    }
+}
+
+/// 書庫の台帳は、止めていて入れなかった件数を持ち、最終日はその分では進まない。
+#[tokio::test]
+async fn archive_ledger_counts_paused_items() {
+    let b = Bench::new().await;
+    b.stop(&["location"], None, noon() + h(3)).await;
+    let mut requests = Vec::new();
+    let mut outcomes = Vec::new();
+    for n in [-1, 1, 2] {
+        let req: IngestRequest =
+            serde_json::from_value(b.record("c03-timeline-route", noon() + h(n), json!({"n": n})))
+                .unwrap();
+        outcomes.push(crate::store_one(&b.app.pool, req.clone()).await.unwrap());
+        requests.push(req);
+    }
+    let ledger: i64 = sqlx::query_scalar(
+        "INSERT INTO core.archive_ledger (user_id, sha256, parser_version, outcome, file_name, discovered_at, finished_at)
+         VALUES ($1, $2, 1, 'read', 'x.zip', now(), now()) RETURNING id",
+    )
+    .bind(b.user)
+    .bind(format!("{:064x}", Uuid::new_v4().as_u128()))
+    .fetch_one(&b.app.pool)
+    .await
+    .unwrap();
+    let mut conn = b.app.pool.acquire().await.unwrap();
+    crate::archive::worker::record_ledger_sources(&mut conn, ledger, &requests, &outcomes)
+        .await
+        .unwrap();
+    let got: (i32, i32, i32, DateTime<Utc>) = sqlx::query_as(
+        "SELECT inserted_count, paused_count, unreadable_count, max_event_at
+           FROM core.archive_ledger_source WHERE ledger_id = $1",
+    )
+    .bind(ledger)
+    .fetch_one(&mut *conn)
+    .await
+    .unwrap();
+    assert_eq!(got, (1, 2, 0, noon() - h(1)));
+    let (_, status) = b
+        .send(
+            true,
+            Method::GET,
+            &format!("/archives/status?user_id={}", b.user),
+            Value::Null,
+        )
+        .await;
+    assert_eq!(status["latest_archive"]["paused"], 2, "{status}");
+}
+
+/// 収集の具合の記録（取りこぼしの主張・時計の測定）は、本人の行動の記録ではないので残る。
+#[tokio::test]
+async fn upkeep_records_are_kept() {
+    let b = Bench::new().await;
+    b.stop(&["app_usage", "pc_window"], None, noon() + h(3))
+        .await;
+    for (source, kind, kept) in [
+        ("c01-app-usage", "gap", true),
+        ("c02-window", "clock-skew", true),
+        ("c02-window", "foreground", false),
+        ("c02-window", "idle", false),
+    ] {
+        let got = b
+            .ingest(b.record(source, noon() + h(1), json!({"kind": kind})))
+            .await;
+        assert_eq!(is_stored(&got), kept, "{source} {kind}: {got}");
+    }
+}
+
+/// 外部の識別子で更新される記録（PC の履歴）: 止める前の訪問の更新は今までどおり当たり、
+/// 止めた時間へ時刻が動く更新は当てずに前の版を残す。
+#[tokio::test]
+async fn updates_do_not_move_a_record_into_the_pause() {
+    let b = Bench::new().await;
+    let visit = |at: DateTime<Utc>, n: i64| {
+        let mut r = b.record("c02-browser-history", at, json!({"n": n}));
+        r["external_id"] = json!(format!("visit-{}", b.user));
+        r
+    };
+    assert!(is_stored(&b.ingest(visit(noon() - h(1), 1)).await));
+    b.stop(&["pc_browser"], None, noon() + h(3)).await;
+    assert!(is_stored(&b.ingest(visit(noon() - h(1), 2)).await));
+    assert!(is_paused(&b.ingest(visit(noon() + h(1), 3)).await));
+    let got: (Value, DateTime<Utc>) =
+        sqlx::query_as("SELECT payload, event_time FROM core.event WHERE user_id = $1")
+            .bind(b.user)
+            .fetch_one(&b.app.pool)
+            .await
+            .unwrap();
+    assert_eq!(got, (json!({"n": 2}), noon() - h(1)));
+}
+
+/// 写真: 記録も原本もサーバに残らず、携帯は 1 回の問い合わせで送り終える。止める前に撮った写真は今までどおり。
+#[tokio::test]
+async fn paused_photos_leave_neither_record_nor_original() {
+    let tmp = media_tests::Tmp::new();
+    let b = Bench::with(media_tests::app_with(tmp.made()).await).await;
+    b.stop(&["media"], None, noon() + h(3)).await;
+    let files = || {
+        walk(&tmp.root())
+            .into_iter()
+            .filter(|p| p.is_file())
+            .count()
+    };
+    for source in ["c01-photo", "c01-screenshot", "c01-video"] {
+        let bytes = media_tests::unique_bytes(source);
+        let sha = media_tests::sha_of(&bytes);
+        let uri = format!("/media/originals/{sha}?user_id={}", b.user);
+        // 原本が記録より先に届いたとき（今までどおり「記録がまだ無い」）も、何も置かない
+        assert_eq!(
+            b.original(Method::PUT, &uri, &bytes).await,
+            StatusCode::CONFLICT
+        );
+        let at = (noon() + h(1)).to_rfc3339();
+        let item = media_tests::record(b.user, source, &sha, "a.jpg", &at, json!({}));
+        assert!(is_paused(&b.ingest(item).await), "{source}");
+        assert_eq!(b.original(Method::HEAD, &uri, &[]).await, StatusCode::OK);
+        assert_eq!(b.original(Method::PUT, &uri, &bytes).await, StatusCode::OK);
+        assert_eq!(files(), 0, "{source} の原本が置かれた");
+        // 「送れなかった」の報告も残さない
+        let missing = json!([{"id": Uuid::new_v4(), "user_id": b.user, "logical_source": source, "device_id": "d",
+                              "sha256": sha, "reason": "too_large", "noticed_at": noon()}]);
+        let (code, _) = b.send(false, Method::POST, "/media/missing", missing).await;
+        assert_eq!(code, StatusCode::OK);
+    }
+    for table in ["core.event", "core.media_original", "core.media_missing"] {
+        let n: i64 =
+            sqlx::query_scalar(&format!("SELECT count(*) FROM {table} WHERE user_id = $1"))
+                .bind(b.user)
+                .fetch_one(&b.app.pool)
+                .await
+                .unwrap();
+        assert_eq!(n, 0, "{table}");
+    }
+    let bytes = media_tests::unique_bytes("before");
+    let sha = media_tests::sha_of(&bytes);
+    let uri = format!("/media/originals/{sha}?user_id={}", b.user);
+    let at = (noon() - h(1)).to_rfc3339();
+    let item = media_tests::record(b.user, "c01-photo", &sha, "b.jpg", &at, json!({}));
+    assert!(is_stored(&b.ingest(item).await));
+    assert_eq!(
+        b.original(Method::HEAD, &uri, &[]).await,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        b.original(Method::PUT, &uri, &bytes).await,
+        StatusCode::CREATED
+    );
+    assert_eq!(files(), 1);
+}
+
+fn walk(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut out = Vec::new();
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            out.extend(walk(&path));
+        }
+        out.push(path);
+    }
+    out
+}
+
+impl Bench {
+    async fn original(&self, method: Method, uri: &str, bytes: &[u8]) -> StatusCode {
+        let req = Request::builder()
+            .method(method)
+            .uri(uri)
+            .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
+            .body(Body::from(bytes.to_vec()))
+            .unwrap();
+        router(self.app.clone())
+            .oneshot(req)
+            .await
+            .unwrap()
+            .status()
+    }
+}
+
+/// 止める操作と取り込みが同時に走っても、止めた時間の記録が見えて残ることは無い。
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn ingest_and_stop_race_leaves_nothing_visible() {
+    for _ in 0..8 {
+        let b = std::sync::Arc::new(Bench::new().await);
+        let sends: Vec<_> = (0..12)
+            .map(|n| {
+                let b = b.clone();
+                tokio::spawn(async move { b.location(noon() + Duration::minutes(n)).await })
+            })
+            .collect();
+        b.stop(&["location"], None, noon() + h(3)).await;
+        for s in sends {
+            assert_eq!(s.await.unwrap()["accepted"], true);
+        }
+        assert_eq!(b.live("c01-location").await, Vec::<DateTime<Utc>>::new());
+    }
+}
+
+// ------------------------------------------------------------------ 携帯の操作が後から届く
+
+/// 圏外で止めた分が後から届くと、その間にもう入っていた PC の記録を隠す（本文は残す）。前後と別の種類は動かさない。
+/// 続いて「途中で再開していた」が届くと、再開した後の分は戻る。
+#[tokio::test]
+async fn a_late_phone_pause_hides_what_already_arrived() {
+    let b = Bench::new().await;
+    for n in 0..6 {
+        let item = b.record(
+            "c02-window",
+            noon() + h(n),
+            json!({"kind": "foreground", "n": n}),
+        );
+        assert!(is_stored(&b.ingest(item).await));
+        assert!(is_stored(&b.location(noon() + h(n)).await));
+    }
+    let late = b.at(noon() + h(10));
+    let pause = Uuid::new_v4();
+    let mut start = late.phone_op(pause, "start", noon() + h(1));
+    start["kinds"] = json!(["pc_window"]);
+    start["end_at"] = json!(noon() + h(5));
+    let got = late.op(false, start.clone()).await;
+    assert_eq!(got["accepted"], true, "{got}");
+    let hours = |v: &[i64]| v.iter().map(|n| noon() + h(*n)).collect::<Vec<_>>();
+    assert_eq!(late.live("c02-window").await, hours(&[0, 5]));
+    assert_eq!(late.live("c01-location").await.len(), 6);
+    let bodies: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM core.event WHERE user_id = $1 AND deleted_by = 'user:pause' AND raw <> ''",
+    )
+    .bind(b.user)
+    .fetch_one(&b.app.pool)
+    .await
+    .unwrap();
+    assert_eq!(bodies, 4);
+
+    // 送り直しは重複。中身が違えば断る
+    let again = late.op(false, start.clone()).await;
+    assert_eq!(
+        (&again["accepted"], &again["duplicate"]),
+        (&json!(true), &json!(true))
+    );
+    start["end_at"] = json!(noon() + h(6));
+    assert_eq!(late.op(false, start).await["error"], "id_reused");
+
+    let resume = late.phone_op(pause, "resume", noon() + h(3));
+    assert_eq!(late.op(false, resume).await["accepted"], true);
+    assert_eq!(late.live("c02-window").await, hours(&[0, 3, 4, 5]));
+    let open: Vec<String> = sqlx::query_scalar(
+        "SELECT action FROM core.deletion_ledger WHERE user_id = $1 AND cause_event_id = $2 ORDER BY seq",
+    )
+    .bind(b.user)
+    .bind(pause)
+    .fetch_all(&b.app.pool)
+    .await
+    .unwrap();
+    assert_eq!(open.iter().filter(|a| *a == "erase").count(), 4);
+    assert_eq!(open.iter().filter(|a| *a == "restore").count(), 2);
+}
+
+/// 後から届いた停止で位置を隠したら、その日の滞在も作り直る（止めた時間に居た場所が滞在に残らない）。
+#[tokio::test]
+async fn a_late_pause_rebuilds_stays() {
+    let b = Bench::new().await;
+    for n in 0..60 {
+        assert!(is_stored(&b.location(noon() + Duration::minutes(n)).await));
+    }
+    let stays = "SELECT count(*) FROM core.event WHERE user_id = $1 AND logical_source = 's01-stay' AND deleted_at IS NULL";
+    let count = || async {
+        sqlx::query_scalar::<_, i64>(stays)
+            .bind(b.user)
+            .fetch_one(&b.app.pool)
+            .await
+            .unwrap()
+    };
+    assert_eq!(count().await, 1);
+    let late = b.at(noon() + h(10));
+    let mut start = late.phone_op(Uuid::new_v4(), "start", noon());
+    start["kinds"] = json!(["location"]);
+    start["end_at"] = json!(noon() + h(1));
+    assert_eq!(late.op(false, start).await["accepted"], true);
+    assert_eq!(late.live("c01-location").await.len(), 0);
+    assert_eq!(count().await, 0);
+}
+
+/// 進んだ時計の携帯が止めた後でも、画面の再開が効く。
+#[tokio::test]
+async fn a_fast_phone_clock_does_not_block_resuming() {
+    let b = Bench::new().await;
+    let pause = Uuid::new_v4();
+    let mut start = b.phone_op(pause, "start", noon() + h(2));
+    start["kinds"] = json!(["location"]);
+    start["start_at"] = json!(noon() + h(2));
+    start["end_at"] = json!(noon() + h(8));
+    assert_eq!(b.op(false, start).await["accepted"], true);
+    let three = b.at(noon() + h(3));
+    assert_eq!(
+        three.op(true, three.web_op(pause, "resume", None)).await["accepted"],
+        true
+    );
+    assert!(is_stored(&three.location(noon() + h(4)).await));
+}
+
+// ------------------------------------------------------------------ 口
+
+#[tokio::test]
+async fn bad_operations_are_refused_with_a_reason() {
+    let b = Bench::new().await;
+    let base = json!({"id": Uuid::new_v4(), "user_id": b.user, "pause_id": Uuid::new_v4(), "action": "start",
+                      "kinds": ["location"], "end_at": noon() + h(1)});
+    let with = |k: &str, v: Value| {
+        let mut x = base.clone();
+        x[k] = v;
+        x
+    };
+    for (web, op, want) in [
+        (true, with("kinds", json!([])), "invalid_kinds"),
+        (
+            true,
+            with("kinds", json!(["location", "sleep"])),
+            "invalid_kinds",
+        ),
+        (true, with("end_at", Value::Null), "invalid_range"),
+        (true, with("end_at", json!(noon())), "invalid_range"),
+        (true, with("start_at", json!(noon() - h(1))), "past_start"),
+        (true, with("action", json!("stop")), "malformed"),
+        (true, with("end_at", json!("明日")), "malformed"),
+        (true, with("action", json!("resume")), "malformed"),
+        (
+            true,
+            b.web_op(Uuid::new_v4(), "resume", None),
+            "unknown_pause",
+        ),
+        (false, base.clone(), "missing_device"),
+        (false, with("note", json!("x")), "unknown_field"),
+    ] {
+        let got = b.op(web, op.clone()).await;
+        assert_eq!(
+            (&got["accepted"], &got["error"]),
+            (&json!(false), &json!(want)),
+            "{op}"
+        );
+    }
+    let mut early = b.phone_op(Uuid::new_v4(), "start", noon() - h(1));
+    early["kinds"] = json!(["location"]);
+    early["start_at"] = json!(noon() - h(5));
+    early["end_at"] = json!(noon() + h(1));
+    assert_eq!(b.op(false, early).await["error"], "past_start");
+    // 別の利用者の停止には触れない
+    let pause = b.stop(&["location"], None, noon() + h(1)).await;
+    let mut other = b.web_op(pause, "resume", None);
+    other["user_id"] = json!(Uuid::new_v4());
+    assert_eq!(b.op(true, other).await["error"], "unknown_pause");
+    let shorter = b.web_op(pause, "extend", Some(noon() + Duration::minutes(30)));
+    assert_eq!(b.op(true, shorter).await["error"], "not_later");
+}
+
+/// 収集アプリと画面が同じ答えを読む。過ぎた時間も返る（後からさかのぼって読む時に飛ばすため）。
+#[tokio::test]
+async fn the_answer_lists_past_current_and_coming_spans() {
+    let b = Bench::new().await;
+    b.stop(&["location", "media"], None, noon() + h(1)).await;
+    let coming = b
+        .stop(&["location"], Some(noon() + h(9)), noon() + h(12))
+        .await;
+    let later = b.at(noon() + h(2));
+    let uri = format!("/pauses?user_id={}", b.user);
+    for web in [true, false] {
+        let (code, got) = later.send(web, Method::GET, &uri, Value::Null).await;
+        assert_eq!(code, StatusCode::OK);
+        let names: Vec<&str> = got["kinds"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|k| k["kind"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            names,
+            ["location", "media", "app_usage", "pc_window", "pc_browser"]
+        );
+        assert_eq!(got["kinds"][0]["spans"].as_array().unwrap().len(), 2);
+        assert_eq!(got["kinds"][1]["spans"].as_array().unwrap().len(), 1);
+        assert_eq!(got["kinds"][2]["spans"], json!([]));
+        assert_eq!(got["open"].as_array().unwrap().len(), 1);
+        assert_eq!(got["open"][0]["pause_id"], json!(coming));
+        assert_eq!(got["open"][0]["state"], "scheduled");
+    }
+    let since = (noon() + h(1)).to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    let (_, got) = later
+        .send(
+            false,
+            Method::GET,
+            &format!("{uri}&since={since}"),
+            Value::Null,
+        )
+        .await;
+    assert_eq!(got["kinds"][0]["spans"].as_array().unwrap().len(), 1);
+}
+
+// ------------------------------------------------------------------ 途切れの知らせと稼働状況
+
+impl Bench {
+    async fn silent(&self, source: &str, now: DateTime<Utc>) -> bool {
+        let mut conn = self.app.pool.acquire().await.unwrap();
+        let mut found = crate::outage_store::inputs(&mut conn, self.user, now)
+            .await
+            .unwrap();
+        found.retain(|s| s.logical_source == source);
+        // 登録簿の行は試験どうしで共有なので、利用者の材料だけを残して開始日と対象の印を決める
+        for s in &mut found {
+            s.collection_started_on = Some("2026-01-01".parse().unwrap());
+            s.target = true;
+            s.retired_on = None;
+            s.expected_gap_sec = 21_600;
+        }
+        crate::outage::judge(&found, now).is_empty()
+    }
+}
+
+/// 止めている間は鳴らず、終わった後は「止めていなかった時間」だけで数える（想定間隔 6 時間 × 3 = 18 時間）。
+#[tokio::test]
+async fn paused_time_never_rings_but_does_not_hide_a_dead_collector() {
+    let b = Bench::new().await;
+    assert!(is_stored(&b.location(noon() - h(1)).await));
+    b.stop(&["location"], None, noon() + h(72)).await;
+    assert!(b.silent("c01-location", noon() + h(71)).await);
+    // 止める前の 1 時間と、終わった後の 17 時間でちょうど 18 時間
+    assert!(b.silent("c01-location", noon() + h(72 + 17)).await);
+    assert!(
+        !b.silent("c01-location", noon() + h(72 + 17) + Duration::minutes(1))
+            .await
+    );
+
+    // 毎晩 8 時間止める人の、最初の日に壊れた収集アプリ: 停止の終わりから数え直さないので、2 日目には鳴る
+    let n = Bench::new().await;
+    assert!(is_stored(&n.location(noon() - h(1)).await));
+    for day in 0..4 {
+        n.stop(
+            &["location"],
+            Some(noon() + h(24 * day + 10)),
+            noon() + h(24 * day + 18),
+        )
+        .await;
+    }
+    assert!(!n.silent("c01-location", noon() + h(24 + 9)).await);
+}
+
+/// 書庫の「2 か月に 1 回」の知らせは、短い停止で延びない。止めている間は鳴らない。
+#[tokio::test]
+async fn a_short_pause_does_not_postpone_the_archive_reminder() {
+    let b = Bench::new().await;
+    let read = b
+        .archive("c03-timeline-route", noon() - h(1), json!({}))
+        .await;
+    assert!(matches!(read, StoreOutcome::Inserted(_)));
+    // 台帳が無いので、記録の届いた時刻（今の本物の時計）から数える
+    let arrived: DateTime<Utc> =
+        sqlx::query_scalar("SELECT ingest_time FROM core.event WHERE user_id = $1")
+            .bind(b.user)
+            .fetch_one(&b.app.pool)
+            .await
+            .unwrap();
+    let days: i32 = sqlx::query_scalar(
+        "SELECT alert_after_days FROM core.source WHERE logical_source = 'c03-timeline-route'",
+    )
+    .fetch_one(&b.app.pool)
+    .await
+    .unwrap();
+    let due = arrived + Duration::days(i64::from(days));
+    let near = b.at(due - h(2));
+    near.stop(&["location"], None, due - h(1)).await;
+    assert!(
+        b.silent("c03-timeline-route", due + Duration::minutes(59))
+            .await
+    );
+    assert!(
+        !b.silent("c03-timeline-route", due + Duration::minutes(61))
+            .await
+    );
+}
+
+/// 数時間の停止は時刻つきで出て、その日の状態は残りの時間の記録で決まる。1 日を丸ごと覆えば「意図的な停止」。
+/// 日をまたぐ停止は日ごとに切り、続けて止めた 2 つの停止は 1 つとみなす。
+#[tokio::test]
+async fn coverage_shows_partial_and_full_stops() {
+    let b = Bench::new().await;
+    sqlx::query("UPDATE core.source SET collection_started_on = least(collection_started_on, '2026-01-01') WHERE logical_source = 'c01-location'")
+        .execute(&b.app.pool)
+        .await
+        .unwrap();
+    assert!(is_stored(&b.location(noon()).await));
+    // 6/10 22:30:30 〜 6/12 0:00（日本時間）を、途中でつないだ 2 つの停止で覆う
+    let from = t("2026-06-10T13:30:30Z");
+    let mid = t("2026-06-11T03:00:00Z");
+    b.stop(&["location"], Some(from), mid).await;
+    b.stop(&["location"], Some(mid), t("2026-06-11T15:00:00Z"))
+        .await;
+    let first = b.cell("c01-location", "2026-06-10").await;
+    assert_eq!(first["state"], "recorded");
+    assert_eq!(
+        first["stopped_ranges"],
+        json!([{"from": "22:30", "to": "24:00"}])
+    );
+    let full = b.cell("c01-location", "2026-06-11").await;
+    assert_eq!(full["state"], "stopped");
+    assert_eq!(
+        full["stopped_ranges"],
+        json!([{"from": "00:00", "to": "24:00"}])
+    );
+    assert_eq!(
+        b.cell("c01-location", "2026-06-12").await["stopped_ranges"],
+        json!([])
+    );
+    assert_eq!(
+        b.cell("c02-window", "2026-06-11").await["stopped_ranges"],
+        json!([])
+    );
+}

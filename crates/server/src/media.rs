@@ -681,6 +681,10 @@ async fn put_inner(
         .map_err(Failure::Contract)?;
     let sha256 = parse_sha(sha_param)?;
     let user_id = q.user_id.ok_or(Failure::Malformed)?;
+    // 止めていた時間の原本は、本文を読まずに終える（issue #612）。何も書かない
+    if skipped(app, user_id, &sha256).await? {
+        return Ok(StatusCode::OK);
+    }
     let limit = app.media.body_limit;
     let declared = headers
         .get(header::CONTENT_LENGTH)
@@ -782,6 +786,14 @@ async fn put_inner(
     .map_err(|e| Failure::Internal(internal_at("media.receive", e)))?;
     tracing::info!(kind = "original_stored", count = 1_u32, "原本を置いた");
     Ok(StatusCode::CREATED)
+}
+
+/// 本人が収集を止めていた時間の写真・動画なので、記録を入れなかった原本か。端末には「受け取り済み」と同じ答えを返す ——
+/// 断ると、配ってある収集アプリが 7 日の間送り続けた後に「欠け」と報告する。
+async fn skipped(app: &App, user_id: uuid::Uuid, sha256: &str) -> Result<bool, Failure> {
+    crate::pause::original_was_skipped(&app.pool, user_id, sha256)
+        .await
+        .map_err(|e| Failure::Internal(internal_at("media.paused", e)))
 }
 
 #[derive(Debug)]
@@ -998,7 +1010,9 @@ pub async fn head_original(
             .map_err(Failure::Contract)?;
         let sha256 = parse_sha(&sha256)?;
         let user_id = q.user_id.ok_or(Failure::Malformed)?;
-        if received_and_on_disk(&app, user_id, &sha256).await? {
+        if skipped(&app, user_id, &sha256).await?
+            || received_and_on_disk(&app, user_id, &sha256).await?
+        {
             return Ok(true);
         }
         // まだ受け取っていない原本の問い合わせは、空きから示された大きさを引いた残りが下限を割っていれば断る

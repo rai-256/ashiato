@@ -94,6 +94,20 @@ class SenderTest {
         assertEquals(Sender.Flushed(sent = 3, accepted = 2, removed = 3, responded = true), flushed)
     }
 
+    // 本人が止めていた時間の記録は、サーバが入れずに「受理」で返す（issue #612）。未送信に残さず、送り続けない
+    @Test
+    fun `止めていた時間の記録は受理として未送信から消える`() {
+        val outbox = testOutbox(tmp.newFolder())
+        listOf("a", "b").forEach { outbox.add(req(it)) }
+        val paused = """{"id":null,"duplicate":false,"accepted":true,"error":null,"skipped":"paused"}"""
+        val transport = FakeTransport { Outcome.Responded(200, "[$paused,$paused]") }
+
+        val flushed = sender(outbox, transport).flush()
+
+        assertEquals(0, outbox.size())
+        assertEquals(Sender.Flushed(sent = 2, accepted = 2, removed = 2, responded = true), flushed)
+    }
+
     // Scenario: 捨てた件数と理由が端末のログに残る
     @Test
     fun `捨てた件数と理由の種別がログに残る`() {

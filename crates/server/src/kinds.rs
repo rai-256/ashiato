@@ -294,6 +294,8 @@ async fn reassign_checked(
             ReassignError::NotReassignable,
         ));
     }
+    // 止めている時間の写しを、選び直した種類に合わせる（issue #612）
+    db!(crate::pause::resync_all(&mut tx).await);
     // 行を書けなければ、変えずに 500（commit しない）
     app.access.write(entry("ok", StatusCode::OK)).await?;
     if let Err(e) = tx.commit().await {

@@ -1,0 +1,175 @@
+// SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-ashiato-play-services
+import { expect, test, type Locator, type Page } from "@playwright/test";
+
+/**
+ * 収集を種類と時刻を選んで止める（issue #612）。`tools/stack.sh` が立てた本物のサーバと DB へ、画面から操作する。
+ *
+ * DB はほかの spec と共有なので、**止めたままにしない**（止めた種類の記録が、ほかの spec で入らなくなる）。
+ * 過ぎた日を止める操作は無いので、過去の週の格子は応答を差し替えて見る（描き方は本物の画面）。
+ */
+
+const NIL = "00000000-0000-0000-0000-000000000000";
+const HOUR = 3_600_000;
+
+type Open = { pause_id: string }[];
+
+async function resumeAll(page: Page): Promise<void> {
+  const { open } = (await (await page.request.get("/api/pauses")).json()) as { open: Open };
+  for (const p of open) {
+    await page.request.post("/api/pauses", {
+      data: [{ id: crypto.randomUUID(), user_id: NIL, pause_id: p.pause_id, action: "resume" }],
+    });
+  }
+}
+
+test.beforeEach(({ page }) => resumeAll(page));
+test.afterEach(({ page }) => resumeAll(page));
+
+/** 収集アプリと同じ形の記録を 1 件送り、入れられなかった理由（入れば `null`）を返す。 */
+async function send(page: Page, source: string, at: Date): Promise<string | null> {
+  const payload = { kind: "foreground", nonce: crypto.randomUUID() };
+  const res = await page.request.post("/api/ingest", {
+    data: [{
+      id: crypto.randomUUID(), user_id: NIL, logical_source: source, external_id: null, device_id: "e2e",
+      origin: "collected", event_time: at.toISOString(), tz_offset_min: 540, tz_id: "Asia/Tokyo",
+      schema_version: 1, raw: JSON.stringify(payload), payload,
+    }],
+  });
+  const [result] = (await res.json()) as { accepted: boolean; skipped?: string }[];
+  expect(result?.accepted).toBe(true);
+  return result?.skipped ?? null;
+}
+
+const panel = (page: Page): Locator => page.getByTestId("pause-section");
+
+async function stopNow(page: Page, kinds: string[], length: string): Promise<void> {
+  await page.goto("/#/settings");
+  await expect(panel(page).getByTestId("pause-none")).toBeVisible();
+  for (const kind of kinds) await panel(page).getByRole("checkbox", { name: kind, exact: true }).check();
+  await panel(page).getByLabel("長さ").selectOption({ label: length });
+  await panel(page).getByRole("button", { name: "止める", exact: true }).click();
+  await expect(panel(page).getByTestId("pause-open").getByRole("listitem")).toHaveCount(1);
+}
+
+test("選んだ種類だけが止まり、延ばして、途中で再開すると入るようになる", async ({ page }) => {
+  await stopNow(page, ["PC のウィンドウ", "携帯のアプリ利用"], "3 時間");
+  const row = panel(page).getByTestId("pause-open").getByRole("listitem");
+  await expect(row).toContainText("止めている: 携帯のアプリ利用、PC のウィンドウ");
+  await expect(panel(page).getByRole("status")).toContainText("まで止めました");
+  expect(await send(page, "c02-window", new Date())).toBe("paused");
+  expect(await send(page, "c01-location", new Date())).toBeNull();
+  // 止めたのは 3 時間。4 時間後の記録は入り、延ばした後は入らない
+  const inFour = new Date(Date.now() + 4 * HOUR);
+  expect(await send(page, "c02-window", inFour)).toBeNull();
+  const before = await row.textContent();
+  await row.getByLabel("終わりを延ばす先").fill(await page.evaluate((ms) => {
+    const at = new Date(ms + 9 * 3_600_000);
+    return at.toISOString().slice(0, 16);
+  }, Date.now() + 6 * HOUR));
+  await row.getByRole("button", { name: /終わりを延ばす$/ }).click();
+  await expect(panel(page).getByRole("status")).toContainText("まで延ばしました");
+  expect(await row.textContent()).not.toBe(before);
+  expect(await send(page, "c02-window", inFour)).toBe("paused");
+
+  await page.reload();
+  await row.getByRole("button", { name: /を再開する$/ }).click();
+  await expect(panel(page).getByTestId("pause-none")).toBeVisible();
+  expect(await send(page, "c02-window", new Date())).toBeNull();
+});
+
+test("稼働状況の見出しと今日のセルに出て、週の文字に時刻が出る", async ({ page }) => {
+  await page.goto("/#/coverage");
+  await expect(page.getByTestId("to-pause")).toHaveText("収集を止める");
+  await page.getByTestId("to-pause").click();
+  await stopNow(page, ["位置"], "1 時間");
+  await page.goto("/#/coverage");
+  await page.reload();
+  await expect(page.getByTestId("to-pause")).toHaveText("Ⅱ 止めている: 位置");
+  const grid = page.locator("section[data-source='c01-location']");
+  const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Tokyo" }).format(new Date());
+  const cell = grid.locator(`[data-day='${today}']`);
+  await expect(cell.locator("[data-stop-mark]")).toHaveCount(1);
+  await grid.locator("button[data-week]").first().click();
+  await expect(grid.getByTestId("week-detail")).toContainText(/意図的な停止（\d\d:\d\d〜\d\d:\d\d）/);
+  // 選んでいない種類には印が無い
+  await expect(page.locator(`section[data-source='c02-window'] [data-day='${today}'] [data-stop-mark]`)).toHaveCount(0);
+});
+
+test("過ぎた週: 一部だけ止めた日と丸ごと止めた日に同じ印が付き、途絶の日には付かない", async ({ page }) => {
+  await page.route("**/api/coverage?from=*", async (route) => {
+    const res = await route.fetch();
+    const body = (await res.json()) as { logical_source: string; days: Record<string, unknown>[] }[];
+    const days = body.find((s) => s.logical_source === "c01-location")?.days ?? [];
+    const [part, full, dead] = days.slice(-14, -11);
+    Object.assign(part ?? {}, { state: "recorded", stopped_ranges: [{ from: "10:00", to: "13:00" }] });
+    Object.assign(full ?? {}, { state: "stopped", stopped_ranges: [{ from: "00:00", to: "24:00" }] });
+    Object.assign(dead ?? {}, { state: "outage", stopped_ranges: [] });
+    await route.fulfill({ response: res, json: body });
+  });
+  await page.goto("/#/coverage");
+  const cells = page.locator("section[data-source='c01-location'] [data-stop-mark]");
+  await expect(cells).toHaveCount(2);
+  const mark = await cells.first().boundingBox();
+  expect(mark?.width).toBeGreaterThanOrEqual(8);
+  expect(mark?.height).toBeGreaterThanOrEqual(10);
+});
+
+test.describe("ブラウザの時間帯が日本でないとき", () => {
+  test.use({ timezoneId: "America/New_York" });
+  test("日時を選んで予約し、日本の時刻で出て、取り消せる", async ({ page }) => {
+    await page.goto("/#/settings");
+    const stop = panel(page).getByRole("button", { name: "止める", exact: true });
+    await expect(stop).toBeDisabled();
+    await expect(panel(page).getByTestId("pause-reason")).toHaveText("止める種類を選んでください");
+    await panel(page).getByRole("checkbox", { name: "写真・動画・スクリーンショット" }).check();
+    await panel(page).getByRole("radio", { name: "日時を選ぶ" }).check();
+    await panel(page).getByLabel("始まり").fill("2036-12-25T00:00");
+    await panel(page).getByLabel("終わり", { exact: true }).fill("2036-12-24T00:00");
+    await expect(panel(page).getByTestId("pause-reason")).toHaveText("終わりは、始まりより後にしてください");
+    await panel(page).getByLabel("終わり", { exact: true }).fill("2036-12-27T00:00");
+    await stop.click();
+    const row = panel(page).getByTestId("pause-open").getByRole("listitem");
+    await expect(row).toContainText("これから止める: 写真・動画・スクリーンショット");
+    await expect(row).toContainText("12/25 00:00 〜 12/26 24:00");
+    const got = (await (await page.request.get("/api/pauses")).json()) as { open: { start_at: string }[] };
+    expect(got.open[0]?.start_at).toBe("2036-12-24T15:00:00Z");
+    await row.getByRole("button", { name: /予定を取り消す$/ }).click();
+    await expect(panel(page).getByTestId("pause-none")).toBeVisible();
+  });
+});
+
+test("過ぎた時刻からは止められず、理由が出る", async ({ page }) => {
+  await page.goto("/#/settings");
+  await panel(page).getByRole("checkbox", { name: "位置", exact: true }).check();
+  await panel(page).getByRole("radio", { name: "日時を選ぶ" }).check();
+  await panel(page).getByLabel("始まり").fill("2026-01-01T00:00");
+  await panel(page).getByLabel("終わり", { exact: true }).fill("2036-01-01T00:00");
+  await panel(page).getByRole("button", { name: "止める", exact: true }).click();
+  await expect(panel(page).getByRole("status")).toContainText("さかのぼって止められません");
+  await expect(panel(page).getByTestId("pause-none")).toBeVisible();
+});
+
+test("読み出せないときは「何も止めていない」と出さない", async ({ page }) => {
+  await page.route("**/api/pauses", (route) => route.fulfill({ status: 500, body: "x" }));
+  await page.goto("/#/settings");
+  await expect(page.getByTestId("pause-failed")).toBeVisible();
+  await expect(page.getByTestId("pause-none")).toHaveCount(0);
+});
+
+test("幅 360 px でも横にあふれず、操作する所の大きさが足りる", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 740 });
+  await stopNow(page, ["位置", "写真・動画・スクリーンショット", "PC のブラウザ履歴"], "8 時間");
+  await panel(page).getByRole("radio", { name: "日時を選ぶ" }).check();
+  const width = await page.evaluate(() => document.documentElement.scrollWidth);
+  expect(width).toBeLessThanOrEqual(360);
+  for (const target of await panel(page).locator("button, input, select").all()) {
+    const box = await target.boundingBox();
+    expect(Math.min(box?.width ?? 0, box?.height ?? 0)).toBeGreaterThanOrEqual(24);
+    expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(360);
+  }
+  // 止めた分は後から取り戻せないので、止める・延ばすは 44 px 以上（NFR-20）
+  for (const name of [/^止める$/, /終わりを延ばす$/]) {
+    const box = await panel(page).getByRole("button", { name }).boundingBox();
+    expect(Math.min(box?.width ?? 0, box?.height ?? 0)).toBeGreaterThanOrEqual(44);
+  }
+});

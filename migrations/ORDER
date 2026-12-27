@@ -87,3 +87,5 @@
 202612081200_heartbeat_unsent
 202612121700_server_alert_ledger
 202612141000_rejected_item
+# 収集を種類と時刻を選んで止める（issue #612）
+202612271500_pause

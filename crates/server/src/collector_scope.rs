@@ -14,6 +14,9 @@ pub const COLLECTOR_ALLOWED: &[(Method, &str)] = &[
     (Method::GET, "/feelings/reminder"),
     (Method::GET, "/outages"),
     (Method::GET, "/server-alerts"),
+    // 止める時間を読む・携帯で止めた分を伝える（issue #612）
+    (Method::GET, "/pauses"),
+    (Method::POST, "/pauses"),
     // 携帯が空きのレベルと送れない大きい動画の件数を読む（CH30 D11（仮））
     (Method::GET, "/media/storage"),
 ];

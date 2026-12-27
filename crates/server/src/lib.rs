@@ -231,6 +231,11 @@ pub mod outage_store;
 /// 途切れの判定の材料の SQL を本物の DB で見る（ST14 Task 5）。
 #[cfg(test)]
 mod outage_tests;
+/// 収集を種類と時刻を選んで止める（issue #612）。
+pub mod pause;
+/// 停止の口・取り込みの守り・途切れの判定・稼働状況を本物の PostgreSQL で見る。
+#[cfg(test)]
+mod pause_tests;
 pub mod places;
 /// 場所の器と場所の記録の錠（ST21）。
 #[cfg(test)]
@@ -1652,15 +1657,38 @@ pub struct IngestResult {
     accepted: bool,
     /// 断った理由の種別。受け付けたときは null
     error: Option<IngestError>,
+    /// 受け付けたが入れなかった理由（`accepted` は真、`id` は null）。無ければ欄ごと無い
+    #[serde(skip_serializing_if = "Option::is_none")]
+    skipped: Option<Skipped>,
+}
+
+/// 受け付けたのに入れなかった理由（issue #612）。収集アプリは未送信から取り除いてよい。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Skipped {
+    /// 本人がその種類の収集を止めていた時間の記録
+    Paused,
 }
 
 impl IngestResult {
+    /// 止めていた時間の記録。**受理として返す** —— 断ると、収集アプリが同じ 1 件を送り続ける。
+    fn paused() -> Self {
+        Self {
+            id: None,
+            duplicate: false,
+            accepted: true,
+            error: None,
+            skipped: Some(Skipped::Paused),
+        }
+    }
+
     fn stored(id: uuid::Uuid, duplicate: bool) -> Self {
         Self {
             id: Some(id),
             duplicate,
             accepted: true,
             error: None,
+            skipped: None,
         }
     }
 
@@ -1670,6 +1698,7 @@ impl IngestResult {
             duplicate: false,
             accepted: false,
             error: Some(error),
+            skipped: None,
         }
     }
 }
@@ -1683,6 +1712,8 @@ pub enum StoreOutcome {
     Inserted(uuid::Uuid),
     Duplicate(uuid::Uuid),
     DuplicateOfDeleted(uuid::Uuid),
+    /// 本人が収集を止めていた時間の項目なので入れなかった
+    Paused,
     Rejected(IngestError),
 }
 
@@ -1692,7 +1723,7 @@ impl StoreOutcome {
     pub fn row_id(&self) -> Option<uuid::Uuid> {
         match self {
             Self::Inserted(id) | Self::Duplicate(id) | Self::DuplicateOfDeleted(id) => Some(*id),
-            Self::Rejected(_) => None,
+            Self::Paused | Self::Rejected(_) => None,
         }
     }
 }
@@ -1768,6 +1799,9 @@ async fn store_with(app: &App, request: IngestRequest) -> anyhow::Result<StoreOu
     let result = ingest_request(app, request, Writer::Internal, Settle::Later, None)
         .await
         .map_err(|(_, message)| anyhow::anyhow!(message))?;
+    if result.skipped.is_some() {
+        return Ok(StoreOutcome::Paused);
+    }
     match (result.id, result.duplicate, result.error) {
         (Some(id), false, None) => Ok(StoreOutcome::Inserted(id)),
         (Some(id), true, None) => {
@@ -2251,6 +2285,31 @@ async fn ingest_request(
         .begin()
         .await
         .map_err(|e| internal_at("ingest.begin", e))?;
+
+    // **本人が止めていた時間の記録は、どの経路で届いても入れない**（issue #612）。収集アプリの送信も書庫もここを通る。
+    // 稼働記録も収集開始日も動かさない（止めた時間に何かあった跡を残さない）。
+    if pause::covers(&mut tx, &req)
+        .await
+        .map_err(|e| internal_at("ingest.pause", e))?
+    {
+        pause::remember_original(&mut tx, &req)
+            .await
+            .map_err(|e| internal_at("ingest.pause_original", e))?;
+        if let Some(item) = rejected_item_value {
+            rejected_item::track_in_tx(&mut tx, "ingest", item, true, None)
+                .await
+                .map_err(|e| internal_at("rejected_item.ingest", e))?;
+        }
+        tx.commit()
+            .await
+            .map_err(|e| internal_at("ingest.pause_commit", e))?;
+        tracing::info!(
+            kind = "ingest_paused",
+            logical_source = %req.logical_source,
+            "止めていた時間の記録なので入れなかった"
+        );
+        return Ok(IngestResult::paused());
+    }
 
     // **主張の DB を見る検査は、記録を入れるのと同じまとまりの中**（design D5）。
     if let Some(c) = &claim {
@@ -3018,7 +3077,7 @@ async fn rebuild_stays_after_ingest(
         std::collections::HashMap::new();
     let mut days = std::collections::BTreeSet::new();
     for (item, result) in items.iter().zip(results) {
-        if !result.accepted {
+        if !result.accepted || result.skipped.is_some() {
             continue;
         }
         let Ok(req) = serde_json::from_value::<IngestRequest>(item.clone()) else {
@@ -4391,6 +4450,8 @@ pub struct LatestArchiveStatus {
     pub unreadable_kind: Option<String>,
     pub inserted: i64,
     pub duplicate: i64,
+    /// 本人が収集を止めていた時間なので入れなかった件数
+    pub paused: i64,
     /// **読めなかった件数は台帳の行そのものが持つ**（論理ソース別の行は、格納まで
     /// 進めた項目しか持たない —— 読めなかった項目はどの論理ソースにも属さない）。
     pub unreadable: i64,
@@ -4436,12 +4497,14 @@ async fn latest_archive_for(
         Option<chrono::DateTime<chrono::Utc>>,
         Option<i64>,
         Option<i64>,
+        Option<i64>,
     );
     let row: Option<Row> = sqlx::query_as(
         "SELECT l.file_name, l.discovered_at, l.outcome, l.unreadable_kind, l.unreadable_count,
                 previous.finished_at,
                 (SELECT sum(inserted_count) FROM core.archive_ledger_source WHERE ledger_id = l.id),
-                (SELECT sum(duplicate_count) FROM core.archive_ledger_source WHERE ledger_id = l.id)
+                (SELECT sum(duplicate_count) FROM core.archive_ledger_source WHERE ledger_id = l.id),
+                (SELECT sum(paused_count) FROM core.archive_ledger_source WHERE ledger_id = l.id)
            FROM core.archive_ledger l
            LEFT JOIN core.archive_ledger previous ON previous.id = l.already_read_ledger_id
           WHERE l.user_id = $1
@@ -4460,6 +4523,7 @@ async fn latest_archive_for(
             previously_read_at,
             inserted,
             duplicate,
+            paused,
         )| LatestArchiveStatus {
             file_name,
             first_seen_at,
@@ -4467,6 +4531,7 @@ async fn latest_archive_for(
             unreadable_kind,
             inserted: inserted.unwrap_or(0),
             duplicate: duplicate.unwrap_or(0),
+            paused: paused.unwrap_or(0),
             unreadable: i64::from(unreadable),
             previously_read_at,
         },
@@ -5375,6 +5440,7 @@ fn api_router(app: App) -> Router {
         &HEARTBEAT_FIELDS,
         &drops::DROP_FIELDS,
         &media_missing::MISSING_FIELDS,
+        &pause::PAUSE_FIELDS,
     ]);
     Router::new()
         .route("/healthz", get(|| async { "ok" }))
@@ -5402,6 +5468,7 @@ fn api_router(app: App) -> Router {
         .route("/coverage/achievement", get(achievement_get))
         .route("/archives/status", get(archives_status_get))
         .route("/outages", get(outages_get))
+        .route("/pauses", get(pause::pauses_get).post(pause::pauses_post))
         .route("/server-alerts", get(server_alerts_get))
         .route("/sources", get(sources_get))
         .route("/stays", get(stays_get))
@@ -5924,6 +5991,8 @@ pub(crate) async fn run_inner() -> anyhow::Result<()> {
         achievement_get,
         archives_status_get,
         outages_get,
+        pause::pauses_get,
+        pause::pauses_post,
         server_alerts_get,
         sources_get,
         stays_get,
@@ -5979,6 +6048,16 @@ pub(crate) async fn run_inner() -> anyhow::Result<()> {
     components(schemas(
         IngestResult,
         IngestError,
+        Skipped,
+        pause::PauseOpRequest,
+        pause::PauseOpResult,
+        pause::PauseError,
+        pause::PauseKind,
+        pause::PauseState,
+        pause::PausedSpan,
+        pause::KindPauses,
+        pause::OpenPause,
+        pause::PausesResponse,
         EventRow,
         ingest::IngestRequest,
         HeartbeatResult,
@@ -6007,6 +6086,7 @@ pub(crate) async fn run_inner() -> anyhow::Result<()> {
         coverage::DayCell,
         coverage::Interval,
         coverage::DroppedRange,
+        coverage::StoppedRange,
         coverage::GapSpan,
         coverage::DayState,
         coverage::Band,

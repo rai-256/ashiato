@@ -1,0 +1,228 @@
+// SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-ashiato-play-services
+import { useCallback, useEffect, useState } from "react";
+import { msg } from "./messages";
+import {
+  fromInput,
+  kindNames,
+  momentText,
+  PAUSE_KINDS,
+  readOpenPauses,
+  sendPauseOp,
+  toInput,
+  type OpenPause,
+  type PauseKind,
+  type PauseOp,
+} from "./pauses";
+import { FOCUS_ATTR } from "./scheme";
+import { destructiveStyle, inputStyle, primaryStyle, sectionStyle } from "./surface";
+import { font, MIN_TARGET_PX, SPACE, TYPE, tone, type SchemeColors } from "./tokens";
+
+const m = msg("pause");
+const common = msg("common");
+const HOUR_MS = 3_600_000;
+/** 「今から」の長さの選択肢（時間）。ほかの長さは「日時を選ぶ」で指定する。 */
+const LENGTHS = [1, 3, 8, 24] as const;
+
+/** 収集を止める・延ばす・再開する（issue #612）。設定の先頭に置く。 */
+export function PausePanel({ colors: c }: { colors: SchemeColors }): React.ReactElement {
+  const [open, setOpen] = useState<OpenPause[] | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const reload = useCallback(async (): Promise<void> => {
+    try {
+      setOpen(await readOpenPauses());
+      setFailed(false);
+    } catch {
+      setFailed(true);
+    }
+  }, []);
+  useEffect(() => void reload(), [reload]);
+
+  // いちばん近い変わり目（始まり・終わり）で読み直す。開いたままの画面に、終わった停止を「止めている」と出し続けない
+  useEffect(() => {
+    if (open === null || open.length === 0) return;
+    const next = Math.min(...open.map((p) => Date.parse(p.state === "active" ? p.end_at : p.start_at)));
+    // `setTimeout` の上限（約 24.8 日）を超える待ちは、途中で 1 度読み直す
+    const wait = Math.min(Math.max(next - Date.now(), 0) + 1000, 2 ** 31 - 1);
+    const timer = setTimeout(() => void reload(), wait);
+    return () => clearTimeout(timer);
+  }, [open, reload]);
+
+  const send = async (op: PauseOp, pauseId: string, done: string): Promise<boolean> => {
+    if (busy) return false;
+    setBusy(true);
+    const refused = await sendPauseOp(op, pauseId, crypto.randomUUID());
+    setNotice(refused ?? done);
+    await reload();
+    setBusy(false);
+    return refused === null;
+  };
+
+  return (
+    <section data-testid="pause-section" aria-labelledby="pause-title" style={sectionStyle(c, c.surface1)}>
+      <h2 id="pause-title" style={{ font: font(TYPE.body, 600), margin: "0 0 6px" }}>{m.title}</h2>
+      <p style={{ margin: "0 0 4px" }}>{m.lead}</p>
+      <ul style={{ margin: "0 0 8px", paddingLeft: 20, font: font(TYPE.caption), color: tone(c.text) }}>
+        {m.notes.map((note) => <li key={note}>{note}</li>)}
+      </ul>
+
+      {failed && <p role="alert" data-testid="pause-failed">{m.loadFailed}</p>}
+      {!failed && open === null && <p>{common.loading}</p>}
+      {open !== null && open.length === 0 && <p data-testid="pause-none" style={{ margin: "0 0 8px" }}>{m.none}</p>}
+      {open !== null && open.length > 0 && (
+        <ul data-testid="pause-open" style={{ listStyle: "none", margin: "0 0 12px", padding: 0, display: "grid", gap: SPACE.targetGap }}>
+          {open.map((p) => (
+            // 終わりが変わったら入力の初めの値も変わるよう、終わりも鍵に入れる
+            <OpenRow key={`${p.pause_id}-${p.end_at}`} pause={p} c={c} busy={busy} send={send} />
+          ))}
+        </ul>
+      )}
+
+      <StartForm c={c} busy={busy} send={send} />
+      <p role="status" data-testid="pause-notice" style={{ margin: "8px 0 0", minHeight: "1.4em" }}>{notice}</p>
+    </section>
+  );
+}
+
+type Send = (op: PauseOp, pauseId: string, done: string) => Promise<boolean>;
+
+function OpenRow({ pause, c, busy, send }: { pause: OpenPause; c: SchemeColors; busy: boolean; send: Send }): React.ReactElement {
+  const [until, setUntil] = useState(() => toInput(new Date(Date.parse(pause.end_at) + HOUR_MS)));
+  const end = fromInput(until);
+  const active = pause.state === "active";
+  const names = kindNames(pause.kinds);
+  return (
+    <li data-pause={pause.pause_id} data-state={pause.state} style={{ border: `1px solid ${tone(c.line)}`, borderRadius: 8, padding: 8 }}>
+      <p style={{ margin: "0 0 4px", fontWeight: 600 }}>
+        <span aria-hidden="true">{m.mark}</span>
+        {active ? m.active(names) : m.scheduled(names)}
+      </p>
+      <p style={{ margin: "0 0 8px" }}>{m.span(momentText(pause.start_at), momentText(pause.end_at, true))}</p>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: SPACE.targetGap, alignItems: "end" }}>
+        <button
+          type="button"
+          disabled={busy}
+          aria-label={active ? m.resumeOf(names) : m.cancelOf(names)}
+          {...{ [FOCUS_ATTR]: "" }}
+          style={primaryStyle(c)}
+          onClick={() => void send({ action: "resume" }, pause.pause_id, active ? m.resumed(names) : m.cancelled(names))}
+        >
+          {active ? m.resume : m.cancel}
+        </button>
+        <label style={{ display: "grid", gap: 2, font: font(TYPE.caption) }}>
+          {m.extendTo}
+          <input type="datetime-local" value={until} onChange={(e) => setUntil(e.target.value)} {...{ [FOCUS_ATTR]: "" }} style={inputStyle(c)} />
+        </label>
+        <button
+          type="button"
+          disabled={busy || end === null}
+          aria-label={m.extendOf(names)}
+          {...{ [FOCUS_ATTR]: "" }}
+          style={destructiveStyle(c)}
+          onClick={() => {
+            if (end !== null) void send({ action: "extend", end_at: end.toISOString() }, pause.pause_id, m.extended(names, momentText(end.toISOString(), true)));
+          }}
+        >
+          {m.extend}
+        </button>
+      </div>
+    </li>
+  );
+}
+
+function StartForm({ c, busy, send }: { c: SchemeColors; busy: boolean; send: Send }): React.ReactElement {
+  const [kinds, setKinds] = useState<PauseKind[]>([]);
+  const [mode, setMode] = useState<"now" | "range">("now");
+  const [hours, setHours] = useState<number>(LENGTHS[0]);
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
+
+  const start = fromInput(from);
+  const end = fromInput(to);
+  const reason =
+    kinds.length === 0 ? m.chooseKind
+    : mode === "range" && (start === null || end === null) ? m.chooseTimes
+    : mode === "range" && start !== null && end !== null && end <= start ? m.endBeforeStart
+    : null;
+
+  const submit = async (e: React.FormEvent): Promise<void> => {
+    e.preventDefault();
+    if (reason !== null || busy) return;
+    const now = mode === "now";
+    const endAt = now ? new Date(Date.now() + hours * HOUR_MS) : end;
+    if (endAt === null) return;
+    const ok = await send(
+      { action: "start", kinds, start_at: now ? null : (start?.toISOString() ?? null), end_at: endAt.toISOString() },
+      crypto.randomUUID(),
+      now ? m.started(kindNames(kinds), momentText(endAt.toISOString(), true)) : m.reserved(kindNames(kinds), momentText(start?.toISOString() ?? ""), momentText(endAt.toISOString(), true)),
+    );
+    if (ok) {
+      setKinds([]);
+      setFrom("");
+      setTo("");
+    }
+  };
+
+  const row: React.CSSProperties = { display: "inline-flex", alignItems: "center", gap: 6, minHeight: MIN_TARGET_PX, marginRight: 16 };
+  const box: React.CSSProperties = { width: MIN_TARGET_PX, height: MIN_TARGET_PX, margin: 0, accentColor: tone(c.accentFill) };
+  const field: React.CSSProperties = { border: "none", margin: "0 0 10px", padding: 0, minWidth: 0 };
+  return (
+    <form data-testid="pause-form" onSubmit={(e) => void submit(e)}>
+      <fieldset style={field}>
+        <legend style={{ font: font(TYPE.caption, 600), padding: 0, marginBottom: 4 }}>{m.what}</legend>
+        <div style={{ display: "flex", flexWrap: "wrap", gap: SPACE.targetGap }}>
+          {PAUSE_KINDS.map((kind) => (
+            <label key={kind} style={row}>
+              <input
+                type="checkbox"
+                checked={kinds.includes(kind)}
+                onChange={(e) => setKinds(PAUSE_KINDS.filter((k) => (k === kind ? e.target.checked : kinds.includes(k))))}
+                {...{ [FOCUS_ATTR]: "" }}
+                style={box}
+              />
+              {m.kind[kind]}
+            </label>
+          ))}
+        </div>
+      </fieldset>
+      <fieldset style={field}>
+        <legend style={{ font: font(TYPE.caption, 600), padding: 0, marginBottom: 4 }}>{m.when}</legend>
+        <div style={{ display: "flex", flexWrap: "wrap", gap: SPACE.targetGap, alignItems: "center" }}>
+          <label style={row}>
+            <input type="radio" name="pause-when" checked={mode === "now"} onChange={() => setMode("now")} {...{ [FOCUS_ATTR]: "" }} style={box} />
+            {m.fromNow}
+          </label>
+          <label style={row}>
+            <input type="radio" name="pause-when" checked={mode === "range"} onChange={() => setMode("range")} {...{ [FOCUS_ATTR]: "" }} style={box} />
+            {m.pickTimes}
+          </label>
+        </div>
+        {mode === "now" ? (
+          <label style={{ display: "grid", gap: 2, font: font(TYPE.caption), maxWidth: "12em", marginTop: 6 }}>
+            {m.length}
+            <select value={hours} onChange={(e) => setHours(Number(e.target.value))} {...{ [FOCUS_ATTR]: "" }} style={inputStyle(c)}>
+              {LENGTHS.map((n) => <option key={n} value={n}>{m.hours(n)}</option>)}
+            </select>
+          </label>
+        ) : (
+          <div style={{ display: "flex", flexWrap: "wrap", gap: SPACE.targetGap, marginTop: 6 }}>
+            <label style={{ display: "grid", gap: 2, font: font(TYPE.caption) }}>
+              {m.from}
+              <input type="datetime-local" value={from} onChange={(e) => setFrom(e.target.value)} {...{ [FOCUS_ATTR]: "" }} style={inputStyle(c)} />
+            </label>
+            <label style={{ display: "grid", gap: 2, font: font(TYPE.caption) }}>
+              {m.to}
+              <input type="datetime-local" value={to} onChange={(e) => setTo(e.target.value)} {...{ [FOCUS_ATTR]: "" }} style={inputStyle(c)} />
+            </label>
+          </div>
+        )}
+      </fieldset>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: SPACE.targetGap, alignItems: "center" }}>
+        <button type="submit" disabled={busy || reason !== null} {...{ [FOCUS_ATTR]: "" }} style={destructiveStyle(c)}>{m.stop}</button>
+        <span aria-live="polite" data-testid="pause-reason" style={{ font: font(TYPE.caption) }}>{reason}</span>
+      </div>
+    </form>
+  );
+}

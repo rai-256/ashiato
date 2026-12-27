@@ -1066,6 +1066,26 @@ mod tests {
         );
     }
 
+    /// 本人が止めていた時間の記録は、サーバが入れずに「受理」で返す（issue #612）。未送信に残さず、送り続けない。
+    #[test]
+    fn paused_records_leave_the_outbox() {
+        let (_tmp, path) = tmp_path();
+        let mut o: Outbox<IngestRequest> = Outbox::open(path).unwrap();
+        o.add(req(1)).unwrap();
+        o.add(req(2)).unwrap();
+        let reply = Reply {
+            status: 200,
+            body: r#"[{"id":null,"duplicate":false,"accepted":true,"error":null,"skipped":"paused"},
+                      {"id":"00000000-0000-0000-0000-000000000002","duplicate":false,"accepted":true,"error":null}]"#
+                .into(),
+            headers: Default::default(),
+        };
+        let t = FakeTransport::with(vec![Some(reply)]);
+        let mut s = Sender::ingest();
+        s.flush(&mut o, &t, Some(1), &mut |_| {}).unwrap();
+        assert!(o.snapshot().is_empty());
+    }
+
     /// **受理された分だけを取り除く**（tasks 8.2）。
     #[test]
     fn outbox_uses_accepted_only() {

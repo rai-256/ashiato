@@ -791,7 +791,14 @@ async fn too_large_videos(
                   WHERE m.user_id = $1 AND m.reason = 'too_large'
                     AND m.logical_source = 'c01-video'
                     AND NOT EXISTS (SELECT 1 FROM core.media_original o
-                                     WHERE o.user_id = m.user_id AND o.sha256 = m.sha256)) m
+                                     WHERE o.user_id = m.user_id AND o.sha256 = m.sha256)
+                    -- 欠けの報告が、止めた時間の記録より先に届いた分（issue #612）
+                    AND NOT EXISTS (SELECT 1 FROM core.pause_skipped_original p
+                                     WHERE p.user_id = m.user_id AND p.sha256 = m.sha256
+                                       AND NOT EXISTS (SELECT 1 FROM core.event x
+                                                        WHERE x.user_id = p.user_id AND x.external_id = p.sha256
+                                                          AND x.logical_source = 'c01-video'
+                                                          AND x.deleted_at IS NULL))) m
            LEFT JOIN LATERAL (
                 SELECT x.event_time, x.payload FROM core.event x
                  WHERE x.user_id = $1 AND x.deleted_at IS NULL AND x.payload->>'kind' = 'media'

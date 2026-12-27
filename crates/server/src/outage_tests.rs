@@ -76,7 +76,7 @@ async fn input_of(
     name: &str,
     started: Option<&str>,
 ) -> SourceInput {
-    let mut s = inputs(pool, user, now)
+    let mut s = inputs(&mut pool.acquire().await.unwrap(), user, now)
         .await
         .unwrap()
         .into_iter()

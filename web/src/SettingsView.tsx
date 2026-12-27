@@ -22,6 +22,7 @@ import { controlStyle, inputStyle, pageStyle, primaryStyle, sectionStyle, titleS
 import { font, SCHEMES, SPACE, TYPE, tone } from "./tokens";
 import { formatDateTime, isUpdateStatus, lastUpdateLine, updateReason, type UpdateStatus } from "./update";
 import { BackupPanel } from "./BackupPanel";
+import { PausePanel } from "./PausePanel";
 
 const m = msg("settings");
 const common = msg("common");
@@ -167,6 +168,7 @@ export function SettingsView(): React.ReactElement {
         <h1 style={{ ...titleStyle(c), margin: 0, marginRight: "auto" }}>{m.title}</h1>
       </header>
 
+      <PausePanel colors={c} />
       <CollectorSetupPanel colors={c} />
       <p style={{ margin: "8px 0" }}>{msg("secretChange").warning}</p>
       <WebPasswordChangePanel colors={c} />
