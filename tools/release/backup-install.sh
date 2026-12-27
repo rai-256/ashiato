@@ -1191,9 +1191,11 @@ check_backup_dir() {
   assert_sets_acl "$(acl_of "$STATE")" "$(acl_of "$e")" 'NT SERVICE\ashiato-server' "$me"
 
   echo '== Scenario: 置き場を選んだ後に、書きの権限が残らない'
-  for directory in "$STATE" "$STATE/settings" "$STATE/backups" "$STATE/backups/pre-migrate" "$SETS" "$e"; do
+  for directory in "$STATE" "$STATE/backups" "$STATE/backups/pre-migrate" "$SETS" "$e"; do
     assert_only_services_write "$(acl_of "$directory")" "$directory"
   done
+  # 設定のフォルダは管理者と SYSTEM の項目を持つ。余分な項目が 1 つも無いことを形の全部で見る（issue #620）
+  lp_assert_settings_closed '置き場を選んだ後'
 
   take_a_set "$e" ''
   set_dir="${TAKEN%/manifest.json}"

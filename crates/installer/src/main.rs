@@ -1121,7 +1121,7 @@ fn ensure_real_directory(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// 一時の書きを足す前に設定を読めるか試す（本人なら読める。別の管理者なら読めないので None）。
+/// 一時の書きを足す前に設定を読めるか試す（読めなければ None。前の版の形では、本人でない管理者は読めない）。
 /// 段の判定の手がかりだけに使い、読めなくても止めない。
 fn read_settings_unprivileged(path: &Path) -> Option<serde_json::Value> {
     serde_json::from_slice(&fs::read(path).ok()?).ok()
@@ -4096,7 +4096,7 @@ fn offsite_key_command(layout: &layout::Layout, refs: &[&str], trace: bool) -> R
         }
     }
     let handoff = offsite::handoff_path(layout);
-    // 設定の置き場はサービスの書きと本人の読みだけなので、引き継ぎと設定を書く間だけ一時の書きを足す
+    // 設定の置き場に書けるのはサーバのサービスと管理者・SYSTEM だけなので、引き継ぎと設定を書く間だけ一時の書きを足す
     // （`password` と同じ D21。無いと上がった管理者でも引き継ぎを作れなかった。CI run 50259996761）
     let temporary = TemporaryWrite::grant(layout, &current_user_sid()?, trace)?;
     if let Some(parent) = handoff.parent() {
