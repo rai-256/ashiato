@@ -129,7 +129,9 @@ export function spanText(p: OpenPause, now: Date = new Date()): string {
   const [start, end] = [Date.parse(p.start_at), Date.parse(p.end_at)];
   const text = m.span(momentText(p.start_at, false, now), momentText(p.end_at, true, now));
   if (!isLong(start, end)) return text;
-  return text + (p.state === "active" ? m.daysLeft(daysBetween(now.getTime(), end)) : m.daysLong(daysBetween(start, end)));
+  if (p.state !== "active") return text + m.daysLong(daysBetween(start, end));
+  // 残りが 1 日を切ったら、終わりの時刻だけで足りる（「あと約 0 日」と出さない）
+  return end - now.getTime() < DAY_MS ? text : text + m.daysLeft(daysBetween(now.getTime(), end));
 }
 
 export const kindNames = (kinds: PauseKind[]): string => kinds.map((k) => m.kind[k] ?? k).join(m.kindSeparator);

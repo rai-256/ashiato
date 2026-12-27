@@ -220,17 +220,19 @@ function StartForm({ c, busy, send, say }: { c: SchemeColors; busy: boolean; sen
       else setAsked(picked);
       return;
     }
-    void stop();
+    void stop(false);
   };
 
-  const stop = async (): Promise<void> => {
+  const stop = async (confirmed: boolean): Promise<void> => {
     setAsked(null);
+    // 確かめを読む間に選んだ始まりが過ぎたら「今から」で送る（過ぎた始まりとして断られないように）
     const now = mode === "now";
+    const passed = confirmed && start !== null && start.getTime() <= Date.now();
     const endAt = now ? new Date(Date.now() + hours * HOUR_MS) : end;
     if (endAt === null) return;
     const ok = await send(
       `start ${kinds.join()} ${now ? hours : `${from} ${to}`}`,
-      { action: "start", kinds, start_at: now ? null : (start?.toISOString() ?? null), end_at: endAt.toISOString() },
+      { action: "start", kinds, start_at: now || passed ? null : (start?.toISOString() ?? null), end_at: endAt.toISOString() },
       null,
       now ? m.started(kindNames(kinds), momentText(endAt.toISOString(), true)) : m.reserved(kindNames(kinds), momentText(start?.toISOString() ?? ""), momentText(endAt.toISOString(), true)),
     );
@@ -304,7 +306,7 @@ function StartForm({ c, busy, send, say }: { c: SchemeColors; busy: boolean; sen
             busy={busy}
             text={m.longAsk(kindNames(kinds), momentText(end.toISOString(), true), daysBetween(start.getTime(), end.getTime()), daysBetween(Date.now(), end.getTime()))}
             go={m.longStop}
-            onGo={() => void stop()}
+            onGo={() => void stop(true)}
             onBack={() => setAsked(null)}
           />
         )}

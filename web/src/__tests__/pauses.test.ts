@@ -56,6 +56,7 @@ describe("止める時間の時刻", () => {
     const long = { start_at: "2026-12-27T00:00:00Z", end_at: "2037-01-03T01:00:00Z" };
     expect(spanText(pause(long), now)).toBe("12/27 09:00 〜 2037/1/3 10:00（あと約 3659 日）");
     expect(spanText(pause({ ...long, state: "scheduled" }), now)).toBe("12/27 09:00 〜 2037/1/3 10:00（約 3660 日間）");
+    expect(spanText(pause(long), new Date("2037-01-02T20:00:00Z"))).toBe("2026/12/27 09:00 〜 1/3 10:00"); // 残り 5 時間
     expect(spanText(pause({ start_at: "2026-12-27T00:00:00Z", end_at: "2026-12-28T03:00:00Z" }), now)).toBe("12/27 09:00 〜 12/28 12:00");
   });
 });

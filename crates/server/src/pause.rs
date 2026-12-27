@@ -41,6 +41,10 @@ const START_GRACE: Duration = Duration::minutes(1);
 /// 携帯がアプリ利用の読み取りで時計のずれを諦める幅（`USAGE_CLOCK_SKEW_TOLERANCE_MS`）と同じ 1 時間。
 const DEVICE_CLOCK_TOLERANCE: Duration = Duration::hours(1);
 
+/// 端末が送ってから届くまでにかかりうる時間。収集アプリが 1 回の送信を諦めるまでの長さ（携帯は接続 15 秒 + 応答 15 秒、
+/// PC は全体で 30 秒）。これより小さい時計の差は、届くのにかかった時間と見分けられない。
+const TRANSIT: Duration = Duration::seconds(30);
+
 /// この機能ができた日。これより前に「止めた」と名乗る端末は、時計が壊れている（送る時には直っていても、押した時に
 /// 工場出荷の日付へ戻っていた）。受けると、過去の記録が全部隠れる。
 fn feature_since() -> DateTime<Utc> {
@@ -152,17 +156,35 @@ pub struct Op {
 /// 操作を、押した順に並べる（始まりの行は必ず最初）。
 ///
 /// 別の時計どうしは、サーバの時計に直した時刻で比べる（時計の遅れた携帯の再開を、その前の画面の延長より前と取り違えない）。
-/// 直した時刻は、端末が送ってから届くまでにかかった分だけ後ろへずれる。同じ端末の中では `at` の順を正として、
-/// 先に押した操作の時刻を、後に押した操作の時刻まで戻す（届くのにかかった時間で、同じ端末の操作が入れ替わらない）。
+/// 直した値には、端末が送ってから届くまでの時間も混じる。`TRANSIT` までの差は時計のずれと見分けられないので、
+/// - `at` との差が `TRANSIT` 以内なら、時計は合っているとみなして `at` のまま並べる
+/// - 同じ端末で、ずれの差が `TRANSIT` 以内の操作どうしは、同じ時計で押したとみなして `at` の順を守る
+///   （それより違えば、間に時計が直っている。`at` では比べられないので、直した時刻で比べる）
 fn settle(ops: &[Op]) -> Vec<Op> {
-    let mut sorted = ops.to_vec();
-    sorted.sort_by_key(|o| (o.at, o.seq));
-    let mut earliest: BTreeMap<usize, DateTime<Utc>> = BTreeMap::new();
-    for op in sorted.iter_mut().rev().filter(|o| o.clock != 0) {
-        let bound = earliest.entry(op.clock).or_insert(op.order);
-        *bound = op.order.min(*bound);
-        op.order = *bound;
-    }
+    let skew = |o: &Op| o.order - o.at;
+    let pressed = |o: &Op| {
+        if o.clock != 0 && skew(o).abs() <= TRANSIT {
+            o.at
+        } else {
+            o.order
+        }
+    };
+    let mut sorted: Vec<Op> = ops
+        .iter()
+        .map(|o| Op {
+            order: ops
+                .iter()
+                .filter(|l| {
+                    o.clock != 0
+                        && l.clock == o.clock
+                        && l.at > o.at
+                        && (skew(l) - skew(o)).abs() <= TRANSIT
+                })
+                .map(pressed)
+                .fold(pressed(o), DateTime::min),
+            ..*o
+        })
+        .collect();
     // 同じ時刻なら画面の操作が後（画面は、もう届いている操作を見た後に押している）
     sorted.sort_by_key(|o| {
         let web = o.clock == 0;
@@ -896,8 +918,13 @@ async fn op_one(
         }
         // 画面の操作は、もう届いている操作を見た後の物。どれよりも後に並べる
         let latest: Option<DateTime<Utc>> =
-            sqlx::query_scalar("SELECT max(order_at) FROM core.pause_op WHERE pause_id = $1")
+            sqlx::query_scalar(
+                "SELECT max(CASE WHEN via = 'collector' AND abs(extract(epoch FROM order_at - acted_at)) <= $2
+                                 THEN greatest(acted_at, order_at) ELSE order_at END)
+                   FROM core.pause_op WHERE pause_id = $1",
+            )
                 .bind(req.pause_id)
+                .bind(TRANSIT.num_seconds())
                 .fetch_one(&mut *tx)
                 .await
                 .map_err(db)?;

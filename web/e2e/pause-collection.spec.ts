@@ -288,6 +288,17 @@ test("延ばす先の年を打ち間違えても、確かめるまで延ばさ�
   await expect(panel(page).getByRole("status")).toContainText(`${shown(wrong)} まで延ばしました`);
 });
 
+test("確かめを読む間に始まりが過ぎても、今から止まる", async ({ page }) => {
+  await pickRange(page, jst(Date.now()), jst(Date.now() + 9 * 24 * HOUR));
+  const go = panel(page).getByRole("button", { name: "この長さで止める" });
+  await expect(go).toBeVisible();
+  // 画面の時計だけでなく、サーバの猶予（1 分）も本当に過ぎるまで待つ
+  await page.waitForTimeout(61_000);
+  await go.click();
+  await expect(panel(page).getByRole("status")).toContainText("まで止めました: PC のウィンドウ");
+  await expect(panel(page).getByTestId("pause-open").getByRole("listitem")).toContainText("止めている: PC のウィンドウ");
+});
+
 test("過ぎた時刻からの短い停止は、サーバが断った理由が出る", async ({ page }) => {
   await pickRange(page, jst(Date.now() - 2 * HOUR), jst(Date.now() + HOUR));
   await expect(panel(page).getByRole("status")).toContainText("さかのぼって止められません");

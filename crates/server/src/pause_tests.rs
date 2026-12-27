@@ -1554,10 +1554,11 @@ fn skewed_clocks_keep_the_order_of_presses() {
         for code in 0..27 * 8 * 8 {
             let digit = |base: usize, n: u32, of: usize| of / base.pow(n) % base;
             let (clocks, picks, slow) = (code % 27, code / 27 % 8, code / (27 * 8));
-            let build = |delay: i64| -> Vec<Op> {
+            // `gap` 秒おきに押し、届くのに `delay` 秒かかる物がある
+            let build = |gap: i64, delay: i64| -> Vec<Op> {
                 (0..3_u32)
                     .map(|n| {
-                        let pressed = 60 + 5 * i64::from(n);
+                        let pressed = at(60) + Duration::seconds(gap * i64::from(n));
                         let clock = digit(3, n, clocks);
                         let skew = if clock == 0 { 0 } else { skews[clock - 1] };
                         let late = if clock == 0 {
@@ -1567,8 +1568,8 @@ fn skewed_clocks_keep_the_order_of_presses() {
                         };
                         Op {
                             seq: i64::from(n) + 10,
-                            at: at(pressed + skew),
-                            order: at(pressed + late),
+                            at: pressed + Duration::minutes(skew),
+                            order: pressed + Duration::seconds(late),
                             clock,
                             action: acts[digit(2, n, picks)],
                         }
@@ -1580,7 +1581,7 @@ fn skewed_clocks_keep_the_order_of_presses() {
                 all.extend(ops.iter().zip(seqs).map(|(o, seq)| Op { seq, ..*o }));
                 replay(&all)
             };
-            let ops = build(0);
+            let ops = build(300, 0);
             let want = answer(&ops, [10, 11, 12]);
             for seqs in [[12, 11, 10], [11, 12, 10], [1, 3, 2]] {
                 assert_eq!(answer(&ops, seqs), want, "届いた順で変わる: {ops:?}");
@@ -1592,9 +1593,19 @@ fn skewed_clocks_keep_the_order_of_presses() {
                 ops[2].action != Action::Resume,
                 "最後に押した操作が効いていない: {ops:?} {want:?}"
             );
-            // 1 台だけなら、届くのに 12 分かかった操作があっても入れ替わらない
-            if (0..3).all(|n| digit(3, n, clocks) == 1) {
-                assert_eq!(answer(&build(12), [10, 11, 12]), want);
+            // 1 台だけなら、5 秒おきに押して届くのに 25 秒かかった操作があっても入れ替わらない。
+            // 時計の合った端末なら、画面の操作が混ざっても同じ
+            let alone = (0..3).all(|n| digit(3, n, clocks) == 1);
+            let exact = (0..3).all(|n| digit(3, n, clocks) != 2) && skews[0] == 0;
+            if alone || exact {
+                let ops = build(5, 25);
+                let got = answer(&ops, [10, 11, 12]);
+                assert_eq!(answer(&ops, [12, 11, 10]), got);
+                assert_eq!(
+                    got.iter().any(|(s, e)| *s <= after && after < *e),
+                    ops[2].action != Action::Resume,
+                    "届くのにかかった時間で入れ替わった: {ops:?} {got:?}"
+                );
             }
             seen += 1;
         }
@@ -1629,7 +1640,7 @@ async fn transit_time_does_not_swap_presses() {
         let mut extend = there.skewed("phone-01", pause, "extend", noon() + h(1), fast);
         extend["end_at"] = json!(noon() + h(8));
         let resumed = noon() + h(1) + Duration::seconds(5);
-        // 延ばす操作は、送ってから 40 秒かかって届く
+        // 延ばす操作は、送ってから 25 秒かかって届く
         let arrive = |op: Value, secs: i64| {
             let b = b.at(noon() + h(1) + Duration::seconds(secs));
             async move { assert_eq!(b.op(false, op).await["accepted"], true) }
@@ -1639,10 +1650,10 @@ async fn transit_time_does_not_swap_presses() {
             .skewed("phone-01", pause, "resume", resumed, fast);
         if first_arrives_last {
             arrive(resume, 5).await;
-            arrive(extend, 40).await;
+            arrive(extend, 25).await;
         } else {
-            arrive(extend, 40).await;
-            arrive(resume, 45).await;
+            arrive(extend, 25).await;
+            arrive(resume, 30).await;
         }
         assert!(is_stored(&there.location(noon() + h(4)).await));
         // もう 1 台の、時計の遅れた端末が延ばし直す
@@ -1683,4 +1694,61 @@ async fn the_same_photo_saved_after_the_pause_keeps_its_original() {
         b.original(Method::PUT, &uri, &bytes).await,
         StatusCode::CREATED
     );
+}
+
+/// 時計の合った携帯で押した操作が届くまでの間に、画面で逆の操作をした。後に押した画面の方が効く。
+#[tokio::test]
+async fn a_web_press_during_transit_wins() {
+    for (phone, web) in [("extend", "resume"), ("resume", "extend")] {
+        let b = Bench::new().await;
+        let pause = b.stop(&["location"], None, noon() + h(3)).await;
+        let end = |action: &str| (action == "extend").then(|| noon() + h(8));
+        let pressed = noon() + h(1);
+        let mut late = b.phone_op(pause, phone, pressed);
+        late["sent_at"] = json!(pressed);
+        late["end_at"] = json!(end(phone));
+        let screen = b.at(pressed + Duration::seconds(10));
+        let op = screen.web_op(pause, web, end(web));
+        assert_eq!(screen.op(true, op).await["accepted"], true);
+        let there = b.at(pressed + Duration::seconds(25));
+        assert_eq!(there.op(false, late).await["accepted"], true);
+        let got = there.location(noon() + h(5)).await;
+        assert_eq!(is_paused(&got), web == "extend", "{phone} の後の {web}");
+    }
+}
+
+/// 進んでいた（遅れていた）携帯の時計が途中で直っても、後に押した再開が効く。
+#[tokio::test]
+async fn a_clock_fixed_between_presses_keeps_their_order() {
+    for skew in [-30_i64, -3, 3, 30] {
+        for web_extends in [false, true] {
+            let b = Bench::new().await;
+            let pause = Uuid::new_v4();
+            let mut start = b.skewed("phone-01", pause, "start", noon(), Duration::minutes(skew));
+            start["kinds"] = json!(["location"]);
+            start["end_at"] = json!(noon() + h(3));
+            assert_eq!(b.op(false, start).await["accepted"], true);
+            let first = b.at(noon() + Duration::minutes(5));
+            let mut extend = if web_extends {
+                first.web_op(pause, "extend", None)
+            } else {
+                first.skewed(
+                    "phone-01",
+                    pause,
+                    "extend",
+                    first.now,
+                    Duration::minutes(skew),
+                )
+            };
+            extend["end_at"] = json!(noon() + h(8));
+            assert_eq!(first.op(web_extends, extend).await["accepted"], true);
+            let fixed = b.at(noon() + Duration::minutes(7));
+            let resume = fixed.phone_op(pause, "resume", fixed.now);
+            assert_eq!(fixed.op(false, resume).await["accepted"], true);
+            assert!(
+                is_stored(&fixed.location(noon() + h(5)).await),
+                "ずれ {skew} 分・画面で延長 {web_extends}"
+            );
+        }
+    }
 }
