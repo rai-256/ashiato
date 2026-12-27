@@ -65,6 +65,11 @@ scenario_names=(
   '予定と入切のファイルは、サーバだけが書ける'
   '予定は起こし直しても repair の後も変わらない'
   '入切は起こし直しても repair の後も変わらない'
+  '拠点外の写しから戻せるかを、サービスのサーバが一時の場所で試せる'
+  '試しは、動いている記録と設定を変えず、待ち受けも増やさない'
+  '違う鍵では戻せないと出て、前に戻せた時刻は残る'
+  '試しで打った鍵は、サーバのログと状態に残らない'
+  '試しの途中でサーバを落としても、次の起動で一時の場所が消える'
 )
 list_scenarios() { printf '%s\n' "${scenario_names[@]}"; }
 
@@ -609,17 +614,19 @@ check_stop_after_role() {
 # 更新: ST30 より前の形のインストールから
 # ---------------------------------------------------------------------------
 send_records() {
-  local i id code body="$WORK/ingest.json" response="$WORK/ingest.response"
+  local i
   owner_sql "INSERT INTO core.source (logical_source, display_name, expected_gap_sec, external_id_kind)
     VALUES ('$RECORD_SOURCE', 'backup-install', 21600, 'none')" >/dev/null
-  for i in 1 2 3; do
-    id="$(PY -c 'import uuid; print(uuid.uuid4())' | tr -d '\r')"
-    record_json "$id" >"$body"
-    code="$(curl -s -o "$response" -w '%{http_code}' -H "Authorization: Bearer $(json_get "$SETTINGS" API_TOKEN)" \
-      -H 'Content-Type: application/json' --data-binary "@$(cygpath -m "$body")" "$URL/ingest" || true)"
-    [[ "$code" == 200 ]] && grep -Eq '"accepted"[[:space:]]*:[[:space:]]*true' "$response" ||
-      die_seen "記録が受理されない（HTTP $code）" "$(cat "$response" 2>/dev/null || true)"
-  done
+  for i in 1 2 3; do send_record; done
+}
+send_record() {
+  local id code body="$WORK/ingest.json" response="$WORK/ingest.response"
+  id="$(PY -c 'import uuid; print(uuid.uuid4())' | tr -d '\r')"
+  record_json "$id" >"$body"
+  code="$(curl -s -o "$response" -w '%{http_code}' -H "Authorization: Bearer $(json_get "$SETTINGS" API_TOKEN)" \
+    -H 'Content-Type: application/json' --data-binary "@$(cygpath -m "$body")" "$URL/ingest" || true)"
+  [[ "$code" == 200 ]] && grep -Eq '"accepted"[[:space:]]*:[[:space:]]*true' "$response" ||
+    die_seen "記録が受理されない（HTTP $code）" "$(cat "$response" 2>/dev/null || true)"
 }
 
 # 「前の版」の zip は同じ commit から版番号だけを替えて組むので、ST30 の整えを含む。入れた後に、ST30 より前の
@@ -1389,6 +1396,122 @@ check_backup_dir_lifecycle() {
   echo '== Scenario: 記録を残して消して入れ直しても、予定と入切は変わらない'
 }
 
+# 戻せるかの試し（#610）。サービスの利用者（管理者でない）が、同梱の restic と PostgreSQL で最後まで通せるかを見る。
+# 送り先は ci.yml が起こす loopback の rest-server。打つ鍵は試験だけの字
+trial_status() { # 欄。画面の状態の口から読む
+  [[ "$(web_get /backup-status "$WORK/trial-status.json")" == 200 ]] || die 'バックアップの状態を読めない'
+  json_path_get "$WORK/trial-status.json" "$1"
+}
+wait_trial() {
+  local deadline=$((SECONDS + 600))
+  while [[ "$(trial_status restore_trial.running_since)" != None ]]; do
+    [[ "$SECONDS" -lt "$deadline" ]] || die '戻せるかの試しが 10 分で終わらない'
+    sleep 1
+  done
+}
+start_trial() { # 打つ鍵
+  local code
+  code="$(web_post /backup/offsite/restore-trial "{\"key\":\"$1\"}" "$WORK/trial.json")"
+  [[ "$code" == 202 ]] || die "戻せるかの試しが受理されない（HTTP $code・error: $(web_error "$WORK/trial.json")）"
+}
+trial_processes() { # 試しの子（1 人用の postgres と、試しの場所を指す restic）の数
+  powershell.exe -NoProfile -NonInteractive -Command \
+    "@(Get-CimInstance Win32_Process | Where-Object { (\$_.Name -eq 'postgres.exe' -and \$_.CommandLine -match '--single') -or (\$_.Name -eq 'restic.exe' -and \$_.CommandLine -match 'restore-trial') }).Count" | tr -d '\r'
+}
+assert_key_not_kept() { # 文 何の。鍵が、区切りと大小を変えた形でも無い
+  local text
+  text="$(tr -d ' \r\n-' <<<"$1" | tr '[:lower:]' '[:upper:]')"
+  [[ -n "$text" ]] || die "$2が空"
+  ! grep -Fq "$TEST_OFFSITE_KEY" <<<"$text" || die "$2に試しで打った鍵がある"
+}
+check_restore_trial() {
+  local archive="$1" out="$WORK/trial.out" body="$WORK/trial-web.json" code typed sent live digest success deadline trial_dir="$STATE/offsite/restore-trial" kept
+  clean_machine
+  unpack "$archive" new
+  must_setup '戻せるかの試しの初めてのインストール' "$out" install
+  wait_healthz
+  make_offsite_key "$out"
+  with_settings_write set_setting ASHIATO_OFFSITE_ALLOWED_NETS 127.0.0.0/8 || die '試験の許す網を設定に置けない'
+  # runner の C: は余白（20 GiB）に足りないことがあるので、空きだけを差し込む（take_a_set と同じ理由）
+  reg.exe add "$SERVICE_ENVIRONMENT_KEY" /v Environment /t REG_MULTI_SZ /d "ASHIATO_SERVER_TEST_BACKUP_SPACE=$ROOMY_DRIVE" /f >/dev/null ||
+    die 'サーバのサービスの環境に差し込みを置けない'
+  stop_service ashiato-server
+  start_service ashiato-server
+  wait_healthz
+  send_records
+  web_login
+  code="$(web_put /backup/settings/offsite "{\"enabled\":true,\"url\":\"${ASHIATO_TEST_REST_URL:?ASHIATO_TEST_REST_URL が無い}/restore-trial\",\"password\":\"${ASHIATO_TEST_REST_PASSWORD:?ASHIATO_TEST_REST_PASSWORD が無い}\",\"login_password\":\"$SCREEN_PASSWORD\"}" "$body")"
+  [[ "$code" == 200 ]] || die "試しの送り先を保存できない（HTTP $code・error: $(web_error "$body")）"
+  assert_equal "$(trial_status restore_trial.ready)" False '送る前の、試せるか'
+  code="$(web_post /backup/offsite/send-now '{}' "$body")"
+  [[ "$code" == 202 ]] || die "今すぐ送るが受理されない（HTTP $code・error: $(web_error "$body")）"
+  deadline=$((SECONDS + 600))
+  # 予定の回が先に取った組の送りと取り違えないよう、今すぐの求めが終わるまで待つ
+  until [[ "$(trial_status offsite.last_sent)" != None && "$(trial_status local.now_pending)" == False && "$(trial_status offsite.sending)" == None ]]; do
+    [[ "$SECONDS" -lt "$deadline" ]] || die_seen '拠点外へ 10 分で送れない' "$(cat "$STATE/offsite/status.json" "$STATE/backups/status.json" 2>/dev/null || true)"
+    sleep 2
+  done
+  assert_equal "$(trial_status restore_trial.ready)" True '送れた後の、試せるか'
+  assert_equal "$(trial_status restore_trial.due)" True '一度も試していないときの、試す時期か'
+  sent="$(app_sql 'SELECT count(*) FROM core.event')"
+  # 送った後に動いている DB だけを増やす。試しが数えるのが写しの側なら、増える前の数になる
+  send_record
+  live="$(records_fingerprint)"
+  [[ "$(app_sql 'SELECT count(*) FROM core.event')" != "$sent" ]] || die '送った後の記録が増えていない'
+  digest="$(settings_digest)"
+  typed="$(sed 's/..../&-/g; s/-$//' <<<"$TEST_OFFSITE_KEY" | tr '[:upper:]' '[:lower:]')"
+
+  # 送りの後始末（古い写しの整理）が送り手を持っている間は busy で断られるので、空くまで待つ
+  deadline=$((SECONDS + 120))
+  until code="$(web_post /backup/offsite/restore-trial "{\"key\":\"$typed\"}" "$body")"; [[ "$code" == 202 ]]; do
+    [[ "$code" == 409 && "$SECONDS" -lt "$deadline" ]] || die "戻せるかの試しが受理されない（HTTP $code・error: $(web_error "$body")）"
+    sleep 1
+  done
+  wait_trial
+  [[ "$(trial_status restore_trial.last_failure)" == None ]] || die_seen '写しから戻せない' "$(trial_status restore_trial)"
+  assert_equal "$(trial_status restore_trial.last_success.records)" "$sent" '写しから数えた記録の件数'
+  assert_equal "$(trial_status restore_trial.due)" False '戻せた後の、試す時期か'
+  [[ ! -e "$trial_dir" ]] || die '試しの一時の場所が残っている'
+  echo '== Scenario: 拠点外の写しから戻せるかを、サービスのサーバが一時の場所で試せる'
+  success="$(trial_status restore_trial.last_success)"
+
+  start_trial "ZZZZ${typed:4}"
+  wait_trial
+  assert_equal "$(trial_status restore_trial.last_failure.reason)" key_mismatch '違う鍵の理由'
+  assert_equal "$(trial_status restore_trial.last_success)" "$success" '違う鍵の後の、前に戻せた試し'
+  [[ ! -e "$trial_dir" ]] || die '違う鍵の後に、一時の場所が残っている'
+  echo '== Scenario: 違う鍵では戻せないと出て、前に戻せた時刻は残る'
+
+  assert_equal "$(records_fingerprint)" "$live" '試しの後の、動いている記録'
+  assert_equal "$(settings_digest)" "$digest" '試しの後の設定'
+  assert_only_listener "$(db_listeners)"
+  echo '== Scenario: 試しは、動いている記録と設定を変えず、待ち受けも増やさない'
+
+  start_trial "$typed"
+  taskkill.exe /F /PID "$(server_pid)" >/dev/null || die 'サーバを落とせない'
+  # 起こし直しを待つ前に、置き去りの子が残っていれば数を記録する（1 人用の postgres は親が落ちると自分で終わる）
+  echo "記録: サーバを落とした直後の試しの子の数: $(trial_processes)"
+  start_service ashiato-server
+  wait_healthz
+  web_login
+  assert_equal "$(trial_status restore_trial.last_failure.reason)" interrupted 'サーバを落とした後の理由'
+  assert_equal "$(trial_status restore_trial.last_success)" "$success" 'サーバを落とした後の、前に戻せた試し'
+  deadline=$((SECONDS + 300))
+  while [[ -e "$trial_dir" || "$(trial_processes)" != 0 ]]; do
+    [[ "$SECONDS" -lt "$deadline" ]] || die_seen 'サーバを落とした後、一時の場所か試しの子が残っている' "$(ls -R "$trial_dir" 2>&1 | tail -n 20)"
+    sleep 2
+  done
+  assert_equal "$(records_fingerprint)" "$live" 'サーバを落とした後の、動いている記録'
+  echo '== Scenario: 試しの途中でサーバを落としても、次の起動で一時の場所が消える'
+
+  assert_key_not_kept "$(outputs_and_logs "$out")" 'サーバのログ'
+  kept="$(find "$STATE/offsite" "$STATE/backups" -maxdepth 1 -type f -exec cat {} +)" || die '状態の記録を読み切れない'
+  assert_key_not_kept "$kept" '状態の記録'
+  echo '== Scenario: 試しで打った鍵は、サーバのログと状態に残らない'
+  reg.exe delete "$SERVICE_ENVIRONMENT_KEY" /v Environment /f >/dev/null || die 'サーバのサービスの差し込みを外せない'
+  clean_machine
+}
+
 run_windows_check() {
   local archive
   [[ "$(uname -s)" == MINGW* || "$(uname -s)" == MSYS* ]] || die '実地の確かめは Windows（Git Bash）でだけ走る'
@@ -1414,6 +1537,7 @@ run_windows_check() {
   make_drives
   check_backup_dir "$3"
   check_ch45_backup_web "$3"
+  check_restore_trial "$3"
   check_backup_dir_lifecycle "$2" "$3"
   clean_machine
   echo 'OK: バックアップの実地の確かめ'
