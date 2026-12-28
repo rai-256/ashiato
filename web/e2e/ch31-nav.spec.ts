@@ -16,6 +16,7 @@ const SCREENS = [
   "#/master/places",
   "#/settings",
   "#/settings/satellites",
+  "#/settings/pause",
   "#/feel",
   "#/feel/2026-13-45",
 ];

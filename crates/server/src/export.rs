@@ -892,6 +892,18 @@ pub const CATALOG: &[(&str, Class)] = &[
         },
     ),
     (
+        "pause_op",
+        Class::Exclude {
+            reason: "収集を止める操作の経緯（止めた時間そのものは coverage_spans.jsonl に入る）",
+        },
+    ),
+    (
+        "pause_skipped_original",
+        Class::Exclude {
+            reason: "止めた時間の原本を送り続けさせないための控え（内部の記録）",
+        },
+    ),
+    (
         "text_extraction",
         Class::Exclude {
             reason: "文字抽出の結果の表（ST35 が書き出しの形を決めるまで入れない。ST09）",

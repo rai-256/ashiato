@@ -25,7 +25,7 @@ export function currentDestination(hash: string, today: string): Destination | u
   if (hash === "#/" || hash === "") return "day";
   if (/^#\/coverage\/?$/.test(hash)) return "coverage";
   if (/^#\/master(?:\/places)?\/?$/.test(hash)) return "master";
-  if (/^#\/settings(?:\/satellites)?\/?$/.test(hash)) return "settings";
+  if (/^#\/settings(?:\/(?:satellites|pause))?\/?$/.test(hash)) return "settings";
   if (/^#\/feel(?:\/.*)?$/.test(hash)) return undefined;
   return "day";
 }

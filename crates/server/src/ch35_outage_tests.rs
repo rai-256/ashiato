@@ -103,7 +103,7 @@ async fn verdict(
     now: DateTime<Utc>,
     name: &str,
 ) -> Option<Reason> {
-    let s = inputs(pool, user, now)
+    let s = inputs(&mut pool.acquire().await.unwrap(), user, now)
         .await
         .unwrap()
         .into_iter()
@@ -207,7 +207,7 @@ async fn ch35_inputs_enqueued_after_emitted_is_clamped() {
         Some(&rfc(now, -Duration::days(365))),
     )
     .await;
-    let s = inputs(&pool, u, now)
+    let s = inputs(&mut pool.acquire().await.unwrap(), u, now)
         .await
         .unwrap()
         .into_iter()
@@ -243,7 +243,7 @@ async fn ch35_inputs_count_without_time_judges_as_before() {
     .await
     .unwrap();
     assert_eq!(stored, 7, "前提: 件数あり・時刻 NULL の行");
-    let s = inputs(&pool, u, now)
+    let s = inputs(&mut pool.acquire().await.unwrap(), u, now)
         .await
         .unwrap()
         .into_iter()

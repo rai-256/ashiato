@@ -144,12 +144,16 @@ impl Site {
     }
 
     async fn get(&self, uri: &str, web: bool) -> (StatusCode, Value) {
+        let req = Request::builder().uri(uri).body(Body::empty()).unwrap();
+        self.send(req, web).await
+    }
+
+    async fn send(&self, mut req: Request<Body>, web: bool) -> (StatusCode, Value) {
         let app = self.app.clone().at(*self.clock.lock().unwrap());
-        let req = Request::builder()
-            .uri(uri)
-            .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
-            .body(Body::empty())
-            .unwrap();
+        req.headers_mut().insert(
+            header::AUTHORIZATION,
+            format!("Bearer {TOKEN}").parse().unwrap(),
+        );
         let req = if web {
             crate::testdb::as_web_session(&app, req).await
         } else {
@@ -179,6 +183,28 @@ impl Site {
                 )
             })
             .collect()
+    }
+
+    /// 画面から、収集を今から `end` まで止める（issue #612）。停止の番号を返す。
+    async fn pause(&self, kinds: &[&str], end: &str) -> uuid::Uuid {
+        let pause = uuid::Uuid::new_v4();
+        let op = json!({"action": "start", "kinds": kinds, "end_at": end});
+        self.pause_op(pause, op).await;
+        pause
+    }
+
+    async fn pause_op(&self, pause: uuid::Uuid, mut op: Value) {
+        op["id"] = json!(uuid::Uuid::new_v4());
+        op["user_id"] = json!(self.user);
+        op["pause_id"] = json!(pause);
+        let req = Request::builder()
+            .method("POST")
+            .uri("/pauses")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(json!([op]).to_string()))
+            .unwrap();
+        let (status, body) = self.send(req, true).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
     }
 
     async fn kinds(&self) -> Vec<String> {
@@ -734,4 +760,124 @@ async fn originals_check_keeps_the_alert_open_when_its_state_is_lost() {
     std::fs::write(&gone, bytes).unwrap();
     site.review().await;
     assert!(site.alerts().await.is_empty());
+}
+
+// ---------------------------------------------------------------- 収集の停止（issue #612）との組み合わせ
+
+/// [`Site::stored`] の記録の時刻（3:04:05）を覆う停止の、始まりと終わり。
+const PAUSE_FROM: &str = "2026-12-01T03:00:00Z";
+const PAUSE_TO: &str = "2026-12-01T04:00:00Z";
+
+// Scenario: 収集を止めていて入れなかった写真と動画は、原本が無くても食い違いに数えない
+#[tokio::test]
+async fn originals_check_does_not_miss_what_a_pause_kept_out() {
+    let mut site = Site::new().await;
+    site.stored("c01-photo", "kept.jpg").await;
+    site.set(PAUSE_FROM);
+    site.pause(&["media"], PAUSE_TO).await;
+    let before = placed(&site.tmp.root());
+    let mut shas = Vec::new();
+    for source in ["c01-photo", "c01-screenshot", "c01-video"] {
+        let bytes = unique_bytes(source);
+        let sha = sha_of(&bytes);
+        let at = "2026-12-01T03:04:05Z";
+        let item = record(site.user, source, &sha, "p.jpg", at, json!({}));
+        store(&site.app, vec![item]).await;
+        // 携帯には「受け取り済み」と答えるが、何も置かない
+        assert_eq!(
+            put(&site.app, &sha, site.user, &bytes).await.0,
+            StatusCode::OK
+        );
+        shas.push(sha);
+    }
+    assert_eq!(placed(&site.tmp.root()), before);
+    let skipped: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM core.pause_skipped_original WHERE user_id = $1 AND sha256 = ANY($2)",
+    )
+    .bind(site.user)
+    .bind(&shas)
+    .fetch_one(&site.app.pool)
+    .await
+    .unwrap();
+    assert_eq!(skipped, 3, "停止で入れなかった場面になっていない");
+    for now in [FRIDAY, SUNDAY_0300] {
+        site.set(now);
+        site.review().await;
+        assert_eq!(
+            site.checker.state.snapshot().completed.unwrap().started_at,
+            at(now)
+        );
+        assert!(site.found().is_empty());
+        assert!(site.kinds().await.is_empty());
+    }
+}
+
+// Scenario: 収集の停止で隠した記録の原本も確かめ、失われたら知らせて、隠してある物だと添える
+#[tokio::test]
+async fn originals_check_covers_records_hidden_by_a_pause() {
+    let mut site = Site::new().await;
+    let (sha, path) = site.stored("c01-photo", "hidden.jpg").await;
+    site.stored("c01-video", "also-hidden.mp4").await;
+    // もう入っていた記録を、後から伝わった停止が隠す
+    site.set(PAUSE_FROM);
+    let pause = site.pause(&["media"], PAUSE_TO).await;
+    let live: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM core.event WHERE user_id = $1 AND deleted_at IS NULL",
+    )
+    .bind(site.user)
+    .fetch_one(&site.app.pool)
+    .await
+    .unwrap();
+    assert_eq!(live, 0, "隠れていない");
+    site.set(FRIDAY);
+    site.review().await;
+    assert!(site.found().is_empty(), "残っている原本を食い違いにした");
+
+    let bytes = std::fs::read(&path).unwrap();
+    std::fs::remove_file(&path).unwrap();
+    site.set(SUNDAY_0300);
+    site.review().await;
+    assert_eq!(site.found(), vec![(sha.clone(), Problem::Missing)]);
+    let first = site.alerts().await;
+    assert_eq!(first[0].0, "originals_mismatch");
+    let shown = list(&site).await;
+    assert_eq!(shown.as_array().unwrap().len(), 1);
+    assert_eq!(shown[0]["hidden"], true);
+    assert_eq!(shown[0]["paths"], json!([relative(&site, &path)]));
+
+    // 再開して記録が見えるように戻っても、同じ食い違いのまま。印だけが外れる
+    site.set(PAUSE_FROM);
+    site.pause_op(pause, json!({"action": "resume"})).await;
+    site.set(SUNDAY_0300);
+    site.advance(TimeDelta::hours(1));
+    site.review().await;
+    assert_eq!(site.alerts().await, first);
+    assert_eq!(list(&site).await[0]["hidden"], false);
+
+    std::fs::write(&path, bytes).unwrap();
+    site.advance(TimeDelta::hours(1));
+    site.review().await;
+    assert!(site.alerts().await.is_empty());
+}
+
+// Scenario: 収集を全部止めている間も、原本の食い違いと、置き場を読めない事を知らせる
+#[tokio::test]
+async fn originals_check_still_rings_while_everything_is_paused() {
+    let mut site = Site::new().await;
+    let (_, gone) = site.stored("c01-photo", "gone.jpg").await;
+    site.stored("c01-photo", "kept.jpg").await;
+    site.review().await;
+    let all = ["location", "media", "app_usage", "pc_window", "pc_browser"];
+    site.pause(&all, "2027-01-31T00:00:00Z").await;
+    std::fs::remove_file(gone).unwrap();
+    site.set(SUNDAY_0300);
+    site.review().await;
+    assert_eq!(site.kinds().await, ["originals_mismatch"]);
+    swap_for_an_empty_folder(&site);
+    site.advance(TimeDelta::days(7));
+    site.review().await;
+    assert_eq!(
+        site.kinds().await,
+        ["originals_mismatch", "originals_unreadable"]
+    );
 }

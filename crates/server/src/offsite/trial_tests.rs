@@ -108,6 +108,21 @@ impl Trial {
         crate::offsite::status::write(&self.state(), &record).unwrap();
     }
 
+    /// 送り手が送り終えたときと同じ形で、`url` の保管庫 `id` へ送れたことにする。
+    fn sent_to(&self, url: &str, id: &str, at: &str) {
+        self.site.tool_file("repository_id", id);
+        let mut record = crate::offsite::status::read(&self.state());
+        record.record_sent(sent_at(at), CopyTarget::new(url, id));
+        crate::offsite::status::write(&self.state(), &record).unwrap();
+    }
+
+    /// 保管先を `url` にした設定。
+    fn config_at(&self, url: &str) -> BackupConfig {
+        let mut settings = self.settings();
+        settings.insert("ASHIATO_OFFSITE_URL".into(), url.into());
+        self.site.config_for(Channel::Official, &settings)
+    }
+
     fn settings(&self) -> BTreeMap<String, String> {
         let mut settings = self.site.settings();
         let tool = |name: &str| self.site.path("tools").join(name).display().to_string();
@@ -153,6 +168,18 @@ impl Trial {
             },
         )
         .unwrap();
+    }
+}
+
+const HOME: &str = "rest:http://127.0.0.1:1/r";
+const AWAY: &str = "rest:http://127.0.0.1:2/r";
+
+fn sent_at(at: &str) -> crate::offsite::status::OffsiteSent {
+    crate::offsite::status::OffsiteSent {
+        name: "sent".into(),
+        started_at: jst(at),
+        // 本物の時計と同じく、台帳（マイクロ秒まで）より細かい端数を持つ
+        finished_at: jst(at) + TimeDelta::nanoseconds(123_456_789),
     }
 }
 
@@ -384,6 +411,33 @@ async fn restore_trial_does_not_prompt_without_a_copy() {
     let (status, body) = press(&app, TYPED).await;
     assert_eq!(status, StatusCode::CONFLICT);
     assert!(body.contains("not_configured"));
+}
+
+// Scenario: 収集を全部止めている間も、戻せるかを試す時期を知らせる
+#[tokio::test]
+async fn restore_trial_prompts_while_collection_is_paused() {
+    let trial = Trial::new().await;
+    let app = trial.app(NOW);
+    let user = uuid::Uuid::new_v4();
+    let op = json!([{
+        "id": uuid::Uuid::new_v4(), "user_id": user, "pause_id": uuid::Uuid::new_v4(), "action": "start",
+        "kinds": ["location", "media", "app_usage", "pc_window", "pc_browser"],
+        "end_at": jst("2027-01-31T00:00:00"),
+    }]);
+    let session = cookie(&app).await;
+    let (status, body) = send(&app, "POST", "/pauses", Some(&session), op.to_string()).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let open = get(&app, &format!("/pauses?user_id={user}")).await["open"].clone();
+    assert_eq!(open[0]["state"], "active");
+    let alerts = get(&app, &format!("/server-alerts?user_id={user}")).await["alerts"].clone();
+    assert!(
+        alerts
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|alert| alert["kind"] == "restore_trial_due"),
+        "{alerts}"
+    );
 }
 
 #[tokio::test]
@@ -859,4 +913,470 @@ async fn restore_trial_reads_a_real_repository() {
     assert_eq!(ok["last_failure"], Value::Null, "{ok}");
     assert_eq!(ok["last_success"]["records"], 42);
     assert!(!trial_dir(&trial.state()).exists());
+}
+
+// --- 保管先か鍵を替えた後 ---------------------------------------------------------------
+
+/// 1 台の端末が続けて読む一覧の、試しの促し。
+async fn polled(app: &crate::App, user: uuid::Uuid) -> Option<Value> {
+    let uri = format!("/server-alerts?user_id={user}&device_id=phone");
+    get(app, &uri).await["alerts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|alert| alert["kind"] == "restore_trial_due")
+        .cloned()
+}
+
+// Scenario: 保管先を替えると、新しい保管先へ初めて送れた時に、試す時期と知らせる
+#[tokio::test]
+async fn restore_trial_prompts_once_the_new_storage_has_a_copy() {
+    let trial = Trial::new().await;
+    let user = uuid::Uuid::new_v4();
+    trial.sent_to(HOME, "home", "2026-11-29T03:00:00");
+    let app = trial.app(NOW);
+    let first = polled(&app, user).await.unwrap();
+    assert_eq!(first["trial_standing"], "never");
+    assert_eq!(
+        try_restore(&app, TYPED).await["last_success"]["records"],
+        42
+    );
+    assert!(polled(&app, user).await.is_none());
+
+    // 替えただけで、まだ送れていない
+    let app = trial.app_with(trial.config_at(AWAY), "2026-12-02T10:00:00");
+    assert!(polled(&app, user).await.is_none(), "試す写しがまだ無い");
+    let status = trial_status(&app).await;
+    assert_eq!(status["ready"], false);
+    assert_eq!(status["last_success"], Value::Null, "前の保管先の結果");
+    assert_eq!(status["next_due"], Value::Null);
+    let (code, body) = press(&app, TYPED).await;
+    assert_eq!(code, StatusCode::CONFLICT);
+    assert!(body.contains("no_copy"));
+
+    trial.sent_to(AWAY, "away", "2026-12-02T11:00:00");
+    let app = trial.app_with(trial.config_at(AWAY), "2026-12-02T12:00:00");
+    let replaced = polled(&app, user).await.expect("替えた後の促しが無い");
+    assert_eq!(replaced["trial_standing"], "replaced");
+    assert_eq!(replaced["last_success_at"], Value::Null);
+    assert_ne!(replaced["alert_id"], first["alert_id"]);
+    assert_eq!(trial_status(&app).await["standing"], "replaced");
+
+    // 同じ保管先へ次を送っても、同じ知らせのまま（通知は 1 回）
+    trial.sent_to(AWAY, "away", "2026-12-09T03:00:00");
+    let app = trial.app_with(trial.config_at(AWAY), "2026-12-09T10:00:00");
+    for _ in 0..3 {
+        let again = polled(&app, user).await.unwrap();
+        assert_eq!(again["alert_id"], replaced["alert_id"]);
+    }
+
+    let status = try_restore(&app, TYPED).await;
+    assert_eq!(status["due"], false, "{status}");
+    assert!(polled(&app, user).await.is_none());
+}
+
+// Scenario: 鍵を替えて同じ場所に新しい保管庫ができても、前の促しとは別に知らせる
+#[tokio::test]
+async fn restore_trial_prompts_after_the_key_is_replaced() {
+    let trial = Trial::new().await;
+    let user = uuid::Uuid::new_v4();
+    trial.sent_to(HOME, "home", "2026-05-01T03:00:00");
+    trial.succeeded("2026-05-01T10:00:00");
+    adopt(&trial.state());
+    let mut record = read(&trial.state());
+    record.success_target = Some(CopyTarget::new(HOME, "home"));
+    write(&trial.state(), &record).unwrap();
+    let old = polled(&trial.app(NOW), user).await.unwrap();
+    assert_ne!(old["last_success_at"], Value::Null, "6 か月の促し");
+
+    // 鍵を替えると新しい保管庫になり、id が替わる。前の促しが出たままでも、別の知らせになる
+    let key = WRONG;
+    trial.site.tool_file("restic_key", &key.replace('-', ""));
+    trial.sent_to(HOME, "rekeyed", "2026-12-02T03:00:00");
+    let app = trial.app("2026-12-02T10:00:00");
+    let new = polled(&app, user).await.unwrap();
+    assert_ne!(new["alert_id"], old["alert_id"], "通知がもう 1 回出ない");
+    assert_eq!(new["last_success_at"], Value::Null);
+    assert_eq!(new["trial_standing"], "replaced");
+    for _ in 0..3 {
+        assert_eq!(
+            polled(&app, user).await.unwrap()["alert_id"],
+            new["alert_id"],
+            "知らせを開き直し続けている"
+        );
+    }
+
+    // 古い紙では戻せない
+    let wrong = try_restore(&app, TYPED).await;
+    assert_eq!(wrong["last_failure"]["reason"], "key_mismatch");
+    let failed = polled(&app, user).await.unwrap();
+    assert_eq!(failed["trial_standing"], "failed");
+    assert_eq!(failed["alert_id"], new["alert_id"]);
+    assert_eq!(try_restore(&app, key).await["due"], false);
+
+    // 見分けに使う控えに、鍵も、鍵から作った指紋（SHA-256 の先頭）も無い
+    let kept = [
+        fs::read_to_string(record_path(&trial.state())).unwrap(),
+        serde_json::to_string(&crate::offsite::status::read(&trial.state()).sent_target).unwrap(),
+    ]
+    .concat()
+    .to_lowercase();
+    for key in [KEY, key] {
+        let key = OffsiteKey::parse(key).unwrap();
+        assert!(!kept.contains(&key.as_str().to_lowercase()));
+        assert!(!kept.contains(&key.fingerprint()));
+    }
+}
+
+// 前に戻せた保管先へ戻したとき、その 6 か月の期限が、戻した時刻より前でも、知らせを開き直し続けない
+#[tokio::test]
+async fn restore_trial_opens_one_prompt_after_returning_to_an_old_storage() {
+    let trial = Trial::new().await;
+    let user = uuid::Uuid::new_v4();
+    trial.sent_to(HOME, "home", "2026-05-01T03:00:00");
+    let mut record = success("2026-05-01T10:00:00");
+    record.success_target = Some(CopyTarget::new(HOME, "home"));
+    write(&trial.state(), &record).unwrap();
+    trial.sent_to(AWAY, "away", "2026-11-20T03:00:00");
+    trial.sent_to(HOME, "home", "2026-11-29T03:00:00");
+    let app = trial.app(NOW);
+    let first = polled(&app, user).await.unwrap();
+    assert_ne!(first["last_success_at"], Value::Null);
+    for _ in 0..3 {
+        assert_eq!(
+            polled(&app, user).await.unwrap()["alert_id"],
+            first["alert_id"]
+        );
+    }
+}
+
+// Scenario: 同じ保管先と同じ鍵のまま設定を保存し直しても、試す時期と知らせない
+#[tokio::test]
+async fn restore_trial_stays_quiet_when_the_same_storage_is_saved_again() {
+    let trial = Trial::new().await;
+    trial.sent_to(HOME, "home", "2026-11-29T03:00:00");
+    assert_eq!(try_restore(&trial.app(NOW), TYPED).await["due"], false);
+    // 保存し直し・一度外して戻す・末尾の `/` の違い・取り違えた紙を入れて戻す
+    for (url, at) in [
+        (HOME, "2026-12-02T10:00:00"),
+        ("rest:http://127.0.0.1:1/r/", "2026-12-03T10:00:00"),
+        (HOME, "2026-12-04T10:00:00"),
+    ] {
+        let away = trial.app_with(trial.config_at(AWAY), at);
+        assert!(prompt(&away).await.is_none(), "送る前に戻した先");
+        crate::offsite::key::write_stored_for_test(
+            &trial.state(),
+            &OffsiteKey::parse(WRONG).unwrap(),
+        )
+        .unwrap();
+        assert!(prompt(&trial.app_with(trial.config_at(url), at))
+            .await
+            .is_none());
+        crate::offsite::key::write_stored_for_test(
+            &trial.state(),
+            &OffsiteKey::parse(KEY).unwrap(),
+        )
+        .unwrap();
+        trial.sent_to(url, "home", at);
+        let app = trial.app_with(trial.config_at(url), at);
+        assert!(prompt(&app).await.is_none(), "{url}");
+        assert_eq!(trial_status(&app).await["last_success"]["records"], 42);
+    }
+}
+
+/// 前の版（どの保管庫かを残さない）が書いたままの状態にする。
+fn as_left_by_the_previous_version(trial: &Trial, receipt_sent: bool) {
+    let offsite = trial.state().join("offsite");
+    fs::write(
+        offsite.join("status.json"),
+        r#"{"status":"ok","last_sent":{"name":"s","started_at":"2026-11-28T17:00:00Z","finished_at":"2026-11-28T18:00:00Z"},"sending":null,"last_failure":null,"snapshots":1,"repository_bytes":1,"prune_skipped":null,"last_retention_only":null,"last_retention_deleted":0,"last_retention_reason":null,"key_fingerprint":null,"local_encryption":false}"#,
+    )
+    .unwrap();
+    fs::write(
+        offsite.join("restore-trial.json"),
+        r#"{"last_success":{"at":"2026-11-30T01:00:00Z","copy_taken_at":"2026-11-28T17:00:00Z","records":7},"last_failure":null,"running":null}"#,
+    )
+    .unwrap();
+    write_receipt_for(trial, HOME, "home", receipt_sent);
+}
+
+/// 保管庫の控え。`sent` は、そこへ送り終えた事があるか。
+fn write_receipt_for(trial: &Trial, url: &str, id: &str, sent: bool) {
+    let mut retention = crate::offsite::retention::RetentionState::default();
+    if sent {
+        retention.last_sent_snapshot = Some("newest".into());
+        retention.last_sent_at = Some("2026-11-28T17:00:00Z".parse().unwrap());
+    }
+    crate::offsite::target::write_receipt(
+        &trial.state(),
+        &crate::offsite::target::RepositoryReceipt {
+            url: url.into(),
+            id: id.into(),
+            retention,
+        },
+    )
+    .unwrap();
+}
+
+// Scenario: 前の版で戻せた結果がある PC で版を上げても促さず、その後に保管先を替えると促す
+#[tokio::test]
+async fn restore_trial_keeps_the_result_of_the_previous_version() {
+    let trial = Trial::new().await;
+    as_left_by_the_previous_version(&trial, true);
+    for _ in 0..2 {
+        adopt(&trial.state());
+        let app = trial.app(NOW);
+        assert!(prompt(&app).await.is_none(), "版を上げただけで促した");
+        assert_eq!(trial_status(&app).await["last_success"]["records"], 7);
+    }
+    // 上げた後の、同じ保管先への次の送り
+    trial.sent_to(HOME, "home", "2026-12-06T03:00:00");
+    assert!(prompt(&trial.app("2026-12-06T10:00:00")).await.is_none());
+
+    trial.sent_to(HOME, "rekeyed", "2026-12-13T03:00:00");
+    let alert = prompt(&trial.app("2026-12-13T10:00:00")).await.unwrap();
+    assert_eq!(alert["trial_standing"], "replaced");
+}
+
+// Scenario: 版を上げるのと同時に保管庫の控えを外しても、前の結果を新しい保管庫の物とみなさない
+#[tokio::test]
+async fn restore_trial_is_bound_before_the_receipt_is_removed() {
+    let trial = Trial::new().await;
+    as_left_by_the_previous_version(&trial, true);
+    let settings = trial.site.path("settings");
+    fs::create_dir_all(&settings).unwrap();
+    fs::write(settings.join("offsite-repo-new.request"), b"").unwrap();
+    crate::offsite::target::consume_new_repository_request(&trial.state(), &settings).unwrap();
+    adopt(&trial.state());
+    assert!(prompt(&trial.app(NOW)).await.is_none());
+    // 同じ起動で保管先も替えていたら、まだ送れていない新しい保管先を、試せる・戻せたと言わない
+    let status = trial_status(&trial.app_with(trial.config_at(AWAY), NOW)).await;
+    assert_eq!(status["ready"], false, "{status}");
+    assert_eq!(status["last_success"], Value::Null, "{status}");
+    trial.sent_to(HOME, "new", "2026-12-02T03:00:00");
+    assert!(prompt(&trial.app("2026-12-02T10:00:00")).await.is_some());
+}
+
+// 前の版で保管先を替え、まだ送り終えていないまま上げたときは、前の結果を新しい保管先に結び付けない
+#[tokio::test]
+async fn restore_trial_does_not_bind_to_a_storage_without_a_copy() {
+    let trial = Trial::new().await;
+    as_left_by_the_previous_version(&trial, false);
+    adopt(&trial.state());
+    assert_eq!(sent_target(&trial.state()), None);
+    // 新しい保管先へ送った印だけが控えに付き、送れた事を残す前に落ちた後の試し直し
+    let mut receipt = crate::offsite::target::read_receipt(&trial.state())
+        .unwrap()
+        .unwrap();
+    receipt.retention.last_sent_snapshot = Some("next".into());
+    receipt.retention.last_sent_at = Some(jst("2026-12-01T02:00:00"));
+    crate::offsite::target::write_receipt(&trial.state(), &receipt).unwrap();
+    adopt(&trial.state());
+    assert_eq!(sent_target(&trial.state()), None);
+    trial.sent_to(HOME, "home", "2026-12-02T03:00:00");
+    assert!(prompt(&trial.app("2026-12-02T10:00:00")).await.is_some());
+}
+
+/// 送り・設定の替え・試し・再起動をどの順に重ねても守る約束（作りに依らない）:
+/// いまの保管先へ送れていて、最後に戻せたのがそこでなければ促し、そうでなければ促さない。
+#[tokio::test]
+async fn restore_trial_prompt_holds_in_every_order() {
+    #[derive(Debug, Clone, Copy)]
+    enum Step {
+        Switch(usize),
+        Send,
+        Rekey,
+        Succeed,
+        Fail,
+        Restart,
+    }
+    use Step::*;
+    const STEPS: [Step; 7] = [Switch(0), Switch(1), Send, Rekey, Succeed, Fail, Restart];
+    const DEPTH: u32 = 5;
+    let trial = Trial::new().await;
+    let base = trial.config();
+    let now = jst(NOW);
+    let orders = 0..STEPS.len().pow(DEPTH);
+    // まっさらな所からと、前の版で送れて戻せた所へ上げた直後から
+    for (upgraded, order) in [false, true]
+        .into_iter()
+        .flat_map(|upgraded| orders.clone().map(move |order| (upgraded, order)))
+    {
+        for file in ["restore-trial.json", "status.json", "state.json"] {
+            let _ = fs::remove_file(trial.state().join("offsite").join(file));
+        }
+        let mut config = base.clone();
+        let mut here = 0;
+        let mut ids = [0, 0];
+        let mut sent = None;
+        let mut restored = None;
+        if upgraded {
+            as_left_by_the_previous_version(&trial, true);
+            write_receipt_for(&trial, HOME, "0-0", true);
+            adopt(&trial.state());
+            sent = Some((0, 0));
+            restored = sent;
+        }
+        let mut failed = None;
+        let mut steps = Vec::new();
+        for place in 0..DEPTH {
+            let step = STEPS[order / STEPS.len().pow(place) % STEPS.len()];
+            steps.push(step);
+            let target = |here: usize, ids: [u32; 2]| {
+                CopyTarget::new([HOME, AWAY][here], &format!("{here}-{}", ids[here]))
+            };
+            match step {
+                Switch(to) => here = to,
+                Rekey => ids[here] += 1,
+                Send => {
+                    // 送り手と同じ順: 結び付けを試し、控えを替え、送れた事を残す
+                    adopt(&trial.state());
+                    let copy = target(here, ids);
+                    write_receipt_for(&trial, &copy.url, &copy.id, true);
+                    let mut record = crate::offsite::status::read(&trial.state());
+                    record.record_sent(sent_at("2026-11-29T03:00:00"), copy);
+                    crate::offsite::status::write(&trial.state(), &record).unwrap();
+                    sent = Some((here, ids[here]));
+                }
+                // 試せるのは、いまの保管先へ送れているときだけ
+                Succeed | Fail if sent != Some((here, ids[here])) => {}
+                Succeed => {
+                    let mut record = success("2026-11-30T10:00:00");
+                    record.success_target = Some(target(here, ids));
+                    write(&trial.state(), &record).unwrap();
+                    restored = sent;
+                    failed = None;
+                }
+                Fail => {
+                    let mut record = read(&trial.state());
+                    record.last_failure = Some(failure(now, TrialFailureReason::Damaged));
+                    record.failure_target = sent_target(&trial.state());
+                    write(&trial.state(), &record).unwrap();
+                    failed = sent;
+                }
+                Restart => adopt(&trial.state()),
+            }
+            config.offsite.repository = Some([HOME, AWAY][here].into());
+            let prompt = alert(&config, now);
+            let copy = sent.filter(|(place, _)| *place == here);
+            assert_eq!(
+                prompt.is_some(),
+                copy.is_some() && restored != copy,
+                "{upgraded} {steps:?}"
+            );
+            let Some(prompt) = prompt else { continue };
+            assert_eq!(prompt.last_success_at, None, "{upgraded} {steps:?}");
+            let expected = if failed == copy {
+                TrialStanding::Failed
+            } else if restored.is_some() || failed.is_some() {
+                TrialStanding::Replaced
+            } else {
+                TrialStanding::Never
+            };
+            assert_eq!(prompt.standing, Some(expected), "{upgraded} {steps:?}");
+            assert!(prompt.replaced_at.is_none_or(|at| prompt.since >= at));
+        }
+    }
+}
+
+// Scenario: 試して戻せなければ、携帯と PC の通知の文も「まだ戻せていません」になる
+#[tokio::test]
+async fn restore_trial_says_not_yet_after_a_failure() {
+    let trial = Trial::new().await;
+    trial.sent_to(HOME, "home", "2026-11-29T03:00:00");
+    let app = trial.app(NOW);
+    assert_eq!(prompt(&app).await.unwrap()["trial_standing"], "never");
+    try_restore(&app, WRONG).await;
+    assert_eq!(prompt(&app).await.unwrap()["trial_standing"], "failed");
+    // 前に戻せた事があれば、戻せた時刻のほうを言う
+    trial.succeeded("2026-05-01T10:00:00");
+    let mut record = read(&trial.state());
+    record.success_target = Some(CopyTarget::new(HOME, "home"));
+    record.last_failure = Some(failure(jst(NOW), TrialFailureReason::Damaged));
+    record.failure_target = record.success_target.clone();
+    write(&trial.state(), &record).unwrap();
+    let alert = prompt(&app).await.unwrap();
+    assert_ne!(alert["last_success_at"], Value::Null);
+    assert_eq!(alert.get("trial_standing"), None);
+}
+
+/// 本物の restic と rest-server で、送り手が送る所から通す。
+// Scenario: 本物の保管庫で、保管先と鍵を替えて送ると促し、同じ保管庫へ送り直しても促さない
+#[tokio::test]
+async fn restore_trial_follows_real_repositories() {
+    let trial = Trial::new().await;
+    let env = |name: &str| std::env::var(name).expect("ST31 の rest-server 環境が必要です");
+    let base = format!(
+        "{}/rekey-{}",
+        env("ASHIATO_TEST_REST_URL"),
+        uuid::Uuid::new_v4().simple()
+    );
+    let new_key = WRONG;
+    let config = |place: &str, key: &str| {
+        crate::offsite::key::write_stored_for_test(
+            &trial.state(),
+            &OffsiteKey::parse(key).unwrap(),
+        )
+        .unwrap();
+        let mut settings = trial.settings();
+        settings.insert("ASHIATO_OFFSITE_URL".into(), format!("{base}-{place}"));
+        settings.insert(
+            "ASHIATO_OFFSITE_PASSWORD".into(),
+            env("ASHIATO_TEST_REST_PASSWORD"),
+        );
+        settings.insert("ASHIATO_RESTIC".into(), env("ASHIATO_TEST_RESTIC"));
+        trial.site.config_for(Channel::Official, &settings)
+    };
+    let send = |config: &BackupConfig| {
+        let config = crate::backup::offsite_sender_config(config)();
+        std::thread::spawn(move || {
+            crate::offsite::sender::Sender::new(config)
+                .unwrap()
+                .send_latest()
+        })
+        .join()
+        .unwrap()
+    };
+    // `Trial::new` が置いた「送れた」は、まだ無い保管庫の物なので外す
+    fs::remove_file(trial.state().join("offsite/status.json")).unwrap();
+    let later = "2027-01-10T10:00:00";
+    let home = config("home", KEY);
+    send(&home).unwrap();
+    let app = trial.app_with(home.clone(), later);
+    assert_eq!(prompt(&app).await.unwrap()["trial_standing"], "never");
+    let ok = try_restore(&app, TYPED).await;
+    assert_eq!(ok["due"], false, "{ok}");
+    send(&home).unwrap();
+    assert!(prompt(&trial.app_with(home.clone(), later)).await.is_none());
+
+    // 前の版の記録（どの保管庫かが無い）を、起動のときに結び付けられなかったときも、送り手が送る前に結び付ける
+    for file in ["status.json", "restore-trial.json"] {
+        let path = trial.state().join("offsite").join(file);
+        let mut old: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        for added in ["sent_target", "success_target", "failure_target"] {
+            old.as_object_mut().unwrap().remove(added);
+        }
+        fs::write(&path, old.to_string()).unwrap();
+    }
+    send(&home).unwrap();
+    let app = trial.app_with(home, later);
+    assert!(prompt(&app).await.is_none());
+    assert_eq!(trial_status(&app).await["last_success"]["records"], 42);
+
+    // 取り違えた紙は送れないだけで、替えた事にならない
+    let mistaken = config("home", new_key);
+    assert!(send(&mistaken).is_err());
+    assert!(prompt(&trial.app_with(mistaken, later)).await.is_none());
+
+    let away = config("away", new_key);
+    assert!(prompt(&trial.app_with(away.clone(), later)).await.is_none());
+    send(&away).unwrap();
+    let app = trial.app_with(away, later);
+    assert_eq!(prompt(&app).await.unwrap()["trial_standing"], "replaced");
+    let old_paper = try_restore(&app, TYPED).await;
+    assert_eq!(old_paper["last_failure"]["reason"], "key_mismatch");
+    assert_eq!(prompt(&app).await.unwrap()["trial_standing"], "failed");
+    let ok = try_restore(&app, new_key).await;
+    assert_eq!(ok["last_success"]["records"], 42, "{ok}");
+    assert!(prompt(&app).await.is_none());
 }

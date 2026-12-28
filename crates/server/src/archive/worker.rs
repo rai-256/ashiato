@@ -456,6 +456,7 @@ pub async fn record_ledger_sources(
         inserted: i32,
         duplicate: i32,
         deleted: i32,
+        paused: i32,
         rejected: i32,
         max_event_at: Option<chrono::DateTime<chrono::Utc>>,
     }
@@ -469,6 +470,11 @@ pub async fn record_ledger_sources(
             crate::StoreOutcome::Inserted(_) => counts.inserted += 1,
             crate::StoreOutcome::Duplicate(_) => counts.duplicate += 1,
             crate::StoreOutcome::DuplicateOfDeleted(_) => counts.deleted += 1,
+            // 止めていた時間の項目は入っていないので、最終日を進めない（issue #612）
+            crate::StoreOutcome::Paused => {
+                counts.paused += 1;
+                continue;
+            }
             // **弾かれた記録は最終日を進めない**（review I4）。spec は最終日を
             // 「**入った記録のうち**いちばん新しい出来事の日」と定めている。
             // 入らなかった件数は台帳の読めなかった件数として数える。
@@ -491,8 +497,8 @@ pub async fn record_ledger_sources(
         // 記録そのものは格納済み。台帳の件数が 1 回目のぶんだけになることはログに種別で残す。
         let inserted = sqlx::query(
             "INSERT INTO core.archive_ledger_source
-               (ledger_id, logical_source, inserted_count, duplicate_count, deleted_count, unreadable_count, max_event_at)
-             VALUES ($1, $2, $3, $4, $5, $6, $7)
+               (ledger_id, logical_source, inserted_count, duplicate_count, deleted_count, unreadable_count, max_event_at, paused_count)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
              ON CONFLICT (ledger_id, logical_source) DO NOTHING",
         )
         .bind(ledger_id)
@@ -502,6 +508,7 @@ pub async fn record_ledger_sources(
         .bind(counts.deleted)
         .bind(counts.rejected)
         .bind(counts.max_event_at)
+        .bind(counts.paused)
         .execute(&mut *conn)
         .await?;
         if inserted.rows_affected() == 0 {
@@ -1177,7 +1184,8 @@ pub async fn ensure_myactivity_source(
     logical_source: &str,
     product: &str,
 ) -> Result<(), sqlx::Error> {
-    sqlx::query(
+    let mut tx = pool.begin().await?;
+    let added = sqlx::query(
         "INSERT INTO core.source
            (logical_source, display_name, expected_gap_sec, external_id_kind, alert_after_days, kind_id)
          VALUES ($1, $2, 5184000, 'none', $3,
@@ -1189,9 +1197,14 @@ pub async fn ensure_myactivity_source(
     .bind(format!("マイアクティビティ: {product}"))
     .bind(super::ARCHIVE_ALERT_AFTER_DAYS)
     .bind(SEARCH_WATCH_PRODUCTS.contains(&product))
-    .execute(pool)
-    .await?;
-    Ok(())
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+    if added > 0 {
+        // 足した製品が止めている種類に入るなら、項目を入れる前に止めた時間を写す（issue #612）
+        crate::pause::resync_all(&mut tx).await?;
+    }
+    tx.commit().await
 }
 
 /// 専用置き場の書庫だけを、台帳の追記後に本人の「取り込み済み」へ移す。

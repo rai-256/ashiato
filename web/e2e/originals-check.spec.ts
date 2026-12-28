@@ -9,8 +9,8 @@ const found = {
   place_unreadable_since: null,
   mismatch_count: 201,
   mismatches: [
-    { problem: "missing", logical_source: "c01-photo", captured_at: "2026-12-01T03:04:05Z", paths: ["2026/12/20261201-120405_a.jpg", "2026/12/20261201-120405_b.jpg"], found_at: "2026-12-12T18:20:00Z" },
-    { problem: "changed", logical_source: "c01-video", captured_at: "2026-12-02T03:04:05Z", paths: ["2026/12/20261202-120405_v.mp4"], found_at: "2026-12-12T18:20:00Z" },
+    { problem: "missing", logical_source: "c01-photo", captured_at: "2026-12-01T03:04:05Z", hidden: false, paths: ["2026/12/20261201-120405_a.jpg", "2026/12/20261201-120405_b.jpg"], found_at: "2026-12-12T18:20:00Z" },
+    { problem: "changed", logical_source: "c01-video", captured_at: "2026-12-02T03:04:05Z", hidden: false, paths: ["2026/12/20261202-120405_v.mp4"], found_at: "2026-12-12T18:20:00Z" },
   ],
 };
 
@@ -30,6 +30,15 @@ test("食い違いの件数と、どのファイルかが出る", async ({ page 
     /動画・.*・2026\/12\/20261202-120405_v\.mp4: 中身が変わっています/,
   ]);
   await expect(panel).toContainText("ほか 199 件");
+});
+
+// Scenario: 停止で隠した記録の原本が一覧に出る時は、隠してある物だと分かる
+test("停止で隠した記録の原本には、隠してある物だと添える", async ({ page }) => {
+  const [shown, other] = found.mismatches;
+  await open(page, { ...found, mismatch_count: 2, mismatches: [{ ...shown, hidden: true }, other] });
+  const items = page.getByTestId("originals-check").getByTestId("originals-check-item");
+  await expect(items.nth(0)).toContainText("ありません（収集を止めた時間の物。記録は隠してあり、ほかの画面には出ません）");
+  await expect(items.nth(1)).not.toContainText("収集を止めた時間");
 });
 
 // Scenario: 確かめ終えていない・読み出せないときは、食い違いが無いとは言わない

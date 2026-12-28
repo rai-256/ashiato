@@ -318,6 +318,8 @@ pub fn consume_new_repository_request(
     if !request.exists() {
         return Ok(None);
     }
+    // 控えを外すと、前の版が残した送りと試しがどの保管庫の物かを引けなくなるので、先に結び付ける
+    super::trial::adopt(state_dir);
     let receipt = read_receipt(state_dir)?;
     remove_receipt(state_dir)?;
     fs::remove_file(request)?;

@@ -1780,6 +1780,112 @@
         }
       }
     },
+    "/pauses": {
+      "get": {
+        "tags": [
+          "pause"
+        ],
+        "summary": "止めている時間を種類ごとに返す。収集アプリと画面の両方が読む。",
+        "operationId": "pauses_get",
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "query",
+            "description": "利用者。省略すると既定の利用者（ほかの読み出しと同じ）",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "since",
+            "in": "query",
+            "description": "この時刻より後に終わる時間だけを返す。省略すると全部",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "date-time"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PausesResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": ""
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "pause"
+        ],
+        "summary": "止める・延ばす・再開する。配列でも 1 件でも受け、1 件ごとの結果を返す。400 は「1 件も受け付けなかった」。",
+        "operationId": "pauses_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/PauseOpRequest"
+                }
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/PauseOpResult"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/PauseOpResult"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": ""
+          },
+          "426": {
+            "description": ""
+          }
+        }
+      }
+    },
     "/places": {
       "get": {
         "tags": [],
@@ -4115,7 +4221,8 @@
           "intervals",
           "dropped_count",
           "dropped_ranges",
-          "gaps"
+          "gaps",
+          "stopped_ranges"
         ],
         "properties": {
           "attempts": {
@@ -4169,6 +4276,13 @@
           },
           "state": {
             "$ref": "#/components/schemas/DayState"
+          },
+          "stopped_ranges": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StoppedRange"
+            },
+            "description": "その日に重なる意図的な停止の時間を、その日で切った区間（issue #612）。**状態に関わらず返る** ——\n数時間だけ止めた日は、残りの時間の記録で状態が決まる"
           },
           "successes": {
             "type": [
@@ -5618,7 +5732,7 @@
               "null"
             ],
             "format": "uuid",
-            "description": "格納された記録の識別子。断られたときは null"
+            "description": "格納された記録の識別子。断られたときと、本人が収集を止めていた時間の記録で入れなかったとき（`accepted` は真）は null"
           }
         }
       },
@@ -5792,6 +5906,25 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/KindSource"
+            }
+          }
+        }
+      },
+      "KindPauses": {
+        "type": "object",
+        "description": "種類ごとの止めている時間（過ぎた分・今・これから。重なりはつないである）。収集アプリはここに従う。",
+        "required": [
+          "kind",
+          "spans"
+        ],
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/PauseKind"
+          },
+          "spans": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PausedSpan"
             }
           }
         }
@@ -6052,6 +6185,7 @@
           "outcome",
           "inserted",
           "duplicate",
+          "paused",
           "unreadable"
         ],
         "properties": {
@@ -6075,6 +6209,11 @@
           },
           "outcome": {
             "type": "string"
+          },
+          "paused": {
+            "type": "integer",
+            "format": "int64",
+            "description": "本人が収集を止めていた時間なので入れなかった件数"
           },
           "previously_read_at": {
             "type": [
@@ -6526,6 +6665,7 @@
           "problem",
           "logical_source",
           "captured_at",
+          "hidden",
           "paths",
           "found_at"
         ],
@@ -6537,6 +6677,10 @@
           "found_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "hidden": {
+            "type": "boolean",
+            "description": "収集を止めた時間の物なので隠してある記録か（ほかの画面には出ない。写しから戻すために、ここにだけ出す）"
           },
           "logical_source": {
             "type": "string"
@@ -6880,6 +7024,40 @@
           }
         }
       },
+      "OpenPause": {
+        "type": "object",
+        "description": "終わっていない停止 1 つ（延ばす・再開する相手）。",
+        "required": [
+          "pause_id",
+          "kinds",
+          "state",
+          "start_at",
+          "end_at"
+        ],
+        "properties": {
+          "end_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "kinds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PauseKind"
+            }
+          },
+          "pause_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "start_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "state": {
+            "$ref": "#/components/schemas/PauseState"
+          }
+        }
+      },
       "OriginalsCheckView": {
         "type": "object",
         "required": [
@@ -6998,6 +7176,204 @@
           "ready",
           "warming_up"
         ]
+      },
+      "PauseError": {
+        "type": "string",
+        "description": "操作を断った理由。受け取った値は載せない。",
+        "enum": [
+          "malformed",
+          "invalid_kinds",
+          "invalid_range",
+          "past_start",
+          "missing_device",
+          "clock_skew",
+          "unknown_pause",
+          "already_ended",
+          "not_later",
+          "id_reused",
+          "unknown_field",
+          "contract_unsupported"
+        ]
+      },
+      "PauseKind": {
+        "type": "string",
+        "description": "止める単位（本人が選ぶ 5 つ）。",
+        "enum": [
+          "location",
+          "media",
+          "app_usage",
+          "pc_window",
+          "pc_browser"
+        ]
+      },
+      "PauseOpRequest": {
+        "type": "object",
+        "description": "止める・延ばす・再開する操作 1 回。形と使い方は `docs/collector-contract.md` の「止める時間」。",
+        "required": [
+          "id",
+          "user_id",
+          "pause_id",
+          "action"
+        ],
+        "properties": {
+          "action": {
+            "type": "string",
+            "description": "`start` / `extend` / `resume`"
+          },
+          "at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "端末で操作した時刻。収集アプリは必ず書く。画面のログインでは読まない（サーバの時計を使う）"
+          },
+          "contract_version": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "溜めに積んだ時の送信契約の版（無ければ 1）"
+          },
+          "device_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "end_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "自動で再開する時刻（`start` と `extend`）。必ず要る"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "操作 1 回の識別子。送り直しても同じ値にする"
+          },
+          "kinds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "止める種類（`start` だけ）: `location` / `media` / `app_usage` / `pc_window` / `pc_browser`"
+          },
+          "pause_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "どの停止への操作か。`start` で新しく振り、`extend` と `resume` は同じ値を指す"
+          },
+          "sent_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "端末がこの操作を送る時の、`at` と同じ時計の時刻。収集アプリは必ず書く（送り直しのたびに書き直す）。時計のずれを見る"
+          },
+          "start_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "止め始める時刻（`start` だけ）。省くと操作した時刻"
+          },
+          "user_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "PauseOpResult": {
+        "type": "object",
+        "description": "送った 1 件ごとの結果（送った順）。",
+        "required": [
+          "duplicate",
+          "accepted"
+        ],
+        "properties": {
+          "accepted": {
+            "type": "boolean",
+            "description": "真なら、この操作はもう送らなくてよい"
+          },
+          "duplicate": {
+            "type": "boolean"
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/PauseError"
+              }
+            ]
+          },
+          "id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        }
+      },
+      "PauseState": {
+        "type": "string",
+        "enum": [
+          "active",
+          "scheduled"
+        ]
+      },
+      "PausedSpan": {
+        "type": "object",
+        "description": "止めている時間 `[start_at, end_at)`。",
+        "required": [
+          "start_at",
+          "end_at"
+        ],
+        "properties": {
+          "end_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "start_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "PausesResponse": {
+        "type": "object",
+        "required": [
+          "now",
+          "kinds",
+          "open"
+        ],
+        "properties": {
+          "kinds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/KindPauses"
+            }
+          },
+          "now": {
+            "type": "string",
+            "format": "date-time",
+            "description": "サーバの今の時刻（端末は自分の時計とのずれをここで知る）"
+          },
+          "open": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OpenPause"
+            }
+          }
+        }
       },
       "PendingShapeStatus": {
         "type": "object",
@@ -7855,7 +8231,8 @@
                 "type": "null"
               },
               {
-                "$ref": "#/components/schemas/TrialFailure"
+                "$ref": "#/components/schemas/TrialFailure",
+                "description": "いまの保管先で最後の、戻せなかった試し。保管先か鍵を替える前の物は出さない。"
               }
             ]
           },
@@ -7865,7 +8242,8 @@
                 "type": "null"
               },
               {
-                "$ref": "#/components/schemas/TrialSuccess"
+                "$ref": "#/components/schemas/TrialSuccess",
+                "description": "いまの保管先で最後に戻せた試し。保管先か鍵を替える前の物は出さない。"
               }
             ]
           },
@@ -7888,6 +8266,17 @@
             ],
             "format": "date-time",
             "description": "走っている試しの始まり。"
+          },
+          "standing": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/TrialStanding",
+                "description": "まだ戻せていない訳。戻せていれば空。"
+              }
+            ]
           }
         }
       },
@@ -8182,6 +8571,17 @@
           "since": {
             "type": "string",
             "format": "date-time"
+          },
+          "trial_standing": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/TrialStanding",
+                "description": "戻せるかを試す時期の知らせで、まだ戻せていない訳。戻せた事があるとき（`last_success_at` がある）と、ほかの知らせには無い。"
+              }
+            ]
           }
         }
       },
@@ -8588,6 +8988,22 @@
           }
         }
       },
+      "StoppedRange": {
+        "type": "object",
+        "description": "その日の中で切った停止の区間。時刻は `Asia/Tokyo` の `HH:MM`（始まりは分に切り捨て、終わりは切り上げ。日の終わりは `24:00`）。",
+        "required": [
+          "from",
+          "to"
+        ],
+        "properties": {
+          "from": {
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
+          }
+        }
+      },
       "StorageErrorView": {
         "type": "object",
         "description": "D-02 に書けなかった直近の失敗。",
@@ -8787,6 +9203,15 @@
           "interrupted",
           "cancelled",
           "failed"
+        ]
+      },
+      "TrialStanding": {
+        "type": "string",
+        "description": "いまの保管先と鍵で、まだ戻せていない訳。帯と通知の文を分ける。",
+        "enum": [
+          "never",
+          "failed",
+          "replaced"
         ]
       },
       "TrialSuccess": {

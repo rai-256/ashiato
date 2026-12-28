@@ -235,6 +235,11 @@ pub mod outage_store;
 /// 途切れの判定の材料の SQL を本物の DB で見る（ST14 Task 5）。
 #[cfg(test)]
 mod outage_tests;
+/// 収集を種類と時刻を選んで止める（issue #612）。
+pub mod pause;
+/// 停止の口・取り込みの守り・途切れの判定・稼働状況を本物の PostgreSQL で見る。
+#[cfg(test)]
+mod pause_tests;
 pub mod places;
 /// 場所の器と場所の記録の錠（ST21）。
 #[cfg(test)]
@@ -1665,7 +1670,7 @@ fn default_sensitivity(logical_source: &str) -> i32 {
 /// （design D12）。断られた項目には `id` が無い場合がある。
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct IngestResult {
-    /// 格納された記録の識別子。断られたときは null
+    /// 格納された記録の識別子。断られたときと、本人が収集を止めていた時間の記録で入れなかったとき（`accepted` は真）は null
     id: Option<uuid::Uuid>,
     /// 既に同じ 1 件があったか。再送しても行が増えないことの確認に使う（FR-22）
     duplicate: bool,
@@ -1673,15 +1678,31 @@ pub struct IngestResult {
     accepted: bool,
     /// 断った理由の種別。受け付けたときは null
     error: Option<IngestError>,
+    /// 止めていた時間の記録なので入れなかった（issue #612）。応答には載せない —— 収集アプリは `accepted` だけを見る。
+    /// 読む側からは「`accepted` が真で `id` が null」がこれに当たる
+    #[serde(skip)]
+    paused: bool,
 }
 
 impl IngestResult {
+    /// 止めていた時間の記録。**受理として返す** —— 断ると、収集アプリが同じ 1 件を送り続ける。
+    fn paused() -> Self {
+        Self {
+            id: None,
+            duplicate: false,
+            accepted: true,
+            error: None,
+            paused: true,
+        }
+    }
+
     fn stored(id: uuid::Uuid, duplicate: bool) -> Self {
         Self {
             id: Some(id),
             duplicate,
             accepted: true,
             error: None,
+            paused: false,
         }
     }
 
@@ -1691,6 +1712,7 @@ impl IngestResult {
             duplicate: false,
             accepted: false,
             error: Some(error),
+            paused: false,
         }
     }
 }
@@ -1704,6 +1726,8 @@ pub enum StoreOutcome {
     Inserted(uuid::Uuid),
     Duplicate(uuid::Uuid),
     DuplicateOfDeleted(uuid::Uuid),
+    /// 本人が収集を止めていた時間の項目なので入れなかった
+    Paused,
     Rejected(IngestError),
 }
 
@@ -1713,7 +1737,7 @@ impl StoreOutcome {
     pub fn row_id(&self) -> Option<uuid::Uuid> {
         match self {
             Self::Inserted(id) | Self::Duplicate(id) | Self::DuplicateOfDeleted(id) => Some(*id),
-            Self::Rejected(_) => None,
+            Self::Paused | Self::Rejected(_) => None,
         }
     }
 }
@@ -1789,6 +1813,9 @@ async fn store_with(app: &App, request: IngestRequest) -> anyhow::Result<StoreOu
     let result = ingest_request(app, request, Writer::Internal, Settle::Later, None)
         .await
         .map_err(|(_, message)| anyhow::anyhow!(message))?;
+    if result.paused {
+        return Ok(StoreOutcome::Paused);
+    }
     match (result.id, result.duplicate, result.error) {
         (Some(id), false, None) => Ok(StoreOutcome::Inserted(id)),
         (Some(id), true, None) => {
@@ -2273,6 +2300,31 @@ async fn ingest_request(
         .await
         .map_err(|e| internal_at("ingest.begin", e))?;
 
+    // **本人が止めていた時間の記録は、どの経路で届いても入れない**（issue #612）。収集アプリの送信も書庫もここを通る。
+    // 稼働記録も収集開始日も動かさない（止めた時間に何かあった跡を残さない）。
+    if pause::covers(&mut tx, &req)
+        .await
+        .map_err(|e| internal_at("ingest.pause", e))?
+    {
+        pause::remember_original(&mut tx, &req)
+            .await
+            .map_err(|e| internal_at("ingest.pause_original", e))?;
+        if let Some(item) = rejected_item_value {
+            rejected_item::track_in_tx(&mut tx, "ingest", item, true, None)
+                .await
+                .map_err(|e| internal_at("rejected_item.ingest", e))?;
+        }
+        tx.commit()
+            .await
+            .map_err(|e| internal_at("ingest.pause_commit", e))?;
+        tracing::info!(
+            kind = "ingest_paused",
+            logical_source = %req.logical_source,
+            "止めていた時間の記録なので入れなかった"
+        );
+        return Ok(IngestResult::paused());
+    }
+
     // **主張の DB を見る検査は、記録を入れるのと同じまとまりの中**（design D5）。
     if let Some(c) = &claim {
         if !attributes_store::kind_exists(&mut tx, req.user_id, c.kind)
@@ -2466,7 +2518,7 @@ async fn ingest_request(
     // 止めた場合に「利用者が消した別の行」の識別子が受理として返っていた** ——
     // spec の「結果に載せる識別子を、格納されている記録の識別子とする」に反し、
     // `core.event_live` からはその識別子が引けない。
-    let folded = match row {
+    let mut folded = match row {
         Some(_) => None,
         None => load_stored(&mut tx, &req, &hash, external_id.as_deref()).await?,
     };
@@ -2510,7 +2562,7 @@ async fn ingest_request(
 
     // 外部サービス由来の更新かどうか（深掘り Q1）。**内容の鍵が違えば更新**
     let mut outcome = Update::NotApplicable;
-    if let Some(stored) = &folded {
+    if let Some(stored) = &mut folded {
         if blocked_by_deleted.is_some() {
             outcome = Update::SkippedDeletedContent;
         } else if external_id.is_some() && is_update(stored, &req, &hash) {
@@ -2521,6 +2573,16 @@ async fn ingest_request(
                 withhold::lock_user(&mut tx, req.user_id)
                     .await
                     .map_err(|e| internal_at("ingest.update_lock", e))?;
+            }
+            // 停止で隠した記録が、止めた時間の外へ動いた（この到着は守りを通っている）。古い到着では戻さない（issue #612）
+            let stale = matches!((req.source_updated_at, stored.source_updated_at), (Some(a), Some(b)) if a < b);
+            if stored.deleted_at.is_some()
+                && !stale
+                && pause::release_moved(&mut tx, req.user_id, stored.id)
+                    .await
+                    .map_err(|e| internal_at("ingest.pause_moved", e))?
+            {
+                stored.deleted_at = None;
             }
             outcome = apply_external_update(
                 &mut tx,
@@ -3039,7 +3101,7 @@ async fn rebuild_stays_after_ingest(
         std::collections::HashMap::new();
     let mut days = std::collections::BTreeSet::new();
     for (item, result) in items.iter().zip(results) {
-        if !result.accepted {
+        if !result.accepted || result.paused {
             continue;
         }
         let Ok(req) = serde_json::from_value::<IngestRequest>(item.clone()) else {
@@ -4412,6 +4474,8 @@ pub struct LatestArchiveStatus {
     pub unreadable_kind: Option<String>,
     pub inserted: i64,
     pub duplicate: i64,
+    /// 本人が収集を止めていた時間なので入れなかった件数
+    pub paused: i64,
     /// **読めなかった件数は台帳の行そのものが持つ**（論理ソース別の行は、格納まで
     /// 進めた項目しか持たない —— 読めなかった項目はどの論理ソースにも属さない）。
     pub unreadable: i64,
@@ -4457,12 +4521,14 @@ async fn latest_archive_for(
         Option<chrono::DateTime<chrono::Utc>>,
         Option<i64>,
         Option<i64>,
+        Option<i64>,
     );
     let row: Option<Row> = sqlx::query_as(
         "SELECT l.file_name, l.discovered_at, l.outcome, l.unreadable_kind, l.unreadable_count,
                 previous.finished_at,
                 (SELECT sum(inserted_count) FROM core.archive_ledger_source WHERE ledger_id = l.id),
-                (SELECT sum(duplicate_count) FROM core.archive_ledger_source WHERE ledger_id = l.id)
+                (SELECT sum(duplicate_count) FROM core.archive_ledger_source WHERE ledger_id = l.id),
+                (SELECT sum(paused_count) FROM core.archive_ledger_source WHERE ledger_id = l.id)
            FROM core.archive_ledger l
            LEFT JOIN core.archive_ledger previous ON previous.id = l.already_read_ledger_id
           WHERE l.user_id = $1
@@ -4481,6 +4547,7 @@ async fn latest_archive_for(
             previously_read_at,
             inserted,
             duplicate,
+            paused,
         )| LatestArchiveStatus {
             file_name,
             first_seen_at,
@@ -4488,6 +4555,7 @@ async fn latest_archive_for(
             unreadable_kind,
             inserted: inserted.unwrap_or(0),
             duplicate: duplicate.unwrap_or(0),
+            paused: paused.unwrap_or(0),
             unreadable: i64::from(unreadable),
             previously_read_at,
         },
@@ -4669,6 +4737,9 @@ pub struct ServerAlertItem {
     pub kind: String,
     pub since: chrono::DateTime<chrono::Utc>,
     pub last_success_at: Option<chrono::DateTime<chrono::Utc>>,
+    /// 戻せるかを試す時期の知らせで、まだ戻せていない訳。戻せた事があるとき（`last_success_at` がある）と、ほかの知らせには無い。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trial_standing: Option<offsite::trial::TrialStanding>,
 }
 
 #[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
@@ -4772,7 +4843,7 @@ pub async fn server_alerts_get(
             })
         })
         .unwrap_or(Ok(backup::alert::AlertControls::default()));
-    let mut judged = backup::alert::judge_with_controls(
+    let judged = backup::alert::judge_with_controls(
         &app.backup_state,
         match &record {
             Ok(Some(record)) => Ok(Some(record)),
@@ -4810,14 +4881,6 @@ pub async fn server_alerts_get(
                 })?
         }
     };
-    judged.extend(
-        trial.map(|(since, last_success_at)| backup::alert::BackupAlert {
-            kind: backup::alert::BackupAlertKind::RestoreTrialDue,
-            since: Some(since),
-            last_success_at,
-        }),
-    );
-    let has_trial = trial.is_some();
     let has_offsite = judged.iter().any(|alert| {
         matches!(
             alert.kind,
@@ -4826,11 +4889,7 @@ pub async fn server_alerts_get(
                 | backup::alert::BackupAlertKind::OffsiteNoSource
         )
     });
-    for (domain, present) in [
-        ("backup", has_backup),
-        ("offsite", has_offsite),
-        ("restore_trial", has_trial),
-    ] {
+    for (domain, present) in [("backup", has_backup), ("offsite", has_offsite)] {
         if !present {
             alerts.extend(
                 server_alert_store::close_domain(
@@ -4859,6 +4918,17 @@ pub async fn server_alerts_get(
         );
     }
     alerts.extend(
+        server_alert_store::record_restore_trial(
+            &app.pool,
+            user,
+            now,
+            q.device_id.as_deref(),
+            trial,
+        )
+        .await
+        .map_err(|e| internal_at("server_alerts.judge", e))?,
+    );
+    alerts.extend(
         originals_check::alerts(&app, user, now, q.device_id.as_deref())
             .await
             .map_err(|e| internal_at("server_alerts.originals", e))?,
@@ -4870,6 +4940,9 @@ pub async fn server_alerts_get(
             alerts
                 .into_iter()
                 .map(|alert| ServerAlertItem {
+                    trial_standing: trial
+                        .filter(|_| alert.domain == "restore_trial")
+                        .and_then(|trial| trial.standing),
                     last_success_at: alert.last_success_at,
                     alert_id: alert.alert_id,
                     domain: alert.domain,
@@ -5422,6 +5495,7 @@ fn api_router(app: App) -> Router {
         &HEARTBEAT_FIELDS,
         &drops::DROP_FIELDS,
         &media_missing::MISSING_FIELDS,
+        &pause::PAUSE_FIELDS,
     ]);
     Router::new()
         .route("/healthz", get(|| async { "ok" }))
@@ -5450,6 +5524,7 @@ fn api_router(app: App) -> Router {
         .route("/coverage/achievement", get(achievement_get))
         .route("/archives/status", get(archives_status_get))
         .route("/outages", get(outages_get))
+        .route("/pauses", get(pause::pauses_get).post(pause::pauses_post))
         .route("/server-alerts", get(server_alerts_get))
         .route("/sources", get(sources_get))
         .route("/stays", get(stays_get))
@@ -5877,6 +5952,10 @@ pub(crate) async fn run_inner() -> anyhow::Result<()> {
     let settings = std::env::vars_os()
         .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
         .collect();
+    // 前の版が残した試しの結果を、いまの保管庫に結び付ける。送りが始まると、どの保管庫の物かを引けなくなる（#610）
+    if let Ok(config) = backup::run::BackupConfig::from_values(server_channel, &settings) {
+        offsite::trial::adopt(&config.offsite.state_dir);
+    }
     let backup_started = backup::start(
         state.pool.clone(),
         server_channel,
@@ -5995,6 +6074,8 @@ pub(crate) async fn run_inner() -> anyhow::Result<()> {
         achievement_get,
         archives_status_get,
         outages_get,
+        pause::pauses_get,
+        pause::pauses_post,
         server_alerts_get,
         sources_get,
         stays_get,
@@ -6052,6 +6133,15 @@ pub(crate) async fn run_inner() -> anyhow::Result<()> {
     components(schemas(
         IngestResult,
         IngestError,
+        pause::PauseOpRequest,
+        pause::PauseOpResult,
+        pause::PauseError,
+        pause::PauseKind,
+        pause::PauseState,
+        pause::PausedSpan,
+        pause::KindPauses,
+        pause::OpenPause,
+        pause::PausesResponse,
         EventRow,
         ingest::IngestRequest,
         HeartbeatResult,
@@ -6083,6 +6173,7 @@ pub(crate) async fn run_inner() -> anyhow::Result<()> {
         coverage::DayCell,
         coverage::Interval,
         coverage::DroppedRange,
+        coverage::StoppedRange,
         coverage::GapSpan,
         coverage::DayState,
         coverage::Band,

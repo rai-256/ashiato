@@ -66,7 +66,19 @@ export type DayCell = {
   dropped_ranges: DroppedRange[];
   /** その日に重なる取りこぼしの期間（ST14）。状態に関わらず持つ */
   gaps: GapSpan[];
+  /** その日に重なる意図的な停止（issue #612）。状態に関わらず持つ。古いサーバは返さない */
+  stopped_ranges?: { from: string; to: string }[];
 };
+
+/** 格子に「Ⅱ」を付ける日か。数時間だけ止めた日にも、丸ごと止めた日にも付ける（故障の日と同じ段の色なので、印で分ける）。 */
+export function hasStopMark(cell: DayCell): boolean {
+  return cell.state === "stopped" || (cell.stopped_ranges ?? []).length > 0;
+}
+
+/** 週の詳細に添える停止の時刻。丸ごと止めた日は状態の名前が言うので添えない。 */
+export function stopNotes(cell: DayCell): string[] {
+  return cell.state === "stopped" ? [] : (cell.stopped_ranges ?? []).map((r) => m.stoppedRange(r.from, r.to));
+}
 
 /**
  * 格子に破棄の印を付ける日か（ST04 / 深掘り Q3 / design D10）。

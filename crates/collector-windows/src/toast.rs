@@ -238,6 +238,21 @@ impl WindowsToaster {
             .map_err(|_| anyhow::anyhow!("toast show failed"))
     }
 
+    /// 札の通知が、まだ通知の一覧に残っているか。
+    fn in_history(&self, tag: &str) -> anyhow::Result<bool> {
+        ToastNotificationManager::History()
+            .and_then(|history| history.GetHistoryWithId(&HSTRING::from(self.aumid.as_str())))
+            .and_then(|shown| {
+                for index in 0..shown.Size()? {
+                    if shown.GetAt(index)?.Tag()? == tag {
+                        return Ok(true);
+                    }
+                }
+                Ok(false)
+            })
+            .map_err(|_| anyhow::anyhow!("toast history unreadable"))
+    }
+
     fn dismiss_tagged(&self, tag: &str) -> anyhow::Result<()> {
         self.history_remove(tag)
             .map_err(|_| anyhow::anyhow!("toast remove failed"))
@@ -257,6 +272,14 @@ impl Toaster for WindowsToaster {
 impl crate::server_alert_notice::ServerAlertToaster for WindowsToaster {
     fn show_backup(&self, xml: &str, sound: bool) -> anyhow::Result<()> {
         self.show_tagged(xml, sound, BACKUP_TAG)
+    }
+
+    fn update_backup(&self, xml: &str) -> anyhow::Result<()> {
+        // 出し直すと、本人が払った通知が戻る。一覧に残っているときだけ差し替える
+        if self.in_history(BACKUP_TAG)? {
+            self.show_tagged(xml, false, BACKUP_TAG)?;
+        }
+        Ok(())
     }
 
     fn dismiss_backup(&self) -> anyhow::Result<()> {

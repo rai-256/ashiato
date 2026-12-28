@@ -12,8 +12,9 @@ import { OriginalsCheckPanel } from "./OriginalsCheckPanel";
 import { sourceNote, type SourcesResponse } from "./sources";
 import { msg } from "./messages";
 import { FailureDetails } from "./FailureDetails";
-import { useFocusRule, useScheme } from "./scheme";
-import { pageStyle, titleStyle } from "./surface";
+import { pauseLinkText, usePauses } from "./pauses";
+import { FOCUS_ATTR, useFocusRule, useScheme } from "./scheme";
+import { linkStyle, pageStyle, titleStyle } from "./surface";
 import { DAY_TZ, SCHEMES, SPACE, YEAR_WEEKS } from "./tokens";
 
 /**
@@ -86,6 +87,7 @@ export function App(): React.ReactElement {
   const [mediaStorage, setMediaStorage] = useState<Load<MediaStorage>>({ at: "loading" });
   // 取り方と間隔（ST13 / D10）。読めなくても格子は出す —— 失敗は「添えない」だけで、画面には出さない
   const [sourceList, setSourceList] = useState<SourcesResponse | null>(null);
+  const pauses = usePauses();
 
   useEffect(() => {
     const { from, to } = yearRange(new Date());
@@ -142,6 +144,10 @@ export function App(): React.ReactElement {
         <h1 style={{ ...titleStyle(c), margin: 0, marginRight: "auto" }}>
           {m.title}
         </h1>
+        {/* 止めている間は、何を止めているかをここに出す（issue #612）。読めなければそう言う */}
+        <a href="#/settings/pause" data-testid="to-pause" {...{ [FOCUS_ATTR]: "" }} style={linkStyle(c)}>
+          {pauseLinkText(pauses)}
+        </a>
       </header>
       {achievement.at === "loading" && <p data-testid="achievement-loading">{common.loading}</p>}
       {achievement.at === "failed" && (

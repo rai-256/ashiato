@@ -63,6 +63,8 @@ pub struct ServerAlert {
     pub kind: String,
     pub since: DateTime<Utc>,
     pub last_success_at: Option<DateTime<Utc>>,
+    /// 試す時期の知らせで、まだ戻せていない訳（`never` / `failed` / `replaced`）。前の版のサーバは返さない。
+    pub trial_standing: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -76,6 +78,9 @@ pub enum ServerAlertResult {
 pub struct NoticeState {
     pub sounded: BTreeMap<i64, AlertKind>,
     pub shown: bool,
+    /// 最後に出した試す時期の知らせの訳。変わったら、出ている通知の文を合わせる。
+    #[serde(default)]
+    pub trial_standing: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -85,6 +90,10 @@ pub enum NoticeAction {
     Show {
         alerts: Vec<ServerAlert>,
         sound: bool,
+    },
+    /// まだ出ている通知の文だけを、音なしで差し替える。本人が払っていれば何も出さない。
+    Update {
+        alerts: Vec<ServerAlert>,
     },
 }
 
@@ -149,6 +158,7 @@ pub fn decide(state: &NoticeState, result: &ServerAlertResult) -> NoticeDecision
             next: NoticeState {
                 sounded,
                 shown: false,
+                trial_standing: None,
             },
         };
     }
@@ -160,6 +170,10 @@ pub fn decide(state: &NoticeState, result: &ServerAlertResult) -> NoticeDecision
             .map(|(id, kind)| (*id, *kind))
             .collect(),
         shown: true,
+        trial_standing: known
+            .iter()
+            .find(|a| AlertKind::parse(&a.kind) == Some(AlertKind::RestoreTrialDue))
+            .and_then(|a| a.trial_standing.clone()),
     };
     let sound =
         known.iter().any(
@@ -176,10 +190,12 @@ pub fn decide(state: &NoticeState, result: &ServerAlertResult) -> NoticeDecision
             .all(|a| AlertKind::parse(&a.kind) == Some(AlertKind::RestoreTrialDue))
         && known.iter().map(|a| &a.alert_id).eq(state.sounded.keys())
     {
-        return NoticeDecision {
-            action: NoticeAction::Nothing,
-            next: state.clone(),
+        let action = if next.trial_standing == state.trial_standing {
+            NoticeAction::Nothing
+        } else {
+            NoticeAction::Update { alerts: known }
         };
+        return NoticeDecision { action, next };
     }
     if sound {
         for a in &known {
@@ -229,9 +245,14 @@ where
         (AlertKind::RestoreTrialDue, Some(at)) => {
             format!("前に戻せたのは {at} です。設定のバックアップから試せます")
         }
-        (AlertKind::RestoreTrialDue, None) => {
-            "まだ一度も試していません。設定のバックアップから試せます".into()
-        }
+        (AlertKind::RestoreTrialDue, None) => format!(
+            "{}。設定のバックアップから試せます",
+            match alert.trial_standing.as_deref() {
+                Some("failed") => "まだ戻せていません",
+                Some("replaced") => "保管先か鍵を替えてから、まだ試していません",
+                _ => "まだ一度も試していません",
+            }
+        ),
         (AlertKind::Stale, None) => "まだ一度も取れていません".into(),
         (AlertKind::ChosenUnavailable, Some(at)) => format!(
             "選んだ置き場に最後に取れたのは {at} です。いまは既定の置き場にだけ取っています"
@@ -340,6 +361,8 @@ impl NoticeStore {
 
 pub trait ServerAlertToaster: std::fmt::Debug + Send + Sync {
     fn show_backup(&self, xml: &str, sound: bool) -> anyhow::Result<()>;
+    /// まだ通知の一覧に残っているときだけ、音なしで差し替える。
+    fn update_backup(&self, xml: &str) -> anyhow::Result<()>;
     fn dismiss_backup(&self) -> anyhow::Result<()>;
 }
 pub fn apply_decision(
@@ -354,6 +377,7 @@ pub fn apply_decision(
         NoticeAction::Show { alerts, sound } => {
             toaster.show_backup(&toast_xml(alerts, *sound), *sound)
         }
+        NoticeAction::Update { alerts } => toaster.update_backup(&toast_xml(alerts, false)),
     };
     if result.is_err() {
         log(crate::telemetry::line(
@@ -387,6 +411,7 @@ struct AlertDto {
     kind: String,
     since: DateTime<Utc>,
     last_success_at: Option<DateTime<Utc>>,
+    trial_standing: Option<String>,
 }
 pub fn parse_reply(reply: &Reply) -> ServerAlertResult {
     if reply.status != 200 {
@@ -406,6 +431,7 @@ pub fn parse_reply(reply: &Reply) -> ServerAlertResult {
                     kind: a.kind,
                     since: a.since,
                     last_success_at: a.last_success_at,
+                    trial_standing: a.trial_standing,
                 })
                 .collect(),
         ),
@@ -492,6 +518,7 @@ mod tests {
             kind: kind.into(),
             since: "2026-12-08T17:00:00Z".parse().unwrap(),
             last_success_at: last_success_at.map(|s| s.parse().unwrap()),
+            trial_standing: None,
         }
     }
 
@@ -543,6 +570,7 @@ mod tests {
         NoticeState {
             sounded: [(id, kind)].into_iter().collect(),
             shown: true,
+            trial_standing: None,
         }
     }
 
@@ -772,6 +800,9 @@ mod tests {
             fn show_backup(&self, _: &str, _: bool) -> anyhow::Result<()> {
                 anyhow::bail!("toast unavailable")
             }
+            fn update_backup(&self, _: &str) -> anyhow::Result<()> {
+                anyhow::bail!("toast unavailable")
+            }
             fn dismiss_backup(&self) -> anyhow::Result<()> {
                 anyhow::bail!("toast unavailable")
             }
@@ -799,6 +830,9 @@ mod tests {
         struct WorkingToaster;
         impl ServerAlertToaster for WorkingToaster {
             fn show_backup(&self, _: &str, _: bool) -> anyhow::Result<()> {
+                Ok(())
+            }
+            fn update_backup(&self, _: &str) -> anyhow::Result<()> {
                 Ok(())
             }
             fn dismiss_backup(&self) -> anyhow::Result<()> {
@@ -912,5 +946,72 @@ mod tests {
         ));
         assert!(toast_xml(&[trial], true)
             .contains("<text>まだ一度も試していません。設定のバックアップから試せます</text>"));
+    }
+
+    // Scenario: 試して戻せなければ、携帯と PC の通知の文も「まだ戻せていません」になる
+    #[test]
+    fn restore_trial_notice_follows_the_reason_without_coming_back() {
+        let trial = |standing: Option<&str>| {
+            let mut alert = item(7, "restore_trial_due", None);
+            alert.domain = "restore_trial".into();
+            alert.trial_standing = standing.map(Into::into);
+            alert
+        };
+        for (standing, text) in [
+            (None, "まだ一度も試していません"),
+            (Some("never"), "まだ一度も試していません"),
+            (Some("failed"), "まだ戻せていません"),
+            (
+                Some("replaced"),
+                "保管先か鍵を替えてから、まだ試していません",
+            ),
+            // 知らない訳でも、試す時期であることは出す
+            (Some("later"), "まだ一度も試していません"),
+        ] {
+            assert_eq!(
+                body(&trial(standing)),
+                format!("{text}。設定のバックアップから試せます")
+            );
+        }
+        let first = decide(&NoticeState::default(), &ready(vec![trial(Some("never"))]));
+        let failed = trial(Some("failed"));
+        let changed = decide(&first.next, &ready(vec![failed.clone()]));
+        assert_eq!(
+            changed.action,
+            NoticeAction::Update {
+                alerts: vec![failed.clone()]
+            }
+        );
+        assert_eq!(
+            decide(&changed.next, &ready(vec![failed])).action,
+            NoticeAction::Nothing,
+            "合わせるのは変わった 1 回だけ"
+        );
+        // 保管先を替えた後の促しは別の知らせ（番号が違う）として届き、また 1 回鳴る
+        let mut replaced = trial(Some("replaced"));
+        replaced.alert_id = 9;
+        assert_eq!(
+            sound(&decide(&changed.next, &ready(vec![replaced])).action),
+            Some(true)
+        );
+        // 前の版の覚えも読める
+        let mut old = serde_json::to_value(&first.next).unwrap();
+        old.as_object_mut().unwrap().remove("trial_standing");
+        let old: NoticeState = serde_json::from_value(old).unwrap();
+        assert_eq!(old.sounded, first.next.sounded);
+        assert_eq!(old.trial_standing, None);
+    }
+
+    #[test]
+    fn restore_trial_standing_is_read_from_the_reply() {
+        let reply = Reply {
+            status: 200,
+            body: r#"{"status":"ready","alerts":[{"alert_id":7,"domain":"restore_trial","kind":"restore_trial_due","since":"2026-12-08T17:00:00Z","last_success_at":null,"trial_standing":"failed"}]}"#.into(),
+            headers: BTreeMap::new(),
+        };
+        let ServerAlertResult::Ready(alerts) = parse_reply(&reply) else {
+            panic!("読めない");
+        };
+        assert_eq!(alerts[0].trial_standing.as_deref(), Some("failed"));
     }
 }

@@ -465,11 +465,10 @@ pub fn result_message(
             lines.push(format!(
                 "前に選んでいた置き場: {path}。前の置き場の組は消さず、サーバはもう触りません（片付けは docs/install.md）"
             ));
-            if let Some(command) = close_folder_line(layout, &path) {
-                lines.push(format!(
-                    "前の版で選んだ置き場をまだ閉じていなければ、1 回だけ打ってください: {command}"
-                ));
-            }
+            lines.push(format!(
+                "前の版で選んだ置き場をまだ閉じていなければ、1 回だけ打ってください: {}",
+                close_folder_text(layout, &path)
+            ));
         }
         None if selected.is_some() => lines.push(format!(
             "前の置き場: {default}（既定の置き場）。組は写さず、消しません。選んだ置き場に届かない回は、ここに取ります"
@@ -495,6 +494,16 @@ fn close_folder_line(layout: &Layout, path: &str) -> Option<String> {
             "& {} close-folder {}",
             quoted(&format!(r"{}\ashiato-setup.exe", layout.program_dir)),
             quoted(&path)
+        )
+    })
+}
+
+/// 閉じる命令か、命令を出せない場所の知らせ。
+fn close_folder_text(layout: &Layout, path: &str) -> String {
+    close_folder_line(layout, path).unwrap_or_else(|| {
+        format!(
+            "「{}」は命令を出せません。この場所の名前は命令に貼らないでください。引用符などが入った名前は、変える前に docs/install.md の手順を見てください",
+            path.replace(char::is_control, "?")
         )
     })
 }
@@ -545,13 +554,7 @@ pub fn outside_notice(
     }
     let mut lines = Vec::new();
     for (what, path) in places {
-        lines.push(match close_folder_line(layout, &path) {
-            Some(command) => format!("  {what}: {command}"),
-            None => format!(
-                "  {what}: 「{}」は命令を出せません。この場所の名前は命令に貼らず、名前に引用符などがあれば、フォルダの名前を変えてからもう一度行ってください（docs/install.md）",
-                path.replace(char::is_control, "?")
-            ),
-        });
+        lines.push(format!("  {what}: {}", close_folder_text(layout, &path)));
     }
     if unreadable {
         lines.push("  前に選んだバックアップの置き場の控えを読めませんでした。覚えのある置き場があれば、同じ命令で閉じてください".into());
@@ -1179,6 +1182,8 @@ mod tests {
         assert!(moved.contains(SETS));
         assert!(moved.contains(r"F:\keep\ashiato-backups\sets"));
         assert!(moved.contains("前の置き場の組は消さず、サーバはもう触りません"));
+        let quote = result_message(&layout, Some(r"E:\a'b"), Some(r"F:\keep"), false);
+        assert!(quote.contains("命令を出せません"), "{quote}");
         let back = result_message(&layout, Some(r"E:\keep"), None, false);
         assert!(back.contains(layout.backup_sets_dir));
         assert!(back.contains(SETS));

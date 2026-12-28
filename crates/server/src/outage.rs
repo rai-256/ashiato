@@ -68,10 +68,12 @@ pub struct SourceInput {
     pub retired_on: Option<NaiveDate>,
     /// 引き継ぎの鎖の根から継いだ収集開始日。その日の Asia/Tokyo の 0 時が最後に生きていた時刻の下限（D26（仮））
     pub collection_started_on: Option<NaiveDate>,
-    /// いまを覆う意図的な停止があるか
+    /// いまを覆う意図的な停止があるか（種類を選んで止めた分は `pauses` が持ち、ここには入らない）
     pub stopped_now: bool,
-    /// 最後に終わった意図的な停止の終わり
+    /// 最後に終わった意図的な停止の終わり（種類を選んで止めた分は `pauses` が持つ）
     pub last_stop_end: Option<DateTime<Utc>>,
+    /// 種類を選んで止めた時間（issue #612。重ならない `[始まり, 終わり)`）。途切れの長さから、止めていた分だけを引く
+    pub pauses: Vec<crate::pause::Interval>,
     /// 観測の記録の最後の時刻（出来事の時刻。未来のものは受け取った時刻）
     pub last_record_at: Option<DateTime<Utc>>,
     /// 取得できる状態の生存信号の最後の時刻（未来のものは受け取った時刻）
@@ -172,6 +174,15 @@ fn limit_of(s: &SourceInput) -> Duration {
     }
 }
 
+/// `from` からいままでの長さのうち、種類を選んで止めていなかった分（issue #612）。
+///
+/// 止めている間は進まないので、**止めている間に新しく鳴る事は無い**。止めているソースを判定から外さない ——
+/// 外すと、止める前から途切れていた分が、停止のたびに閉じて開き直し、毎朝鳴る。停止の終わりから数え直さない ——
+/// 毎晩止める人では、壊れた収集アプリの途切れがいつまでも閾値に届かず、書庫の「2 か月に 1 回」の知らせも延び続ける。
+fn quiet_for(s: &SourceInput, from: DateTime<Utc>, now: DateTime<Utc>) -> Duration {
+    now - from - crate::pause::overlap(&s.pauses, from, now)
+}
+
 /// 途切れているソースを返す。**「超える」は厳密な `>`**（ちょうど 3 倍は途切れではない）。
 pub fn judge(inputs: &[SourceInput], now: DateTime<Utc>) -> Vec<Outage> {
     inputs
@@ -181,13 +192,13 @@ pub fn judge(inputs: &[SourceInput], now: DateTime<Utc>) -> Vec<Outage> {
             let limit = limit_of(s);
             let alive = last_alive(s)?;
             // 止まっているが先（D5（仮））。書庫とサーバのソースは未送信を持たないので当てない（D1）
-            let (last_alive_at, reason) = if now - alive > limit {
+            let (last_alive_at, reason) = if quiet_for(s, alive, now) > limit {
                 (alive, Reason::Stopped)
             } else {
                 let unsent = s
                     .latest_unsent_oldest_at
                     .filter(|_| s.kind == SourceKind::Device)
-                    .filter(|t| now - *t > limit)?;
+                    .filter(|t| quiet_for(s, *t, now) > limit)?;
                 (unsent, Reason::NotSending)
             };
             Some(Outage {
@@ -229,6 +240,7 @@ mod tests {
             retired_on: None,
             collection_started_on: NaiveDate::from_ymd_opt(2026, 1, 1),
             stopped_now: false,
+            pauses: Vec::new(),
             last_stop_end: None,
             last_record_at: None,
             last_capturable_heartbeat_at: None,
@@ -553,7 +565,7 @@ mod tests {
         assert_eq!(out[0].last_alive_at, now() - Duration::hours(19));
     }
 
-    // Scenario: 停止が終わった時刻から数え直す
+    // 種類を選んで止める前の形の停止（`note` の無い行）は、終わった時刻から数え直す
     #[test]
     fn st14_judge_counts_again_from_stop_end() {
         let s = SourceInput {

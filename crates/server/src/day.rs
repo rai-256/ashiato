@@ -248,7 +248,11 @@ fn identity(n: &Norm) -> Option<&str> {
 }
 
 /// 記録（時刻順）から、アプリを使った区間を作る（D6）。`now` は「次が無い」ときの今日の終わり。
-pub(crate) fn usage_segments(norms: &[Norm], now: DateTime<Utc>) -> Vec<Seg> {
+pub(crate) fn usage_segments(
+    norms: &[Norm],
+    stops: &CollectionStops,
+    now: DateTime<Utc>,
+) -> Vec<Seg> {
     let mut out = Vec::new();
 
     // PC: 前景から次の前景の変化（次の前景・除外の始まり）まで。間の離席・除外・停止を差し引く。
@@ -267,6 +271,7 @@ pub(crate) fn usage_segments(norms: &[Norm], now: DateTime<Utc>) -> Vec<Seg> {
                 .find(|m| matches!(m.kind, Kind::Foreground | Kind::Excluded))
                 .map_or_else(|| day_bounds(jst_date(n.start)).1.min(now), |m| m.start)
                 .max(n.start);
+            let end = cut_at(&stops.pc, n.start, end);
             for (start, end) in subtract(vec![(n.start, end)], &blocks) {
                 out.push(Seg {
                     origin: Origin::Pc,
@@ -296,6 +301,7 @@ pub(crate) fn usage_segments(norms: &[Norm], now: DateTime<Utc>) -> Vec<Seg> {
                     _ => false,
                 })
                 .map_or(cap, |m| m.start.min(cap));
+            let end = cut_at(&stops.phone, n.start, end);
             if end > n.start {
                 by_app
                     .entry(key)
@@ -322,6 +328,53 @@ pub(crate) fn usage_segments(norms: &[Norm], now: DateTime<Utc>) -> Vec<Seg> {
         }
     }
     out
+}
+
+/// 本人が、使ったアプリの収集を止めていた時間（issue #612）。
+#[derive(Debug, Default)]
+pub(crate) struct CollectionStops {
+    pc: Vec<Span>,
+    phone: Vec<Span>,
+}
+
+/// 使った区間 `[start, end)` を、その間に始まった停止の所で打ち切る。
+///
+/// 止めている間は次の前景の記録が来ないので、打ち切らないと、止める直前のアプリをずっと使っていた事になる。
+/// 再開した後に何を使っていたかも、次の前景の記録が来るまで分からない（差し引くのでなく打ち切る）。
+fn cut_at(stops: &[Span], start: DateTime<Utc>, end: DateTime<Utc>) -> DateTime<Utc> {
+    stops
+        .iter()
+        .filter(|(s, e)| *s < end && *e > start)
+        .map(|(s, _)| (*s).max(start))
+        .min()
+        .unwrap_or(end)
+}
+
+async fn collection_stops(
+    pool: &PgPool,
+    user: Uuid,
+    from: DateTime<Utc>,
+    to: DateTime<Utc>,
+) -> sqlx::Result<CollectionStops> {
+    let rows: Vec<(String, DateTime<Utc>, DateTime<Utc>)> = sqlx::query_as(
+        "SELECT logical_source, started_at, coalesce(ended_at, $3) FROM core.coverage_span
+          WHERE user_id = $1 AND kind = 'stopped' AND logical_source IN ('c02-window', 'c01-app-usage')
+            AND started_at < $3 AND (ended_at IS NULL OR ended_at > $2)",
+    )
+    .bind(user)
+    .bind(from)
+    .bind(to)
+    .fetch_all(pool)
+    .await?;
+    let mut stops = CollectionStops::default();
+    for (source, start, end) in rows {
+        if source == "c02-window" {
+            stops.pc.push((start, end));
+        } else {
+            stops.phone.push((start, end));
+        }
+    }
+    Ok(stops)
 }
 
 // ------------------------------------------------------------------ 要約（D7）
@@ -696,7 +749,8 @@ pub async fn day(
     let norms = day_records::read(pool, user, lookback, to, now).await?;
     // 位置の収集を始めた日は行ごとに変わらないので 1 回だけ読む（R7）
     let location_started = collection_started_on(pool, LOCATION_SOURCE).await?;
-    let segs = usage_segments(&norms, now);
+    let stops = collection_stops(pool, user, lookback, to).await?;
+    let segs = usage_segments(&norms, &stops, now);
 
     let mut entries: Vec<DayRow> = Vec::new();
     for e in view.entries {

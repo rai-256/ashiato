@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-ashiato-play-services
 //! 受け取った原本（写真・画像・動画）が、置いた場所に置いた中身のまま残っているかを毎週確かめる（#611 / FR-72）。
 //!
-//! - 確かめるのは、受け取りの行（`core.media_original`）があり、生きている記録が指す原本だけ。まだ届いていない原本と
+//! - 確かめるのは、受け取りの行（`core.media_original`）があり、生きている記録か、収集の停止で隠した記録が指す原本だけ
+//!   （隠した記録は消していないので、戻した時に原本が要る。気づくのが遅れると写しも 30 日で消える）。まだ届いていない原本と
 //!   端末が報告した欠けは「食い違い」ではないので数えない（量の画面が別に出す）
 //! - 見る場所は受け口と同じ並びの名前（[`crate::media::original_paths`]）。中身は全部読んでハッシュを比べる
 //! - 食い違いは、見つけたその場で状態に足す。確かめは何時間もかかりうるので、終わるまで待つと、途中で止まる PC では伝わらない
@@ -285,12 +286,14 @@ async fn targets(
           WHERE ($2::text[] IS NULL OR o.sha256 = ANY($2))
             AND EXISTS (SELECT 1 FROM core.event e
                          WHERE e.user_id = o.user_id AND e.external_id = o.sha256
-                           AND e.logical_source = ANY($1) AND e.deleted_at IS NULL
+                           AND e.logical_source = ANY($1)
+                           AND (e.deleted_at IS NULL OR e.deleted_by = $3)
                            AND e.payload->>'sha256' = o.sha256)
           ORDER BY o.received_at, o.sha256",
     )
     .bind(&ORIGINAL_SOURCES[..])
     .bind(only)
+    .bind(crate::pause::HIDDEN_BY)
     .fetch_all(pool)
     .await
 }
@@ -772,6 +775,8 @@ pub struct MismatchView {
     pub problem: Problem,
     pub logical_source: String,
     pub captured_at: DateTime<Utc>,
+    /// 収集を止めた時間の物なので隠してある記録か（ほかの画面には出ない。写しから戻すために、ここにだけ出す）
+    pub hidden: bool,
     /// あるはずの場所（原本の置き場からの相対。`<年>/<月>/<名前>`）。バックアップの組の `media` の下も同じ並び。
     /// 受け取った後に名前か時刻の変わった記録の原本が無いときは、候補を全部並べる
     pub paths: Vec<String>,
@@ -812,7 +817,7 @@ pub async fn check_get(
         .collect();
     let mut mismatches = Vec::new();
     for m in mine.iter().take(MAX_ITEMS) {
-        let Some((logical_source, captured_at)) =
+        let Some((logical_source, captured_at, hidden)) =
             crate::media::original_record(&app.pool, user, &m.sha256)
                 .await
                 .map_err(|e| internal_at("originals_check.place", e))?
@@ -823,6 +828,7 @@ pub async fn check_get(
             problem: m.problem,
             logical_source,
             captured_at,
+            hidden,
             paths: m.paths.clone(),
             found_at: m.found_at,
         });
