@@ -210,7 +210,8 @@ fn counted_success(record: &TrialRecord, now: DateTime<Utc>) -> Option<&TrialSuc
         .filter(|success| success.at <= now + CLOCK_SLACK)
 }
 
-/// 前の版が残した送りと試しを、いまの控えの保管庫の物とみなして結び付ける。起動のとき、送りが始まる前に 1 回呼ぶ。
+/// 前の版が残した送りと試しを、いまの控えの保管庫の物とみなして結び付ける。起動のときと、送りが控えを書き換える前に呼ぶ
+/// （結び付け終えていれば何もしない）。
 ///
 /// 前の版の結果には、どの保管庫で試したかが無い。版を上げただけで促し直さないために、控えと同じ保管庫だったとみなす
 /// （前の版のうちに替えていた時だけ外れるが、そのときも前に戻せてから 6 か月で促す）。上げた後に替えれば、ここで
@@ -243,7 +244,7 @@ pub fn adopt(state_root: &Path) {
         copy,
         replaced_at: None,
     });
-    // 試しの側を先に書く。片方で落ちても、次の起動でやり直せる
+    // 試しの側を先に書く。片方で落ちても、次の送りか起動でやり直せる
     let written = if bound {
         write(state_root, &record)
     } else {

@@ -1070,15 +1070,20 @@ fn as_left_by_the_previous_version(trial: &Trial, receipt_sent: bool) {
         r#"{"last_success":{"at":"2026-11-30T01:00:00Z","copy_taken_at":"2026-11-28T17:00:00Z","records":7},"last_failure":null,"running":null}"#,
     )
     .unwrap();
+    write_receipt_for(trial, HOME, "home", receipt_sent);
+}
+
+/// 保管庫の控え。`sent` は、そこへ送り終えた事があるか。
+fn write_receipt_for(trial: &Trial, url: &str, id: &str, sent: bool) {
     let mut retention = crate::offsite::retention::RetentionState::default();
-    if receipt_sent {
+    if sent {
         retention.last_sent_snapshot = Some("newest".into());
     }
     crate::offsite::target::write_receipt(
         &trial.state(),
         &crate::offsite::target::RepositoryReceipt {
-            url: HOME.into(),
-            id: "home".into(),
+            url: url.into(),
+            id: id.into(),
             retention,
         },
     )
@@ -1149,14 +1154,27 @@ async fn restore_trial_prompt_holds_in_every_order() {
     let trial = Trial::new().await;
     let base = trial.config();
     let now = jst(NOW);
-    for order in 0..STEPS.len().pow(DEPTH) {
-        let _ = fs::remove_file(record_path(&trial.state()));
-        let _ = fs::remove_file(trial.state().join("offsite/status.json"));
+    let orders = 0..STEPS.len().pow(DEPTH);
+    // まっさらな所からと、前の版で送れて戻せた所へ上げた直後から
+    for (upgraded, order) in [false, true]
+        .into_iter()
+        .flat_map(|upgraded| orders.clone().map(move |order| (upgraded, order)))
+    {
+        for file in ["restore-trial.json", "status.json", "state.json"] {
+            let _ = fs::remove_file(trial.state().join("offsite").join(file));
+        }
         let mut config = base.clone();
         let mut here = 0;
         let mut ids = [0, 0];
         let mut sent = None;
         let mut restored = None;
+        if upgraded {
+            as_left_by_the_previous_version(&trial, true);
+            write_receipt_for(&trial, HOME, "0-0", true);
+            adopt(&trial.state());
+            sent = Some((0, 0));
+            restored = sent;
+        }
         let mut failed = None;
         let mut steps = Vec::new();
         for place in 0..DEPTH {
@@ -1169,8 +1187,12 @@ async fn restore_trial_prompt_holds_in_every_order() {
                 Switch(to) => here = to,
                 Rekey => ids[here] += 1,
                 Send => {
+                    // 送り手と同じ順: 結び付けを試し、控えを替え、送れた事を残す
+                    adopt(&trial.state());
+                    let copy = target(here, ids);
+                    write_receipt_for(&trial, &copy.url, &copy.id, true);
                     let mut record = crate::offsite::status::read(&trial.state());
-                    record.record_sent(sent_at("2026-11-29T03:00:00"), target(here, ids));
+                    record.record_sent(sent_at("2026-11-29T03:00:00"), copy);
                     crate::offsite::status::write(&trial.state(), &record).unwrap();
                     sent = Some((here, ids[here]));
                 }
@@ -1198,10 +1220,10 @@ async fn restore_trial_prompt_holds_in_every_order() {
             assert_eq!(
                 prompt.is_some(),
                 copy.is_some() && restored != copy,
-                "{steps:?}"
+                "{upgraded} {steps:?}"
             );
             let Some(prompt) = prompt else { continue };
-            assert_eq!(prompt.last_success_at, None, "{steps:?}");
+            assert_eq!(prompt.last_success_at, None, "{upgraded} {steps:?}");
             let expected = if failed == copy {
                 TrialStanding::Failed
             } else if restored.is_some() || failed.is_some() {
@@ -1209,7 +1231,7 @@ async fn restore_trial_prompt_holds_in_every_order() {
             } else {
                 TrialStanding::Never
             };
-            assert_eq!(prompt.standing, Some(expected), "{steps:?}");
+            assert_eq!(prompt.standing, Some(expected), "{upgraded} {steps:?}");
             assert!(prompt.replaced_at.is_none_or(|at| prompt.since >= at));
         }
     }
@@ -1283,7 +1305,21 @@ async fn restore_trial_follows_real_repositories() {
     let ok = try_restore(&app, TYPED).await;
     assert_eq!(ok["due"], false, "{ok}");
     send(&home).unwrap();
-    assert!(prompt(&trial.app_with(home, later)).await.is_none());
+    assert!(prompt(&trial.app_with(home.clone(), later)).await.is_none());
+
+    // 前の版の記録（どの保管庫かが無い）を、起動のときに結び付けられなかったときも、送り手が送る前に結び付ける
+    for file in ["status.json", "restore-trial.json"] {
+        let path = trial.state().join("offsite").join(file);
+        let mut old: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        for added in ["sent_target", "success_target", "failure_target"] {
+            old.as_object_mut().unwrap().remove(added);
+        }
+        fs::write(&path, old.to_string()).unwrap();
+    }
+    send(&home).unwrap();
+    let app = trial.app_with(home, later);
+    assert!(prompt(&app).await.is_none());
+    assert_eq!(trial_status(&app).await["last_success"]["records"], 42);
 
     // 取り違えた紙は送れないだけで、替えた事にならない
     let mistaken = config("home", new_key);

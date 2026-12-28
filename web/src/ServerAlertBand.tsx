@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-ashiato-play-services
 import { useEffect, useState } from "react";
 import { useScheme } from "./scheme";
-import { parseServerAlerts, serverAlertText, type ServerAlertLine } from "./serverAlerts";
+import { parseServerAlerts, SERVER_ALERTS_CHANGED, serverAlertText, type ServerAlertLine } from "./serverAlerts";
 import { font, SCHEMES, SPACE, tone, TYPE } from "./tokens";
 
 /**
- * 見出しの上のサーバの異常の帯（CH39 / design D10（仮））。頁を開いたとき 1 回だけ問い合わせる。
+ * 見出しの上のサーバの異常の帯（CH39 / design D10（仮））。頁を開いたとき 1 回だけ問い合わせる
+ * （戻せるかの試しが終わったときだけ、もう一度。設定の行と食い違わないように。#610）。
  * 端末識別子を付けない（付けると「届けた」が台帳に残る）。失敗・判定待ちのときは出さない。
  * リンクは置かない（画面にバックアップの状態の頁が無い）。
  */
@@ -13,18 +14,24 @@ export function ServerAlertBand(): React.ReactElement | null {
   const c = SCHEMES[useScheme()];
   const [lines, setLines] = useState<ServerAlertLine[] | null>(null);
   useEffect(() => {
-    let alive = true;
-    fetch("/api/server-alerts")
-      .then(async (response) => {
-        if (!response.ok) throw new Error(`status_${response.status}`);
-        const parsed = parseServerAlerts(await response.json());
-        if (alive) setLines(parsed);
-      })
-      .catch(() => {
-        if (alive) setLines(null);
-      });
+    let latest = 0;
+    const load = (): void => {
+      const seq = ++latest;
+      fetch("/api/server-alerts")
+        .then(async (response) => {
+          if (!response.ok) throw new Error(`status_${response.status}`);
+          const parsed = parseServerAlerts(await response.json());
+          if (seq === latest) setLines(parsed);
+        })
+        .catch(() => {
+          if (seq === latest) setLines(null);
+        });
+    };
+    load();
+    window.addEventListener(SERVER_ALERTS_CHANGED, load);
     return () => {
-      alive = false;
+      latest = -1;
+      window.removeEventListener(SERVER_ALERTS_CHANGED, load);
     };
   }, []);
   if (lines === null) return null;

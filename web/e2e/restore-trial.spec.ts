@@ -65,6 +65,7 @@ test("鍵を打って試す", async ({ page }) => {
   served.state = done;
   await expect(trial(page)).toContainText("2026/12/1 に戻せました（11/29 02:00 の写しに 12,345 件の記録）・次は 2027/6/1 から", { timeout: 15_000 });
   await expect(input).toHaveValue("");
+  await expect(band(page), "読み直さなくても消える").toHaveCount(0);
   await page.goto("/#/day/");
   await page.reload();
   await expect(page.locator("h1")).toBeVisible();
@@ -105,14 +106,31 @@ test("戻せなかった後の帯", async ({ page }) => {
   const served = await serve(page);
   await page.goto("/#/settings");
   await expect(band(page)).toContainText("（まだ一度も試していません。設定のバックアップから試せます）");
+  // 試して、終わるまで開いたまま（頁を読み直さない）
+  await trial(page).getByLabel("紙に書いた暗号化の鍵").fill(TYPED);
+  await trial(page).getByRole("button", { name: "戻せるか試す" }).click();
+  await expect(trial(page)).toContainText("試しています");
   served.state = mismatch;
-  await page.reload();
-  await expect(trial(page)).toContainText("戻せるかの試し: まだ戻せていません");
+  await expect(trial(page)).toContainText("戻せるかの試し: まだ戻せていません", { timeout: 15_000 });
   for (const path of ["/#/settings", "/#/day/", "/#/coverage"]) {
     await page.goto(path);
     await expect(band(page)).toContainText("バックアップから戻せるか、試す時期です（まだ戻せていません。設定のバックアップから試せます）");
     await expect(band(page)).not.toContainText("一度も試していません");
   }
+});
+
+test("ほかの頁にいる間に試しが終わった後の帯", async ({ page }) => {
+  const served = await serve(page);
+  await page.goto("/#/settings");
+  await trial(page).getByLabel("紙に書いた暗号化の鍵").fill(TYPED);
+  await trial(page).getByRole("button", { name: "戻せるか試す" }).click();
+  await expect(trial(page)).toContainText("試しています");
+  await page.evaluate(() => { location.hash = "#/day/"; });
+  await expect(trial(page)).toHaveCount(0);
+  served.state = mismatch;
+  await page.evaluate(() => { location.hash = "#/settings"; });
+  await expect(trial(page)).toContainText("戻せるかの試し: まだ戻せていません");
+  await expect(band(page)).toContainText("（まだ戻せていません。");
 });
 
 // Scenario: 保管先か鍵を替えると、帯と設定の行が、替えてからまだ試していないと言う

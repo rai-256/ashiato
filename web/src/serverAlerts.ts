@@ -2,6 +2,9 @@
 import { msg } from "./messages";
 import { tokyoMinute } from "./OutageBand";
 
+/** 帯が一覧を読み直すための合図（ブラウザの中だけ）。戻せるかの試しが終わると、知らせが変わる（#610）。 */
+export const SERVER_ALERTS_CHANGED = "ashiato:server-alerts-changed";
+
 /** 画面が知っている種類と、その種類が属する領域。 */
 const KINDS = ["backup_stale", "backup_chosen_unavailable", "backup_unreadable", "backup_off", "backup_off_long", "offsite_off", "offsite_off_long", "offsite_no_source", "restore_trial_due"] as const;
 const DOMAINS: Record<(typeof KINDS)[number], "backup" | "offsite" | "restore_trial"> = {

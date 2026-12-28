@@ -4,6 +4,7 @@ import { dateTime, dateWithYear, type BackupStatus, type RestoreTrialStatus } fr
 import { msg } from "./messages";
 import { FOCUS_ATTR, useScheme } from "./scheme";
 import { controlStyle, inputStyle } from "./surface";
+import { SERVER_ALERTS_CHANGED } from "./serverAlerts";
 import { SCHEMES } from "./tokens";
 
 const m = msg("settings").restoreTrial;
@@ -16,6 +17,18 @@ const GB = 1_000_000_000;
  * 覚えさせないため（保管を勧める窓は autocomplete="off" では止まらない）。
  */
 const HIDDEN = { WebkitTextSecurity: "disc" } as CSSProperties;
+
+/** この頁で始めたか見かけた試しが、まだ終わっていない。ほかの頁へ移っている間に終わることがあるので、部品の外に持つ。 */
+let unsettled = false;
+
+/** 試しが終わっていたら、上の帯に読み直させる。 */
+function settle(trial: RestoreTrialStatus): void {
+  if (trial.running_since !== null) unsettled = true;
+  else if (unsettled) {
+    unsettled = false;
+    window.dispatchEvent(new Event(SERVER_ALERTS_CHANGED));
+  }
+}
 
 function stateText(trial: RestoreTrialStatus): string {
   if (trial.last_success !== null) {
@@ -47,8 +60,11 @@ export function RestoreTrial({ initial }: { initial: RestoreTrialStatus }): Reac
     const response = await fetch("/api/backup-status");
     if (!response.ok) return;
     const next = (await response.json() as BackupStatus).restore_trial;
-    if (next !== undefined) setTrial(next);
+    if (next === undefined) return;
+    setTrial(next);
+    settle(next);
   };
+  useEffect(() => settle(initial), [initial]);
   useEffect(() => {
     if (!running) return;
     const timer = setInterval(() => void reload().catch(() => undefined), POLL_MS);
@@ -63,7 +79,7 @@ export function RestoreTrial({ initial }: { initial: RestoreTrialStatus }): Reac
       if (!response.ok) {
         const { error } = await response.json().catch(() => ({})) as { error?: string };
         setNotice(m.errors[error ?? ""] ?? m.notStarted);
-      }
+      } else unsettled = true;
       await reload();
     } catch { setNotice(m.notStarted); } finally { setSending(false); }
   };

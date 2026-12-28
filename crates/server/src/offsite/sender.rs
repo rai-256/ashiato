@@ -466,6 +466,8 @@ impl Sender {
                 completed_parts: 0,
             });
         });
+        // 起動のときに結び付けられていなければ、控えを書き換える前にもう一度試す
+        super::trial::adopt(&self.config.state_dir);
         let receipt = super::target::read_receipt(&self.config.state_dir)?;
         let observed = match restic.repository_id() {
             Ok(id) => Some(id),
