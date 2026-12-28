@@ -1270,13 +1270,13 @@ check_backup_dir() {
   local mixed_acl before_acl='' after_acl=''
   lp_make_old_place "$e"
   lp_make_old_place "$f"
+  # 控えはサーバが画面で開いたときに書く。ここまで画面を開いていないので、サーバと同じ形で置く
+  [[ ! -e "$STATE/backups/controls.json" ]] || die 'サーバの控えがもうある（確かめの前提が違う）'
   PY - "$STATE/backups/controls.json" "$(win "$f")" <<'PY' || die 'サーバの控えに前の置き場を書けない'
-import json, os, sys
-controls = json.load(open(sys.argv[1], encoding="utf-8"))
-if not any(copy["place"] == sys.argv[2] for copy in controls["retained"]):
-    controls["retained"].append({"place": sys.argv[2], "repository": ""})
+import json, sys
 with open(sys.argv[1], "w", encoding="utf-8") as out:
-    json.dump(controls, out)
+    json.dump({"frequency": "daily", "hour": 2, "full_weekday": "sun",
+               "retained": [{"place": sys.argv[2], "repository": ""}]}, out)
 PY
   mkdir -p "$moved/2026/01" "$mixed/0a" "$mixed/family"
   printf 'x' >"$moved/2026/01/20260101-120000_a.jpg"
@@ -1335,6 +1335,7 @@ PY
   with_settings_write delete_setting ASHIATO_MEDIA_DIR
   with_settings_write delete_setting ASHIATO_ARCHIVE_COPY_DIR
   stop_service ashiato-server
+  rm -f "$STATE/backups/controls.json"
   start_service ashiato-server
   wait_healthz
   # 作った直後に止まって持ち主が管理者に替わらなかった既定の置き場も、走らせ直しで替わる（code.md R29）
