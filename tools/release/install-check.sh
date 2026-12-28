@@ -25,6 +25,7 @@ scenario_names=(
   '表の所有者の合言葉は、サーバのサービスが読めないファイルにだけある'
   '本人は状態の置き場を読めるが書けない'
   'サーバの設定のフォルダは、本人の普段の権限では開けない'
+  '記録と原本とバックアップのファイルは、本人の普段の権限では開けない'
   '読むだけの役割は集計だけを読め、記録と書き込みは DB が断る'
   '別の利用者は状態の置き場を読めない'
   'DB の置き場にはサーバのアカウントが書けない'
@@ -1038,15 +1039,13 @@ check_release_zip() {
   lines="$(acl_of "$STATE")"
   assert_acl_only "$lines" '状態の置き場' 'NT SERVICE\ashiato-server' "$me"
   assert_acl_not_inherited "$lines" '状態の置き場'
-  for dir in logs/server backups/pre-migrate; do
-    assert_acl_only "$(acl_of "$STATE/$dir")" "$dir" 'NT SERVICE\ashiato-server' "$me"
-  done
+  assert_acl_only "$(acl_of "$STATE/logs/server")" logs/server 'NT SERVICE\ashiato-server' "$me"
 
   echo '== Scenario: 本人は状態の置き場を読めるが書けない'
   assert_read_only_perm "$(acl_perm "$lines" "$me")" '本人'
 
   # 「普段の権限で開けない」は、管理者でない本人で見る（check_installed_pc の終わり。runner は管理者に上がっている）
-  lp_assert_settings_closed '初めてのインストール'
+  lp_assert_closed '初めてのインストール'
   lp_assert_status_role '初めてのインストール' "$(runner_sid)" "$WORK/install.out"
 
   echo '== Scenario: 別の利用者は状態の置き場を読めない'
@@ -1071,17 +1070,17 @@ check_release_zip() {
 
   echo '== Scenario: DB の置き場にはサーバのアカウントが書けない'
   lines="$(acl_of "$STATE/db")"
-  assert_acl_only "$lines" 'DB の置き場' 'NT SERVICE\ashiato-db' "$me"
+  assert_acl_only "$lines" 'DB の置き場' 'NT SERVICE\ashiato-db' 'BUILTIN\Administrators' 'NT AUTHORITY\SYSTEM'
   assert_acl_not_inherited "$lines" 'DB の置き場'
   assert_modify_perm "$(acl_perm "$lines" 'NT SERVICE\ashiato-db')" 'DB のサービス'
   ! icacls_of "$STATE/db/17" | grep -Fi 'ashiato-server' >/dev/null || die 'DB の置き場にサーバのアカウントの項目がある'
 
   echo '== Scenario: インストールが終わると、インストールの間の書きの権限が残らない'
-  for dir in "" /db /logs/db /backups/pre-migrate; do
+  # 中身のフォルダは、余分な項目が 1 つも無いことを lp_assert_closed が見た
+  for dir in "" /logs/db; do
     lines="$(acl_of "$STATE$dir")"
     assert_read_only_perm "$(acl_perm "$lines" "$me" | awk -v n=1 'NR<=n')" "本人（$STATE$dir）"
   done
-  ! acl_of "$STATE/backups/pre-migrate" | grep -v '(I)' | grep . >/dev/null || die 'backups/pre-migrate に一時の書きの項目が残った'
 
   echo '== Scenario: 配る DB は OS に依らない並べ方で作られ、符号の順に並ぶ'
   [[ "$(app_sql "select datlocprovider::text || '|' || datlocale || '|' || pg_encoding_to_char(encoding) from pg_database where datname = 'ashiato'")" == 'b|C.UTF-8|UTF8' ]] ||
@@ -1289,7 +1288,7 @@ check_release_zip() {
   [[ "$(PY -c 'import json,sys; s=json.load(open(sys.argv[1],encoding="utf-8")); s.pop("API_TOKEN",None); s.pop("WEB_PASSWORD_VERIFIER",None); print(json.dumps(s, sort_keys=True))' "$SETTINGS")" == "$before_changed_other" ]] ||
     die '画面の合言葉の変更でほかの設定が変わった'
   [[ "$(acl_of "$STATE/settings")" == "$before_changed_acl" ]] || die '画面の合言葉の変更で ACL が変わった'
-  lp_assert_settings_closed 'サーバが設定を書き直した後'
+  lp_assert_closed 'サーバが設定を書き直した後'
 
   echo '== Scenario: 変えた後に起動し直しても、新しい収集アプリの値で動く'
   token_change_code="$(curl -s -o "$(pypath "$WORK/collector-token-change.json")" -w '%{http_code}' -X POST \
@@ -1428,13 +1427,13 @@ check_installed_pc() {
   owner_sum="$(sha256sum <"$OWNER_SETTINGS")"
   db_oid="$(app_sql "select oid from pg_database where datname = 'ashiato'")"
   # 前の版が残した形から始める（この走らせ直しは設定を書き直さないので、今あるファイルの権限が替わるかが見える）
-  lp_make_old_settings
+  lp_make_old_state
   install_with '' install >"$out" 2>&1 || { cat "$out" >&2; die '走らせ直しが失敗'; }
   [[ "$(sha256sum <"$SETTINGS")" == "$settings_sum" ]] || die '走らせ直しで設定が変わった'
   [[ "$(sha256sum <"$OWNER_SETTINGS")" == "$owner_sum" ]] || die '走らせ直しで所有者の設定が変わった'
   [[ "$(app_sql "select oid from pg_database where datname = 'ashiato'")" == "$db_oid" ]] || die '走らせ直しで DB が作り直された'
   [[ "$(app_sql 'select count(*) from core.source')" == "$records" ]] || die '走らせ直しで記録が変わった'
-  lp_assert_settings_closed '走らせ直しの後'
+  lp_assert_closed '走らせ直しの後'
   lp_assert_status_role '走らせ直しの後' "$(runner_sid)" "$out"
 
   echo '== Scenario: 合言葉を決める前に閉じたら、走らせ直しで合言葉の段からやり直す'
@@ -1455,7 +1454,7 @@ check_installed_pc() {
     { cat 'C:/Users/Public/ashiato-install-check.out' >&2; die '別の管理者の走らせ直しが失敗'; }
   [[ "$(setting ASHIATO_OWNER_SID)" == "$owner_sid" ]] || die '走らせ直しで設定の本人が変わった'
   assert_acl_only "$(acl_of "$STATE")" '走らせ直しの後の状態の置き場' 'NT SERVICE\ashiato-server' "$me"
-  lp_assert_settings_closed '別の管理者の走らせ直しの後'
+  lp_assert_closed '別の管理者の走らせ直しの後'
   lp_assert_status_role '別の管理者の走らせ直しの後' "$owner_sid" 'C:/Users/Public/ashiato-install-check.out'
 
   echo '== Scenario: DB はあるのに秘密が無いと、何も書き換えずに止まる'
@@ -1478,7 +1477,7 @@ check_installed_pc() {
   [[ -n "$(login "$PW1")" ]] || die 'repair の後にログインできない'
   [[ "$(app_sql "select oid from pg_database where datname = 'ashiato'")" == "$db_oid" ]] || die 'repair で DB が作り直された'
   [[ "$(app_sql 'select count(*) from core.source')" == "$records" ]] || die 'repair で記録が変わった'
-  lp_assert_settings_closed 'repair の後'
+  lp_assert_closed 'repair の後'
   lp_assert_status_role 'repair の後' "$owner_sid" "$out"
 
   echo '== Scenario: repair の後は前の API の合言葉では送れず、繋ぎ直しの案内が出る'
@@ -1511,7 +1510,7 @@ check_installed_pc() {
   [[ "$(setting ASHIATO_OWNER_SID)" == "$owner_sid" ]] || die '別の管理者の repair で本人が変わった'
   assert_acl_only "$(acl_of "$STATE")" 'repair の後の状態の置き場' 'NT SERVICE\ashiato-server' "$me"
   wait_healthz 150
-  lp_assert_settings_closed '別の管理者の repair の後'
+  lp_assert_closed '別の管理者の repair の後'
   lp_assert_status_role '別の管理者の repair の後' "$owner_sid" 'C:/Users/Public/ashiato-install-check.out'
 
   echo '== Scenario: 英字でない名前の管理者でも repair でき、決めた合言葉でログインできる'
@@ -1581,7 +1580,7 @@ check_installed_pc() {
   wait_healthz 150
   [[ "$(sha256sum <"$SETTINGS")" == "$settings_sum" ]] || die '入れ直しで設定が変わった'
   [[ -n "$(login "$PW1")" ]] || die '入れ直しの後に前の合言葉でログインできない'
-  lp_assert_settings_closed '消した後の入れ直し'
+  lp_assert_closed '消した後の入れ直し'
   lp_assert_status_role '消した後の入れ直し' "$(runner_sid)" "$out"
 
   echo '== Scenario: 上がった方が別の管理者でも、本人は上がる前に控えた利用者になる'
@@ -1597,9 +1596,22 @@ check_installed_pc() {
   [[ -z "$(acl_perm "$lines" "$me")" ]] || die '上がった管理者が状態の置き場の ACL にある'
 
   echo '== Scenario: サーバの設定のフォルダは、本人の普段の権限では開けない'
-  lp_assert_settings_closed '控えた本人が別の利用者'
+  lp_assert_closed '控えた本人が別の利用者'
   if run_as_other "Get-Content -LiteralPath '$(win "$SETTINGS")' -ErrorAction Stop | Out-Null; exit 0"; then die '本人が普段の権限で設定を読めた'; fi
   if run_as_other "Get-ChildItem -LiteralPath '$(win "$STATE")\\settings' -ErrorAction Stop | Out-Null; exit 0"; then die '本人が普段の権限で設定のフォルダを開けた'; fi
+
+  echo '== Scenario: 記録と原本とバックアップのファイルは、本人の普段の権限では開けない'
+  local content
+  mkdir -p "$STATE/media/2026/01" "$STATE/backups/pre-migrate"
+  printf 'x' >"$STATE/media/2026/01/check.jpg"
+  printf 'x' >"$STATE/backups/pre-migrate/check.dump"
+  for content in db/17/PG_VERSION media/2026/01/check.jpg backups/pre-migrate/check.dump; do
+    [[ -f "$STATE/$content" ]] || die "確かめるファイルが無い: $content"
+    if run_as_other "[IO.File]::OpenRead('$(win "$STATE/$content")').Dispose(); exit 0"; then die "本人が普段の権限で開けた: $content"; fi
+    if run_as_other "Get-ChildItem -LiteralPath '$(win "$STATE/${content%/*}")' -ErrorAction Stop | Out-Null; exit 0"; then die "本人が普段の権限で中を並べられた: $content"; fi
+  done
+  run_as_other "Get-ChildItem -LiteralPath '$(win "$STATE")\logs\server' -ErrorAction Stop | Out-Null; exit 0" || die '本人がログのフォルダを開けない'
+  rm -f "$STATE/media/2026/01/check.jpg" "$STATE/backups/pre-migrate/check.dump"
 
   echo '== Scenario: 読むだけの役割は集計だけを読め、記録と書き込みは DB が断る'
   wait_healthz 150

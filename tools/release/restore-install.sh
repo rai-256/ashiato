@@ -205,20 +205,6 @@ with_admins() {
     LC_ALL=C sort -u
   }
 }
-# 中身のフォルダを、サービスと管理者だけの形にする（中の持ち主も管理者にする）。サービスは止まっていること
-close_data_directories() {
-  local directory service path owner
-  owner="$(lp_current_sid)"
-  while read -r directory service; do
-    path="$(win "$STATE/$directory")"
-    takeown.exe /F "$path" /A /R /D Y >/dev/null || die "持ち主を管理者にできない: $directory"
-    icacls.exe "$path" /inheritance:r /grant:r "*$(lp_service_sid "$service"):(OI)(CI)M" \
-      "*$LP_ADMINISTRATORS:(OI)(CI)F" "*$LP_SYSTEM:(OI)(CI)F" /L >/dev/null || die "閉じた形にできない: $directory"
-    icacls.exe "$path" /remove:g "*$owner" /L >/dev/null || die "本人の項目を外せない: $directory"
-    icacls.exe "$path\\*" /reset /T /L /Q >/dev/null || die "中を受け継ぐ形にできない: $directory"
-  done <<<$'db ashiato-db\nmedia ashiato-server\narchive-copies ashiato-server\nbackups ashiato-server'
-}
-
 # ---------------------------------------------------------------------------
 # 手順書のとおりに戻す
 # ---------------------------------------------------------------------------
@@ -329,6 +315,7 @@ check_restore_by_hand() {
   { doc_variables "${CHAIN[@]}"; doc_block 8 powershell; } >"$WORK/doc.txt"
   run_doc_powershell '手順 8' "$WORK/first-step8.out"
   wait_healthz
+  lp_assert_closed '戻して走らせ直した後'
   lp_assert_status_role '戻して走らせ直した後' "$(lp_current_sid)" "$WORK/first-step8.out"
   echo '== Scenario: 戻した後のサーバは、記録と原本を受け取り、次の組を完全で取る'
   drop_before_restore
@@ -355,18 +342,12 @@ check_restore_by_hand() {
   run_doc_powershell '手順 7' "$WORK/second-step7.out"
   must_setup '戻した後の repair' "$out" repair
   assert_restored second
-  lp_assert_settings_closed '戻して repair した後'
   assert_service_works second
   echo '== Scenario: 戻した DB の合言葉が今の設定と違っても、手順の repair で起きる'
   drop_before_restore
 
-  # 3 回目: 中身のフォルダを閉じた形から
-  stop_service ashiato-server
-  stop_service "$DB_SERVICE"
-  close_data_directories
-  start_service "$DB_SERVICE"
-  start_service ashiato-server
-  wait_healthz
+  # 3 回目: インストーラが中身のフォルダを閉じた形（手順 7 の repair の後）から
+  lp_assert_closed '戻して repair した後'
   fill_and_take third
   follow_steps_to_swap third
   follow_step_start third

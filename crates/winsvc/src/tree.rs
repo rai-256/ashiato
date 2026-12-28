@@ -337,14 +337,15 @@ fn close_one(handle: &Handle, path: &Path, kind: Kind, service_sid: &str) -> Res
 
 /// `root` と、その中の既存のファイルとフォルダを、サービス（MODIFY）・管理者・SYSTEM だけが開ける形にする。
 /// ほかの主体が持ち主の物は、持ち主を管理者に替える。リンクの行き先には触らない。サービスが動いていてもよい。
-/// 管理者に上がっていて、backup と restore の特権を使えることが要る。
+/// 管理者に上がっていれば、backup と restore の特権で、項目の無い物も替える。
 pub fn close_directory_tree(
     root: &Path,
     service_sid: &str,
     root_owner: RootOwner,
 ) -> Result<ClosedTree, String> {
+    // 特権が無い呼び手（サーバのサービス）は、自分が持ち主の物だけを替えられる。替えられない物では下で失敗する
     for name in ["SeBackupPrivilege", "SeRestorePrivilege"] {
-        enable_privilege(name)?;
+        let _ = enable_privilege(name);
     }
     let mut result = ClosedTree::default();
     let mut waiting = vec![(root.to_path_buf(), Kind::Root)];

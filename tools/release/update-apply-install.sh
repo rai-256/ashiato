@@ -641,7 +641,7 @@ run_scenario() {
   (( rc == 0 )) || die_install "$rc" "$output" "前の版の初回インストールに失敗: $name"
   trace="$work/trace"
   # issue #620: 本物の前の版の形（本人が設定を読める）から始める
-  if scenario_from_open_settings "$name"; then lp_make_old_settings; fi
+  if scenario_from_open_settings "$name"; then lp_make_old_state; fi
   if scenario_prior_failed_update "$name"; then
     local prior_output="$work/prior.out" prior_rc=0
     mkdir -p "$work/prior"
@@ -708,7 +708,7 @@ run_scenario() {
     (( retry_rc != 0 )) || die "途中で止まる初回の実行が成功した: $name"
     [[ -e 'C:/ProgramData/ashiato/update/state.json' ]] || die "途中で止まった印が残っていない: $name"
     # 電源断と同じく片付けが走らない止まり方でも、設定のフォルダに利用者の項目を残さない
-    lp_assert_settings_closed "途中で止まった直後: $name"
+    lp_assert_closed "途中で止まった直後: $name"
     [[ "$name" == '移行の後に止まった更新は、前の版のインストーラで走らせ直すと前の版で起きる' ]] && final_zip="$old_zip"
     final_destination="$work/retry"
     mkdir -p "$final_destination"
@@ -788,6 +788,7 @@ run_scenario() {
   append_install_output "$output" "$trace"
   assert_scenario_result "$name" "$output" "$trace" "$rc" "$old_version" "$new_version"
   # issue #620: 更新が通った後も、落ちて前の版へ戻した後も、設定のフォルダは絞られている
+  if [[ "$name" != '正式版のインストーラは、開発版のインストールを更新しない' ]]; then lp_assert_content_closed "$name"; fi
   if scenario_from_open_settings "$name"; then lp_assert_settings_closed "$name"; fi
   echo "== Scenario: $name"
   drop_scenario_extracts "$work"

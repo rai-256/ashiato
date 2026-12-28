@@ -241,7 +241,7 @@ Rename-Item "C:\ProgramData\ashiato\settings\server.json" "server.json.before-re
 
 ## 8. インストーラを走らせ直し、携帯と PC を確かめる
 
-`repair` を走らせなかったときは、同じ版のインストーラを 1 回走らせ直します。本番の様子だけを読む役割（`tools/prod-status.py`）の合言葉も組を取ったときのものに戻っているので、走らせ直して揃えます。`repair` を走らせた場合は揃っています。手順 7 の `repair` とこの走らせ直しは、DB の置き場にインストールした本人の読みを足し直します（インストーラがいつも付ける形です）。
+`repair` を走らせなかったときは、同じ版のインストーラを 1 回走らせ直します。本番の様子だけを読む役割（`tools/prod-status.py`）の合言葉も組を取ったときのものに戻っているので、走らせ直して揃えます。`repair` を走らせた場合は揃っています。
 
 ```powershell
 & "C:\Program Files\ashiato\ashiato-setup.exe" install

@@ -354,7 +354,12 @@ fn prepare_place(
         .next()
         .is_none();
     classify_contents(empty, sets.join(MARK).is_file())?;
-    let (default_acl, chosen_acl) = acl_values(sets, default_sets)?;
+    let (default_acl, mut chosen_acl) = acl_values(sets, default_sets)?;
+    if let Some(service) = older_place_service(&default_acl, &chosen_acl) {
+        // 前の版で選び、更新のときに繋がっていなかったドライブ。使う前に中まで閉じる（issue #627）
+        close_older_place(sets, service)?;
+        chosen_acl = acl_values(sets, default_sets)?.1;
+    }
     if !same_acl(&default_acl, &chosen_acl) {
         return Err("permissions");
     }
@@ -363,6 +368,32 @@ fn prepare_place(
     fs::write(sets.join(MARK), serde_json::json!({"id": id}).to_string())
         .map_err(|_| "permissions")?;
     Ok((id, old_mark))
+}
+
+/// 前の版が作った置き場の形（受け継がず、サービスの書きと、1 人の利用者の読みだけ）なら、サービスの SID。
+pub(crate) fn older_place_service<'a>(default_sddl: &'a str, chosen_sddl: &str) -> Option<&'a str> {
+    let service = acl_subject(default_sddl, SERVICE_MASK)?;
+    let (protected, entries) = acl_entries(chosen_sddl)?;
+    let one_reader = entries.iter().any(|entry| {
+        entry
+            .strip_prefix("A;OICI;0x1200a9;;;")
+            .is_some_and(|who| who == "LA" || who.starts_with("S-1-5-21-"))
+    });
+    let service_writes = entries.contains(&format!("A;OICI;0x{SERVICE_MASK:x};;;{service}"));
+    (protected && entries.len() == 2 && one_reader && service_writes).then_some(service)
+}
+
+/// サーバのサービスが作った置き場だけを閉じられる。インストーラが作った物は、インストーラの走らせ直しで閉じる。
+fn close_older_place(sets: &Path, service: &str) -> Result<(), &'static str> {
+    #[cfg(windows)]
+    return ashiato_winsvc::close_directory_tree(sets, service, ashiato_winsvc::RootOwner::Trusted)
+        .map(|_| ())
+        .map_err(|_| "permissions");
+    #[cfg(not(windows))]
+    {
+        let _ = (sets, service);
+        Err("permissions")
+    }
 }
 
 fn create_place_dir(path: &Path, default_sets: &Path) -> io::Result<()> {
@@ -396,7 +427,6 @@ pub(crate) fn place_sddl(default_sddl: &str) -> Option<String> {
 
 /// サービスの書き（MODIFY）。ほかは管理者と SYSTEM だけが開ける（issue #627）。インストーラの
 /// `content_entries` と同じ形。
-#[cfg(any(windows, test))]
 const SERVICE_MASK: u32 = 0x0013_01BF;
 
 fn acl_values(chosen: &Path, default_sets: &Path) -> Result<(String, String), &'static str> {
@@ -448,7 +478,6 @@ fn test_acl_values() -> Option<Result<(String, String), &'static str>> {
     (value == "mismatch").then(|| Ok(("D:P(A;;0x1;;;S-1-1)".into(), "D:P(A;;0x2;;;S-1-1)".into())))
 }
 
-#[cfg(any(windows, test))]
 fn acl_subject(sddl: &str, wanted_mask: u32) -> Option<&str> {
     sddl.split('(').skip(1).find_map(|entry| {
         let fields: Vec<_> = entry.trim_end_matches(')').split(';').collect();

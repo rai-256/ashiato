@@ -872,9 +872,9 @@ fn ensure_backup_sets(layout: &layout::Layout, trace: bool) -> Result<(), String
 /// 閉じるフォルダの場所。
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Place {
-    /// 状態の置き場の中。
+    /// 状態の置き場の中と、設定で移した先。
     State,
-    /// 本人が選んだ別の場所。前からほかの利用者が持ち主の物は閉じない。
+    /// 選んだドライブの組の置き場。前からほかの利用者が持ち主の物は閉じない。
     Chosen,
 }
 
@@ -940,25 +940,48 @@ fn close_state_directories(layout: &layout::Layout, trace: bool) -> Result<(), S
             )?;
         }
         close_content_directory(&path, service, Place::State, trace)?;
+        test_crash_at("content-closing");
     }
     Ok(())
 }
 
-/// 状態の置き場の外の、中身が入るフォルダ（選んでいる組の置き場と、画面で前に選んだドライブの組の置き場）を閉じる。繋がっていないドライブや、閉じられない場所で、インストールは止めない。
+/// 状態の置き場の外の、中身が入るフォルダ（選んでいる組の置き場・画面で前に選んだドライブの組の置き場・設定で
+/// 移した原本と書庫の写し）を閉じる。繋がっていないドライブや、閉じられない場所で、インストールは止めない。
 fn close_chosen_directories(layout: &layout::Layout, settings: &serde_json::Value, trace: bool) {
-    for path in backup_dir::outside_sets(layout, settings, &logical_drive_names()) {
-        if !present(Path::new(&path)) {
-            continue;
-        }
-        if let Err(error) =
-            close_content_directory(&path, layout.server_service, Place::Chosen, trace)
-        {
+    let sets = backup_dir::outside_sets(layout, settings, &logical_drive_names())
+        .into_iter()
+        // 組の置き場の印があるフォルダだけ
+        .filter(|path| present(&Path::new(path).join(backup_dir::PLACE_MARK)))
+        .map(|path| ("バックアップの置き場", path, Place::Chosen));
+    let sources = backup_dir::moved_sources(settings)
+        .into_iter()
+        .filter(|(_, path)| present(Path::new(path)))
+        .map(|(what, path)| (what, path, Place::State));
+    for (what, path, place) in sets.chain(sources) {
+        let closed = if place == Place::State && !holds_only_server_content(&path) {
+            Err("ほかの物も入っています".to_owned())
+        } else {
+            close_content_directory(&path, layout.server_service, place, trace)
+        };
+        if let Err(error) = closed {
             terminal_line(
-                &format!("{path} は、普段の権限で開けない形にできませんでした（{error}）"),
+                &format!(
+                    "{what} {path} は、普段の権限で開けない形にできませんでした（{error}）。手順: docs/storage.md"
+                ),
                 true,
             );
         }
     }
+}
+
+fn holds_only_server_content(path: &str) -> bool {
+    fs::read_dir(path)
+        .and_then(|entries| {
+            entries
+                .map(|entry| entry.map(|entry| entry.file_name().to_string_lossy().into_owned()))
+                .collect::<Result<Vec<_>, _>>()
+        })
+        .is_ok_and(|names| backup_dir::only_server_content(&names))
 }
 
 #[cfg(windows)]
@@ -1867,7 +1890,6 @@ fn update_install(
     }
     // 移行の前の退避を書く前に閉じる（前の版の退避は、本人が読める形で残っている。issue #627）
     close_content(layout, trace)?;
-    test_crash_at("content-closed");
     with_temporary_write(layout, trace, || {
         update_install_with_rollback(layout, installed, identity, trace)
     })
@@ -3450,9 +3472,6 @@ fn install(
     )?;
 
     // (13) 案内
-    if let Some(notice) = backup_dir::moved_sources_notice(&settings) {
-        terminal_line(&notice, false);
-    }
     open_browser(layout, trace);
     if setup_updater {
         write_update_check(layout, true)?;
@@ -3810,6 +3829,8 @@ fn prepare_backup_place(
         clean_up_backup_place(&cleanup);
         return Err(format!("{}: {path}（{reason}）", backup_dir::ACL_REFUSED));
     }
+    // 前から在った組と印も、中まで閉じる（issue #627）
+    close_content_directory(&path, layout.server_service, Place::Chosen, trace)?;
     if trace {
         terminal_line("result=ok backup-dir acl", false);
     }

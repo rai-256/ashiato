@@ -531,20 +531,25 @@ pub fn outside_sets(layout: &Layout, settings: &Value, drives: &[String]) -> Vec
     found
 }
 
-/// 設定で移した原本・書庫の写しの置き場は、ほかの物も入れたフォルダかもしれないので、権限を替えずに知らせる。
-pub fn moved_sources_notice(settings: &Value) -> Option<String> {
-    let moved = SOURCE_KEYS
+/// 設定で状態の置き場の外へ移した、原本と書庫の写しの置き場（呼び名と場所）。ドライブの根とネットワークの場所は除く。
+pub fn moved_sources(settings: &Value) -> Vec<(&'static str, String)> {
+    SOURCE_KEYS
         .iter()
         .filter_map(|(key, what)| {
-            let path = settings[key].as_str().filter(|path| !path.is_empty())?;
-            Some(format!("{what} {path}"))
+            let path = settings[key].as_str()?.replace('/', r"\");
+            let deep = components(&path).is_some_and(|parts| parts.len() >= 2);
+            (deep && !path.starts_with(r"\\")).then_some((*what, path))
         })
-        .collect::<Vec<_>>();
-    (!moved.is_empty()).then(|| {
-        format!(
-            "別の場所へ移した {} の権限は替えていません。普段の権限で開けない形にするには docs/storage.md の手順 4 を打ってください",
-            moved.join("・")
-        )
+        .collect()
+}
+
+/// 直下にサーバの置く物（原本の年・写しのハッシュの頭 2 文字・書きかけ）しか無いか。移した先がほかの物も入れた
+/// フォルダのとき、その全部を本人から閉じてしまわないために見る（issue #627）。
+pub fn only_server_content(names: &[String]) -> bool {
+    names.iter().all(|name| {
+        name == ".incoming"
+            || (name.len() == 4 && name.bytes().all(|byte| byte.is_ascii_digit()))
+            || (name.len() == 2 && name.bytes().all(|byte| byte.is_ascii_hexdigit()))
     })
 }
 
@@ -1166,9 +1171,24 @@ mod tests {
             outside_sets(&release(), &on_root, &["e:".into()]),
             [r"E:\ashiato-backups\sets"]
         );
-        let notice = moved_sources_notice(&settings).unwrap_or_default();
-        assert!(notice.contains(r"D:\photos") && notice.contains("docs/storage.md"));
-        assert_eq!(moved_sources_notice(&json!({})), None);
+        assert_eq!(
+            moved_sources(&settings),
+            [("原本の置き場", r"D:\photos".to_owned())]
+        );
+        for outside in ["D:/", r"\\nas\share\photos", ""] {
+            assert!(moved_sources(&json!({"ASHIATO_MEDIA_DIR": outside})).is_empty());
+        }
+        let names = |names: &[&str]| {
+            names
+                .iter()
+                .map(|&name| name.to_owned())
+                .collect::<Vec<_>>()
+        };
+        assert!(only_server_content(&names(&["2025", "2026", ".incoming"])));
+        assert!(only_server_content(&names(&["0a", "ff"])) && only_server_content(&[]));
+        for other in ["家族", "20260101", "desktop.ini", "zz"] {
+            assert!(!only_server_content(&names(&["2026", other])));
+        }
     }
 
     #[test]
