@@ -1122,6 +1122,10 @@ async fn restore_trial_is_bound_before_the_receipt_is_removed() {
     crate::offsite::target::consume_new_repository_request(&trial.state(), &settings).unwrap();
     adopt(&trial.state());
     assert!(prompt(&trial.app(NOW)).await.is_none());
+    // 同じ起動で保管先も替えていたら、まだ送れていない新しい保管先を、試せる・戻せたと言わない
+    let status = trial_status(&trial.app_with(trial.config_at(AWAY), NOW)).await;
+    assert_eq!(status["ready"], false, "{status}");
+    assert_eq!(status["last_success"], Value::Null, "{status}");
     trial.sent_to(HOME, "new", "2026-12-02T03:00:00");
     assert!(prompt(&trial.app("2026-12-02T10:00:00")).await.is_some());
 }
