@@ -104,10 +104,24 @@ $chain = "20261101T170000Z-full", "20261102T170000Z-incr", "20261103T170000Z-inc
 **原本と書庫の写しの置き場を変えていないかを見ます。** 変えているのに既定の場所へ戻すと、サーバが読まない場所に戻り、成功したように見えます。
 
 ```powershell
-Get-Content "$state\settings\server.json" -Raw | ConvertFrom-Json | Format-List ASHIATO_MEDIA_DIR, ASHIATO_ARCHIVE_COPY_DIR
+Get-Content "$state\settings\server.json" -Raw -Encoding UTF8 | ConvertFrom-Json | Format-List ASHIATO_MEDIA_DIR, ASHIATO_ARCHIVE_COPY_DIR
 ```
 
 どちらも空なら、上の枠のままです。値が出たら、`$media`（1 つ目）と `$copies`（2 つ目）をその場所に替えて打ち直し、手順 5 の台本の 2 つの出力も同じ場所に `.restored` を付けたものに替えます。
+
+**前の復元の残りが無いことを見ます。** 残ったまま進むと、手順 9 で帰るときに、今の記録が前の復元の時の古い記録に替わります。
+
+```powershell
+foreach ($path in "$state\db\17", $media, $copies) {
+  foreach ($old in "$path.before-restore", "$path.restored") {
+    if (Test-Path $old) { throw "前の復元の残りがある: $old" }
+  }
+}
+```
+
+`前の復元の残りがある` と出たら、先へ進みません。中身が要らないと確かめたものは「後始末」の消し方で消し、分からないものは、状態の置き場の外の、普段の権限では開けない場所へ移します。
+
+何も出なければ、サービスを止めます。
 
 ```powershell
 Stop-Service ashiato-server
@@ -181,10 +195,13 @@ foreach ($path in "$state\db\17", $media, $copies) {
     Rename-Item "$path.restored" $name
   }
 }
-Get-Item "$state\db\17", $media, $copies
+foreach ($path in "$state\db\17", $media, $copies) {
+  if ((Test-Path "$path.restored") -or -not (Test-Path $path)) { throw "入れ替わっていない: $path" }
+}
+Get-Item "$state\db\17*", "$media*", "$copies*"
 ```
 
-最後の行が 3 つのフォルダを出すことを確かめます。
+`入れ替わっていない` と出ず、元からあったものに `.before-restore` の付いたフォルダが 1 つずつ並ぶことを確かめます。
 
 ## 6. 持ち主をそろえ、一時の権限を外して、サービスを開始する
 
@@ -234,7 +251,12 @@ Rename-Item "C:\ProgramData\ashiato\settings\server.json" "server.json.before-re
 
 ## 9. 途中でやめて、戻す前に帰る
 
-手順 5 の台本が通らない、起こしてみたら違う組だった、というときは、戻す前の DB・原本・書庫の写しに帰れます（`.before-restore` を消していない間だけです）。戻した後に受け取った記録と原本は、名前に `.restored` を付けて残る側に入ります。管理者の PowerShell で、手順 2 の 1 つ目の枠を打ってから打ちます。
+手順 5 の台本が通らない、起こしてみたら違う組だった、というときは、戻す前の DB・原本・書庫の写しに帰れます（`.before-restore` を消していない間だけです）。
+
+- **この枠は、今回の手順 5 で入れ替えを始めた後にだけ打ちます。** 入れ替えを始める前にやめるなら、手順 6 の `icacls $state /remove:g` の行と `Start-Service` の 2 行だけを打ちます。
+- **戻した後に受け取った記録と原本は、帰った先にはありません。** 名前に `.restored` を付けたフォルダにだけ残ります。収集アプリは、送り終えたものを送り直しません。
+
+管理者の PowerShell で、手順 2 の 1 つ目の枠を打ってから打ちます。
 
 ```powershell
 Stop-Service ashiato-server
@@ -247,9 +269,14 @@ foreach ($path in "$state\db\17", $media, $copies) {
     Rename-Item "$path.before-restore" $name
   }
 }
+New-Item -ItemType File -Force "$state\backups\restored"
 ```
 
-その後、**手順 6 の枠を必ず打ちます**（根に足した権限を外し、サービスを起こします）。戻した印は残して構いません（次の回が完全になるだけです）。残った `.restored` は、手順をやり直す前に、下の「後始末」と同じ消し方で消します。
+最後の行は、帰った後の最初の回も完全のバックアップにする印です（開発版は `backups\restored-dev`）。手順 5 の台本が失敗したときに印を手で作ってはいけない決まりは、組み直しが済んだと偽らないためのもので、ここでは当てはまりません。
+
+その後、**手順 6 の枠を必ず打ちます**（根に足した権限を外し、サービスを起こします）。手順 7 か 8 を打った後に帰ったときは、DB の合言葉も前に戻っています。サーバが繋げなければ手順 7 を（退けた `server.json.before-restore` があれば、先に別の名前に変えます）、繋げれば手順 8 を、もう一度打ちます。
+
+残った `.restored` は、復元をやり直す前に片付けます。**消すと、戻した後に受け取った記録と原本は失われます。** 要るなら消さずに、手順 2 で書いたとおり別の場所へ移します。
 
 ## 後始末
 

@@ -20,6 +20,7 @@ restore_scenario_names=(
   '戻した後も、状態の置き場の権限は戻す前の形で、原本と書庫の写しは管理者とサーバだけが開ける'
   '戻した後のサーバは、記録と原本を受け取り、次の組を完全で取る'
   '戻した DB の合言葉が今の設定と違っても、手順の repair で起きる'
+  '前の復元の残りがあると、サービスを止める前に手順が止まる'
   '入れ替えた後にやめると、戻す前の記録と原本と書庫の写しに帰る'
   '中身のフォルダを管理者とサービスだけに閉じた形でも、手で戻す手順が通り、閉じたままになる'
 )
@@ -60,6 +61,12 @@ for line in sys.stdin.buffer.read().decode("utf-8").splitlines():
     if re.match(r"\s*(icacls|&) ", line):
         out.append("if ($LASTEXITCODE -ne 0) { throw \"rc=$LASTEXITCODE\" }")
 sys.stdout.buffer.write(("\r\n".join(out) + "\r\n").encode("utf-8-sig"))'
+}
+# 手順書の命令が、この言葉を出して止まることを見る
+must_stop_doc_powershell() { # 何の 出力のファイル 言葉
+  stop_on_errors <"$WORK/doc.txt" >"$WORK/doc.ps1"
+  ! powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$(win "$WORK/doc.ps1")" >"$2" 2>&1 </dev/null || die "手順書の$1が止まらない"
+  grep -Fq "$3" "$2" || die_seen "手順書の$1が別の理由で止まった" "$(cat "$2")"
 }
 run_doc_powershell() { # 何の 出力のファイル。打つ命令は $WORK/doc.txt（取り出しが途中で落ちたら、ここまで来ない）
   stop_on_errors <"$WORK/doc.txt" >"$WORK/doc.ps1"
@@ -249,7 +256,7 @@ follow_steps_to_swap() { # 回の名前。手順 1〜5
   local chain script
   chain="$(PYTHON=python bash "$root/tools/backup-restore-files.sh" --chain "$SETS/${CHAIN[-1]}" | tr -d '\r')" || die '依る組を出せない'
   assert_equal "$chain" "$(printf '%s\n' "${CHAIN[@]}")" '手順 1 で出る組の並び'
-  { doc_variables "${CHAIN[@]}"; doc_block 2 powershell 2; doc_block 2 powershell 3; doc_block 3 powershell; doc_block 4 powershell; } >"$WORK/doc.txt"
+  { doc_variables "${CHAIN[@]}"; doc_block 2 powershell 2; doc_block 2 powershell 3; doc_block 2 powershell 4; doc_block 3 powershell; doc_block 4 powershell; } >"$WORK/doc.txt"
   run_doc_powershell '手順 2〜4' "$WORK/$1-step4.out"
   grep -Fq 'backup successfully verified' "$WORK/$1-step4.out" || die_seen '組み直した DB の確かめの文が無い' "$(tail -n 20 "$WORK/$1-step4.out")"
   script="$(doc_block 5 bash | tr -d '\r' | sed "s#/mnt/c/#C:/#g; s#20261103T170000Z-incr#${CHAIN[-1]}#")"
@@ -364,6 +371,13 @@ check_restore_by_hand() {
   follow_steps_to_swap third
   follow_step_start third
   assert_restored third
+  { doc_variables "${CHAIN[@]}"; doc_block 2 powershell 3; } >"$WORK/doc.txt"
+  must_stop_doc_powershell '残りの確かめ' "$WORK/third-leftover.out" 'before-restore'
+  assert_equal "$(app_sql 'SELECT 1')" 1 '残りで止まった後も動いている DB'
+  echo '== Scenario: 前の復元の残りがあると、サービスを止める前に手順が止まる'
+  # 組が取れて印が消えた後に帰る（帰った先でも、次の組は完全でなければならない）
+  take_now full
+  [[ ! -e "$STATE/backups/restored" ]] || die '組を取った後も、戻した印が残っている'
   { doc_variables "${CHAIN[@]}"; doc_block 9 powershell; } >"$WORK/doc.txt"
   run_doc_powershell '手順 9' "$WORK/third-step9.out"
   follow_step_start third
@@ -372,6 +386,8 @@ check_restore_by_hand() {
   snapshot "$WORK/third.back"
   assert_snapshot "$WORK/third.later" "$WORK/third.back" 'やめて帰った後'
   lp_assert_shape "$(lp_acl_shape "$STATE")" "$root_before" 'やめて帰った後: 状態の置き場'
+  take_now full
+  [[ ! -e "$STATE/backups/restored" ]] || die 'やめて帰って組を取った後も、印が残っている'
   echo '== Scenario: 入れ替えた後にやめると、戻す前の記録と原本と書庫の写しに帰る'
   local path
   for path in "$MEDIA" "$COPIES" "$STATE/db/17"; do remove_restricted "$path.restored"; done
