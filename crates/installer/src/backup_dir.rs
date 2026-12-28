@@ -482,17 +482,19 @@ pub fn result_message(
     lines.join("\n")
 }
 
-/// 本人が管理者の PowerShell に貼る 1 行。場所は設定とサーバの控えから来る（サーバが書ける）ので、貼ると別の意味に
-/// なる字がある場所では出さない。
+/// 本人が管理者の PowerShell に貼る 1 行。場所は設定とサーバの控えから来る（サーバが書ける）ので、単一引用符で囲み
+/// （`$` やバッククォートも字のまま）、囲みを抜けうる引用符か制御文字を含む場所と、使えない形の場所では出さない。
 fn close_folder_line(layout: &Layout, path: &str) -> Option<String> {
     let path = drive_path(path).ok()?;
-    let plain = path
-        .chars()
-        .all(|c| c.is_alphanumeric() || r" \:._-()".contains(c));
-    (plain && !path.ends_with('\\')).then(|| {
+    let unsafe_name = path.chars().any(|c| {
+        c.is_control()
+            || matches!(c, '\'' | '\u{2018}'..='\u{201B}' | '"' | '\u{201C}'..='\u{201E}')
+    });
+    (!unsafe_name && !path.ends_with('\\')).then(|| {
         format!(
-            r#"& "{}\ashiato-setup.exe" close-folder "{path}""#,
-            layout.program_dir
+            "& {} close-folder {}",
+            quoted(&format!(r"{}\ashiato-setup.exe", layout.program_dir)),
+            quoted(&path)
         )
     })
 }
@@ -546,7 +548,7 @@ pub fn outside_notice(
         lines.push(match close_folder_line(layout, &path) {
             Some(command) => format!("  {what}: {command}"),
             None => format!(
-                "  {what}: 「{}」は、そのまま貼れる命令を出せません（docs/install.md の手順で、場所を見て、場所を単一引用符 ' で囲んで打ってください）",
+                "  {what}: 「{}」は命令を出せません。この場所の名前は命令に貼らず、名前に引用符などがあれば、フォルダの名前を変えてからもう一度行ってください（docs/install.md）",
                 path.replace(char::is_control, "?")
             ),
         });
@@ -769,6 +771,15 @@ mod tests {
         }
         let script = commands::close_folder_elevation_command("setup.exe", SETS);
         assert!(script.contains(&format!(r#"@('"close-folder"','"{SETS}"','"--elevated"')"#)));
+        // 起こし直す式でも、曲がった単一引用符で囲みを抜けない
+        for quote in ['\'', '\u{2019}'] {
+            let folder = format!(r"E:\a{quote}; x");
+            let script = commands::close_folder_elevation_command("setup.exe", &folder);
+            assert!(
+                script.contains(&format!(r#"'"E:\a{quote}{quote}; x"'"#)),
+                "{script}"
+            );
+        }
         assert!(commands::parse_args(&["close-folder", SETS, "--elevated"]).is_ok());
         assert!(commands::parse_args(&["close-folder"]).is_err());
         assert!(commands::parse_args(&["close-folder", "--elevated"]).is_err());
@@ -1195,7 +1206,7 @@ mod tests {
         });
         let notice = outside_notice(&layout, &settings, Ok(controls)).unwrap_or_default();
         let line = |path: &str| {
-            format!(r#"& "C:\Program Files\ashiato\ashiato-setup.exe" close-folder "{path}""#)
+            format!(r"& 'C:\Program Files\ashiato\ashiato-setup.exe' close-folder '{path}'")
         };
         for path in [
             SETS,
@@ -1215,7 +1226,10 @@ mod tests {
             r"\\?\E:\keep",
             r"keep\sets",
             r"E:\",
-            "E:\\$(x)",
+            "E:\\a'; x",
+            "E:\\a\u{2018}; x",
+            "E:\\a\u{2019}; x",
+            "E:\\a\u{201B}; x",
             "E:\\a\"; x",
             "E:\\a\nb",
         ] {
@@ -1224,6 +1238,10 @@ mod tests {
             assert!(notice.contains("命令を出せません"), "{broken}: {notice}");
             assert!(!notice.contains("close-folder"), "{broken}: {notice}");
         }
+        // 引用符でない字は、囲んだ中で字のまま
+        let controls = json!({"retained": [{"place": r"E:\R&D・$(x)`"}]});
+        let notice = outside_notice(&layout, &json!({}), Ok(controls)).unwrap_or_default();
+        assert!(notice.contains(&line(r"E:\R&D・$(x)`")), "{notice}");
         assert_eq!(outside_notice(&layout, &json!({}), Ok(Value::Null)), None);
         let unreadable = outside_notice(&layout, &json!({}), Err("x".into()));
         assert!(unreadable.unwrap_or_default().contains("控えを読めません"));

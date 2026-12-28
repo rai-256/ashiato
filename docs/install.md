@@ -57,10 +57,12 @@ Copy-Item "C:\ProgramData\ashiato\media\2026\01\*.jpg" "$env:USERPROFILE\Desktop
 2. 管理者の PowerShell で、インストーラの終わりに出た命令を打ちます。バックアップの置き場なら次の形です（`E:` は自分のドライブに替えます）。
 
 ```powershell
-& "C:\Program Files\ashiato\ashiato-setup.exe" close-folder "E:\ashiato-backups\sets"
+& 'C:\Program Files\ashiato\ashiato-setup.exe' close-folder 'E:\ashiato-backups\sets'
 ```
 
 3. `閉じました: E:\ashiato-backups\sets` と出たら成功です。普段の PowerShell で `Get-ChildItem "E:\ashiato-backups\sets"` を打つと断られます。バックアップはそのまま続き、中の物は動きません。
+
+命令の代わりに `命令を出せません` と出た場所は、その名前を命令に貼らないでください。フォルダの名前に引用符（`'` `’` `"` など）があれば、名前を変えてからもう一度行います。いま使っている置き場なら、`backup-dir` で選び直します。
 
 `閉じられませんでした` と出たら、続く理由を見てください。途中にリンクがある場所・自分で権限を変えたフォルダと、移した原本の置き場にほかの物も入っているときは、間違えて閉じないように断ります。バックアップの置き場（`ashiato-backups\sets`）は中の名前までは見ないので、あなたの別のファイルが入っていないことを 1 で確かめてください。ほかの物を別の場所へ移すか、`backup-dir` で新しい置き場を選び直します。途中で止まったら、同じ命令をもう一度打ちます。
 

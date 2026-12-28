@@ -1315,7 +1315,7 @@ PY
   output="$(tr -d '\r' <"$out")"
   for folder in "$e" "$f" "$moved" "$mixed"; do
     after_acl+="$(acl_of "$folder")"$'\n'
-    assert_contains "$output" "close-folder \"$(win "$folder")\"" '別のドライブの置き場を閉じる命令'
+    assert_contains "$output" "close-folder '$(win "$folder")'" '別のドライブの置き場を閉じる命令'
   done
   assert_equal "$after_acl" "$before_acl" '走らせ直しの後の、別のドライブの置き場の権限'
   for folder in "$e" "$f" "$moved"; do

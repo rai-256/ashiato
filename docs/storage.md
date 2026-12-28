@@ -66,7 +66,7 @@
    robocopy "C:\ProgramData\ashiato\media" "E:\ashiato-media" /E /COPY:DAT /R:2 /W:2
    ```
 
-4. 移し先の権限を閉じ、サービスのアカウントに変更の権限を付けます。原本は私的なデータです。`/inheritance:r` で `E:\` の根から受け継ぐ権限（多くの場合ほかの利用者にも読める）を外し、管理者（`*S-1-5-32-544`）と SYSTEM（`*S-1-5-18`）とサービスのアカウントだけに絞ります（既定の置き場 `C:\ProgramData\ashiato\media` をインストーラが閉じているのと同じ形です。移し終えたら `ashiato-setup.exe close-folder "<移し先>"` を 1 回打つと、中のファイルの持ち主まで同じ形にそろえます（`docs/install.md`「別のドライブの置き場を閉じる」）。サーバの置いた物のほかに何か入っているフォルダ・途中にリンクがある場所・サービスに変更の権限が付いていないフォルダは断るので、移し先は原本だけのフォルダにします）。サービスのアカウントの権限が足りないと、原本が置けず `storage_unavailable` になります。サービスのアカウントの名前は `sc.exe qc ashiato-server` の `SERVICE_START_NAME` で見られます。
+4. 移し先の権限を閉じ、サービスのアカウントに変更の権限を付けます。原本は私的なデータです。`/inheritance:r` で `E:\` の根から受け継ぐ権限（多くの場合ほかの利用者にも読める）を外し、管理者（`*S-1-5-32-544`）と SYSTEM（`*S-1-5-18`）とサービスのアカウントだけに絞ります（既定の置き場 `C:\ProgramData\ashiato\media` をインストーラが閉じているのと同じ形です。移し終えたら `ashiato-setup.exe close-folder '<移し先>'` を 1 回打つと、中のファイルの持ち主まで同じ形にそろえます（`docs/install.md`「別のドライブの置き場を閉じる」）。サーバの置いた物のほかに何か入っているフォルダ・途中にリンクがある場所・サービスに変更の権限が付いていないフォルダは断るので、移し先は原本だけのフォルダにします）。サービスのアカウントの権限が足りないと、原本が置けず `storage_unavailable` になります。サービスのアカウントの名前は `sc.exe qc ashiato-server` の `SERVICE_START_NAME` で見られます。
 
    ```powershell
    icacls "E:\ashiato-media" /inheritance:r /grant:r *S-1-5-32-544:(OI)(CI)F *S-1-5-18:(OI)(CI)F "<サービスのアカウント>:(OI)(CI)M" /T

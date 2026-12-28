@@ -352,7 +352,7 @@ pub fn is_elevated_from_whoami_groups(output: &str) -> bool {
 }
 
 fn powershell_quote(value: &str) -> String {
-    format!("'{}'", value.replace('\'', "''"))
+    crate::backup_dir::quoted(value)
 }
 
 /// Windows の引数の規則（CommandLineToArgvW）で 1 つの引数を `"` でくくる。
