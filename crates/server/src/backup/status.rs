@@ -60,6 +60,8 @@ pub struct BackupStatus {
     pub chosen_unavailable: Option<BackupChosenUnavailable>,
     /// 拠点外へ送った状態。
     pub offsite: OffsiteStatus,
+    /// 戻せるかの試し（#610）。
+    pub restore_trial: crate::offsite::trial::RestoreTrialStatus,
 }
 
 #[derive(Debug, Serialize, utoipa::ToSchema)]
@@ -227,6 +229,7 @@ pub async fn get(State(app): State<crate::App>) -> Json<BackupStatus> {
         last_retention_only: record.last_retention_only.map(retention_only),
     };
     status.offsite = read_offsite(Some(&config));
+    status.restore_trial = crate::offsite::trial::status(&config, &app.restore_trial, now);
     Json(status)
 }
 
@@ -302,6 +305,7 @@ fn read_places(config: &BackupConfig, sizes: &mut HashMap<PathBuf, Counted>) -> 
             .filter(|_| config.chosen.is_some())
             .map(|at| BackupChosenUnavailable { at }),
         offsite: OffsiteStatus::default(),
+        restore_trial: Default::default(),
     }
 }
 

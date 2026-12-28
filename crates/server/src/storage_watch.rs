@@ -125,6 +125,11 @@ pub fn read_history(file: &Path) -> History {
 
 /// 空きの記録を書く。一時の名前に書いてから入れ替える（バックアップの状態と同じ）。
 pub fn write_history(file: &Path, history: &History) -> io::Result<()> {
+    write_json(file, history)
+}
+
+/// 状態の置き場の小さいファイルを、持ち主だけが読める形で入れ替える。
+pub(crate) fn write_json(file: &Path, value: &impl Serialize) -> io::Result<()> {
     if let Some(dir) = file.parent() {
         fs::create_dir_all(dir)?;
     }
@@ -137,7 +142,7 @@ pub fn write_history(file: &Path, history: &History) -> io::Result<()> {
         options.mode(0o600);
     }
     let mut target = options.open(&next)?;
-    target.write_all(&serde_json::to_vec(history).map_err(io::Error::from)?)?;
+    target.write_all(&serde_json::to_vec(value).map_err(io::Error::from)?)?;
     target.sync_all()?;
     drop(target);
     fs::rename(next, file)

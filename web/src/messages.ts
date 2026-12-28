@@ -62,6 +62,18 @@ const ja = {
   /** 見出しの上のサーバの異常の帯（ServerAlertBand.tsx / serverAlerts.ts。CH39 / design D7（仮）・D10（仮））。携帯と PC の通知と同じ言葉 */
   serverAlert: {
     line: (title: string, body: string): string => `${title}（${body}）`,
+    originals_mismatch: {
+      title: "写真か動画の原本が、置いた場所に見つからないか、変わっています",
+      body: (): string => "バックアップが残っているうちに戻せます。稼働状況の「原本の確かめ」に一覧があります",
+    },
+    originals_unreadable: {
+      title: "写真と動画の原本の置き場を読めません",
+      body: (): string => "原本が残っているかを確かめられません。置き場のドライブがつながっているか確かめてください",
+    },
+    originals_check_stale: {
+      title: "写真と動画の原本が残っているかを、2 週間以上確かめられていません",
+      body: (at: string | null): string => (at === null ? "まだ一度も確かめ終えていません" : `最後に確かめ終えたのは ${at} です`),
+    },
     backup_stale: {
       title: "バックアップが取れていません",
       body: (at: string | null): string => (at === null ? "まだ一度も取れていません" : `最後に取れたのは ${at} です`),
@@ -96,6 +108,10 @@ const ja = {
     offsite_no_source: {
       title: "拠点外へ送る新しい写しがありません",
       body: (at: string | null): string => `拠点内のバックアップを ${at ?? ""} から切っているので、拠点外へ送る写しが増えません`,
+    },
+    restore_trial_due: {
+      title: "バックアップから戻せるか、試す時期です",
+      body: (at: string | null): string => `${at === null ? "まだ一度も試していません" : `前に戻せたのは ${at} です`}。設定のバックアップから試せます`,
     },
   },
 
@@ -160,6 +176,41 @@ const ja = {
       sameDrive: "同じドライブです。ドライブの故障は守りません", retainedPlace: (place: string): string => `前の置き場 ${place} に組が残っています。要らなければ手で消してください`, retainedRepository: (url: string): string => `元の保管庫 ${url} が残っています。要らなければ機器で手で消してください`, cleanup: "片付けた",
       statusLine: (label: string, line: string): string => `${label}: ${line}`, kindExternal: "・外付け", kindNetwork: "・ネットワーク",
       drive: (name: string, filesystem: string, free: number, total: number, kind: string): string => `${name}（${filesystem}・空き ${free} GB / ${total} GB${kind}）`,
+    },
+    /** 戻せるかの試し（RestoreTrial.tsx。#610） */
+    restoreTrial: {
+      line: (state: string): string => `戻せるかの試し: ${state}`,
+      never: "まだ試していません", notYet: "まだ戻せていません",
+      noCopy: "拠点外へ送れた写しがまだ無いので、試せません",
+      succeeded: (at: string, taken: string, records: string): string => `${at} に戻せました（${taken} の写しに ${records} 件の記録）`,
+      next: (at: string): string => `・次は ${at} から`,
+      dueNow: "・試す時期です",
+      explain: "紙に書いた鍵で、拠点外の最新の写しを一時の場所に取り出して開き、記録の件数を数えます。いまの記録は変わりません。取り出した物は終わると消します。",
+      key: "紙に書いた暗号化の鍵",
+      show: "打った字を見せる",
+      start: "戻せるか試す",
+      running: (since: string): string => `試しています（${since} から）。画面を閉じても続きます`,
+      cancel: "取りやめる",
+      failed: (at: string, reason: string): string => `${at} の試しでは戻せませんでした。${reason}`,
+      reasons: {
+        key_mismatch: "鍵が合いません。紙の字を見直して、もう一度打ってください",
+        unreachable: "写しを置いた機器に届きません。機器が動いているか確かめてください",
+        auth_failed: "写しを置いた機器に断られました。rest-server のパスワードを確かめてください",
+        no_copy: "写しを置いた機器に、完全の写しがありません",
+        damaged: "写しが壊れています。「今すぐ送る」で新しい写しを送ってから、もう一度試してください",
+        no_space: "この PC の空きが足りません",
+        interrupted: "途中でサーバが止まりました。もう一度試してください",
+        cancelled: "取りやめました",
+        failed: "この PC の中で失敗しました。もう一度試してください",
+      } as Record<string, string>,
+      space: (needed: number, free: number): string => `（要る空き ${needed} GB・いまの空き ${free} GB）`,
+      errors: {
+        invalid_key: "鍵の形が違います。32 字あるか見直してください",
+        busy: "いまは写しを送っているか、別の試しをしています。終わってから試してください",
+        not_configured: "拠点外へのバックアップが設定されていません",
+        no_copy: "拠点外へ送れた写しがまだありません",
+      } as Record<string, string>,
+      notStarted: "始められませんでした。もう一度試してください",
     },
     update: {
       title: "更新の確認",
@@ -932,6 +983,24 @@ const ja = {
     reminderSave: "通知の時刻を保存",
     reminderSaved: (at: string): string => `通知の時刻を ${at} にしました`,
     reminderNotSaved: "通知の時刻を保存できませんでした。入れた時刻はそのまま残っています",
+  },
+
+  /** 稼働状況の「原本の確かめ」の欄（OriginalsCheckPanel.tsx。#611） */
+  originalsCheck: {
+    title: "原本の確かめ",
+    explain: "受け取った写真と動画の原本が、置いた時の中身のまま残っているかを毎週確かめます",
+    loading: "原本の確かめの結果を読み込み中…",
+    failed: "原本の確かめの結果を読み出せませんでした（問題が無いのではありません）",
+    never: "まだ一度も確かめ終えていません",
+    last: (at: string, checked: number): string => `最後に確かめ終えた時刻 ${at}（原本 ${checked} 件）`,
+    unreadable: (since: string): string => `${since} から原本の置き場を読めません。置き場のドライブがつながっているか確かめてください。つながっているのに出るときは、置き場が別のフォルダになったか、原本が失われています（docs/storage.md）`,
+    none: "食い違いはありません",
+    found: (count: number): string => `食い違い ${count} 件。バックアップの写しから戻せます（写しは 30 日で消えます。手順は docs/storage.md）。戻すと 1 時間ほどで一覧から消えます`,
+    more: (count: number): string => `ほか ${count} 件`,
+    problem: { missing: "ありません", changed: "中身が変わっています", unreadable: "読めません" } as Record<string, string>,
+    /** `hidden`: 収集を止めた時間の物なので、ほかの画面には出ない（issue #612） */
+    item: (source: string, at: string, paths: string[], problem: string, hidden: boolean): string =>
+      `${source}・${at} 撮影・${paths.join(" か ")}: ${problem}${hidden ? "（収集を止めた時間の物。記録は隠してあり、ほかの画面には出ません）" : ""}`,
   },
 
   /** 稼働状況の「原本の置き場」の欄（MediaStoragePanel.tsx / mediaStorage.ts。CH30 / design D10） */

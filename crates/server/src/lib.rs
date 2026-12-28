@@ -218,6 +218,10 @@ pub mod migration_ledger;
 mod migration_ledger_tests;
 pub mod net_guard;
 pub mod offsite;
+/// 受け取った原本が、置いた中身のまま残っているかの毎週の確かめ（#611）。
+pub mod originals_check;
+#[cfg(test)]
+mod originals_check_tests;
 /// 収集の途切れの判定（ST14 / design D1）。DB に触らない。
 pub mod outage;
 /// `GET /outages` と台帳を本物の DB で見る（ST14 Task 7）。
@@ -949,6 +953,8 @@ pub struct App {
     exports: export::ExportJobs,
     /// 原本の置き場 D-02 の設定（ST09 / design D10）。
     media: media::MediaConfig,
+    /// 原本の毎週の確かめの結果（#611）。確かめの仕事と同じ実体。
+    originals_check: originals_check::OriginalsCheck,
     /// 原本とバックアップのドライブの空きの監視の設定（CH30 D7（仮））。測らない設定なら `None`。
     storage_watch: Option<storage_watch::WatchConfig>,
     /// 状態の口が読むバックアップの置き場の設定（ST30 / design D28（仮））。設定を読めなければ `None`。
@@ -961,6 +967,8 @@ pub struct App {
     pub(crate) backup_now: backup::NowGate,
     /// 予定の送りと今すぐ送るが共有する送り手。
     pub(crate) backup_sender: backup::SenderSlot,
+    /// 戻せるかの試しを 1 つだけ走らせるゲート（#610）。
+    pub(crate) restore_trial: offsite::trial::TrialGate,
     /// 受け口が受け付けた件数の箱（1 時間ごとのログ。CH35 / design D10（仮））。
     tally: ingest_tally::IngestTally,
     /// S-01 が受け付ける契約の版（ST50 / design D4）。本番は定数のまま。設定や環境変数では変えられない。
@@ -1019,12 +1027,14 @@ impl App {
             export: export::ExportConfig::from_env(),
             exports: export::ExportJobs::default(),
             media: media::MediaConfig::none(),
+            originals_check: originals_check::OriginalsCheck::default(),
             storage_watch: None,
             backup: None,
             backup_state: backup::BackupState::Off,
             maintenance: purge_compaction::MaintenanceLock::default(),
             backup_now: backup::NowGate::default(),
             backup_sender: std::sync::Arc::new(std::sync::Mutex::new(None)),
+            restore_trial: offsite::trial::TrialGate::default(),
             tally: ingest_tally::IngestTally::default(),
             contract_version: contract_version::CONTRACT_VERSION,
             satellite_versions: satellite_api::ApiVersions::embedded(),
@@ -1066,6 +1076,14 @@ impl App {
     /// 原本の置き場を差し替えた複製（起動の環境変数と試験）。
     pub fn with_media(self, media: media::MediaConfig) -> Self {
         Self { media, ..self }
+    }
+
+    /// 原本の確かめの結果を差し替えた複製（起動処理と試験）。
+    pub fn with_originals_check(self, originals_check: originals_check::OriginalsCheck) -> Self {
+        Self {
+            originals_check,
+            ..self
+        }
     }
 
     /// 空きの監視の設定を差し替えた複製（`GET /media/storage` が測る先と記録の場所。起動の環境変数と試験）。
@@ -4822,7 +4840,7 @@ pub async fn server_alerts_get(
             })
         })
         .unwrap_or(Ok(backup::alert::AlertControls::default()));
-    let judged = backup::alert::judge_with_controls(
+    let mut judged = backup::alert::judge_with_controls(
         &app.backup_state,
         match &record {
             Ok(Some(record)) => Ok(Some(record)),
@@ -4846,6 +4864,28 @@ pub async fn server_alerts_get(
                 | backup::alert::BackupAlertKind::LocalOffLong
         )
     });
+    // 戻せるかを試す時期（#610）。バックアップの異常とは別の領域にして、並べて出す
+    let trial = match (&app.backup_state, backup) {
+        (backup::BackupState::Off, _) | (_, None) => None,
+        (_, Some(config)) => {
+            tokio::task::spawn_blocking(move || offsite::trial::alert(&config, now))
+                .await
+                .map_err(|_| {
+                    (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "internal error".to_owned(),
+                    )
+                })?
+        }
+    };
+    judged.extend(
+        trial.map(|(since, last_success_at)| backup::alert::BackupAlert {
+            kind: backup::alert::BackupAlertKind::RestoreTrialDue,
+            since: Some(since),
+            last_success_at,
+        }),
+    );
+    let has_trial = trial.is_some();
     let has_offsite = judged.iter().any(|alert| {
         matches!(
             alert.kind,
@@ -4854,12 +4894,11 @@ pub async fn server_alerts_get(
                 | backup::alert::BackupAlertKind::OffsiteNoSource
         )
     });
-    for domain in ["backup", "offsite"] {
-        let present = if domain == "backup" {
-            has_backup
-        } else {
-            has_offsite
-        };
+    for (domain, present) in [
+        ("backup", has_backup),
+        ("offsite", has_offsite),
+        ("restore_trial", has_trial),
+    ] {
         if !present {
             alerts.extend(
                 server_alert_store::close_domain(
@@ -4887,6 +4926,11 @@ pub async fn server_alerts_get(
             .map_err(|e| internal_at("server_alerts.judge", e))?,
         );
     }
+    alerts.extend(
+        originals_check::alerts(&app, user, now, q.device_id.as_deref())
+            .await
+            .map_err(|e| internal_at("server_alerts.originals", e))?,
+    );
     Ok(Json(ServerAlertsResponse {
         status: ServerAlertsStatus::Ready,
         judged_at: now,
@@ -5462,6 +5506,7 @@ fn api_router(app: App) -> Router {
         .route("/media/missing", post(media_missing::missing_post_route))
         .route("/media/summary", get(media_summary::summary_get))
         .route("/media/storage", get(storage_watch::storage_get))
+        .route("/media/originals-check", get(originals_check::check_get))
         // この経路だけ本文の上限が 1 GiB（ほかの経路の 2 MB は変えない。design D10）
         .route(
             "/media/originals/{sha256}",
@@ -5561,6 +5606,10 @@ fn api_router(app: App) -> Router {
         )
         .route("/backup/take-now", post(backup::now::take_now))
         .route("/backup/offsite/send-now", post(backup::now::send_now))
+        .route(
+            "/backup/offsite/restore-trial",
+            post(offsite::trial::start).delete(offsite::trial::cancel),
+        )
         // 衛星向けの口（ST42）。契約は `satellite_api::SatelliteApiDoc` が持ち、内部の口の契約に載せない
         .route(
             "/satellite/v1/me",
@@ -5908,8 +5957,22 @@ pub(crate) async fn run_inner() -> anyhow::Result<()> {
     // 状態の口は切っていても読める。設定を読めないことは `backup::start` がログに残す
     let backup_config = backup::run::BackupConfig::from_values(server_channel, &settings);
     // 原本とバックアップの置き場のドライブの空きを、起動時と 1 日 1 回測って残す（CH30 D7（仮））
-    let watch = storage_watch::from_settings(server_channel, &settings, media_dir, &backup_config);
+    let watch =
+        storage_watch::from_settings(server_channel, &settings, media_dir.clone(), &backup_config);
     let backup_config = backup_config.ok();
+    // 受け取った原本が残っているかを毎週確かめる（#611）。拠点内のバックアップを切っていても走る
+    let originals_state_file = originals_check::state_file(server_channel, &settings);
+    let originals_check = originals_check::OriginalsCheck::load(originals_state_file.as_deref());
+    drop(originals_check::spawn(originals_check::Checker {
+        pool: state.pool.clone(),
+        media_dir,
+        state: originals_check.clone(),
+        state_file: originals_state_file,
+        schedule: originals_check::schedule_of(backup_config.clone()),
+        maintenance: maintenance.clone(),
+        clock: std::sync::Arc::new(chrono::Utc::now),
+        booted_at: chrono::Utc::now(),
+    }));
     if let Some(watch) = &watch {
         drop(storage_watch::spawn(
             watch.clone(),
@@ -5921,8 +5984,12 @@ pub(crate) async fn run_inner() -> anyhow::Result<()> {
         .with_backup_state(backup_started.into_state())
         .with_backup(backup_config)
         .with_backup_sender(backup_sender)
-        .with_storage_watch(watch);
+        .with_storage_watch(watch)
+        .with_originals_check(originals_check);
     state.maintenance = maintenance;
+    if let Some(config) = &state.backup {
+        offsite::trial::spawn_recovery(&state.restore_trial, config, chrono::Utc::now());
+    }
     // 1 時間ごとの受け付けた件数の行（要求が無い時間も書く。CH35 D10（仮））。`run` が終わると止まる
     let _tally_job = ingest_tally::spawn_hourly(state.tally.clone());
     let mut app = router(state);
@@ -5992,6 +6059,7 @@ pub(crate) async fn run_inner() -> anyhow::Result<()> {
         media_missing::missing_post,
         media_summary::summary_get,
         storage_watch::storage_get,
+        originals_check::check_get,
         events,
         coverage_get,
         achievement_get,
@@ -6049,7 +6117,9 @@ pub(crate) async fn run_inner() -> anyhow::Result<()> {
         backup::settings::put_offsite,
         backup::settings::delete_leftover_repo,
         backup::now::take_now,
-        backup::now::send_now
+        backup::now::send_now,
+        offsite::trial::start,
+        offsite::trial::cancel
     ),
     components(schemas(
         IngestResult,
@@ -6087,6 +6157,9 @@ pub(crate) async fn run_inner() -> anyhow::Result<()> {
         storage_watch::TooLargeVideos,
         storage_watch::TooLargeVideo,
         storage_watch::Level,
+        originals_check::OriginalsCheckView,
+        originals_check::MismatchView,
+        originals_check::Problem,
         coverage::SourceCoverage,
         coverage::DayCell,
         coverage::Interval,
@@ -6227,6 +6300,8 @@ pub(crate) async fn run_inner() -> anyhow::Result<()> {
         backup::status::BackupSets,
         backup::status::BackupChosenUnavailable,
         backup::status::OffsiteStatus,
+        offsite::trial::RestoreTrialStatus,
+        offsite::trial::RestoreTrialRequest,
         backup::settings::BackupSettings,
         backup::settings::LocalSettings,
         backup::settings::OffsiteSettings,

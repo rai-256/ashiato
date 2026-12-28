@@ -46,7 +46,7 @@ use crate::update_status::read_bounded;
 
 /// 写しを取る役割（D25（仮））。
 const ROLE: &str = "ashiato_backup";
-const DB_SUBDIR: &str = "db";
+pub(crate) const DB_SUBDIR: &str = "db";
 /// DB の写しの目録（`pg_basebackup` が書く）。
 const DB_MANIFEST: &str = "backup_manifest";
 /// 組の目録。これがある組だけが取れた回。
@@ -156,6 +156,10 @@ pub struct BackupConfig {
     password: Option<String>,
     pub pg_basebackup: PathBuf,
     pub pg_verifybackup: PathBuf,
+    /// 戻せるかの試しで、取り出した DB を 1 人用の形で開く。
+    pub pg_postgres: PathBuf,
+    /// 記録の入っているデータベースの名前。
+    pub database: String,
     pub media_dir: Option<PathBuf>,
     pub archive_copy_dir: Option<PathBuf>,
     pub local_encryption: Option<EncryptionKey>,
@@ -346,6 +350,8 @@ impl BackupConfig {
             password: get("ASHIATO_BACKUP_ROLE_PASSWORD"),
             pg_basebackup: tool("PG_BASEBACKUP", "pg_basebackup"),
             pg_verifybackup: tool("PG_VERIFYBACKUP", "pg_verifybackup"),
+            pg_postgres: tool("PG_POSTGRES", "postgres"),
+            database: target.database,
             media_dir,
             archive_copy_dir: Some(copies).filter(|dir| !dir.as_os_str().is_empty()),
             local_encryption,
@@ -2037,6 +2043,8 @@ async fn ensure_room(
     );
     let state_dir = config.state_dir.clone();
     let offsite_staging = crate::offsite::sender::staging_dir(&config.offsite.state_dir);
+    let trial_dir = crate::offsite::trial::trial_dir(&config.offsite.state_dir);
+    let place = sets_dir.clone();
     let needs_state_space = config.local_encryption.is_some();
     let measured = blocking(move || {
         let (unshared, previous_bytes) = match kind {
@@ -2069,11 +2077,20 @@ async fn ensure_room(
             same_drive,
             // 拠点外へ送るために解いた一時の写し（状態の置き場のドライブにある）
             tree_bytes(&offsite_staging).unwrap_or(0),
+            // 戻せるかの試しが取り出している写し（同じドライブ）
+            tree_bytes(&trial_dir).unwrap_or(0),
         ))
     })
     .await;
-    let Some(Ok((unshared, previous_bytes, drive, state_drive, under_state, offsite_bytes))) =
-        measured
+    let Some(Ok((
+        unshared,
+        previous_bytes,
+        drive,
+        state_drive,
+        under_state,
+        offsite_bytes,
+        trial_bytes,
+    ))) = measured
     else {
         return Err(FailureReason::MediaCopyFailed);
     };
@@ -2086,7 +2103,7 @@ async fn ensure_room(
     };
     let db = u64::try_from(database).unwrap_or(0);
     let estimate = estimate_bytes(kind, db, unshared, previous_bytes);
-    let room = Room {
+    let mut room = Room {
         estimate,
         // 暗号化する回は、状態の置き場に DB の平文の写しを 1 つ置いてから暗号化して組へ書く（D5）
         state_estimate: config
@@ -2100,6 +2117,32 @@ async fn ensure_room(
     };
     if room.fits(0) {
         return Ok(());
+    }
+    // 戻せるかの試しをやめさせれば足りるなら、やめさせて測り直す（拠点内の回を先に取る。#610）
+    if trial_bytes > 0
+        && !room.fits(offsite_bytes)
+        && room.fits(offsite_bytes.saturating_add(trial_bytes))
+    {
+        let state_root = config.offsite.state_dir.clone();
+        let (space, state_dir) = (config.space.clone(), config.state_dir.clone());
+        let freed = blocking(move || {
+            crate::offsite::trial::yield_space(&state_root)
+                .then(|| (space(&place), space(&state_dir)))
+        })
+        .await
+        .flatten();
+        if let Some((Some(drive), state_drive)) = freed {
+            tracing::warn!(
+                kind = "backup",
+                reason = "restore_trial_stopped",
+                "拠点内の回の空きのために、戻せるかの試しをやめた"
+            );
+            room.drive = drive;
+            room.state_drive = room.state_drive.and(state_drive);
+            if room.fits(0) {
+                return Ok(());
+            }
+        }
     }
     // 拠点外の一時の写しを消せば足りるなら、消して拠点内の回を先に取る（spec data-durability。review R87）
     if offsite_bytes > 0 && room.fits(offsite_bytes) {

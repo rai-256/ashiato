@@ -276,6 +276,66 @@
         }
       }
     },
+    "/backup/offsite/restore-trial": {
+      "post": {
+        "tags": [
+          "offsite::trial"
+        ],
+        "summary": "戻せるかの試しを始める。終わりは `GET /backup-status` の `restore_trial` で見る。",
+        "operationId": "startRestoreTrial",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RestoreTrialRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": ""
+          },
+          "400": {
+            "description": "鍵の形でない"
+          },
+          "401": {
+            "description": ""
+          },
+          "403": {
+            "description": "API の合言葉では通らない"
+          },
+          "409": {
+            "description": "拠点外が未設定・写しが無い・送っている最中か試している最中"
+          },
+          "415": {
+            "description": ""
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "offsite::trial"
+        ],
+        "summary": "走っている試しを取りやめる。",
+        "operationId": "cancelRestoreTrial",
+        "responses": {
+          "202": {
+            "description": ""
+          },
+          "401": {
+            "description": ""
+          },
+          "403": {
+            "description": "API の合言葉では通らない"
+          },
+          "409": {
+            "description": "試していない"
+          }
+        }
+      }
+    },
     "/backup/offsite/send-now": {
       "post": {
         "tags": [
@@ -1408,6 +1468,48 @@
           },
           "426": {
             "description": ""
+          }
+        }
+      }
+    },
+    "/media/originals-check": {
+      "get": {
+        "tags": [
+          "originals_check"
+        ],
+        "summary": "原本の確かめの結果。ファイルの名前を含むので、収集アプリと衛星には返さない（`collector_scope`）。",
+        "operationId": "check_get",
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "query",
+            "description": "利用者",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OriginalsCheckView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": ""
+          },
+          "401": {
+            "description": ""
+          },
+          "403": {
+            "description": "API の合言葉では通らない"
           }
         }
       }
@@ -3617,7 +3719,8 @@
         "required": [
           "local",
           "sets",
-          "offsite"
+          "offsite",
+          "restore_trial"
         ],
         "properties": {
           "chosen_unavailable": {
@@ -3668,6 +3771,10 @@
           "offsite": {
             "$ref": "#/components/schemas/OffsiteStatus",
             "description": "拠点外へ送った状態。"
+          },
+          "restore_trial": {
+            "$ref": "#/components/schemas/RestoreTrialStatus",
+            "description": "戻せるかの試し（#610）。"
           },
           "retention_skipped": {
             "oneOf": [
@@ -6551,6 +6658,45 @@
           }
         }
       },
+      "MismatchView": {
+        "type": "object",
+        "description": "食い違い 1 件。",
+        "required": [
+          "problem",
+          "logical_source",
+          "captured_at",
+          "hidden",
+          "paths",
+          "found_at"
+        ],
+        "properties": {
+          "captured_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "found_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "hidden": {
+            "type": "boolean",
+            "description": "収集を止めた時間の物なので隠してある記録か（ほかの画面には出ない。写しから戻すために、ここにだけ出す）"
+          },
+          "logical_source": {
+            "type": "string"
+          },
+          "paths": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "あるはずの場所（原本の置き場からの相対。`<年>/<月>/<名前>`）。バックアップの組の `media` の下も同じ並び。\n受け取った後に名前か時刻の変わった記録の原本が無いときは、候補を全部並べる"
+          },
+          "problem": {
+            "$ref": "#/components/schemas/Problem"
+          }
+        }
+      },
       "MissingByReason": {
         "type": "object",
         "description": "原本の欠けの、理由ごとの件数。",
@@ -6909,6 +7055,51 @@
           },
           "state": {
             "$ref": "#/components/schemas/PauseState"
+          }
+        }
+      },
+      "OriginalsCheckView": {
+        "type": "object",
+        "required": [
+          "mismatch_count",
+          "mismatches"
+        ],
+        "properties": {
+          "checked": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "その回に確かめた原本の数",
+            "minimum": 0
+          },
+          "last_completed_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "最後に最後まで確かめた時刻。一度も無ければ `null`"
+          },
+          "mismatch_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "mismatches": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MismatchView"
+            },
+            "description": "食い違い（200 件まで）"
+          },
+          "place_unreadable_since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "原本の置き場ごと読めなくなった時刻"
           }
         }
       },
@@ -7496,6 +7687,14 @@
           }
         }
       },
+      "Problem": {
+        "type": "string",
+        "enum": [
+          "missing",
+          "changed",
+          "unreadable"
+        ]
+      },
       "PurgeCounts": {
         "type": "object",
         "description": "本文ごと消す範囲を組ごとに数えたもの（design D15）。確認で見せる数と台帳に残す数は同じ。",
@@ -7998,6 +8197,73 @@
         "properties": {
           "restored": {
             "$ref": "#/components/schemas/RestoredCounts"
+          }
+        }
+      },
+      "RestoreTrialRequest": {
+        "type": "object",
+        "description": "試しの求め。鍵を持つので、`Serialize` は付けず、`Debug` にも字を出さない。",
+        "required": [
+          "key"
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "紙に書いた鍵。大文字と小文字、空白、`-` の違いは問わない。"
+          }
+        }
+      },
+      "RestoreTrialStatus": {
+        "type": "object",
+        "description": "状態の口に出す形。",
+        "required": [
+          "ready",
+          "due"
+        ],
+        "properties": {
+          "due": {
+            "type": "boolean",
+            "description": "試す時期が来ている。"
+          },
+          "last_failure": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/TrialFailure"
+              }
+            ]
+          },
+          "last_success": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/TrialSuccess"
+              }
+            ]
+          },
+          "next_due": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "次に促す時期。一度も戻せていなければ空。"
+          },
+          "ready": {
+            "type": "boolean",
+            "description": "試せる写しがある（拠点外を設定してあり、一度は送れた）。"
+          },
+          "running_since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "走っている試しの始まり。"
           }
         }
       },
@@ -8862,6 +9128,83 @@
               "$ref": "#/components/schemas/TooLargeVideo"
             },
             "description": "画面のログインだけに返す（収集アプリの資格情報では空）"
+          }
+        }
+      },
+      "TrialFailure": {
+        "type": "object",
+        "description": "最後の、戻せなかった試し。その後に戻せたら消す。",
+        "required": [
+          "at",
+          "reason"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "free_bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "空きが足りないとき、いまの空き。",
+            "minimum": 0
+          },
+          "needed_bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "空きが足りないとき、要る空き（余白を含む）。",
+            "minimum": 0
+          },
+          "reason": {
+            "$ref": "#/components/schemas/TrialFailureReason"
+          }
+        }
+      },
+      "TrialFailureReason": {
+        "type": "string",
+        "description": "戻せなかった理由。",
+        "enum": [
+          "key_mismatch",
+          "unreachable",
+          "auth_failed",
+          "no_copy",
+          "damaged",
+          "no_space",
+          "interrupted",
+          "cancelled",
+          "failed"
+        ]
+      },
+      "TrialSuccess": {
+        "type": "object",
+        "description": "最後に戻せた試し。",
+        "required": [
+          "at",
+          "copy_taken_at",
+          "records"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "戻せると分かった時刻。"
+          },
+          "copy_taken_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "開いた写しを取った時刻。"
+          },
+          "records": {
+            "type": "integer",
+            "format": "int64",
+            "description": "開いた写しにあった記録の件数。",
+            "minimum": 0
           }
         }
       },

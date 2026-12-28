@@ -5,3 +5,4 @@ pub mod retention;
 pub mod sender;
 pub mod status;
 pub mod target;
+pub mod trial;
