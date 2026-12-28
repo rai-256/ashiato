@@ -358,8 +358,7 @@ fn prepare_place(
     if !create {
         // 前からある置き場は、使う前に毎回中まで閉じる（issue #627）。途中で止まると根だけが閉じた形で残るので、
         // 根の形では判断しない。もう閉じた物には書かない。前の版が作った形も、ここで今の形になる
-        let service = acl_subject(&default_acl, SERVICE_MASK).ok_or("permissions")?;
-        close_existing_place(sets, service)?;
+        close_existing_place(sets, &default_acl)?;
         chosen_acl = acl_values(sets, default_sets)?.1;
     }
     if !same_acl(&default_acl, &chosen_acl) {
@@ -374,13 +373,14 @@ fn prepare_place(
 
 /// 替える物が残っていて、その持ち主がサーバのサービスでなければ断る（インストーラの `close-folder` で閉じる）。
 /// 組の外と中身を分け合うファイルと、別の場所を指すリンクがあっても断る。
-fn close_existing_place(sets: &Path, service: &str) -> Result<(), &'static str> {
+fn close_existing_place(sets: &Path, default_acl: &str) -> Result<(), &'static str> {
     #[cfg(ashiato_test_build)]
     if test_acl_values().is_some() {
         return Ok(());
     }
     #[cfg(windows)]
     {
+        let service = acl_subject(default_acl, SERVICE_MASK).ok_or("permissions")?;
         let place = ashiato_winsvc::Place::Sets;
         match ashiato_winsvc::close_directory_tree(sets, service, place) {
             Ok(closed) if closed.linked == 0 && closed.links == 0 => Ok(()),
@@ -389,7 +389,7 @@ fn close_existing_place(sets: &Path, service: &str) -> Result<(), &'static str> 
     }
     #[cfg(not(windows))]
     {
-        let _ = (sets, service);
+        let _ = (sets, default_acl);
         Ok(())
     }
 }
@@ -425,6 +425,7 @@ pub(crate) fn place_sddl(default_sddl: &str) -> Option<String> {
 
 /// サービスの書き（MODIFY）。ほかは管理者と SYSTEM だけが開ける（issue #627）。インストーラの
 /// `content_entries` と同じ形。
+#[cfg(any(windows, test))]
 const SERVICE_MASK: u32 = 0x0013_01BF;
 
 fn acl_values(chosen: &Path, default_sets: &Path) -> Result<(String, String), &'static str> {
@@ -476,6 +477,7 @@ fn test_acl_values() -> Option<Result<(String, String), &'static str>> {
     (value == "mismatch").then(|| Ok(("D:P(A;;0x1;;;S-1-1)".into(), "D:P(A;;0x2;;;S-1-1)".into())))
 }
 
+#[cfg(any(windows, test))]
 fn acl_subject(sddl: &str, wanted_mask: u32) -> Option<&str> {
     sddl.split('(').skip(1).find_map(|entry| {
         let fields: Vec<_> = entry.trim_end_matches(')').split(';').collect();
