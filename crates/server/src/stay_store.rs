@@ -861,8 +861,8 @@ pub(crate) fn with_archive_sources(base: &[String]) -> Vec<String> {
     all
 }
 
-/// その日の作り直し（`rebuild_day_in`）が読む・印を付ける論理ソース。ほかのソースが変わっても、滞在は変わらない。
-pub(crate) async fn rebuild_sources(
+/// 滞在の元になる位置の論理ソースと、書庫の位置の論理ソース。
+async fn location_sources(
     conn: &mut sqlx::PgConnection,
     user: uuid::Uuid,
 ) -> sqlx::Result<Vec<String>> {
@@ -874,14 +874,22 @@ pub(crate) async fn rebuild_sources(
     .fetch_all(&mut *conn)
     .await?;
     base.extend(Criteria::default_values().sources);
-    let mut sources = with_archive_sources(&base);
+    Ok(with_archive_sources(&base))
+}
+
+/// その日の作り直し（`rebuild_day_in`）が読む・印を付ける論理ソース。ほかのソースが変わっても、滞在は変わらない。
+pub(crate) async fn rebuild_sources(
+    conn: &mut sqlx::PgConnection,
+    user: uuid::Uuid,
+) -> sqlx::Result<Vec<String>> {
+    let mut sources = location_sources(&mut *conn, user).await?;
     sources.extend(item_sources(conn).await?);
     Ok(sources)
 }
 
 /// 停止の操作で位置を隠した・戻した日を、**操作と同じまとまりの中で**作り直す。作り直せたら真。
 ///
-/// 作り直せなくても操作は止めない（止める方を優先する）。その日の滞在のうち、止めた時間に重なる物を、吸収と同じ印で隠す
+/// 作り直せなくても操作は止めない（止める方を優先する）。その日の滞在のうち、位置を止めた時間に重なる物を、吸収と同じ印で隠す
 /// （行も番号も残るので、次にその日を作り直せた時に、同じ番号で戻る）。`Err` は DB の失敗で、操作ごと巻き戻る。
 pub(crate) async fn rebuild_paused_day(
     tx: &mut Transaction<'_, Postgres>,
@@ -899,6 +907,7 @@ pub(crate) async fn rebuild_paused_day(
             tracing::error!(
                 kind = "stay.rebuild",
                 op = "pause",
+                %day,
                 failure = %failure_kind(&e),
                 "停止の操作で滞在を作り直せず、止めた時間に重なる滞在を隠した（その日の位置が次に届くか、手の作り直しで戻る）"
             );
@@ -912,7 +921,7 @@ pub(crate) async fn rebuild_paused_day(
     )
     .bind(user)
     .bind(crate::pause::SPAN_NOTE)
-    .bind(rebuild_sources(tx, user).await?)
+    .bind(location_sources(tx, user).await?)
     .fetch_all(&mut **tx)
     .await?;
     for e in load_existing(tx, user, from, to).await? {

@@ -935,6 +935,27 @@ async fn a_late_pause_hides_stays_it_cannot_rebuild() {
     assert_eq!(state().await, (120, stays));
 }
 
+/// 位置を止めていなければ、滞在を作り直せない時も、滞在は隠れない（書庫の Chrome の履歴は、作り直しが印を付ける対象）。
+#[tokio::test]
+async fn a_browser_pause_keeps_stays_it_cannot_rebuild() {
+    let b = Bench::new().await;
+    b.hour_at_one_place().await;
+    let page = json!({"url": "https://example.com/", "title": "x"});
+    b.archive("c03-chrome-history", noon() + Duration::minutes(5), page)
+        .await;
+    assert_eq!(b.live("c03-chrome-history").await.len(), 1);
+    let late = b.at(noon() + h(10));
+    let mut start = late.phone_op(Uuid::new_v4(), "start", noon());
+    start["kinds"] = json!(["pc_browser"]);
+    start["end_at"] = json!(noon() + h(1));
+    crate::stay_store::FAIL_REBUILD_IN.with(|f| f.set(true));
+    assert_eq!(late.op(false, start).await["accepted"], true);
+    crate::stay_store::FAIL_REBUILD_IN.with(|f| f.set(false));
+    assert_eq!(b.live("c03-chrome-history").await.len(), 0);
+    assert_eq!(b.live("c01-location").await.len(), 60);
+    assert_eq!(b.live("s01-stay").await.len(), 1);
+}
+
 /// 長い操作が走っている間の送り直しは、接続を握り続けずに「あとで」と答える。
 #[tokio::test]
 async fn a_pause_does_not_wait_forever_for_another() {
