@@ -7,9 +7,11 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.SystemClock
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.BySelector
+import androidx.test.uiautomator.StaleObjectException
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.UiObject2
 import androidx.test.uiautomator.Until
@@ -119,18 +121,41 @@ internal class HealthConnectScreens(private val context: Context) {
         // トレイが開いて常駐の通知の行が出るまでを条件の待ち（30 秒）にし、畳まれているかは短い窓で見る。
         // 畳まれているのが普通の端末で、毎回 30 秒を使い切らない（review/code.md R26）
         device.wait(Until.hasObject(By.text(ONGOING_TITLE)), SHADE_TIMEOUT_MS)
-        if (!device.wait(Until.hasObject(selector), SHADE_PROBE_MS)) {
-            // 常駐の通知は「Silent」の節で畳まれる（上に OS の知らせ「画面ロックを設定」などが展開されていると）。その行の展開ボタンを押す
-            device.findObject(
-                By.res("com.android.systemui", "expandableNotificationRow").hasDescendant(By.text(ONGOING_TITLE)),
-            )?.findObject(By.res("android", "expand_button"))?.click()
+        var target = device.wait(Until.findObject(selector), SHADE_PROBE_MS)
+        if (target == null) {
+            // 常駐の通知は「Silent」の節で畳まれる（上に OS の知らせ「画面ロックを設定」などが展開されていると）。その行の展開ボタンを押す。
+            // 上で消した知らせがトレイに届くより先にトレイが開くと、自動のまとめの中に常駐の通知だけが畳まれて残り、
+            // まとめと中の行を 1 回ずつ開かないと操作が出ない（2026-12-29 実測）。操作が出るまで、同じ 30 秒の中で探し直して押す
+            val deadline = SystemClock.uptimeMillis() + SHADE_TIMEOUT_MS
+            while (target == null && SystemClock.uptimeMillis() < deadline) {
+                expandOngoingRow()
+                val left = deadline - SystemClock.uptimeMillis()
+                target = device.wait(Until.findObject(selector), left.coerceIn(0, SHADE_PROBE_MS))
+            }
         }
-        val target = device.wait(Until.findObject(selector), SHADE_TIMEOUT_MS)
         val posted = manager.activeNotifications.joinToString { n ->
             "${n.id}:${n.notification.actions?.joinToString("/") { it.title } ?: "-"}"
         }
         assertTrue("常駐の通知の操作「$label」が見つからない（出ている通知: $posted）", target != null)
         target!!.click()
+    }
+
+    /**
+     * 常駐の通知の題を持つ行のうち、まだ開いていない一番低い（内側の）行を開く。まとめの中で畳まれた行はボタンを持たない。
+     * ボタンは押すたびに開閉が入れ替わるので、開いた行（説明が [COLLAPSE]）は押さずに、操作が描かれるのを待つ。
+     */
+    private fun expandOngoingRow() {
+        try {
+            device.findObjects(
+                By.res("com.android.systemui", "expandableNotificationRow").hasDescendant(By.text(ONGOING_TITLE)),
+            )
+                .sortedBy { it.visibleBounds.height() }
+                .mapNotNull { it.findObject(By.res("android", "expand_button")) }
+                .firstOrNull { it.contentDescription != COLLAPSE }
+                ?.click()
+        } catch (_: StaleObjectException) {
+            // 探している間に通知の並びが変わった。次の回で探し直す
+        }
     }
 
     fun click(selector: BySelector, timeoutMs: Long = SCREEN_TIMEOUT_MS) {
@@ -195,8 +220,11 @@ internal class HealthConnectScreens(private val context: Context) {
         const val SETTLE_MS = 30_000L
         const val SHADE_TIMEOUT_MS = 30_000L
 
-        // timing-ok: 行が出た後、操作が見えるか（畳まれていないか）を見る窓。見えなければ展開して 30 秒待つ
+        // timing-ok: 行が出た後、操作が見えるか（畳まれていないか）を見る窓。見えなければ行を開き、この間隔で見直す（合わせて 30 秒まで）
         const val SHADE_PROBE_MS = 5_000L
+
+        /** 開いている行の展開ボタンの説明（エミュレータの英語の表示。ほかの言語の端末では見分けず、押し直す）。 */
+        const val COLLAPSE = "Collapse"
 
         /** 常駐の通知の題（`LocationService` の `setContentTitle`）。 */
         const val ONGOING_TITLE = "あしあと。"
