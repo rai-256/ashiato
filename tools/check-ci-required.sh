@@ -26,7 +26,7 @@ else:
 ran = jobs.get("android-tests-ran") or {}
 if ran.get("if") != "${{ !cancelled() && needs.changes.outputs.android == 'true' }}" or "android-instrumented" not in (ran.get("needs") or []):
     bad.append("android-tests-ran が無いか、if か android-instrumented の needs が変わっている")
-if not any(str(s.get("run", "")).startswith("tools/android-tests-ran.py check ") and "if" not in s for s in ran.get("steps", [])):
+if not any(s.get("run") == 'tools/android-tests-ran.py check "$RUNNER_TEMP/android-tests" | tee -a "$GITHUB_STEP_SUMMARY"' and s.get("shell") == "bash" and "if" not in s for s in ran.get("steps", [])):
     bad.append("android-tests-ran が突き合わせ（android-tests-ran.py check）を走らせていない")
 for name in ("android-instrumented", "android-tests-ran"):
     j = jobs.get(name) or {}
@@ -63,7 +63,8 @@ self_test() {
   sed 's/^  android-tests-ran:$/&\n    continue-on-error: true/' "$src" >"$tmp/ran-coe.yml"
   sed "s/!cancelled() && needs.changes.outputs.android == 'true'/!cancelled() \&\& false/" "$src" >"$tmp/ran-never.yml"
   sed 's/run: tools\/android-tests-ran.py check .*/run: true/' "$src" >"$tmp/ran-nocheck.yml"
-  for f in job if none ran-if ran-coe ran-never ran-nocheck; do
+  sed '/run: tools\/android-tests-ran.py check /s/$/ || true/' "$src" >"$tmp/ran-true.yml"
+  for f in job if none ran-if ran-coe ran-never ran-nocheck ran-true; do
     cmp -s "$src" "$tmp/$f.yml" && { echo "NG: 崩し方 $f が効いていない" >&2; return 1; }
     if check "$tmp/$f.yml" 2>/dev/null; then echo "NG: $f を崩しても通った" >&2; return 1; fi
   done
