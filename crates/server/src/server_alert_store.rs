@@ -23,7 +23,6 @@ fn kind_name(kind: BackupAlertKind) -> (&'static str, &'static str) {
         BackupAlertKind::OffsiteOff => ("offsite", "offsite_off"),
         BackupAlertKind::OffsiteOffLong => ("offsite", "offsite_off_long"),
         BackupAlertKind::OffsiteNoSource => ("offsite", "offsite_no_source"),
-        BackupAlertKind::RestoreTrialDue => ("restore_trial", "restore_trial_due"),
     }
 }
 
@@ -74,7 +73,7 @@ async fn judge_and_record_in_domain(
         kind,
         since: alert.since.unwrap_or(now),
         last_success_at: alert.last_success_at,
-        reopen_when_moved: false,
+        reopen: Reopen::Never,
     });
     record_in_domain(pool, user, now, device_id, domain, active, false).await
 }
@@ -97,9 +96,43 @@ pub async fn record_originals(
         kind,
         since,
         last_success_at,
-        reopen_when_moved: domain == crate::originals_check::DOMAIN_MISMATCH,
+        reopen: if domain == crate::originals_check::DOMAIN_MISMATCH {
+            Reopen::WhenMoved
+        } else {
+            Reopen::Never
+        },
     });
     record_in_domain(pool, user, now, device_id, domain, active, unknown).await
+}
+
+/// 戻せるかを試す時期を台帳へ反映する（#610）。保管先か鍵を替える前から出ている知らせは閉じて、別の知らせとして始める
+/// —— 端末は知らせごとに 1 回しか鳴らないので、替えた後の促しが前の促しに隠れない。
+pub async fn record_restore_trial(
+    pool: &sqlx::PgPool,
+    user: uuid::Uuid,
+    now: DateTime<Utc>,
+    device_id: Option<&str>,
+    prompt: Option<crate::offsite::trial::Prompt>,
+) -> Result<Vec<ServerAlert>, sqlx::Error> {
+    let active = prompt.map(|prompt| Active {
+        kind: "restore_trial_due",
+        since: prompt.since,
+        last_success_at: prompt.last_success_at,
+        reopen: prompt
+            .replaced_at
+            .map_or(Reopen::Never, Reopen::OpenedBefore),
+    });
+    record_in_domain(pool, user, now, device_id, "restore_trial", active, false).await
+}
+
+/// 同じ種類の異常が続いているとき、別の異常として始め直す場合。
+#[derive(Clone, Copy)]
+enum Reopen {
+    Never,
+    /// 数え始めが変わったら。
+    WhenMoved,
+    /// 出ている異常の数え始めが、この時刻より前なら。
+    OpenedBefore(DateTime<Utc>),
 }
 
 /// 台帳へ反映する、いまの異常 1 つ。
@@ -107,8 +140,7 @@ struct Active {
     kind: &'static str,
     since: DateTime<Utc>,
     last_success_at: Option<DateTime<Utc>>,
-    /// 同じ種類でも、数え始めが変わったら別の異常にする
-    reopen_when_moved: bool,
+    reopen: Reopen,
 }
 
 async fn record_in_domain(
@@ -152,7 +184,11 @@ async fn record_in_domain(
 
     let ended = match (&current, &active) {
         (Some(_), None) => !unknown,
-        (Some((_, _, since)), Some(active)) => active.reopen_when_moved && *since != active.since,
+        (Some((_, _, since)), Some(active)) => match active.reopen {
+            Reopen::Never => false,
+            Reopen::WhenMoved => *since != active.since,
+            Reopen::OpenedBefore(at) => *since < at,
+        },
         (None, _) => false,
     };
     if ended {

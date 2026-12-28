@@ -4737,6 +4737,9 @@ pub struct ServerAlertItem {
     pub kind: String,
     pub since: chrono::DateTime<chrono::Utc>,
     pub last_success_at: Option<chrono::DateTime<chrono::Utc>>,
+    /// 戻せるかを試す時期の知らせで、まだ戻せていない訳。戻せた事があるとき（`last_success_at` がある）と、ほかの知らせには無い。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trial_standing: Option<offsite::trial::TrialStanding>,
 }
 
 #[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
@@ -4840,7 +4843,7 @@ pub async fn server_alerts_get(
             })
         })
         .unwrap_or(Ok(backup::alert::AlertControls::default()));
-    let mut judged = backup::alert::judge_with_controls(
+    let judged = backup::alert::judge_with_controls(
         &app.backup_state,
         match &record {
             Ok(Some(record)) => Ok(Some(record)),
@@ -4878,14 +4881,6 @@ pub async fn server_alerts_get(
                 })?
         }
     };
-    judged.extend(
-        trial.map(|(since, last_success_at)| backup::alert::BackupAlert {
-            kind: backup::alert::BackupAlertKind::RestoreTrialDue,
-            since: Some(since),
-            last_success_at,
-        }),
-    );
-    let has_trial = trial.is_some();
     let has_offsite = judged.iter().any(|alert| {
         matches!(
             alert.kind,
@@ -4894,11 +4889,7 @@ pub async fn server_alerts_get(
                 | backup::alert::BackupAlertKind::OffsiteNoSource
         )
     });
-    for (domain, present) in [
-        ("backup", has_backup),
-        ("offsite", has_offsite),
-        ("restore_trial", has_trial),
-    ] {
+    for (domain, present) in [("backup", has_backup), ("offsite", has_offsite)] {
         if !present {
             alerts.extend(
                 server_alert_store::close_domain(
@@ -4927,6 +4918,17 @@ pub async fn server_alerts_get(
         );
     }
     alerts.extend(
+        server_alert_store::record_restore_trial(
+            &app.pool,
+            user,
+            now,
+            q.device_id.as_deref(),
+            trial,
+        )
+        .await
+        .map_err(|e| internal_at("server_alerts.judge", e))?,
+    );
+    alerts.extend(
         originals_check::alerts(&app, user, now, q.device_id.as_deref())
             .await
             .map_err(|e| internal_at("server_alerts.originals", e))?,
@@ -4938,6 +4940,9 @@ pub async fn server_alerts_get(
             alerts
                 .into_iter()
                 .map(|alert| ServerAlertItem {
+                    trial_standing: trial
+                        .filter(|_| alert.domain == "restore_trial")
+                        .and_then(|trial| trial.standing),
                     last_success_at: alert.last_success_at,
                     alert_id: alert.alert_id,
                     domain: alert.domain,
@@ -5947,6 +5952,10 @@ pub(crate) async fn run_inner() -> anyhow::Result<()> {
     let settings = std::env::vars_os()
         .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
         .collect();
+    // 前の版が残した試しの結果を、いまの保管庫に結び付ける。送りが始まると、どの保管庫の物かを引けなくなる（#610）
+    if let Ok(config) = backup::run::BackupConfig::from_values(server_channel, &settings) {
+        offsite::trial::adopt(&config.offsite.state_dir);
+    }
     let backup_started = backup::start(
         state.pool.clone(),
         server_channel,

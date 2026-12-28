@@ -678,6 +678,43 @@ fn server_startup_starts_the_scheduled_fetch() {
     );
 }
 
+/// 起動が、前の版の試しの記録を保管庫に結び付けること（#610）。`offsite::trial` の試験は `adopt` を直に呼ぶので、
+/// 起動の配線を外しても落ちない。ここは実行ファイルを起動し、状態の置き場のファイルを読む。
+#[test]
+fn server_startup_binds_the_restore_trial_of_the_previous_version() {
+    migrate_as_owner();
+    let state = tempfile::tempdir().unwrap();
+    let offsite = state.path().join("offsite");
+    std::fs::create_dir_all(&offsite).unwrap();
+    for (file, body) in [
+        (
+            "status.json",
+            r#"{"status":"ok","last_sent":{"name":"s","started_at":"2026-11-28T17:00:00Z","finished_at":"2026-11-28T18:00:00Z"}}"#,
+        ),
+        (
+            "restore-trial.json",
+            r#"{"last_success":{"at":"2026-11-30T01:00:00Z","copy_taken_at":"2026-11-28T17:00:00Z","records":7}}"#,
+        ),
+        (
+            "state.json",
+            r#"{"url":"rest:http://127.0.0.1:1/r","id":"home","retention":{"last_sent_snapshot":"newest","last_sent_at":"2026-11-28T17:00:00Z"}}"#,
+        ),
+    ] {
+        std::fs::write(offsite.join(file), body).unwrap();
+    }
+    let mut cmd = server_cmd();
+    cmd.env("DATABASE_URL", env("DATABASE_URL"))
+        .env("BIND", "127.0.0.1:0")
+        .env("ASHIATO_BACKUP", "off")
+        .env("ASHIATO_STATE_DIR", state.path());
+    let log = log_until(cmd, |l| l.contains("起動"));
+    let bound = std::fs::read_to_string(offsite.join("restore-trial.json")).unwrap();
+    assert!(
+        bound.contains(r#""success_target":{"url":"rest:http://127.0.0.1:1/r","id":"home"}"#),
+        "起動が結び付けていない: {bound}\n{log}"
+    );
+}
+
 /// 書庫の利用者が未設定なら定期取得の枠も起こさず、そのことがログに出る（/code-review R30）。
 #[test]
 fn server_startup_without_archive_user_says_scheduled_fetch_is_off() {
