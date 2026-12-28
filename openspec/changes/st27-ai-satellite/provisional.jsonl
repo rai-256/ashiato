@@ -13,3 +13,8 @@
 {"id": "D10", "resolved": true, "reason": "否（discarded: MSIX の Claude Desktop では AppData の下が入れ直しで消えうる）。置き場を AppData の外の %USERPROFILE%\\ashiato-ai に直し、12.1 で実際の場所を確かめる（自律。置き場を PC にするのは IMP-02 で本人が受けた）", "at": "2026-12-22"}
 {"id": "D16", "question": "続きの呼び出しで、AI に何を渡したかをどこまで残すか", "chosen": "続きの行に、元の引数と何件目からかを残す。記録の中身は残さない", "keeps": "続きで渡した分も、どの呼び出しの何件目からかを後から引ける（残さなかった分は後から作れない）", "cost": "ログの 1 行が少し長くなる", "follows": null, "rests_on": ["D7"], "source": "review/deep.md#R5", "at": "2026-12-22"}
 {"id": "D17", "question": "手元のログと採点を PC のどこに置くか", "chosen": "Windows では %USERPROFILE%\\ashiato-ai。AppData の下に置かない", "keeps": "Claude Desktop の入れ直しで、過去の採点とログが消えない", "cost": "ユーザーフォルダに 1 つフォルダが増える", "follows": null, "rests_on": [], "source": "review/deep.md#R6", "at": "2026-12-22", "look": "確認バッチで、実際にこのフォルダに書かれているか"}
+{"id": "D3", "resolved": true, "reason": "本人が確認バッチ verify-20261227-1002 で見た（通った（このままでよい））", "at": "2026-12-28"}
+{"id": "D6", "resolved": true, "reason": "本人が確認バッチ verify-20261227-1002 で見た（通った（このままでよい））", "at": "2026-12-28"}
+{"id": "D11", "resolved": true, "reason": "本人が確認バッチ verify-20261227-1002 で見た（通った（このままでよい））", "at": "2026-12-28"}
+{"id": "D8", "resolved": true, "reason": "本人が確認バッチ verify-20261227-1002 で見た（通った（このままでよい））", "at": "2026-12-28"}
+{"id": "D17", "resolved": true, "reason": "本人が確認バッチ verify-20261227-1002 で見た（通った（このままでよい））", "at": "2026-12-28"}
