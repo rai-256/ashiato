@@ -276,7 +276,8 @@ class AppUsageRollupSourceAdapter(
         if (finished == since) return
         val end = minOf(since, now)
         val read = collect(CollectionWindow(end, end))
-        if (read is CollectionResult.Collected && allPersisted) finished = since
+        // 携帯の時計が遅れていて、止め始めがまだ先に見えるうちは、読み切った事にしない
+        if (read is CollectionResult.Collected && allPersisted && end == since) finished = since
     }
 
     /**

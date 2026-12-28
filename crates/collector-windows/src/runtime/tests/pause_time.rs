@@ -578,6 +578,168 @@ fn pause_history_reads_once_before_a_long_pause() {
     }
 }
 
+/// 止め始めの読みは訪問だけを積む。「消えた」と除外した件数は、再開した後の取得が今の時刻で積む。
+#[test]
+fn pause_history_last_read_leaves_other_records_for_after_the_resume() {
+    let (cfg, _tmp) = cfg();
+    let server = PauseServer::default();
+    let reference = FixedReference::new(t(0));
+    let visit = |id: i64, sec: i64, url: &str| {
+        let mut v = read_visit(id, "a");
+        v.at = t(sec);
+        v.url = Some(url.into());
+        v
+    };
+    let open = "https://example.test/a";
+    let hidden = "https://secret.test/b";
+    let reader = FakeReader::new([1, 2, 3].map(|id| visit(id, id, open)).to_vec());
+    let engine = Engine::new(Exclusions::default());
+    let mut rt =
+        HistoryRuntime(runtime(&cfg, engine, &server, &reference).with_history(reader.clone()));
+    let mut src = FakeSource::new("editor");
+    rt.start_at(&src, t(100), t(100));
+    tick_until_read(&mut rt, &mut src, &reader, 100);
+    rt.send_at(t(200));
+    // 2 番が消え、除外する訪問 4 番と、ふつうの 5 番が増えた後に、長く止める
+    write_rules(&cfg, r#"[{"match":"url-contains","value":"secret.test"}]"#);
+    let left = [
+        (1, 1, open),
+        (3, 3, open),
+        (4, 4000, hidden),
+        (5, 4100, open),
+    ];
+    *reader.visits.lock().unwrap() = left.map(|(id, at, url)| visit(id, at, url)).to_vec();
+    *server.spans.borrow_mut() = vec![(5000, 5000 + 91 * 86_400)];
+    rt.send_at(t(5000));
+    tick_until_read_again(&mut rt, &mut src, &reader, 5000);
+    let kinds = |rt: &HistoryRuntime<'_>| {
+        let mut all: Vec<String> = rt
+            .events
+            .snapshot()
+            .iter()
+            .filter(|r| r.logical_source == crate::heartbeat::HISTORY_LOGICAL_SOURCE)
+            .map(|r| r.payload["kind"].as_str().unwrap_or("visit").to_owned())
+            .collect();
+        all.sort();
+        all
+    };
+    assert_eq!(
+        kinds(&rt),
+        ["visit"],
+        "止めている間に積むのは 5 番の訪問だけ"
+    );
+    rt.send_at(t(6000));
+    // 早めに再開した
+    *server.spans.borrow_mut() = vec![(5000, 7000)];
+    rt.send_at(t(8000));
+    tick_until_read_again(&mut rt, &mut src, &reader, 100_000);
+    assert_eq!(kinds(&rt), ["excluded", "vanished"]);
+}
+
+/// プロファイルごと消えていても、止め始めの読みでは何も積まず、再開した後の取得が「消えた」にする。
+#[test]
+fn pause_history_last_read_leaves_a_gone_profile_for_after_the_resume() {
+    let (cfg, _tmp) = cfg();
+    let server = PauseServer::default();
+    let reference = FixedReference::new(t(0));
+    let reader = FakeReader::new(vec![read_visit(1, "a")]);
+    let engine = Engine::new(Exclusions::default());
+    let mut rt =
+        HistoryRuntime(runtime(&cfg, engine, &server, &reference).with_history(reader.clone()));
+    let mut src = FakeSource::new("editor");
+    rt.start_at(&src, t(100), t(100));
+    tick_until_read(&mut rt, &mut src, &reader, 100);
+    rt.send_at(t(200));
+    let queued = |rt: &HistoryRuntime<'_>| {
+        let all = rt.events.snapshot();
+        all.iter()
+            .filter(|r| r.payload["kind"] == "vanished")
+            .count()
+    };
+    *reader.profile.lock().unwrap() = ProfileState::Gone;
+    *server.spans.borrow_mut() = vec![(5000, 5000 + 91 * 86_400)];
+    rt.send_at(t(5000));
+    tick_until_read_again(&mut rt, &mut src, &reader, 5000);
+    assert_eq!(queued(&rt), 0);
+    *server.spans.borrow_mut() = vec![(5000, 7000)];
+    rt.send_at(t(8000));
+    tick_until_read_again(&mut rt, &mut src, &reader, 100_000);
+    assert_eq!(queued(&rt), 1);
+}
+
+/// 停止の前から読めないプロファイルが残っていても、まだ 1 度も読み切れていなくても、読めるほうの直前の訪問を拾う。
+#[test]
+fn pause_history_last_read_despite_an_unreadable_profile() {
+    let (cfg, _tmp) = cfg();
+    let server = PauseServer::default();
+    let reference = FixedReference::new(t(0));
+    let visit = |id: i64, sec: i64| {
+        let mut v = read_visit(id, "a");
+        v.at = t(sec);
+        v
+    };
+    let reader = FakeReader::new(vec![]);
+    *reader.profile.lock().unwrap() = ProfileState::Unreadable;
+    let work = |visits| (Browser::Edge, "Work".to_owned(), visits);
+    *reader.others.lock().unwrap() = vec![work(vec![visit(1, 0)])];
+    let engine = Engine::new(Exclusions::default());
+    let mut rt =
+        HistoryRuntime(runtime(&cfg, engine, &server, &reference).with_history(reader.clone()));
+    let mut src = FakeSource::new("editor");
+    rt.start_at(&src, t(100), t(100));
+    for sec in (100..80_000).step_by(100) {
+        rt.tick_at(&mut src, t(sec), t(sec));
+        tick_until_history_idle(&mut rt, &mut src, sec);
+    }
+    assert!(reader.reads() > 10);
+    *reader.others.lock().unwrap() = vec![work(vec![visit(1, 0), visit(2, 79_950)])];
+    *server.spans.borrow_mut() = vec![(80_000, 80_000 + 91 * 86_400)];
+    rt.send_at(t(80_000));
+    for sec in (80_000..81_000).step_by(100) {
+        rt.tick_at(&mut src, t(sec), t(sec));
+        tick_until_history_idle(&mut rt, &mut src, sec);
+    }
+    rt.send_at(t(81_000));
+    assert_eq!(*server.stored_visits.borrow(), vec![1, 2]);
+}
+
+/// 控えが壊れていて読めないプロファイルもある時、読めるほうを送り直すのは 1 回だけ。読めなかったほうは、読めた時に送り直す。
+#[test]
+fn pause_history_broken_not_stored_resends_each_profile_once() {
+    let (cfg, _tmp) = cfg();
+    let server = PauseServer::default();
+    let reference = FixedReference::new(t(0));
+    let reader = FakeReader::new(vec![read_visit(1, "a")]);
+    let work = (Browser::Edge, "Work".to_owned(), vec![read_visit(2, "b")]);
+    *reader.others.lock().unwrap() = vec![work];
+    let mut src = FakeSource::new("editor");
+    let start = || {
+        let engine = Engine::new(Exclusions::default());
+        HistoryRuntime(runtime(&cfg, engine, &server, &reference).with_history(reader.clone()))
+    };
+    let mut rt = start();
+    rt.start_at(&src, t(100), t(100));
+    tick_until_read(&mut rt, &mut src, &reader, 100);
+    rt.send_at(t(3000));
+    drop(rt);
+    let file = cfg.state_dir.join("browser-history/not_stored.json");
+    std::fs::write(&file, b"{broken").unwrap();
+    *reader.profile.lock().unwrap() = ProfileState::Unreadable;
+    let mut rt = start();
+    rt.start_at(&src, t(100_000), t(100_000));
+    let mut run = |from: i64| {
+        for sec in (from..from + 20_000).step_by(100) {
+            rt.tick_at(&mut src, t(sec), t(sec));
+            tick_until_history_idle(&mut rt, &mut src, sec);
+        }
+        rt.send_at(t(from + 20_000));
+        server.stored_visits.borrow().clone()
+    };
+    assert_eq!(run(100_000), [1, 2, 2]);
+    *reader.profile.lock().unwrap() = ProfileState::Readable;
+    assert_eq!(run(120_000), [1, 2, 2, 1]);
+}
+
 /// 読めないプロファイルが残っても、止めている間ずっと読み続けない。
 #[test]
 fn pause_history_last_read_gives_up() {

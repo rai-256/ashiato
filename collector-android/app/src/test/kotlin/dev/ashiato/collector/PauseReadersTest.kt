@@ -356,9 +356,13 @@ class PauseReadersTest {
         adapter.finishBefore(since, now)
         assertEquals(0, outbox.size())
         source.unreadable = null
+        // 携帯の時計が遅れていて止め始めがまだ先に見えるうちの読みは、読み切りに数えない
+        adapter.finishBefore(since, since.minusSeconds(1200))
+        val early = source.rollupQueries.size
         adapter.finishBefore(since, now)
+        assertTrue(source.rollupQueries.size > early)
         assertEquals("止めた時間に入る今日の箱は積まない", 1, outbox.size())
-        assertTrue(source.rollupQueries.all { it.second.end == since })
+        assertTrue(source.rollupQueries.none { it.second.end.isAfter(since) })
         val reads = source.rollupQueries.size
         adapter.finishBefore(since, now)
         assertEquals("読み切ったら、もう読まない", reads, source.rollupQueries.size)

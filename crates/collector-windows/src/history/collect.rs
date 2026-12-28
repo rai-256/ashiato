@@ -240,8 +240,6 @@ struct Plan {
     /// 載せる版（`source_updated_at`）。読んだ時刻。ただし前に送った版より前にしない（deep.md 第 6 回 Q11 / D15・D16（仮））
     version: DateTime<Utc>,
     queued: usize,
-    /// 入らなかった訪問の控えを失ったので、全部を送り直す取得か
-    resend_all: bool,
 }
 
 /// 別スレッドで読み、積む分を組んだもの。
@@ -261,13 +259,7 @@ enum Stage {
     /// 見回りごとに少しずつ未送信へ積む
     Queueing(Plan, Vec<ProfileHealth>),
     /// 帳面と前回の成功を書く（別スレッド）
-    /// 最後の値は、全部を送り直す取得か
-    Saving(
-        HistoryWorker<usize>,
-        Vec<ProfileHealth>,
-        DateTime<Utc>,
-        bool,
-    ),
+    Saving(HistoryWorker<usize>, Vec<ProfileHealth>, DateTime<Utc>),
 }
 
 /// 取得の契機・別スレッドの読み・未送信への積み込みを持つ。
@@ -301,6 +293,8 @@ pub struct HistoryCollector {
     reread: bool,
     /// S-01 が止めた時間の物として入れなかった訪問
     not_stored: NotStored,
+    /// 止め始めの読みを試した回数と、その停止の始まり
+    last_read: Option<(DateTime<Utc>, u32)>,
 }
 
 impl std::fmt::Debug for HistoryCollector {
@@ -315,6 +309,11 @@ impl std::fmt::Debug for HistoryCollector {
 const LONG_PAUSE: chrono::Duration = chrono::Duration::days(60);
 /// 止め始めの読みを試す回数。読めないプロファイルが残っても、止めている間ずっと読み続けない。
 const LAST_READ_TRIES: u32 = 10;
+
+/// 入らなかった訪問の控え（[`NotStored`]）でプロファイルを指す名前。
+fn profile_key(browser: Browser, directory: &str) -> String {
+    format!("{}/{directory}", browser.name())
+}
 
 /// 直近の取得が送る準備を終えられなかった印。在れば「取得できない」（中身は持たない）。
 const NOT_QUEUED_MARK: &str = "last_not_queued";
@@ -387,6 +386,7 @@ impl HistoryCollector {
             pauses: Vec::new(),
             reread: false,
             not_stored,
+            last_read: None,
         }
     }
 
@@ -403,14 +403,22 @@ impl HistoryCollector {
 
     /// 長い停止 `pause` に入った時に、止め始めより前の取り残しを 1 回だけ読む（読んだ分から、止めた時間の訪問は除く）。
     /// ブラウザは古い訪問を消すので（Chromium は 90 日）、再開してからでは取れない。短い停止なら読まない ——
-    /// 再開した後の取得で間に合う。読めなければ間隔を空けて試し直し、[`LAST_READ_TRIES`] 回で諦める。
+    /// 再開した後の取得で間に合う。読めなければ間隔を空けて試し直し、[`LAST_READ_TRIES`] 回で諦める
+    /// （停止ごとに数える。停止の前から読めないプロファイルがあっても、読めるほうの取り残しは拾う）。
     pub fn wants_last_read(&mut self, pause: Span) -> bool {
-        let wants = self
-            .schedule
-            .last_success()
-            .is_some_and(|last| last < pause.start_at && pause.end_at - last >= LONG_PAUSE)
-            && self.schedule.failures() < LAST_READ_TRIES;
-        self.reread |= wants && self.schedule.failures() == 0;
+        let tries = match self.last_read {
+            Some((start, tries)) if start == pause.start_at => tries,
+            _ => {
+                self.last_read = Some((pause.start_at, 0));
+                0
+            }
+        };
+        // 読めた事がまだ無ければ、止め始めから数える
+        let last = self.schedule.last_success();
+        let wants = last.is_none_or(|last| last < pause.start_at)
+            && pause.end_at - last.unwrap_or(pause.start_at) >= LONG_PAUSE
+            && tries < LAST_READ_TRIES;
+        self.reread |= wants && tries == 0;
         wants
     }
 
@@ -569,13 +577,12 @@ impl HistoryCollector {
             if more {
                 self.stage = Stage::Queueing(plan, health);
             } else {
-                let (read_at, resend_all) = (plan.read_at, plan.resend_all);
+                let read_at = plan.read_at;
                 let dir = self.dir.clone();
                 self.stage = Stage::Saving(
                     HistoryWorker::spawn(move || plan.save(&dir)),
                     health,
                     read_at,
-                    resend_all,
                 );
             }
             return None;
@@ -584,19 +591,29 @@ impl HistoryCollector {
             if !worker.is_finished() {
                 return None;
             }
-            let Stage::Saving(worker, health, read_at, resend_all) =
+            let Stage::Saving(worker, health, read_at) =
                 std::mem::replace(&mut self.stage, Stage::Idle)
             else {
                 unreachable!()
             };
             let saved = worker.join();
-            if saved.is_ok() {
-                self.not_stored.fetched(resend_all);
+            // 読めなかったプロファイルが残っていても、読めた分は帳面まで済んでいる
+            if saved
+                .as_ref()
+                .map_or_else(|e| e.is::<UnreadableProfiles>(), |_| true)
+            {
+                let read = health.iter().filter(|h| h.readable);
+                self.not_stored
+                    .fetched(read.map(|h| profile_key(h.browser, &h.directory)));
             }
             return Some(self.finish(wall, Some(read_at), health, saved));
         }
         if self.due(wall) {
             self.reread = false;
+            let resting = self.pauses.iter().any(|s| s.contains(wall));
+            if let (true, Some((_, tries))) = (resting, &mut self.last_read) {
+                *tries += 1;
+            }
             let planner = Planner {
                 reader: Arc::clone(&self.reader),
                 dir: self.dir.clone(),
@@ -738,6 +755,9 @@ impl Planner {
     fn plan(&self, outcome: ReadOutcome, wall: DateTime<Utc>) -> anyhow::Result<Plan> {
         let exclusions = Exclusions::load(&self.exclusions_path)
             .context("除外の登録を読めないので履歴を送らない")?;
+        // 止め始めの読みでは訪問だけを積む。「消えた」「除外した件数」「表示名」は読んだ時刻で作るので、
+        // いま積むと S-01 が止めた時間の物として入れず、帳面にだけ「送った」と残る。再開した後の取得に任せる
+        let resting = self.pauses.iter().any(|s| s.contains(wall));
         let mut items = Vec::new();
         let mut stores = BTreeMap::new();
         let mut unreadable = 0;
@@ -760,6 +780,19 @@ impl Planner {
                 .filter(|v| !self.pauses.iter().any(|s| s.contains(v.at)))
                 .cloned()
                 .collect();
+            if resting {
+                let mut ledger = store.ledger().clone();
+                let (kept, _) = apply_history_exclusions(&mut ledger, &exclusions, &collected);
+                let fresh = select_new_or_changed(store.ledger(), &kept);
+                mark_queued(store.ledger_mut(), &fresh);
+                sent.push((
+                    profile.browser,
+                    profile.directory.clone(),
+                    fresh.iter().map(|v| v.external_id.clone()).collect(),
+                ));
+                items.extend(fresh);
+                continue;
+            }
             let (kept, newly_excluded) =
                 apply_history_exclusions(store.ledger_mut(), &exclusions, &collected);
             // 除外の件数は「その回に新しく除外した数」1 件。0 なら書かない。識別子は中身から決まるので、
@@ -806,9 +839,11 @@ impl Planner {
             ));
             items.extend(fresh);
         }
-        self.queue_gone_profiles(&mut stores, &outcome.profiles, wall, &mut items)?;
-        for (browser, current) in &outcome.names {
-            self.queue_profiles(&mut stores, *browser, current, wall, &mut items)?;
+        if !resting {
+            self.queue_gone_profiles(&mut stores, &outcome.profiles, wall, &mut items)?;
+            for (browser, current) in &outcome.names {
+                self.queue_profiles(&mut stores, *browser, current, wall, &mut items)?;
+            }
         }
         let version = self.version(&mut stores, &sent, wall, !items.is_empty())?;
         Ok(Plan {
@@ -816,7 +851,6 @@ impl Planner {
             items: items.into(),
             stores: stores.into_values().collect(),
             unreadable,
-            resend_all: self.not_stored.is_all(),
             read_at: wall,
             version,
         })
@@ -939,12 +973,13 @@ impl Planner {
             .join(format!("{directory}.ledger"));
         if !stores.contains_key(&path) {
             let mut store = LedgerStore::open(path.clone())?;
+            let profile = profile_key(browser, directory);
             // S-01 が入れなかった訪問は、送っていないのと同じ（止めた時間の中なら積まず、外なら新しい訪問として積み、
             // 履歴から消えていても「消えた」にしない）。除外した訪問は送る物でないので、そのまま
             store
                 .ledger_mut()
                 .visits
-                .retain(|id, saved| saved.excluded || !self.not_stored.contains(id));
+                .retain(|id, saved| saved.excluded || !self.not_stored.contains(&profile, id));
             if store.quarantined() {
                 self.quarantined.set(self.quarantined.get() + 1);
             }

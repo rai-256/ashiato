@@ -270,11 +270,6 @@ impl HistorySchedule {
         self.retry_after = Some(now + self.retry_interval());
     }
 
-    /// 前回の成功から続けて失敗した回数。
-    pub fn failures(&self) -> u32 {
-        self.failures
-    }
-
     pub fn last_success(&self) -> Option<chrono::DateTime<chrono::Utc>> {
         self.last_success
     }

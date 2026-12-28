@@ -28,24 +28,26 @@ struct Entry {
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct Stored {
     visits: BTreeMap<String, Entry>,
-    /// 前の控えを読めなかった。どの訪問が入らなかったか分からないので、次の取得で全部を送り直す（S-01 が同じ 1 件に畳む）
-    lost: bool,
+    /// 控えを読めなかったことがあれば、その後に全部を送り直したプロファイル。どの訪問が入らなかったか分からないので、
+    /// ここに無いプロファイルは次に読めた時に 1 回だけ全部を送る（S-01 が同じ 1 件に畳む）
+    lost: Option<BTreeSet<String>>,
 }
 
 /// 取得に渡す写し。
 #[derive(Debug, Clone, Default)]
 pub struct Unsent {
     ids: BTreeSet<String>,
-    all: bool,
+    lost: Option<BTreeSet<String>>,
 }
 
 impl Unsent {
-    pub fn contains(&self, id: &str) -> bool {
-        self.all || self.ids.contains(id)
-    }
-
-    pub fn is_all(&self) -> bool {
-        self.all
+    /// `profile` の訪問 `id` を、まだ送っていない物として扱うか。
+    pub fn contains(&self, profile: &str, id: &str) -> bool {
+        self.ids.contains(id)
+            || self
+                .lost
+                .as_ref()
+                .is_some_and(|sent| !sent.contains(profile))
     }
 }
 
@@ -60,7 +62,7 @@ impl NotStored {
     pub fn open(dir: &Path) -> Self {
         let path = dir.join(FILE);
         let lost = || Stored {
-            lost: true,
+            lost: Some(BTreeSet::new()),
             ..Stored::default()
         };
         let stored = match std::fs::read(&path) {
@@ -100,17 +102,20 @@ impl NotStored {
     pub fn unsent(&self) -> Unsent {
         Unsent {
             ids: self.stored.visits.keys().cloned().collect(),
-            all: self.stored.lost,
+            lost: self.stored.lost.clone(),
         }
     }
 
     /// 取得が帳面まで書き終わった。[`Self::wants_reread`] の印はここで初めて残す —— 頼んだ直後に落ちても、
-    /// 起動し直した後にもう一度頼む。`resent_all` は、その取得が全部を送り直したか。
-    pub fn fetched(&mut self, resent_all: bool) {
-        if resent_all {
-            self.stored.lost = false;
+    /// 起動し直した後にもう一度頼む。`profiles` は、その取得で読めたプロファイル。
+    pub fn fetched(&mut self, profiles: impl Iterator<Item = String>) {
+        let mut changed = self.stored.visits.values().any(|e| e.asked);
+        if let Some(sent) = &mut self.stored.lost {
+            for profile in profiles {
+                changed |= sent.insert(profile);
+            }
         }
-        if resent_all || self.stored.visits.values().any(|e| e.asked) {
+        if changed {
             self.save().ok();
         }
     }
@@ -157,7 +162,7 @@ mod tests {
             .unwrap();
         let t = |h: i64| DateTime::<Utc>::UNIX_EPOCH + Duration::hours(h);
         let mut kept = NotStored::open(dir.path());
-        assert!(!kept.unsent().is_all());
+        assert!(!kept.unsent().contains("p", "gone"));
         kept.add(vec![("gone".into(), t(5)), ("again".into(), t(6))])
             .unwrap();
         let span = |s, e| Span {
@@ -169,14 +174,14 @@ mod tests {
         // 読み直す前に落ちたら、起動し直した後にもう一度頼む
         kept = NotStored::open(dir.path());
         assert!(kept.wants_reread(&[span(4, 5)], t(12)));
-        kept.fetched(false);
+        kept.fetched(std::iter::empty());
         kept.queued(std::iter::once(&"again".to_owned()));
         for restart in [false, true] {
             if restart {
                 kept = NotStored::open(dir.path());
             }
             assert!(!kept.wants_reread(&[span(4, 5)], t(20)), "{restart}");
-            assert!(kept.unsent().contains("gone") && !kept.unsent().contains("again"));
+            assert!(kept.unsent().contains("p", "gone") && !kept.unsent().contains("p", "again"));
         }
     }
 }
