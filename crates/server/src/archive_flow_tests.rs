@@ -6530,11 +6530,15 @@ async fn archive_flow_st24_worker_passes_stored_rows_to_the_withhold_sweep() {
             single.as_bytes(),
         )],
     );
+    // 記録が見えた時点ではなく、台帳の `read` の行（この試験で 3 本目）まで待つ。worker は
+    // 「格納の commit → 仲間の印を継ぐ → 台帳」の順に進むので、記録だけを見て印を置くと、
+    // この書庫自身の継ぐ処理に間に合って、確認待ちの前に印が付くことがある（#630）。
     inbox
-        .until("検索の 1 件が読まれない", || async {
-            inbox.events("c03-myactivity-search").await == 1
+        .until("検索の 1 件が読み終わらない", || async {
+            inbox.ledger_rows("read").await == 3
         })
         .await;
+    assert_eq!(inbox.events("c03-myactivity-search").await, 1);
     let (searched, _) = inbox.marked_twin_of("c03-myactivity-search").await;
     inbox.put(
         "takeout-20260916-041200.zip",
@@ -6548,6 +6552,11 @@ async fn archive_flow_st24_worker_passes_stored_rows_to_the_withhold_sweep() {
             inbox.pending_files().await == 1
         })
         .await;
+    assert_eq!(
+        inbox.events("c03-myactivity-discover").await,
+        0,
+        "確認待ちの書庫の中身が格納された"
+    );
     assert_eq!(inbox.mark_of(searched).await, None, "確認待ちの間に継いだ");
     inbox
         .confirm(
