@@ -1138,6 +1138,8 @@ jobs:
       - run: ./tools/check-tmp-hygiene.sh
       # main の必須の検査は required の 1 つだけ。ほかの全 job をその needs に並べていることを見る
       - run: ./tools/check-ci-required.sh --self-test && ./tools/check-ci-required.sh
+      # ST27: 資格情報マネージャと AI の衛星を Windows の job で確かめる段が、消えずに残っていること
+      - run: python3 tools/check-ci-ai-satellite.py
       - run: ./tools/check-version.sh --self-test
       - run: ./tools/check-version.sh
       - run: ./tools/check-ci-ch32-concurrency.sh --self-test && ./tools/check-ci-ch32-concurrency.sh
