@@ -120,22 +120,22 @@ impl NotStored {
         }
     }
 
-    /// 止めた時間 `spans` を聞いた後に呼ぶ。止めていない事になった訪問があれば真（1 つの訪問につき 1 回、1 時間に 1 回まで）。
-    pub fn wants_reread(&mut self, spans: &[Span], now: DateTime<Utc>) -> bool {
+    /// 止めた時間 `spans` を聞いた後に呼ぶ。止めていない事になった訪問があれば、そのいちばん早い時刻（1 つの訪問につき 1 回、1 時間に 1 回まで）。
+    pub fn wants_reread(&mut self, spans: &[Span], now: DateTime<Utc>) -> Option<DateTime<Utc>> {
         if self
             .asked_at
             .is_some_and(|at| (now - at).abs() < REREAD_INTERVAL)
         {
-            return false;
+            return None;
         }
-        let mut found = false;
+        let mut found: Option<DateTime<Utc>> = None;
         for entry in self.stored.visits.values_mut() {
             if !entry.asked && !spans.iter().any(|s| s.contains(entry.at)) {
                 entry.asked = true;
-                found = true;
+                found = Some(found.map_or(entry.at, |at| at.min(entry.at)));
             }
         }
-        if found {
+        if found.is_some() {
             self.asked_at = Some(now);
         }
         found
@@ -169,18 +169,18 @@ mod tests {
             start_at: t(s),
             end_at: t(e),
         };
-        assert!(!kept.wants_reread(&[span(4, 8)], t(10)));
-        assert!(kept.wants_reread(&[span(4, 5)], t(11)));
+        assert_eq!(kept.wants_reread(&[span(4, 8)], t(10)), None);
+        assert_eq!(kept.wants_reread(&[span(4, 5)], t(11)), Some(t(5)));
         // 読み直す前に落ちたら、起動し直した後にもう一度頼む
         kept = NotStored::open(dir.path());
-        assert!(kept.wants_reread(&[span(4, 5)], t(12)));
+        assert_eq!(kept.wants_reread(&[span(4, 5)], t(12)), Some(t(5)));
         kept.fetched(std::iter::empty());
         kept.queued(std::iter::once(&"again".to_owned()));
         for restart in [false, true] {
             if restart {
                 kept = NotStored::open(dir.path());
             }
-            assert!(!kept.wants_reread(&[span(4, 5)], t(20)), "{restart}");
+            assert_eq!(kept.wants_reread(&[span(4, 5)], t(20)), None, "{restart}");
             assert!(kept.unsent().contains("p", "gone") && !kept.unsent().contains("p", "again"));
         }
     }

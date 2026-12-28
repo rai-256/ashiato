@@ -295,6 +295,10 @@ pub struct HistoryCollector {
     not_stored: NotStored,
     /// 止め始めの読みを試した回数と、その停止の始まり
     last_read: Option<(DateTime<Utc>, u32)>,
+    /// 止めていない事になって読み直す時間の、いちばん早い時刻。読み切れたら消す
+    owed: Option<DateTime<Utc>>,
+    /// いまの取得が受け持つ `owed`（取得の間に増えた分と分ける）
+    reading: Option<DateTime<Utc>>,
 }
 
 impl std::fmt::Debug for HistoryCollector {
@@ -387,6 +391,8 @@ impl HistoryCollector {
             reread: false,
             not_stored,
             last_read: None,
+            owed: None,
+            reading: None,
         }
     }
 
@@ -396,9 +402,12 @@ impl HistoryCollector {
         self.pauses = pauses;
     }
 
-    /// 24 時間の契機を待たずに読み直す。
-    pub fn request_reread(&mut self) {
+    /// 24 時間の契機を待たずに、`from` からの訪問を拾い直す。
+    pub fn request_reread(&mut self, from: DateTime<Utc>) {
         self.reread = true;
+        self.owed = Some(self.owed.map_or(from, |at| at.min(from)));
+        // 長い停止の間に分かった分は、止め始めの読みが済んでいても、もう一度読む
+        self.last_read = None;
     }
 
     /// 長い停止 `pause` に入った時に、止め始めより前の取り残しを 1 回だけ読む（読んだ分から、止めた時間の訪問は除く）。
@@ -413,11 +422,13 @@ impl HistoryCollector {
                 0
             }
         };
-        // 読めた事がまだ無ければ、止め始めから数える
-        let last = self.schedule.last_success();
-        let wants = last.is_none_or(|last| last < pause.start_at)
-            && pause.end_at - last.unwrap_or(pause.start_at) >= LONG_PAUSE
-            && tries < LAST_READ_TRIES;
+        // まだ読めていない分のいちばん早い時刻。読めた事がまだ無ければ、止め始めから数える
+        let last = self.schedule.last_success().unwrap_or(pause.start_at);
+        let unread =
+            (last < pause.start_at || self.schedule.last_success().is_none()).then_some(last);
+        let from = unread.into_iter().chain(self.owed).min();
+        let wants =
+            from.is_some_and(|from| pause.end_at - from >= LONG_PAUSE) && tries < LAST_READ_TRIES;
         self.reread |= wants && tries == 0;
         wants
     }
@@ -438,7 +449,9 @@ impl HistoryCollector {
 
     /// 止めた時間を聞いた後に呼ぶ。入らなかった訪問が止めていない事になっていたら、契機を待たずに読み直す。
     pub fn heard_pauses(&mut self, spans: &[Span], wall: DateTime<Utc>) {
-        self.reread |= self.not_stored.wants_reread(spans, wall);
+        if let Some(from) = self.not_stored.wants_reread(spans, wall) {
+            self.request_reread(from);
+        }
     }
 
     fn due(&self, wall: DateTime<Utc>) -> bool {
@@ -610,6 +623,7 @@ impl HistoryCollector {
         }
         if self.due(wall) {
             self.reread = false;
+            self.reading = self.owed.take();
             let resting = self.pauses.iter().any(|s| s.contains(wall));
             if let (true, Some((_, tries))) = (resting, &mut self.last_read) {
                 *tries += 1;
@@ -642,8 +656,14 @@ impl HistoryCollector {
             Err(e) => e.downcast_ref::<UnreadableProfiles>().is_some(),
         };
         match (&result, read_at) {
-            (Ok(_), Some(at)) => self.schedule.succeeded(at),
-            _ => self.schedule.failed(wall),
+            (Ok(_), Some(at)) => {
+                self.schedule.succeeded(at);
+                self.reading = None;
+            }
+            _ => {
+                self.schedule.failed(wall);
+                self.owed = self.owed.into_iter().chain(self.reading.take()).min();
+            }
         }
         self.remember_queued(queued);
         self.report = Some(FetchReport {
@@ -708,6 +728,14 @@ impl Plan {
     }
 }
 
+/// `at` を止めていれば、その停止（続けて止めていれば最初の停止）の直前の時刻。止めていなければ `at` のまま。
+fn before_pause(pauses: &[Span], mut at: DateTime<Utc>) -> DateTime<Utc> {
+    while let Some(s) = pauses.iter().find(|s| s.contains(at)) {
+        at = s.start_at - chrono::Duration::microseconds(1);
+    }
+    at
+}
+
 /// 読みと、積む分の組み立て。別スレッドで動く（件数に比例する仕事を見回りに残さない。Q9）。
 struct Planner {
     reader: Arc<dyn HistoryReader>,
@@ -755,9 +783,11 @@ impl Planner {
     fn plan(&self, outcome: ReadOutcome, wall: DateTime<Utc>) -> anyhow::Result<Plan> {
         let exclusions = Exclusions::load(&self.exclusions_path)
             .context("除外の登録を読めないので履歴を送らない")?;
-        // 止め始めの読みでは訪問だけを積む。「消えた」「除外した件数」「表示名」は読んだ時刻で作るので、
-        // いま積むと S-01 が止めた時間の物として入れず、帳面にだけ「送った」と残る。再開した後の取得に任せる
-        let resting = self.pauses.iter().any(|s| s.contains(wall));
+        // 止め始めの読みでは「消えた」「表示名」を積まない。読んだ時刻で作るので、いま積むと S-01 が止めた時間の物として
+        // 入れず、帳面にだけ「送った」と残る。再開した後の取得に任せる。除外した件数は、止める前の訪問だけを数えるので、
+        // 止める直前の時刻で積む（除外の印を帳面に残さないと、後で URL を失った訪問が規則に当たらず送られる）
+        let before = before_pause(&self.pauses, wall);
+        let resting = before != wall;
         let mut items = Vec::new();
         let mut stores = BTreeMap::new();
         let mut unreadable = 0;
@@ -780,19 +810,6 @@ impl Planner {
                 .filter(|v| !self.pauses.iter().any(|s| s.contains(v.at)))
                 .cloned()
                 .collect();
-            if resting {
-                let mut ledger = store.ledger().clone();
-                let (kept, _) = apply_history_exclusions(&mut ledger, &exclusions, &collected);
-                let fresh = select_new_or_changed(store.ledger(), &kept);
-                mark_queued(store.ledger_mut(), &fresh);
-                sent.push((
-                    profile.browser,
-                    profile.directory.clone(),
-                    fresh.iter().map(|v| v.external_id.clone()).collect(),
-                ));
-                items.extend(fresh);
-                continue;
-            }
             let (kept, newly_excluded) =
                 apply_history_exclusions(store.ledger_mut(), &exclusions, &collected);
             // 除外の件数は「その回に新しく除外した数」1 件。0 なら書かない。識別子は中身から決まるので、
@@ -801,37 +818,39 @@ impl Planner {
                 items.push(Visit::excluded(
                     profile.browser,
                     &profile.directory,
-                    wall,
+                    before,
                     &newly_excluded,
                 )?);
             }
             let fresh = select_new_or_changed(store.ledger(), &kept);
-            // 帳面の最大の訪問番号と比べるので、書き換える前に消えた訪問を見つける
-            let max_visit_id = read.visits.iter().map(|v| v.id).max();
-            let seen = still_present(store.ledger(), &visits);
-            let vanished = detect_vanished_if_readable(
-                store.ledger(),
-                &seen,
-                wall,
-                max_visit_id,
-                read.sequence,
-                false,
-                true,
-            );
-            queue_vanished(
-                store,
-                profile.browser,
-                &profile.directory,
-                &vanished,
-                self.pending_of(profile.browser, &profile.directory),
-                wall,
-                &mut items,
-            )?;
-            // 全件が消えて番号が無いときは、前回の番号を比べる土台として残す
-            let ledger = store.ledger_mut();
-            ledger.max_visit_id = max_visit_id.or(ledger.max_visit_id);
-            ledger.visit_sequence = read.sequence.or(ledger.visit_sequence);
-            mark_queued(ledger, &fresh);
+            if !resting {
+                // 帳面の最大の訪問番号と比べるので、書き換える前に消えた訪問を見つける
+                let max_visit_id = read.visits.iter().map(|v| v.id).max();
+                let seen = still_present(store.ledger(), &visits);
+                let vanished = detect_vanished_if_readable(
+                    store.ledger(),
+                    &seen,
+                    wall,
+                    max_visit_id,
+                    read.sequence,
+                    false,
+                    true,
+                );
+                queue_vanished(
+                    store,
+                    profile.browser,
+                    &profile.directory,
+                    &vanished,
+                    self.pending_of(profile.browser, &profile.directory),
+                    wall,
+                    &mut items,
+                )?;
+                // 全件が消えて番号が無いときは、前回の番号を比べる土台として残す
+                let ledger = store.ledger_mut();
+                ledger.max_visit_id = max_visit_id.or(ledger.max_visit_id);
+                ledger.visit_sequence = read.sequence.or(ledger.visit_sequence);
+            }
+            mark_queued(store.ledger_mut(), &fresh);
             sent.push((
                 profile.browser,
                 profile.directory.clone(),

@@ -273,7 +273,7 @@ class AppUsageRollupSourceAdapter(
      */
     @Synchronized
     override fun finishBefore(since: Instant, now: Instant) {
-        if (finished == since) return
+        if (finished == since && pauses?.rereadFrom(PauseReread.USAGE_ROLLUPS) == null) return
         val end = minOf(since, now)
         val read = collect(CollectionWindow(end, end))
         // 携帯の時計が遅れていて、止め始めがまだ先に見えるうちは、読み切った事にしない

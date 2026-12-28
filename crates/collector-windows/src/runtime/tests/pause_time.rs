@@ -545,7 +545,7 @@ fn pause_history_not_stored_rereads_at_most_hourly() {
 #[test]
 fn pause_history_reads_once_before_a_long_pause() {
     const DAY: i64 = 86_400;
-    for (first, later, want) in [(91, 91, 2), (2, 2, 1), (2, 91, 2)] {
+    for (first, later, want) in [(91, 91, 2), (60, 60, 2), (59, 59, 1), (2, 2, 1), (2, 91, 2)] {
         let (cfg, _tmp) = cfg();
         let server = PauseServer::default();
         let reference = FixedReference::new(t(0));
@@ -578,7 +578,7 @@ fn pause_history_reads_once_before_a_long_pause() {
     }
 }
 
-/// 止め始めの読みは訪問だけを積む。「消えた」と除外した件数は、再開した後の取得が今の時刻で積む。
+/// 止め始めの読みは「消えた」を積まない（再開した後の取得が今の時刻で積む）。除外した件数は、止める直前の時刻で積む。
 #[test]
 fn pause_history_last_read_leaves_other_records_for_after_the_resume() {
     let (cfg, _tmp) = cfg();
@@ -623,17 +623,130 @@ fn pause_history_last_read_leaves_other_records_for_after_the_resume() {
         all.sort();
         all
     };
-    assert_eq!(
-        kinds(&rt),
-        ["visit"],
-        "止めている間に積むのは 5 番の訪問だけ"
-    );
+    assert_eq!(kinds(&rt), ["excluded", "visit"]);
+    let excluded = rt.events.snapshot().iter().find_map(|r| {
+        (r.payload["kind"] == "excluded")
+            .then(|| secs(&serde_json::to_value(&r.event_time).unwrap()))
+    });
+    assert_eq!(excluded, Some(4999), "除外した件数は止める直前の時刻");
     rt.send_at(t(6000));
     // 早めに再開した
     *server.spans.borrow_mut() = vec![(5000, 7000)];
     rt.send_at(t(8000));
+    // 除外した訪問が URL を失っても、訪問としては出ない（識別子が変わるので、除外の件数にもう一度数える）
+    reader
+        .visits
+        .lock()
+        .unwrap()
+        .iter_mut()
+        .filter(|v| v.id == 4)
+        .for_each(|v| v.url = None);
     tick_until_read_again(&mut rt, &mut src, &reader, 100_000);
     assert_eq!(kinds(&rt), ["excluded", "vanished"]);
+}
+
+/// 長い停止の間に、その前の停止がもっと早く再開していたと分かったら、止めている間でももう一度読む
+/// （待つと、再開する前にブラウザが消す）。その読みが失敗しても試し直す。短い停止なら、再開を待つ。
+// Scenario: 長く止めている間に、前の停止の早めの再開が分かったら、消える前に拾う
+#[test]
+fn pause_history_reads_again_when_an_earlier_pause_turns_out_shorter() {
+    const DAY: i64 = 86_400;
+    for (days, want) in [(91, vec![1, 2]), (2, vec![1])] {
+        let (cfg, _tmp) = cfg();
+        let server = PauseServer::default();
+        let reference = FixedReference::new(t(0));
+        let visit = |id: i64, sec: i64| {
+            let mut v = read_visit(id, "a");
+            v.at = t(sec);
+            v
+        };
+        let reader = FakeReader::new(vec![visit(1, 0)]);
+        let engine = Engine::new(Exclusions::default());
+        let mut rt =
+            HistoryRuntime(runtime(&cfg, engine, &server, &reference).with_history(reader.clone()));
+        let mut src = FakeSource::new("editor");
+        rt.start_at(&src, t(100), t(100));
+        tick_until_read(&mut rt, &mut src, &reader, 100);
+        *reader.visits.lock().unwrap() = vec![visit(1, 0), visit(2, 7000)];
+        let later = (10_000, 10_000 + days * DAY);
+        let mut run = |spans: Vec<(i64, i64)>, from: i64| {
+            *server.spans.borrow_mut() = spans;
+            rt.send_at(t(from));
+            for sec in (from..from + 900).step_by(100) {
+                rt.tick_at(&mut src, t(sec), t(sec));
+                tick_until_history_idle(&mut rt, &mut src, sec);
+                *reader.profile.lock().unwrap() = ProfileState::Readable;
+            }
+            rt.send_at(t(from + 900));
+            server.stored_visits.borrow().clone()
+        };
+        assert_eq!(run(vec![(5000, 9000)], 5000), [1]);
+        assert_eq!(run(vec![(5000, 9000), later], 10_000), [1]);
+        *reader.profile.lock().unwrap() = ProfileState::Unreadable;
+        assert_eq!(run(vec![(5000, 6000), later], 20_000), want, "{days} 日");
+        let reads = reader.reads();
+        run(vec![(5000, 6000), later], 30_000);
+        assert_eq!(reader.reads(), reads, "読めたら、もう読まない");
+    }
+}
+
+/// 入らなかった訪問を控えられない間は、未送信から取り除かない。
+#[test]
+fn pause_history_keeps_the_record_until_it_is_noted() {
+    let (cfg, _tmp) = cfg();
+    let server = PauseServer::default();
+    server.old.set(true);
+    *server.spans.borrow_mut() = vec![(1000, 5000)];
+    let reference = FixedReference::new(t(0));
+    let mut v = read_visit(1, "a");
+    v.at = t(3000);
+    let reader = FakeReader::new(vec![v]);
+    let engine = Engine::new(Exclusions::default());
+    let mut rt =
+        HistoryRuntime(runtime(&cfg, engine, &server, &reference).with_history(reader.clone()));
+    let mut src = FakeSource::new("editor");
+    rt.start_at(&src, t(7000), t(7000));
+    tick_until_read(&mut rt, &mut src, &reader, 7000);
+    let held = |rt: &HistoryRuntime<'_>| {
+        let all = rt.events.snapshot();
+        all.iter().filter(|r| r.payload["kind"] == "visit").count()
+    };
+    let file = cfg.state_dir.join("browser-history/not_stored.json");
+    std::fs::create_dir_all(file.join("x")).unwrap();
+    rt.0.send_at(t(9000));
+    assert_eq!(held(&rt), 1);
+    std::fs::remove_dir_all(&file).unwrap();
+    rt.send_at(t(9100));
+    assert_eq!(held(&rt), 0);
+}
+
+/// 止めている間にウィンドウを替えたら、再開した時の記録は、替えた後の窓の 1 件だけ。
+// Scenario: 止めた時間の窓は積まれず、再開した時に前の窓が 1 件積まれる
+#[test]
+fn pause_window_resumes_with_exactly_one_record() {
+    let (cfg, _tmp) = cfg();
+    let server = PauseServer::default();
+    server.spans.borrow_mut().push((1000, 2000));
+    let reference = FixedReference::new(t(0));
+    let engine = Engine::new(Exclusions::default());
+    let mut rt = runtime(&cfg, engine, &server, &reference);
+    let mut src = FakeSource::new("before");
+    rt.start_at(&src, t(0), t(0));
+    for sec in (0..=2600).step_by(10) {
+        if sec == 1500 {
+            src.app = "after".into();
+        }
+        rt.tick_at(&mut src, t(sec), t(sec));
+    }
+    rt.send_at(t(2610));
+    let seen: Vec<_> = of_kind(&server.inner, "foreground")
+        .iter()
+        .map(|r| {
+            let app = r["payload"]["app_name"].as_str().unwrap().to_owned();
+            (app, secs(&r["event_time"]))
+        })
+        .collect();
+    assert_eq!(seen, [("before".to_owned(), 0), ("after".to_owned(), 2000)]);
 }
 
 /// プロファイルごと消えていても、止め始めの読みでは何も積まず、再開した後の取得が「消えた」にする。
@@ -754,13 +867,19 @@ fn pause_history_last_read_gives_up() {
     rt.start_at(&src, t(100), t(100));
     tick_until_read(&mut rt, &mut src, &reader, 100);
     *reader.profile.lock().unwrap() = ProfileState::Unreadable;
-    *server.spans.borrow_mut() = vec![(5000, 5000 + 91 * 86_400)];
+    *server.spans.borrow_mut() = vec![(200, 400), (5000, 5000 + 91 * 86_400)];
     rt.send_at(t(5000));
     for sec in (5000..5000 + 172_800).step_by(100) {
         rt.tick_at(&mut src, t(sec), t(sec));
         tick_until_history_idle(&mut rt, &mut src, sec);
     }
     assert_eq!(reader.reads(), 1 + 10);
+    // 前の停止が早く終わっていたと分かれば、諦めた後でも読む
+    *server.spans.borrow_mut() = vec![(200, 300), (5000, 5000 + 91 * 86_400)];
+    rt.send_at(t(200_000));
+    rt.tick_at(&mut src, t(200_000), t(200_000));
+    tick_until_history_idle(&mut rt, &mut src, 200_000);
+    assert_eq!(reader.reads(), 1 + 10 + 1);
 }
 
 /// 入らなかった訪問の控えが壊れたら、どれが入らなかったか分からないので、1 回だけ全部を送り直す。

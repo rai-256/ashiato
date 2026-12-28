@@ -250,6 +250,34 @@ class PauseServiceTest {
         assertEquals(null, line())
     }
 
+    /** S-01 が入れなかった記録を、組み立てた送り手が控えに覚える。止めていない事になったら積み直す手がかりになる。 */
+    @Test
+    fun `入らなかった記録を控えに覚える`() {
+        val s = start()
+        val zone = java.time.ZoneId.of("Asia/Tokyo")
+        s.outboxForTest.add(usageRollup().toIngestRequest("r", "u", "d", zone, UsageGranularity.DAILY, "例"))
+        s.reply = { _, n -> Outcome.Responded(200, List(n) { """{"accepted":true,"id":null}""" }.toString()) }
+        s.scheduler.fire()
+        assertTrue(s.outboxForTest.snapshot().none { it.id == "r" })
+        assertTrue(shared.unstored().containsValue("r"))
+    }
+
+    /** アプリ利用は、読む前に止める時間を聞く。聞いて止まっていると分かれば、止め始めより後を読まない。 */
+    @Test
+    fun `アプリ利用を読む前に 止める時間を聞く`() {
+        val usage = FakeUsageSource()
+        val c = Robolectric.buildService(Service::class.java, Intent())
+        val s = c.get().apply { this.usage = usage }
+        c.create().startCommand(0, 1)
+        s.clock.advance(hour)
+        val before = usage.eventQueries.size
+        var asked = -1
+        s.pausesReply = { Outcome.Unreachable("test").also { asked = usage.eventQueries.size } }
+        s.sourceSchedulers.getValue(APP_USAGE_LOGICAL_SOURCE).fire()
+        assertEquals("読む前に聞く", before, asked)
+        assertTrue(usage.eventQueries.size > before)
+    }
+
     /** 送れていない操作が指す種類の記録は、組み立てた送り手でも送らない（取り決めの 4）。ほかの種類は送る。 */
     // Scenario: 届いていない停止の操作は、その種類の記録だけを待たせる
     @Test

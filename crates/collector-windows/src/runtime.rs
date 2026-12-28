@@ -855,8 +855,8 @@ impl<'a> Runtime<'a> {
                     ));
                 }
                 if let Some(history) = self.history.as_mut() {
-                    if applied.browser_reopened {
-                        history.request_reread();
+                    if let Some(from) = applied.browser_reopened {
+                        history.request_reread(from);
                     }
                     history.heard_pauses(self.pauses.spans(pause::BROWSER), now);
                 }

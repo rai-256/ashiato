@@ -319,6 +319,104 @@ class PauseReadersTest {
         assertEquals(env.now, env.savedEnd())
     }
 
+    private fun rollupAdapter(
+        dir: File,
+        source: UsageSource,
+        outbox: Outbox<IngestRequest>,
+        pauses: PauseStore,
+    ): AppUsageRollupSourceAdapter {
+        val name = APP_USAGE_ROLLUP_LOGICAL_SOURCE
+        var ids = 0
+        return AppUsageRollupSourceAdapter(
+            source = source,
+            outbox = outbox,
+            progressStore = UsageRollupProgressStore(usageRollupProgressFile(dir, name), name) {},
+            seenStore = UsageRollupSeenStore(usageRollupSeenFile(dir, name), name) {},
+            labels = { "例" },
+            userId = { "user-1" },
+            deviceId = "device-1",
+            zone = { java.time.ZoneId.of("Asia/Tokyo") },
+            newId = { "r${ids++}" },
+            capabilityOf = { Capability.of(permission = true, sensor = true, network = true) },
+            pauses = pauses,
+        )
+    }
+
+    /** 長く止めている間に、その前の停止がもっと早く再開していたと分かったら、止めている間でも集計を読み直す（待つと消える）。 */
+    // Scenario: 長く止めている間に、前の停止の早めの再開が分かったら、消える前にアプリ利用を拾う
+    @Test
+    fun `長い停止の間に 前の停止が早く終わっていたと分かったら 集計を読み直す`() {
+        val dir = tmp.newFolder()
+        val clock = FakeDeviceClock(wall = Instant.parse("2026-05-05T00:30:00Z").toEpochMilli())
+        val pauses = PauseStore(File(dir, "pauses.json"), clock)
+        val box = usageRollup(firstAt = "2026-05-02T00:00:00Z", lastAt = "2026-05-03T00:00:00Z")
+        val source = FakeUsageSource(storedRollups = mapOf(UsageGranularity.DAILY to listOf(box)))
+        val outbox = testOutbox(File(dir, "outbox"))
+        val adapter = rollupAdapter(dir, source, outbox, pauses)
+        fun ms(text: String) = Instant.parse(text).toEpochMilli()
+        val long = PauseSpan.of(ms("2026-05-05T00:00:00Z"), ms("2026-05-25T00:00:00Z"))
+        pauses.start(listOf(PauseKind.APP_USAGE), long.startUs / US_PER_MS, long.endUs / US_PER_MS)
+        fun finish() = adapter.finishBefore(
+            checkNotNull(pauses.pausedSince(PauseKind.APP_USAGE)),
+            Instant.ofEpochMilli(clock.wall),
+        )
+        pauses.answer(clock, PauseSpan.of(ms("2026-05-01T00:00:00Z"), ms("2026-05-04T00:00:00Z")), long)
+        finish()
+        assertEquals(0, outbox.size())
+        pauses.answer(clock, PauseSpan.of(ms("2026-05-01T00:00:00Z"), ms("2026-05-01T12:00:00Z")), long)
+        finish()
+        assertEquals(1, outbox.size())
+        val reads = source.rollupQueries.size
+        finish()
+        assertEquals("読み直しは 1 度", reads, source.rollupQueries.size)
+    }
+
+    /** 置き場に書けなかった集計は、読み切った事にしない。 */
+    @Test
+    fun `集計を置き場に書けなければ 止めている間も試し直す`() {
+        val dir = tmp.newFolder()
+        val clock = FakeDeviceClock(wall = Instant.parse("2026-05-03T00:30:00Z").toEpochMilli())
+        val pauses = PauseStore(File(dir, "pauses.json"), clock)
+        val source = FakeUsageSource(storedRollups = mapOf(UsageGranularity.DAILY to listOf(usageRollup())))
+        val blocked = File(dir, "blocked").apply { writeText("ディレクトリではない") }
+        val adapter = rollupAdapter(dir, source, testOutbox(File(blocked, "outbox")), pauses)
+        pauses.start(listOf(PauseKind.APP_USAGE), null, clock.wall + 12 * 24 * hour)
+        val since = checkNotNull(pauses.pausedSince(PauseKind.APP_USAGE))
+        adapter.finishBefore(since, since)
+        val reads = source.rollupQueries.size
+        adapter.finishBefore(since, since)
+        assertTrue(source.rollupQueries.size > reads)
+    }
+
+    /** 写真を読む前に止める時間を聞く。聞いて止まっていると分かれば、1 枚も開かない。 */
+    @Test
+    fun `写真を読む前に聞き 止まっていれば開かない`() {
+        val m = Media(tmp.newFolder())
+        m.photo(1, "before")
+        val scanner = m.h.env.newScanner { m.stop(1) }
+        assertTrue(scanner.scan() is MediaScanResult.Unavailable)
+        assertEquals(0, m.h.env.files.attempts)
+    }
+
+    /** たくさん読んでいる途中で止めたら、次の頁を開かない。読み終えていない分は、再開した後に拾う。 */
+    @Test
+    fun `写真を読んでいる途中で止めたら 残りは再開した後に拾う`() {
+        val m = Media(tmp.newFolder())
+        val count = SCAN_BATCH + 1L
+        for (id in 1..count) m.photo(id, "p$id")
+        m.hours(1)
+        val files = m.h.env.files
+        files.metaOf = { item ->
+            if (files.attempts == 1) m.stop(2)
+            MediaFileMeta(kind = item.kind)
+        }
+        m.h.scan()
+        assertEquals(SCAN_BATCH, files.attempts)
+        m.hours(3)
+        m.h.scan()
+        assertEquals(count.toInt(), m.shas().distinct().size)
+    }
+
     /** 前の日の合計が確定した後、次の契機の前に長く止めても、確定した箱が残る。止め始めより後は問い合わせない。 */
     // Scenario: 10 日を超えて止めても、止める直前のアプリ利用が残る
     @Test
@@ -333,21 +431,7 @@ class PauseReadersTest {
             unreadable = "locked",
         )
         val outbox = testOutbox(File(dir, "outbox"))
-        val name = APP_USAGE_ROLLUP_LOGICAL_SOURCE
-        var ids = 0
-        val adapter = AppUsageRollupSourceAdapter(
-            source = source,
-            outbox = outbox,
-            progressStore = UsageRollupProgressStore(usageRollupProgressFile(dir, name), name) {},
-            seenStore = UsageRollupSeenStore(usageRollupSeenFile(dir, name), name) {},
-            labels = { "例" },
-            userId = { "user-1" },
-            deviceId = "device-1",
-            zone = { java.time.ZoneId.of("Asia/Tokyo") },
-            newId = { "r${ids++}" },
-            capabilityOf = { Capability.of(permission = true, sensor = true, network = true) },
-            pauses = pauses,
-        )
+        val adapter = rollupAdapter(dir, source, outbox, pauses)
         pauses.start(listOf(PauseKind.APP_USAGE), null, clock.wall + 12 * 24 * hour)
         val since = checkNotNull(pauses.pausedSince(PauseKind.APP_USAGE))
         clock.advance(6 * hour)

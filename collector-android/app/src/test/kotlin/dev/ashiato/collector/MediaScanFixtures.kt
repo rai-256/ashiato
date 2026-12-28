@@ -237,7 +237,7 @@ class MediaScanEnv(
     /** 1 GiB を超える動画の行を積んだ走査の後に呼ばれた回数（CH30 D16 の手元の契機） */
     var largeVideoCalls = 0
 
-    fun newScanner() = MediaScanner(
+    fun newScanner(askPauses: () -> Unit = {}) = MediaScanner(
         listing = listing,
         files = files,
         outbox = outbox,
@@ -254,6 +254,7 @@ class MediaScanEnv(
         missing = missing,
         onLargeVideoQueued = { largeVideoCalls++ },
         pauses = pauses,
+        askPauses = askPauses,
     )
 
     var scanner: MediaScanner = newScanner()

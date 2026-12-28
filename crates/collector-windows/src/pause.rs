@@ -58,8 +58,9 @@ struct Stored {
 pub struct Applied {
     /// サーバの時計 − この PC の時計
     pub skew: Duration,
-    /// 止めていたつもりの**過ぎた時間**が、止めていない事になった（画面で早めに再開されていた）。履歴はさかのぼって読む
-    pub browser_reopened: bool,
+    /// 止めていたつもりの**過ぎた時間**が、止めていない事になった（画面で早めに再開されていた）なら、そのいちばん早い時刻。
+    /// 履歴はさかのぼって読む
+    pub browser_reopened: Option<DateTime<Utc>>,
 }
 
 /// 止める時間の控え。
@@ -165,9 +166,9 @@ impl Pauses {
     }
 }
 
-/// `old` で止めていた `now` までの時間のうち、`new` では止めていない所があるか。
-fn reopened(old: &[Span], new: &[Span], now: DateTime<Utc>) -> bool {
-    old.iter().any(|o| {
+/// `old` で止めていた `now` までの時間のうち、`new` では止めていない、いちばん早い時刻。
+fn reopened(old: &[Span], new: &[Span], now: DateTime<Utc>) -> Option<DateTime<Utc>> {
+    let holes = old.iter().filter_map(|o| {
         let end = o.end_at.min(now);
         let mut from = o.start_at;
         let mut covers: Vec<&Span> = new.iter().collect();
@@ -177,8 +178,9 @@ fn reopened(old: &[Span], new: &[Span], now: DateTime<Utc>) -> bool {
                 from = from.max(s.end_at);
             }
         }
-        from < end
-    })
+        (from < end).then_some(from)
+    });
+    holes.min()
 }
 
 /// 時計のずれを知らせる口。
@@ -326,11 +328,11 @@ mod tests {
         std::fs::write(path.join("x"), b"x").unwrap();
         let answer = body(60, &[], &[(10, 20)]);
         let (applied, saved) = p.apply(&answer, t(60)).unwrap();
-        assert!(applied.browser_reopened && saved.is_err());
+        assert!(applied.browser_reopened == Some(t(20)) && saved.is_err());
         assert!(p.active(BROWSER, t(30)).is_none());
         std::fs::remove_dir_all(&path).unwrap();
         let (applied, saved) = p.apply(&answer, t(61)).unwrap();
-        assert!(!applied.browser_reopened && saved.is_ok());
+        assert!(applied.browser_reopened.is_none() && saved.is_ok());
         assert!(Pauses::open(dir.path()).active(BROWSER, t(15)).is_some());
     }
 
@@ -349,12 +351,12 @@ mod tests {
                         // 2 つめの停止は (c, 7)。前の停止と接する・重なる・離れるの全部が出る。取れた順も混ぜる
                         let new = [span(c, 7), span(a, b)];
                         let new = if c == 0 { &new[1..] } else { &new[..] };
-                        let naive = (0..now).any(|m| {
+                        let naive = (0..now).find(|&m| {
                             span(s, e).contains(t(m)) && !new.iter().any(|n| n.contains(t(m)))
                         });
                         assert_eq!(
                             reopened(&[span(s, e)], new, t(now)),
-                            naive,
+                            naive.map(t),
                             "old=({s},{e}) new=({a},{b}) c={c} now={now}"
                         );
                         checked += 1;
