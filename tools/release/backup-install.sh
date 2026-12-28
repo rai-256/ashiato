@@ -63,7 +63,7 @@ scenario_names=(
   '画面で変えた値は、更新と走らせ直しで変わらない'
   '閉じる途中で止まっても、走らせ直すと中身のフォルダが全部閉じる'
   '前の版で作った置き場は、画面で選び直すと中まで閉じる'
-  '走らせ直すと、前に選んでいた置き場と、移した原本の置き場も閉じる'
+  '別のドライブの置き場は自動では替えず、本人が打つ命令で閉じる'
   'repair の後も、予定と入切は変わらず、案内に画面が出る'
   '記録を残して消して入れ直しても、予定と入切は変わらない'
   '予定と入切のファイルは、サーバだけが書ける'
@@ -960,6 +960,12 @@ run_backup_dir() {
   timeout -k 10 600 env "$@" "$SETUP" backup-dir "$target" >"$output" 2>&1 </dev/null || rc=$?
   return "$rc"
 }
+# $1 = 出力のファイル、$2 = 閉じるフォルダ。本人が管理者の PowerShell で打つ命令と同じ口
+run_close_folder() {
+  local rc=0
+  timeout -k 10 600 "$SETUP" close-folder "$2" >"$1" 2>&1 </dev/null || rc=$?
+  return "$rc"
+}
 must_choose() { # 出力のファイル 引数
   local rc=0
   run_backup_dir "$1" "$2" ASHIATO_SETUP_TEST_TRACE=1 || rc=$?
@@ -1261,7 +1267,7 @@ check_backup_dir() {
   # 前の版の形の、選んでいる置き場・画面で前に選んでいた置き場・手で移した原本。写しの置き場は、ほかの物も入ったフォルダ
   # 前に選んでいた置き場（$f。サーバの控えに載っている物）も、前の版の形にする
   local moved="$DRIVE_E:/moved-media" mixed="$DRIVE_E:/mixed" folder
-  local mixed_acl
+  local mixed_acl before_acl='' after_acl=''
   lp_make_old_place "$e"
   lp_make_old_place "$f"
   PY - "$STATE/backups/controls.json" "$(win "$f")" <<'PY' || die 'サーバの控えに前の置き場を書けない'
@@ -1279,7 +1285,9 @@ PY
     MSYS2_ARG_CONV_EXCL='*' icacls.exe "$(win "$folder")" /grant "*$(lp_service_sid ashiato-server):(OI)(CI)M" >/dev/null ||
       die "移した先の権限を作れない: $folder"
   done
-  mixed_acl="$(acl_of "$mixed")"
+  # 手で復元したときに退けた、前の中身
+  mkdir -p "$STATE/media.before-restore/2026"
+  printf 'x' >"$STATE/media.before-restore/2026/x.jpg"
   with_settings_write set_setting ASHIATO_MEDIA_DIR "$DRIVE_E:\\moved-media"
   with_settings_write set_setting ASHIATO_ARCHIVE_COPY_DIR "$DRIVE_E:\\mixed"
   # DB の設定を書く間に電源が切れた形。書く間だけ付けた権限も、走らせ直しで消える
@@ -1287,12 +1295,37 @@ PY
     die 'DB の設定を書く間に止まるはずの走らせ直しが終わった'
   fi
   assert_contains "$(tr -d '\r' <"$WORK/database-crash.out")" 'database-write で止まりました' '途中で止めた走らせ直しの出力'
+  for folder in "$e" "$f" "$moved" "$mixed"; do before_acl+="$(acl_of "$folder")"$'\n'; done
+  # 閉じきれなかった回も、サービスは起こしてから失敗を返す
+  if run_setup "$WORK/close-fail.out" install ASHIATO_SETUP_TEST_TRACE=1 'ASHIATO_SETUP_TEST_CLOSE_FAIL=閉じきれなかった試験'; then
+    die '閉じきれなかった走らせ直しが成功で終わった'
+  fi
+  assert_contains "$(tr -d '\r' <"$WORK/close-fail.out")" '閉じきれなかった試験' '閉じきれなかった走らせ直しの出力'
+  wait_healthz
   must_setup '置き場を選んだ後の走らせ直し' "$out" install ASHIATO_SETUP_TEST_TRACE=1
   wait_healthz
-  lp_assert_content_closed '置き場を選んだ後の走らせ直しの後' "ashiato-server=$e" "ashiato-server=$f" "ashiato-server=$moved"
+  lp_assert_content_closed '置き場を選んだ後の走らせ直しの後' "ashiato-server=$STATE/media.before-restore"
+  rm -rf "$STATE/media.before-restore"
+  output="$(tr -d '\r' <"$out")"
+  for folder in "$e" "$f" "$moved" "$mixed"; do
+    after_acl+="$(acl_of "$folder")"$'\n'
+    assert_contains "$output" "close-folder \"$(win "$folder")\"" '別のドライブの置き場を閉じる命令'
+  done
+  assert_equal "$after_acl" "$before_acl" '走らせ直しの後の、別のドライブの置き場の権限'
+  for folder in "$e" "$f" "$moved"; do
+    run_close_folder "$WORK/close-folder.out" "$(win "$folder")" ||
+      { ng_report "close-folder が失敗: $folder" '' 2 "$WORK/close-folder.out"; exit 1; } # ng-observations: 直前の ng_report が理由と出力を出す
+    assert_contains "$(tr -d '\r' <"$WORK/close-folder.out")" "閉じました: $(win "$folder")" '閉じた知らせ'
+  done
+  lp_assert_content_closed '本人の命令の後' "ashiato-server=$e" "ashiato-server=$f" "ashiato-server=$moved"
+  mixed_acl="$(acl_of "$mixed")"
+  if run_close_folder "$WORK/close-folder.out" "$(win "$mixed")"; then die 'ほかの物も入ったフォルダを閉じた'; fi
+  assert_contains "$(tr -d '\r' <"$WORK/close-folder.out")" 'ほかの物も入っています' '閉じなかったフォルダの知らせ'
   assert_equal "$(acl_of "$mixed")" "$mixed_acl" 'ほかの物も入ったフォルダの権限'
-  assert_contains "$(tr -d '\r' <"$out")" 'ほかの物も入っています' '閉じなかったフォルダの知らせ'
-  echo '== Scenario: 走らせ直すと、前に選んでいた置き場と、移した原本の置き場も閉じる'
+  if run_close_folder "$WORK/close-folder.out" '\\nas\ashiato-backups\sets'; then die 'ネットワークの場所を閉じようとした'; fi
+  assert_contains "$(tr -d '\r' <"$WORK/close-folder.out")" 'ネットワークの場所は選べません' 'ネットワークの場所の断り'
+  wait_healthz
+  echo '== Scenario: 別のドライブの置き場は自動では替えず、本人が打つ命令で閉じる'
   with_settings_write delete_setting ASHIATO_MEDIA_DIR
   with_settings_write delete_setting ASHIATO_ARCHIVE_COPY_DIR
   stop_service ashiato-server

@@ -5,7 +5,7 @@
 //! 書き換えられる。そこで中の物を 1 つずつ見て、権限と持ち主を今の形にそろえる。上から順に替えるので、途中で
 //! 止まっても開く向きの形は通らず、もう一度走らせれば残りだけを替える。もう合っている物には書かない。
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -13,14 +13,15 @@ use std::time::Duration;
 
 use windows_sys::Wdk::Foundation::OBJECT_ATTRIBUTES;
 use windows_sys::Wdk::Storage::FileSystem::{
-    NtCreateFile, FILE_OPEN, FILE_OPEN_FOR_BACKUP_INTENT, FILE_OPEN_REPARSE_POINT,
+    FileHardLinkInformation, NtCreateFile, NtQueryInformationFile, FILE_LINKS_INFORMATION,
+    FILE_LINK_ENTRY_INFORMATION, FILE_OPEN, FILE_OPEN_FOR_BACKUP_INTENT, FILE_OPEN_REPARSE_POINT,
     FILE_SYNCHRONOUS_IO_NONALERT,
 };
 use windows_sys::Win32::Foundation::{
     CloseHandle, GetLastError, RtlNtStatusToDosError, ERROR_ACCESS_DENIED,
     ERROR_FILENAME_EXCED_RANGE, ERROR_FILE_NOT_FOUND, ERROR_NO_MORE_FILES, ERROR_PATH_NOT_FOUND,
     ERROR_SHARING_VIOLATION, HANDLE, INVALID_HANDLE_VALUE, LUID, OBJ_CASE_INSENSITIVE,
-    UNICODE_STRING,
+    STATUS_BUFFER_OVERFLOW, UNICODE_STRING,
 };
 use windows_sys::Win32::Security::Authorization::{
     ConvertSecurityDescriptorToStringSecurityDescriptorW, ConvertSidToStringSidW,
@@ -63,16 +64,17 @@ pub struct ClosedTree {
     pub links: u64,
 }
 
-/// 閉じるフォルダの種類。状態の置き場の外は、サーバが書ける設定の値だけを根拠にせず、フォルダそのものが
-/// この製品の置き場の形をしているときだけ閉じる。
+/// 閉じるフォルダの種類。状態の置き場の外は、渡された場所だけを根拠にせず、フォルダそのものがこの製品の置き場の
+/// 形をしているときだけ閉じる。
 #[derive(Clone, Copy)]
 #[allow(missing_debug_implementations)] // 判定の関数を持つ
 pub enum Place<'a> {
     /// 状態の置き場の中（ほかの利用者は書けない）。
     State,
-    /// バックアップの組の置き場。持ち主が管理者・SYSTEM・サービスで、権限が今の形か、前の版が作った形
-    /// （サービスの書きと、1 人の読みだけ）のときだけ閉じる。`reader` があれば、その 1 人はその利用者に限る。
-    Sets { reader: Option<&'a str> },
+    /// バックアップの組の置き場。持ち主が管理者・SYSTEM・サービスで、受け継がず、サービスの書きが付き、ほかの項目が
+    /// 管理者・SYSTEM・1 人ずつの利用者だけのときに閉じる（前の版が作った形と、エクスプローラーの「続行」が
+    /// 開いた利用者の項目を足した形を含む）。広い群の項目があれば閉じない。
+    Sets,
     /// 設定で移した置き場。サービスに書きの権限が付けてあり、中が全部 `layout` のとおりの名前（根からの名前の並び・
     /// フォルダか）で、持ち主が管理者・SYSTEM・サービスか `people`（手で移した本人）で、ファイルが 1 つ以上ある
     /// ときだけ閉じる。
@@ -80,6 +82,16 @@ pub enum Place<'a> {
         people: &'a [String],
         layout: &'a dyn Fn(&[String], bool) -> bool,
     },
+}
+
+impl ClosedTree {
+    fn count(&mut self, changed: bool) {
+        if changed {
+            self.changed += 1;
+        } else {
+            self.kept += 1;
+        }
+    }
 }
 
 struct Handle(HANDLE);
@@ -476,10 +488,29 @@ struct Child {
     parts: Vec<String>,
 }
 
+/// 動いている DB が消している途中のファイルは、少しの間だけ断られる。待ってやり直す回数は、1 本の木で合わせて数える
+/// （1 つずつ数えると、替える権限の無い置き場で待ち続ける）。
+struct Waits(u32);
+
+impl Waits {
+    fn again(&mut self) -> bool {
+        if self.0 == 0 {
+            return false;
+        }
+        self.0 -= 1;
+        std::thread::sleep(Duration::from_millis(100));
+        true
+    }
+}
+
+const WAITS: u32 = 50;
+
 impl Child {
-    /// 無くなっていれば `None`。動いている DB が消している途中のファイルは、少しの間だけ断られるので待ってやり直す。
-    fn open(&self) -> Result<Option<(Handle, BY_HANDLE_FILE_INFORMATION)>, String> {
-        let mut tries = 0;
+    /// 無くなっていれば `None`。
+    fn open(
+        &self,
+        waits: &mut Waits,
+    ) -> Result<Option<(Handle, BY_HANDLE_FILE_INFORMATION)>, String> {
         loop {
             match open_in(&self.parent, &self.name, LOOK, false) {
                 Ok(handle) => {
@@ -487,10 +518,7 @@ impl Child {
                     return Ok(Some((handle, information)));
                 }
                 Err(ERROR_FILE_NOT_FOUND | ERROR_PATH_NOT_FOUND) => return Ok(None),
-                Err(ERROR_ACCESS_DENIED | ERROR_SHARING_VIOLATION) if tries < 20 => {
-                    tries += 1;
-                    std::thread::sleep(Duration::from_millis(100));
-                }
+                Err(ERROR_ACCESS_DENIED | ERROR_SHARING_VIOLATION) if waits.again() => {}
                 Err(code) => {
                     return Err(format!(
                         "開けない: {}（Windows error {code}）",
@@ -582,26 +610,30 @@ fn closed_root(sddl: &str, service_sid: &str) -> Result<bool, String> {
     }
 }
 
-/// 組の置き場の根が、今の形か、前の版が作った形か。
-fn sets_form(sddl: &str, service_sid: &str, reader: Option<&str>) -> Result<bool, String> {
-    if closed_root(sddl, service_sid)? {
-        return Ok(true);
-    }
+/// 組の置き場の根が、この製品が作った形か（`Place::Sets`）。
+fn sets_form(sddl: &str, service_sid: &str) -> bool {
     let Some((true, entries)) = dacl_parts(sddl) else {
-        return Ok(false);
+        return false;
     };
     let writes = format!("(A;OICI;0x{MODIFY:x};;;{service_sid})");
-    if let Some(reader) = reader {
-        return same_root(entries, &format!("D:P{writes}(A;OICI;0x1200a9;;;{reader})"));
-    }
-    let found = sorted_entries(entries);
-    Ok(found.len() == 2
-        && found.contains(&writes.as_str())
-        && found.iter().any(|entry| {
-            entry
-                .strip_prefix("(A;OICI;0x1200a9;;;")
-                .is_some_and(|who| who == "LA)" || who.starts_with("S-1-5-21-"))
-        }))
+    let entries = sorted_entries(entries);
+    entries.contains(&writes.as_str())
+        && entries.iter().all(|entry| {
+            let fields: Vec<_> = entry.trim_matches(['(', ')']).split(';').collect();
+            matches!(fields[..], ["A", _, _, "", "", who]
+                if who == service_sid || matches!(who, "BA" | "SY") || one_person(who))
+        })
+}
+
+/// 1 人の利用者か（`LA` は組み込みの管理者。決まった群の番号は 1000 より小さい）。
+fn one_person(who: &str) -> bool {
+    who == "LA"
+        || who.starts_with("S-1-5-21-")
+            && who
+                .rsplit('-')
+                .next()
+                .and_then(|last| last.parse::<u32>().ok())
+                .is_some_and(|last| last >= 1000)
 }
 
 /// 移した置き場の中が、全部この製品の置いた物か。替える前に、開いた根から読むだけで見る。
@@ -612,9 +644,10 @@ fn check_moved(
     layout: &dyn Fn(&[String], bool) -> bool,
 ) -> Result<u64, String> {
     let mut files = 0u64;
+    let mut waits = Waits(WAITS);
     let mut waiting = children(root, path, &[])?;
     while let Some(child) = waiting.pop() {
-        let Some((handle, information)) = child.open()? else {
+        let Some((handle, information)) = child.open(&mut waits)? else {
             continue;
         };
         let directory = is_directory(&information);
@@ -656,8 +689,8 @@ fn check_root(
     }
     match place {
         Place::State => Ok(()),
-        Place::Sets { reader } => {
-            if sets_form(&sddl, service_sid, reader)? {
+        Place::Sets => {
+            if sets_form(&sddl, service_sid) {
                 Ok(())
             } else {
                 Err("この製品が作った置き場の権限と違います".into())
@@ -699,12 +732,97 @@ pub fn close_directory_tree(
     close_from(&handle, root, service_sid, &mut |_| ())
 }
 
-/// 別の名前もあるファイル。組は、変わらない原本を前の組と同じ中身のまま別の名前で指すので、名前の全部が根の中に
-/// あれば閉じる。根の外にも名前があれば、その場所の権限まで替わるので触らない。
-struct Shared {
-    first: Child,
-    names: u64,
-    seen: u64,
+/// 開いたファイルの名前が全部、閉じたフォルダ（`directories`）の中にあるか。名前は開いた物から引く（数えた名前の数で
+/// 決めると、数える間に名前が替わったときに外れる）。引けなければ、外にもあるとみなす。
+fn named_only_inside(handle: &Handle, directories: &HashSet<u64>) -> bool {
+    let mut buffer = vec![0u64; 512];
+    loop {
+        let size = buffer.len() * 8;
+        let mut status_block = IO_STATUS_BLOCK::default();
+        // SAFETY: 8 バイトにそろえた、渡した長さの中にだけ書かれる。
+        let status = unsafe {
+            NtQueryInformationFile(
+                handle.0,
+                &raw mut status_block,
+                buffer.as_mut_ptr().cast(),
+                size as u32,
+                FileHardLinkInformation,
+            )
+        };
+        if status == STATUS_BUFFER_OVERFLOW && size < 1 << 20 {
+            buffer.resize(buffer.len() * 4, 0);
+            continue;
+        }
+        if status < 0 {
+            return false;
+        }
+        // SAFETY: OS が書いた頭。長さは上で足りている。
+        let count = unsafe { (*buffer.as_ptr().cast::<FILE_LINKS_INFORMATION>()).EntriesReturned };
+        let mut offset = core::mem::offset_of!(FILE_LINKS_INFORMATION, Entry);
+        for _ in 0..count {
+            // SAFETY: OS が書いた項目の並びを、項目が示す次の位置だけで読む。項目は 8 バイトにそろえて並ぶ。
+            let entry = unsafe {
+                &*buffer
+                    .as_ptr()
+                    .add(offset / 8)
+                    .cast::<FILE_LINK_ENTRY_INFORMATION>()
+            };
+            if !directories.contains(&(entry.ParentFileId as u64)) {
+                return false;
+            }
+            offset += entry.NextEntryOffset as usize;
+        }
+        return count > 0;
+    }
+}
+
+/// 1 つの子を見た結果。
+enum Seen {
+    Gone,
+    /// 別の名前もあるファイル。中のフォルダを全部見た後で決める。
+    Shared(u64),
+    Closed {
+        changed: bool,
+        link: bool,
+        /// フォルダなら、その番号と中の物。
+        inside: Option<(u64, Vec<Child>)>,
+    },
+}
+
+/// 動いている DB が途中で消した物は、開き直して無いことを見てから飛ばす。
+fn close_child(child: &Child, service_sid: &str, waits: &mut Waits) -> Result<Seen, String> {
+    loop {
+        let Some((handle, information)) = child.open(waits)? else {
+            return Ok(Seen::Gone);
+        };
+        let directory = is_directory(&information);
+        let link = is_link(&information);
+        if !directory && information.nNumberOfLinks > 1 {
+            return Ok(Seen::Shared(file_id(&information)));
+        }
+        let kind = if directory {
+            Kind::Directory
+        } else {
+            Kind::File
+        };
+        let closed = close_one(&handle, &child.path, kind, service_sid).and_then(|changed| {
+            let inside = if directory && !link {
+                let found = children(&Rc::new(handle), &child.path, &child.parts)?;
+                Some((file_id(&information), found))
+            } else {
+                None
+            };
+            Ok(Seen::Closed {
+                changed,
+                link,
+                inside,
+            })
+        });
+        match closed {
+            Err(_) if waits.again() => {}
+            closed => return closed,
+        }
+    }
 }
 
 /// 開いた根から下を閉じる。`listed` は、フォルダを替えて中の名前を読んだ後・中を開く前に呼ぶ（試験の差し込み）。
@@ -717,89 +835,59 @@ fn close_from(
 ) -> Result<ClosedTree, String> {
     let mut result = ClosedTree::default();
     let mut failures: Vec<String> = Vec::new();
-    let mut shared: HashMap<(u32, u32, u32), Shared> = HashMap::new();
-    let mut count = |closed: Result<bool, String>, failures: &mut Vec<String>| match closed {
-        Ok(true) => result.changed += 1,
-        Ok(false) => result.kept += 1,
-        Err(error) => failures.push(error),
-    };
+    let mut waits = Waits(WAITS);
     // 根を先に替える。後に回すと、中を替える間に出来る物が前の形を受け継いで残る
-    count(
-        Ok(close_one(root, path, Kind::Root, service_sid)?),
-        &mut failures,
-    );
-    let (mut linked, mut links) = (0, 0);
+    result.count(close_one(root, path, Kind::Root, service_sid)?);
+    // 組は、変わらない原本を前の組と同じ中身のまま別の名前で指すので、名前の全部が中にあれば閉じる
+    let mut directories = HashSet::from([file_id(&information(root, path)?)]);
+    let mut shared: HashMap<u64, Child> = HashMap::new();
     // フォルダを替えた後に中を並べるので、この後に出来る物は初めから新しい形を受け継ぐ
     let mut waiting = children(root, path, &[])?;
     listed(path);
     while let Some(child) = waiting.pop() {
-        let (handle, information) = match child.open() {
-            Ok(Some(opened)) => opened,
-            Ok(None) => continue,
-            Err(error) => {
-                failures.push(error);
-                continue;
+        match close_child(&child, service_sid, &mut waits) {
+            Ok(Seen::Gone) => {}
+            Ok(Seen::Shared(id)) => {
+                shared.entry(id).or_insert(child);
             }
-        };
-        let directory = is_directory(&information);
-        let link = is_link(&information);
-        if !directory && information.nNumberOfLinks > 1 {
-            shared
-                .entry(file_id(&information))
-                .or_insert(Shared {
-                    first: child,
-                    names: u64::from(information.nNumberOfLinks),
-                    seen: 0,
-                })
-                .seen += 1;
-            continue;
-        }
-        links += u64::from(link);
-        let kind = if directory {
-            Kind::Directory
-        } else {
-            Kind::File
-        };
-        count(
-            close_one(&handle, &child.path, kind, service_sid),
-            &mut failures,
-        );
-        if directory && !link {
-            match children(&Rc::new(handle), &child.path, &child.parts) {
-                Ok(found) => waiting.extend(found),
-                Err(error) => failures.push(error),
+            Ok(Seen::Closed {
+                changed,
+                link,
+                inside,
+            }) => {
+                result.count(changed);
+                result.links += u64::from(link);
+                if let Some((id, found)) = inside {
+                    directories.insert(id);
+                    waiting.extend(found);
+                    listed(&child.path);
+                }
             }
-            listed(&child.path);
+            Err(error) => failures.push(error),
         }
     }
-    for (id, file) in shared {
-        if file.seen < file.names {
-            linked += file.seen;
-            continue;
-        }
-        match file.first.open() {
-            Ok(Some((handle, information))) if file_id(&information) == id => count(
-                close_one(&handle, &file.first.path, Kind::File, service_sid),
-                &mut failures,
-            ),
-            Ok(_) => {}
+    for child in shared.into_values() {
+        match child.open(&mut waits) {
+            Ok(Some((handle, _))) if named_only_inside(&handle, &directories) => {
+                match close_one(&handle, &child.path, Kind::File, service_sid) {
+                    Ok(changed) => result.count(changed),
+                    Err(error) => failures.push(error),
+                }
+            }
+            Ok(Some(_)) => result.linked += 1,
+            Ok(None) => {}
             Err(error) => failures.push(error),
         }
     }
     if let Some(first) = failures.first() {
         return Err(format!("{} 個を替えられない。{first}", failures.len()));
     }
-    result.linked = linked;
-    result.links = links;
     Ok(result)
 }
 
-fn file_id(information: &BY_HANDLE_FILE_INFORMATION) -> (u32, u32, u32) {
-    (
-        information.dwVolumeSerialNumber,
-        information.nFileIndexHigh,
-        information.nFileIndexLow,
-    )
+/// 同じドライブの中での、ファイルとフォルダの番号。
+fn file_id(information: &BY_HANDLE_FILE_INFORMATION) -> u64 {
+    u64::from(information.nFileIndexHigh) << 32 | u64::from(information.nFileIndexLow)
 }
 
 #[cfg(test)]
@@ -965,8 +1053,12 @@ mod tests {
         PathBuf::from(text.to_str().unwrap().trim_start_matches(r"\\?\"))
     }
 
-    fn older(path: &Path, reader: &str) {
-        icacls(path, &["/setowner", "*S-1-5-32-544"]);
+    /// 前の版が作った形: 受け継がず、サービスの書きと `reader` の読みだけ。
+    fn older(path: &Path, owner: &str, reader: &str) {
+        fs::create_dir_all(path).unwrap();
+        fs::write(path.join("place.json"), b"x").unwrap();
+        // 持ち主は先に替える（下の形にした後では、替える権限が無い）
+        icacls(path, &["/setowner", &format!("*{owner}"), "/T"]);
         icacls(
             path,
             &[
@@ -980,41 +1072,48 @@ mod tests {
 
     #[test]
     fn h627_closes_a_backup_place_only_in_the_form_this_product_made() {
+        const ADMINS: &str = "S-1-5-32-544";
         let folder = temporary("sets");
         let base = real(folder.path());
         let me = me();
-        let sets = base.join("keep").join("sets");
-        fs::create_dir_all(&sets).unwrap();
-        fs::write(sets.join("place.json"), b"x").unwrap();
-        let place = Place::Sets { reader: Some(&me) };
-        let refused = |path: &Path, place: Place<'_>| {
-            let before = read_directory_security(&sets).unwrap();
-            assert!(close_directory_tree(path, SERVICE, place).is_err());
-            assert_eq!(read_directory_security(&sets).unwrap(), before);
+        let refused = |path: &Path, target: &Path| {
+            let before = read_directory_security(target).unwrap();
+            assert!(close_directory_tree(path, SERVICE, Place::Sets).is_err());
+            assert_eq!(read_directory_security(target).unwrap(), before);
         };
-        // 受け継いだだけの権限、別の 1 人の読み、信じる一覧に無い持ち主（LOCAL SERVICE）
-        icacls(&sets, &["/setowner", "*S-1-5-32-544"]);
-        refused(&sets, place);
-        older(&sets, "S-1-1-0");
-        refused(&sets, place);
-        refused(&sets, Place::Sets { reader: None });
-        icacls(&sets, &["/reset"]);
-        older(&sets, &me);
-        icacls(&sets, &["/setowner", "*S-1-5-19"]);
-        refused(&sets, place);
-        icacls(&sets, &["/setowner", "*S-1-5-32-544"]);
+        // 受け継いだだけの権限・広い群の読み・信じる一覧に無い持ち主（LOCAL SERVICE）
+        let inherited = base.join("inherited");
+        fs::create_dir(&inherited).unwrap();
+        icacls(&inherited, &["/setowner", &format!("*{ADMINS}")]);
+        refused(&inherited, &inherited);
+        for group in ["S-1-1-0", "S-1-5-11", "S-1-5-32-545"] {
+            let wide = base.join(group);
+            older(&wide, ADMINS, group);
+            refused(&wide, &wide);
+        }
+        let foreign = base.join("foreign");
+        older(&foreign, "S-1-5-19", &me);
+        refused(&foreign, &foreign);
         // 親がリンクの道から来たら、行き先を閉じない
+        let sets = base.join("keep").join("sets");
+        older(&sets, ADMINS, &me);
         junction(&base.join("link"), &base.join("keep"));
-        refused(&base.join("link").join("sets"), place);
+        refused(&base.join("link").join("sets"), &sets);
 
-        close_directory_tree(&sets, SERVICE, place).unwrap();
+        close_directory_tree(&sets, SERVICE, Place::Sets).unwrap();
         assert_closed(&sets, true, "OICI");
         assert_closed(&sets.join("place.json"), false, "ID");
 
         // 根だけ閉じて止まった跡でも、中まで見る
         icacls(&sets.join("place.json"), &["/grant", &format!("*{me}:R")]);
-        let again = close_directory_tree(&sets, SERVICE, place).unwrap();
+        let again = close_directory_tree(&sets, SERVICE, Place::Sets).unwrap();
         assert_eq!(again.changed, 1, "{again:?}");
+        assert_closed(&sets.join("place.json"), false, "ID");
+
+        // エクスプローラーの「続行」が、開いた利用者の項目を足した形
+        icacls(&sets, &["/grant", &format!("*{me}:(OI)(CI)RX")]);
+        close_directory_tree(&sets, SERVICE, Place::Sets).unwrap();
+        assert_closed(&sets, true, "OICI");
         assert_closed(&sets.join("place.json"), false, "ID");
     }
 
@@ -1128,6 +1227,23 @@ mod tests {
         assert_eq!(closed.linked, 0, "{closed:?}");
         assert_closed(&first, false, "ID");
         assert_closed(&second, false, "ID");
+        // 中に 2 つ、外に 1 つの名前がある物は替えない
+        let inner = [
+            root.join("one").join("b.jpg"),
+            root.join("two").join("b.jpg"),
+        ];
+        let outer = folder.path().join("b.jpg");
+        fs::write(&outer, b"x").unwrap();
+        for name in &inner {
+            fs::hard_link(&outer, name).unwrap();
+        }
+        let before = read_directory_security(&outer).unwrap();
+        let closed = close_directory_tree(&root, SERVICE, Place::State).unwrap();
+        assert_eq!(closed.linked, 1, "{closed:?}");
+        assert_eq!(read_directory_security(&outer).unwrap(), before);
+        fs::remove_file(&outer).unwrap();
+        close_directory_tree(&root, SERVICE, Place::State).unwrap();
+        assert_closed(&inner[0], false, "ID");
         assert_eq!(
             close_directory_tree(&root, SERVICE, Place::State)
                 .unwrap()

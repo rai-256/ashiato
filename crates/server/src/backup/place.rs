@@ -355,15 +355,10 @@ fn prepare_place(
         .is_none();
     classify_contents(empty, sets.join(MARK).is_file())?;
     let (default_acl, mut chosen_acl) = acl_values(sets, default_sets)?;
-    let older = older_place_service(&default_acl, &chosen_acl);
-    let service = older.or_else(|| {
-        same_acl(&default_acl, &chosen_acl)
-            .then(|| acl_subject(&default_acl, SERVICE_MASK))
-            .flatten()
-    });
-    if let Some(service) = service.filter(|_| !create) {
+    if !create {
         // 前からある置き場は、使う前に毎回中まで閉じる（issue #627）。途中で止まると根だけが閉じた形で残るので、
-        // 根の形では判断しない。もう閉じた物には書かない
+        // 根の形では判断しない。もう閉じた物には書かない。前の版が作った形も、ここで今の形になる
+        let service = acl_subject(&default_acl, SERVICE_MASK).ok_or("permissions")?;
         close_existing_place(sets, service)?;
         chosen_acl = acl_values(sets, default_sets)?.1;
     }
@@ -377,20 +372,7 @@ fn prepare_place(
     Ok((id, old_mark))
 }
 
-/// 前の版が作った置き場の形（受け継がず、サービスの書きと、1 人の利用者の読みだけ）なら、サービスの SID。
-pub(crate) fn older_place_service<'a>(default_sddl: &'a str, chosen_sddl: &str) -> Option<&'a str> {
-    let service = acl_subject(default_sddl, SERVICE_MASK)?;
-    let (protected, entries) = acl_entries(chosen_sddl)?;
-    let one_reader = entries.iter().any(|entry| {
-        entry
-            .strip_prefix("A;OICI;0x1200a9;;;")
-            .is_some_and(|who| who == "LA" || who.starts_with("S-1-5-21-"))
-    });
-    let service_writes = entries.contains(&format!("A;OICI;0x{SERVICE_MASK:x};;;{service}"));
-    (protected && entries.len() == 2 && one_reader && service_writes).then_some(service)
-}
-
-/// 替える物が残っていて、その持ち主がサーバのサービスでなければ断る（インストーラの走らせ直しで閉じる）。
+/// 替える物が残っていて、その持ち主がサーバのサービスでなければ断る（インストーラの `close-folder` で閉じる）。
 /// 組の外と中身を分け合うファイルと、別の場所を指すリンクがあっても断る。
 fn close_existing_place(sets: &Path, service: &str) -> Result<(), &'static str> {
     #[cfg(ashiato_test_build)]
@@ -399,7 +381,7 @@ fn close_existing_place(sets: &Path, service: &str) -> Result<(), &'static str> 
     }
     #[cfg(windows)]
     {
-        let place = ashiato_winsvc::Place::Sets { reader: None };
+        let place = ashiato_winsvc::Place::Sets;
         match ashiato_winsvc::close_directory_tree(sets, service, place) {
             Ok(closed) if closed.linked == 0 && closed.links == 0 => Ok(()),
             _ => Err("permissions"),

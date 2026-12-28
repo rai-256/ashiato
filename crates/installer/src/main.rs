@@ -876,10 +876,10 @@ fn ensure_backup_sets(layout: &layout::Layout, trace: bool) -> Result<(), String
 enum Place<'a> {
     /// 状態の置き場の中。
     State,
-    /// 状態の置き場の外の、組の置き場。前の版の形なら、読めるのはこの利用者だけのはず（`None` は問わない）。
-    Sets(Option<&'a str>),
-    /// 設定で移した先。手で移した本人の持ち物でもよいが、中は全部サーバの置く名前であること。
-    Moved(&'a [String], backup_dir::ContentLayout),
+    /// 状態の置き場の外の、組の置き場。
+    Sets,
+    /// 手で移した原本か書庫の写し。手で移した本人の持ち物でもよいが、中は全部サーバの置く名前であること。
+    Moved(&'a [String]),
 }
 
 /// 中身が入るフォルダを、中の既存のファイルと持ち主まで閉じる（issue #627）。もう閉じた物には書かないので、
@@ -894,8 +894,11 @@ fn close_content_directory(
     let started = Instant::now();
     let place = match &place {
         Place::State => ashiato_winsvc::Place::State,
-        Place::Sets(reader) => ashiato_winsvc::Place::Sets { reader: *reader },
-        Place::Moved(people, layout) => ashiato_winsvc::Place::Moved { people, layout },
+        Place::Sets => ashiato_winsvc::Place::Sets,
+        Place::Moved(people) => ashiato_winsvc::Place::Moved {
+            people,
+            layout: &backup_dir::moved_layout,
+        },
     };
     let closed = ashiato_winsvc::close_directory_tree(
         Path::new(path),
@@ -940,70 +943,36 @@ fn close_content_directory(
     Ok(())
 }
 
-/// 状態の置き場の中の、中身が入るフォルダを全部閉じる。無いものは閉じた形で先に作る。
-fn close_state_directories(layout: &layout::Layout, trace: bool) -> Result<(), String> {
+/// 状態の置き場の中の、中身が入るフォルダを全部閉じる（issue #627）。無いものは閉じた形で先に作る。1 つを閉じきれなくても
+/// 残りは閉じ、最後に失敗を返す。状態の置き場の外は、本人が `close-folder` を打ったときだけ閉じる。
+fn close_content(layout: &layout::Layout, trace: bool) -> Result<(), String> {
+    let mut failures = Vec::new();
     for (path, service) in commands::content_directories(layout) {
-        if !present(Path::new(&path)) {
+        let missing = !present(Path::new(&path));
+        let created = if missing {
             run(
                 &commands::create_content_directory_command(&path, service),
                 trace,
-            )?;
-        }
-        close_content_directory(&path, service, Place::State, trace)?;
+            )
+        } else {
+            Ok(())
+        };
+        failures.extend(
+            created
+                .and_then(|()| close_content_directory(&path, service, Place::State, trace))
+                .err(),
+        );
         // 手で復元したときに退けた、前の中身
         let before = format!("{path}.before-restore");
         if present(Path::new(&before)) {
-            close_content_directory(&before, service, Place::State, trace)?;
+            failures.extend(close_content_directory(&before, service, Place::State, trace).err());
         }
         test_crash_at("content-closing");
     }
-    Ok(())
-}
-
-/// 状態の置き場の外の、中身が入るフォルダ（選んでいる組の置き場・画面で前に選んだ組の置き場・設定で移した原本と
-/// 書庫の写し）を閉じる。場所は設定とサーバの控えから読むが、閉じてよいかはフォルダそのものを見て決め、言い切れない
-/// ときは替えずに知らせる。繋がっていないドライブや、閉じられない場所で、インストールは止めない。
-fn close_chosen_directories(layout: &layout::Layout, settings: &serde_json::Value, trace: bool) {
-    let controls = Path::new(layout.backup_sets_dir).with_file_name(
-        if layout.backup_sets_dir.ends_with("-dev") {
-            "controls-dev.json"
-        } else {
-            "controls.json"
-        },
-    );
-    let controls = fs::read(controls)
-        .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_default();
-    let owner = settings["ASHIATO_OWNER_SID"].as_str();
-    let people: Vec<String> = owner
-        .map(str::to_owned)
-        .into_iter()
-        .chain(current_user_sid().ok())
-        .collect();
-    let sets = backup_dir::outside_sets(layout, settings, &controls)
-        .into_iter()
-        .map(|(path, chosen)| ("バックアップの置き場", path, Place::Sets(owner), chosen));
-    let sources = backup_dir::moved_sources(layout, settings)
-        .into_iter()
-        .map(|(what, path, content)| (what, path, Place::Moved(&people, content), true));
-    for (what, path, place, in_use) in sets.chain(sources) {
-        let closed = if present(Path::new(&path)) {
-            close_content_directory(&path, layout.server_service, place, trace)
-        } else if in_use || !present(Path::new(&format!(r"{}\", &path[..2]))) {
-            Err("見つかりません。外したドライブなら、つないでからインストーラを走らせ直してください".into())
-        } else {
-            // 前に選んでいた置き場で、もう消してある
-            Ok(())
-        };
-        if let Err(error) = closed {
-            terminal_line(
-                &format!(
-                    "{what} {path} は、普段の権限で開けない形にできませんでした（{error}）。手順: docs/storage.md"
-                ),
-                true,
-            );
-        }
+    if failures.is_empty() {
+        Ok(())
+    } else {
+        Err(failures.join("; "))
     }
 }
 
@@ -1017,12 +986,55 @@ fn close_content_or_warn(layout: &layout::Layout, trace: bool) {
     }
 }
 
-/// 中身が入るフォルダを、状態の置き場の中も外も閉じる。
-fn close_content(layout: &layout::Layout, trace: bool) -> Result<(), String> {
-    close_state_directories(layout, trace)?;
-    if let Some(settings) = read_settings_unprivileged(&commands::settings_path(layout)) {
-        close_chosen_directories(layout, &settings, trace);
+/// 状態の置き場の外の置き場を、本人が閉じる命令と一緒に示す。場所には触らない。
+fn show_outside_places(layout: &layout::Layout) {
+    let Some(settings) = read_settings_unprivileged(&commands::settings_path(layout)) else {
+        return;
+    };
+    let name = if layout.backup_sets_dir.ends_with("-dev") {
+        "controls-dev.json"
+    } else {
+        "controls.json"
+    };
+    let controls = match fs::read(Path::new(layout.backup_sets_dir).with_file_name(name)) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|error| error.to_string()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(serde_json::Value::Null),
+        Err(error) => Err(error.to_string()),
+    };
+    if let Some(notice) = backup_dir::outside_notice(layout, &settings, controls) {
+        terminal_line(&notice, false);
     }
+}
+
+/// 本人が場所を見て打つ、状態の置き場の外の置き場を閉じる口（issue #627）。設定は変えず、組も原本も動かさない。
+/// 場所の形とドライブの種類を、触る前に見る。フォルダの側の確かめは `close_directory_tree` が同じ開いた物で行う。
+fn close_folder(layout: &layout::Layout, target: &str, trace: bool) -> Result<(), String> {
+    let path = backup_dir::drive_path(target)?;
+    let drive_type = match test_hook!("DRIVE_TYPE") {
+        Some(value) => value,
+        None => read_output(&backup_dir::drive_type_command(&path))?,
+    };
+    backup_dir::check_drive_type(&drive_type)?;
+    let settings = read_settings_unprivileged(&commands::settings_path(layout));
+    let people: Vec<String> = settings
+        .as_ref()
+        .and_then(|settings| settings["ASHIATO_OWNER_SID"].as_str())
+        .map(str::to_owned)
+        .into_iter()
+        .chain(current_user_sid().ok())
+        .collect();
+    let place = if backup_dir::is_sets_path(layout, &path) {
+        Place::Sets
+    } else {
+        Place::Moved(&people)
+    };
+    close_content_directory(&path, layout.server_service, place, trace).map_err(|error| {
+        format!("{path} を閉じられませんでした（{error}）。手順: docs/install.md")
+    })?;
+    terminal_line(
+        &format!("閉じました: {path}（普段の権限では開けません。中の物は動かしていません）"),
+        false,
+    );
     Ok(())
 }
 
@@ -3436,7 +3448,10 @@ fn install(
     }
 
     // この回に出来たファイルも閉じる。閉じきれなくてもサーバは起こし、最後に失敗を返す
-    let closed = close_content(layout, trace);
+    let closed = close_content(layout, trace).and_then(|()| match test_hook!("CLOSE_FAIL") {
+        Some(reason) => Err(reason),
+        None => Ok(()),
+    });
 
     // (9) 取り込み待ちとダウンロードの権限
     fs::create_dir_all(commands::inbox_dir(profile))
@@ -3812,8 +3827,10 @@ fn prepare_backup_place(
     let read_back = (|| {
         let default = read_output(&backup_dir::describe_acl_command(layout.backup_sets_dir))?;
         if !created.contains(&path) {
+            // 前から在った組と印も、使う前に中まで閉じる。この製品が作った形でなければ何も替えずに断る（issue #627）
+            close_content_directory(&path, layout.server_service, Place::Sets, trace)?;
             let existing = read_output(&backup_dir::describe_acl_command(&path))?;
-            backup_dir::check_existing_acl(layout, &default, &existing)?;
+            backup_dir::check_existing_acl(&default, &existing)?;
         }
         read_output(&backup_dir::sets_acl_command(layout, &path, creator))?;
         let chosen = match test_hook!("BACKUP_ACL") {
@@ -3831,8 +3848,6 @@ fn prepare_backup_place(
         clean_up_backup_place(&cleanup);
         return Err(format!("{}: {path}（{reason}）", backup_dir::ACL_REFUSED));
     }
-    // 前から在った組と印も、中まで閉じる（issue #627）
-    close_content_directory(&path, layout.server_service, Place::Sets(None), trace)?;
     if trace {
         terminal_line("result=ok backup-dir acl", false);
     }
@@ -3906,7 +3921,7 @@ fn select_backup_dir(
     let place = match &folder {
         Some(selected) => {
             // 比べる相手（既定の置き場）が無ければ作り、今の形に閉じる
-            close_state_directories(layout, trace)?;
+            close_content(layout, trace)?;
             ensure_backup_sets(layout, trace)?;
             Some(prepare_backup_place(layout, selected, invoking, trace)?)
         }
@@ -4463,6 +4478,10 @@ fn elevation_script_for(
             executable,
             refs.get(1).copied().unwrap_or_default(),
         ),
+        "close-folder" => commands::close_folder_elevation_command(
+            executable,
+            refs.get(1).copied().unwrap_or_default(),
+        ),
         "last-received" => commands::elevation_script(executable, &["last-received", "--elevated"]),
         _ => commands::uninstall_elevation_command(executable),
     }
@@ -4553,7 +4572,9 @@ fn run_command(command: &str, refs: &[&str]) -> Result<(), String> {
         return Ok(());
     }
     match command {
-        "repair" => repair(&selected, &profile, &downloads, trace),
+        "repair" => {
+            repair(&selected, &profile, &downloads, trace).map(|()| show_outside_places(&selected))
+        }
         // 印が無ければ何も替えない（ACL にも触らない）。あれば退避を読み・消すので一時の書きを足す
         "rollback" if !update_stage_path(&selected).exists() => rollback(&selected, trace),
         "rollback" => with_temporary_write(&selected, trace, || rollback(&selected, trace)),
@@ -4569,7 +4590,9 @@ fn run_command(command: &str, refs: &[&str]) -> Result<(), String> {
             trace,
             true,
             "install",
-        ),
+        )
+        .map(|()| show_outside_places(&selected)),
+        "close-folder" => close_folder(&selected, refs.get(1).copied().unwrap_or_default(), trace),
         "password" => password(&selected, trace),
         "uninstall" => uninstall(&selected, trace),
         "backup-dir" => select_backup_dir(

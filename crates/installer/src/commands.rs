@@ -454,6 +454,10 @@ pub fn backup_dir_elevation_command(executable: &str, target: &str) -> String {
     elevation_script(executable, &["backup-dir", target, "--elevated"])
 }
 
+pub fn close_folder_elevation_command(executable: &str, folder: &str) -> String {
+    elevation_script(executable, &["close-folder", folder, "--elevated"])
+}
+
 pub fn update_check_elevation_command(executable: &str, enabled: bool) -> String {
     elevation_script(
         executable,
@@ -1329,6 +1333,7 @@ pub fn parse_args(args: &[&str]) -> Result<String, String> {
             | "update-check"
             | "rollback"
             | "backup-dir"
+            | "close-folder"
             | "offsite-key"
             | "offsite-dest"
             | "offsite-repo"
@@ -1349,6 +1354,12 @@ pub fn parse_args(args: &[&str]) -> Result<String, String> {
         match args.get(index) {
             Some(target) if !target.starts_with('-') => index += 1,
             _ => return Err("backup-dir はフォルダか default を指定してください".into()),
+        }
+    }
+    if command == "close-folder" {
+        match args.get(index) {
+            Some(folder) if !folder.starts_with('-') => index += 1,
+            _ => return Err("close-folder は閉じるフォルダを指定してください".into()),
         }
     }
     if command == "offsite-key" {

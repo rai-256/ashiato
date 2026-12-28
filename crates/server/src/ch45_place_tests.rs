@@ -2,8 +2,8 @@ use std::path::Path;
 use tower::ServiceExt as _;
 
 use super::backup::place::{
-    classify_contents, format_drive, is_drive_value, older_place_service, place_sddl,
-    retained_after_prune, same_acl, select_place,
+    classify_contents, format_drive, is_drive_value, place_sddl, retained_after_prune, same_acl,
+    select_place,
 };
 
 #[tokio::test]
@@ -376,27 +376,4 @@ fn ch45_place_sddl_copies_the_default_entries() {
     );
     assert!(same_acl(default, &place_sddl(default).unwrap_or_default()));
     assert_eq!(place_sddl("O:BAD:AI(A;OICI;0x1200a9;;;LA)"), None);
-}
-
-// issue #627: 前の版が作った置き場（本人の読みつき）は、使う前に閉じる相手と見分ける。広い群の読みは受けない
-#[test]
-fn h627_older_place_is_recognised_only_with_one_reader() {
-    let default = "O:BAD:AI(A;OICIID;0x1301bf;;;S-1-5-80-1-2)(A;OICIID;FA;;;BA)(A;OICIID;FA;;;SY)";
-    let older = |who: &str, flags: &str| {
-        format!("D:{flags}(A;OICI;0x1200a9;;;{who})(A;OICI;0x1301bf;;;S-1-5-80-1-2)")
-    };
-    for who in ["LA", "S-1-5-21-1-2-3-1001"] {
-        assert_eq!(
-            older_place_service(default, &older(who, "P")),
-            Some("S-1-5-80-1-2")
-        );
-    }
-    for who in ["AU", "BU", "WD"] {
-        assert_eq!(older_place_service(default, &older(who, "P")), None);
-    }
-    assert_eq!(older_place_service(default, &older("LA", "")), None);
-    assert_eq!(
-        older_place_service(default, &place_sddl(default).unwrap_or_default()),
-        None
-    );
 }

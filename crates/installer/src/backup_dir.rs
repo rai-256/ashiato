@@ -34,17 +34,8 @@ fn components(path: &str) -> Option<Vec<&str>> {
 /// 選ぼうとしたフォルダの形を確かめ（D37（仮））、区切りをそろえた場所を返す。
 /// ドライブの文字で始まる絶対の場所だけを受け、状態の置き場とプログラムの置き場の中は断る。
 pub fn check_folder(folder: &str, layout: &Layout) -> Result<String, String> {
-    let forward = folder.replace('/', "\\");
-    if forward.starts_with(r"\\") {
-        return Err(format!("ネットワークの場所は選べません: {folder}"));
-    }
-    let not_absolute =
-        || format!("ドライブの文字で始まる絶対の場所（例: E:\\keep）を指定してください: {folder}");
-    let bytes = forward.as_bytes();
-    if bytes.len() < 3 || !bytes[0].is_ascii_alphabetic() || &bytes[1..3] != br":\" {
-        return Err(not_absolute());
-    }
-    let parts = components(&forward).ok_or_else(not_absolute)?;
+    let path = drive_path(folder)?;
+    let parts = components(&path).unwrap_or_default();
     for (own, what) in [
         (layout.state_dir, "状態の置き場"),
         (layout.program_dir, "プログラムの置き場"),
@@ -59,6 +50,23 @@ pub fn check_folder(folder: &str, layout: &Layout) -> Result<String, String> {
             return Err(format!("{what}の中は選べません: {folder}"));
         }
     }
+    Ok(path)
+}
+
+/// ドライブの文字で始まる絶対の場所だけを受け、区切りをそろえて返す。場所には触らない（ネットワークの場所に、
+/// 管理者の権限で繋ぎに行かない）。
+pub fn drive_path(folder: &str) -> Result<String, String> {
+    let forward = folder.replace('/', "\\");
+    if forward.starts_with(r"\\") {
+        return Err(format!("ネットワークの場所は選べません: {folder}"));
+    }
+    let not_absolute =
+        || format!("ドライブの文字で始まる絶対の場所（例: E:\\keep）を指定してください: {folder}");
+    let bytes = forward.as_bytes();
+    if bytes.len() < 3 || !bytes[0].is_ascii_alphabetic() || &bytes[1..3] != br":\" {
+        return Err(not_absolute());
+    }
+    let parts = components(&forward).ok_or_else(not_absolute)?;
     Ok(if parts.len() == 1 {
         format!(r"{}\", parts[0])
     } else {
@@ -244,36 +252,12 @@ pub fn create_sets_command(layout: &Layout, path: &str) -> SetupCommand {
 
 /// 前からある組の置き場を使えるか（権限を書き換える前に見る）。このインストーラが作った置き場なら、既定の
 /// 置き場と同じ権限で受け継ぎも切れている。違う置き場には、ほかの利用者が物を置けた（code.md R21）。
-/// 前の版が作った形（サービスの書きと、1 人の読みだけ・受け継がない）も受ける。使う前に今の形へ閉じる（issue #627）。
-pub fn check_existing_acl(
-    layout: &Layout,
-    default_sddl: &str,
-    existing_sddl: &str,
-) -> Result<(), String> {
-    if same_acl(default_sddl, existing_sddl) || older_form(layout, existing_sddl) {
+/// 前の版が作った形は、この前に今の形へ閉じてある（issue #627）。
+pub fn check_existing_acl(default_sddl: &str, existing_sddl: &str) -> Result<(), String> {
+    if same_acl(default_sddl, existing_sddl) {
         Ok(())
     } else {
         Err("前からある組の置き場の権限が、既定の置き場と違う".into())
-    }
-}
-
-fn older_form(layout: &Layout, sddl: &str) -> bool {
-    let service = format!(
-        "A;OICI;0x1301bf;;;{}",
-        commands::service_sid(layout.server_service)
-    );
-    match dacl_entries(sddl) {
-        Some((true, entries)) => {
-            entries.len() == 2
-                && entries.contains(&service)
-                && entries.iter().any(|entry| {
-                    // 広い群（`AU`・`WD` など）でなく、1 人の利用者だけ
-                    entry
-                        .strip_prefix("A;OICI;0x1200a9;;;")
-                        .is_some_and(|who| who == "LA" || who.starts_with("S-1-5-21-"))
-                })
-        }
-        _ => false,
     }
 }
 
@@ -476,10 +460,17 @@ pub fn result_message(
     );
     let mut lines = vec![format!("バックアップの置き場: {new_place}")];
     match previous {
-        Some(folder) => lines.push(format!(
-            "前に選んでいた置き場: {}。前の置き場の組は消さず、サーバはもう触りません（片付けは docs/install.md）",
-            chosen_sets_dir(layout, folder)
-        )),
+        Some(folder) => {
+            let path = chosen_sets_dir(layout, folder);
+            lines.push(format!(
+                "前に選んでいた置き場: {path}。前の置き場の組は消さず、サーバはもう触りません（片付けは docs/install.md）"
+            ));
+            if let Some(command) = close_folder_line(layout, &path) {
+                lines.push(format!(
+                    "前の版で選んだ置き場をまだ閉じていなければ、1 回だけ打ってください: {command}"
+                ));
+            }
+        }
         None if selected.is_some() => lines.push(format!(
             "前の置き場: {default}（既定の置き場）。組は写さず、消しません。選んだ置き場に届かない回は、ここに取ります"
         )),
@@ -491,57 +482,94 @@ pub fn result_message(
     lines.join("\n")
 }
 
-/// 状態の置き場の外の、組の置き場（issue #627）: 選んでいる置き場と、サーバの控え（`controls`）にある、画面で前に
-/// 選んだ置き場。真偽は、選んでいる置き場か。控えはサーバが書ける値なので、閉じてよいかはフォルダの側でも確かめる。
-pub fn outside_sets(layout: &Layout, settings: &Value, controls: &Value) -> Vec<(String, bool)> {
-    let ending = chosen_sets_dir(layout, "").to_lowercase();
-    let mut found: Vec<(String, bool)> = previous_folder(settings)
-        .map(|folder| (chosen_sets_dir(layout, folder), true))
+/// 本人が管理者の PowerShell に貼る 1 行。場所は設定とサーバの控えから来る（サーバが書ける）ので、貼ると別の意味に
+/// なる字がある場所では出さない。
+fn close_folder_line(layout: &Layout, path: &str) -> Option<String> {
+    let path = drive_path(path).ok()?;
+    let plain = path
+        .chars()
+        .all(|c| c.is_alphanumeric() || r" \:._-()".contains(c));
+    (plain && !path.ends_with('\\')).then(|| {
+        format!(
+            r#"& "{}\ashiato-setup.exe" close-folder "{path}""#,
+            layout.program_dir
+        )
+    })
+}
+
+/// 状態の置き場の外にある、中身の入る置き場と、本人が打つ命令（issue #627）。選んでいる組の置き場・サーバの控えにある
+/// 前に選んだ置き場・設定で移した原本と書庫の写し。**場所には触らない**（触るのは、本人が場所を見て打ったときだけ）。
+/// `controls` は、控えがあるのに読めなければ `Err`。無ければ `None` を返す。
+pub fn outside_notice(
+    layout: &Layout,
+    settings: &Value,
+    controls: Result<Value, String>,
+) -> Option<String> {
+    let mut places: Vec<(&str, String)> = previous_folder(settings)
+        .map(|folder| ("バックアップの置き場", chosen_sets_dir(layout, folder)))
         .into_iter()
         .collect();
-    let retained = controls["retained"].as_array();
-    let recorded = retained
+    let unreadable = controls.is_err();
+    let controls = controls.unwrap_or_default();
+    let recorded = controls["retained"]
+        .as_array()
         .into_iter()
         .flatten()
         .map(|copy| &copy["place"])
         .chain([&controls["chosen_place_snapshot"]])
         .filter_map(Value::as_str)
-        .map(|path| path.replace('/', r"\"));
-    for path in recorded {
-        let on_drive = components(&path).is_some() && !path.starts_with(r"\\");
-        if on_drive
-            && path.to_lowercase().ends_with(&ending)
-            && !found
-                .iter()
-                .any(|(known, _)| known.eq_ignore_ascii_case(&path))
-        {
-            found.push((path, false));
+        .map(|path| ("前に選んだバックアップの置き場", path.to_owned()));
+    let content: Vec<String> = commands::content_directories(layout)
+        .into_iter()
+        .map(|(path, _)| path.to_lowercase())
+        .collect();
+    let moved = SOURCE_KEYS
+        .iter()
+        .filter_map(|(key, what)| Some((*what, settings[*key].as_str()?.to_owned())));
+    for (what, path) in recorded.chain(moved) {
+        let path = path.replace('/', r"\");
+        let lower = path.to_lowercase();
+        let closed_already = content.iter().any(|directory| {
+            lower
+                .strip_prefix(directory)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with('\\'))
+        });
+        let known = places
+            .iter()
+            .any(|(_, known)| known.to_lowercase() == lower);
+        if !path.is_empty() && !closed_already && !known {
+            places.push((what, path));
         }
     }
-    found
+    let mut lines = Vec::new();
+    for (what, path) in places {
+        lines.push(match close_folder_line(layout, &path) {
+            Some(command) => format!("  {what}: {command}"),
+            None => format!(
+                "  {what}: 記録されている場所の形が違うので、命令を出せません（docs/install.md の手順で、場所を見て打ってください）"
+            ),
+        });
+    }
+    if unreadable {
+        lines.push("  前に選んだバックアップの置き場の控えを読めませんでした。覚えのある置き場があれば、同じ命令で閉じてください".into());
+    }
+    if lines.is_empty() {
+        return None;
+    }
+    lines.insert(0, "状態の置き場の外にある置き場は、自動では閉じません。まだ閉じていなければ、場所を見てから、管理者の PowerShell で 1 か所につき 1 回だけ打ってください（docs/install.md）".into());
+    Some(lines.join("\n"))
 }
 
-/// 設定で状態の置き場の外へ移した、原本と書庫の写しの置き場（呼び名と場所）。ドライブの根とネットワークの場所は、
-/// 閉じるときに断って知らせる。
-pub fn moved_sources(
-    layout: &Layout,
-    settings: &Value,
-) -> Vec<(&'static str, String, ContentLayout)> {
-    let state = layout.state_dir;
-    SOURCE_KEYS
-        .iter()
-        .zip([originals_layout as ContentLayout, copies_layout])
-        .filter_map(|((key, what), content)| {
-            let path = settings[key].as_str()?.replace('/', r"\");
-            let inside = format!(r"{}\", state).to_lowercase();
-            (!path.is_empty() && !path.to_lowercase().starts_with(&inside))
-                .then_some((*what, path, content))
-        })
-        .collect()
+/// 組の置き場の名前（`…\ashiato-backups\sets`）か。違えば、移した原本か書庫の写しとして見る。
+pub fn is_sets_path(layout: &Layout, path: &str) -> bool {
+    path.to_lowercase()
+        .ends_with(&chosen_sets_dir(layout, "").to_lowercase())
 }
 
-/// 根からの名前の並びと、フォルダかを受けて、サーバがそこに置く物かを答える。
-pub type ContentLayout = fn(&[String], bool) -> bool;
+/// 移した原本か書庫の写しの置き場に、サーバが置く物か。
+pub fn moved_layout(parts: &[String], directory: bool) -> bool {
+    originals_layout(parts, directory) || copies_layout(parts, directory)
+}
 
 fn all_digits(text: &str, length: usize) -> bool {
     text.len() == length && text.bytes().all(|byte| byte.is_ascii_digit())
@@ -738,6 +766,11 @@ mod tests {
         ] {
             assert_eq!(commands::parse_args(&args).as_deref(), Ok("backup-dir"));
         }
+        let script = commands::close_folder_elevation_command("setup.exe", SETS);
+        assert!(script.contains(&format!(r#"@('"close-folder"','"{SETS}"','"--elevated"')"#)));
+        assert!(commands::parse_args(&["close-folder", SETS, "--elevated"]).is_ok());
+        assert!(commands::parse_args(&["close-folder"]).is_err());
+        assert!(commands::parse_args(&["close-folder", "--elevated"]).is_err());
         assert!(commands::parse_args(&["backup-dir"]).is_err());
         assert!(commands::parse_args(&["backup-dir", "--elevated"]).is_err());
         assert!(commands::parse_args(&["backup-dir", r"E:\a", r"E:\b"]).is_err());
@@ -1043,34 +1076,15 @@ mod tests {
     fn st30_backupdir_existing_place_needs_the_same_acl_and_a_previous_mark() {
         let default = "D:AI(A;OICIID;0x1301bf;;;S-1-5-80-1)(A;OICIID;0x1200a9;;;S-1-5-21-1)";
         let own = "D:P(A;OICI;0x1200a9;;;S-1-5-21-1)(A;OICI;0x1301bf;;;S-1-5-80-1)";
-        assert!(check_existing_acl(&release(), default, own).is_ok());
+        assert!(check_existing_acl(default, own).is_ok());
         for loose in [
             "D:(A;OICI;0x1200a9;;;S-1-5-21-1)(A;OICI;0x1301bf;;;S-1-5-80-1)",
             "D:AI(A;OICIID;FA;;;BA)(A;OICIID;0x1301bf;;;AU)",
             "D:P(A;OICI;0x1200a9;;;S-1-5-21-1)(A;OICI;0x1301bf;;;S-1-5-80-1)(A;;FA;;;AU)",
             "",
         ] {
-            assert!(
-                check_existing_acl(&release(), default, loose).is_err(),
-                "{loose}"
-            );
+            assert!(check_existing_acl(default, loose).is_err(), "{loose}");
         }
-
-        // 前の版が作った形（サービスの書きと 1 人の読み）は受け、広い群の読みは受けない（issue #627）
-        let service = commands::service_sid(release().server_service);
-        let closed =
-            format!("D:AI(A;OICIID;0x1301bf;;;{service})(A;OICIID;FA;;;BA)(A;OICIID;FA;;;SY)");
-        let older =
-            |who: &str| format!("D:P(A;OICI;0x1301bf;;;{service})(A;OICI;0x1200a9;;;{who})");
-        for who in ["LA", "S-1-5-21-1-2-3-1001"] {
-            assert!(check_existing_acl(&release(), &closed, &older(who)).is_ok());
-        }
-        for who in ["AU", "BU", "WD", "S-1-5-11"] {
-            assert!(check_existing_acl(&release(), &closed, &older(who)).is_err());
-        }
-        assert!(
-            check_existing_acl(&release(), &closed, &older("LA").replace("D:P", "D:")).is_err()
-        );
 
         let contents = |empty, has_mark| PlaceContents { empty, has_mark };
         assert!(check_contents(true, contents(true, false)).is_ok());
@@ -1159,45 +1173,67 @@ mod tests {
         assert!(back.contains("前の置き場の組は消さず、サーバはもう触りません"));
     }
 
-    // issue #627: 閉じる組の置き場は、選んでいる物と、サーバの控えにある前の物だけ。組の置き場の名前でない物は除く
+    // issue #627: 別のドライブの置き場は触らず、本人が打つ命令を出す。使えない形の記録では落ちず、そのまま貼らせない
     #[test]
-    fn h627_outside_sets_are_the_chosen_place_and_the_recorded_ones() {
-        let settings = with_chosen(&json!({}), Some((r"E:\keep", "abc")));
+    fn h627_outside_notice_gives_one_command_for_each_place() {
+        let layout = release();
+        let settings = with_chosen(
+            &json!({
+                "ASHIATO_MEDIA_DIR": "D:/photos",
+                "ASHIATO_ARCHIVE_COPY_DIR": r"c:\programdata\ashiato\archive-copies",
+            }),
+            Some((r"E:\keep", "abc")),
+        );
         let controls = json!({
             "retained": [
                 {"place": r"F:\ashiato-backups\sets", "repository": ""},
                 {"place": r"e:\KEEP\ashiato-backups\sets", "repository": ""},
-                {"place": r"F:\family", "repository": ""},
-                {"place": r"\\nas\ashiato-backups\sets", "repository": ""},
                 {"place": "", "repository": "x"},
             ],
             "chosen_place_snapshot": r"G:\ashiato-backups\sets",
         });
-        assert_eq!(
-            outside_sets(&release(), &settings, &controls),
-            [
-                (SETS.to_owned(), true),
-                (r"F:\ashiato-backups\sets".to_owned(), false),
-                (r"G:\ashiato-backups\sets".to_owned(), false),
-            ]
-        );
-        assert!(outside_sets(&release(), &json!({}), &Value::Null).is_empty());
+        let notice = outside_notice(&layout, &settings, Ok(controls)).unwrap_or_default();
+        let line = |path: &str| {
+            format!(r#"& "C:\Program Files\ashiato\ashiato-setup.exe" close-folder "{path}""#)
+        };
+        for path in [
+            SETS,
+            r"F:\ashiato-backups\sets",
+            r"G:\ashiato-backups\sets",
+            r"D:\photos",
+        ] {
+            assert_eq!(notice.matches(&line(path)).count(), 1, "{path}\n{notice}");
+        }
+        assert_eq!(notice.lines().count(), 5, "{notice}");
+
+        for broken in [
+            "あ",
+            r"あ\ashiato-backups\sets",
+            "E",
+            r"\\nas\share\ashiato-backups\sets",
+            r"\\?\E:\keep",
+            r"keep\sets",
+            r"E:\",
+            "E:\\$(x)",
+            "E:\\a\"; x",
+            "E:\\a\nb",
+        ] {
+            let controls = json!({"retained": [{"place": broken}]});
+            let notice = outside_notice(&layout, &json!({}), Ok(controls)).unwrap_or_default();
+            assert!(notice.contains("命令を出せません"), "{broken}: {notice}");
+            assert!(!notice.contains("close-folder"), "{broken}: {notice}");
+        }
+        assert_eq!(outside_notice(&layout, &json!({}), Ok(Value::Null)), None);
+        let unreadable = outside_notice(&layout, &json!({}), Err("x".into()));
+        assert!(unreadable.unwrap_or_default().contains("控えを読めません"));
     }
 
     // issue #627: 移した先は、サーバの置いた名前だけのときに閉じる。写真を年ごとに分けたフォルダは当たらない
     #[test]
-    fn h627_moved_sources_accept_only_what_the_server_puts_there() {
-        let settings = json!({"ASHIATO_MEDIA_DIR": "D:/photos"});
-        let found: Vec<_> = moved_sources(&release(), &settings)
-            .into_iter()
-            .map(|(what, path, _)| (what, path))
-            .collect();
-        assert_eq!(found, [("原本の置き場", r"D:\photos".to_owned())]);
-        for inside in ["", r"c:\programdata\ashiato\media"] {
-            let settings = json!({"ASHIATO_MEDIA_DIR": inside});
-            assert!(moved_sources(&release(), &settings).is_empty());
-        }
-        let fits = |layout: ContentLayout, path: &str, directory: bool| {
+    fn h627_moved_places_accept_only_what_the_server_puts_there() {
+        assert!(is_sets_path(&release(), SETS));
+        assert!(!is_sets_path(&release(), r"E:\keep\sets"));
+        let fits = |layout: fn(&[String], bool) -> bool, path: &str, directory: bool| {
             let parts: Vec<_> = path.split('/').map(str::to_owned).collect();
             layout(&parts, directory)
         };
