@@ -72,8 +72,8 @@ pub enum Place<'a> {
     /// 状態の置き場の中（ほかの利用者は書けない）。
     State,
     /// バックアップの組の置き場。持ち主が管理者・SYSTEM・サービスで、受け継がず、サービスの書きが付き、ほかの項目が
-    /// 管理者・SYSTEM・1 人ずつの利用者だけのときに閉じる（前の版が作った形と、エクスプローラーの「続行」が
-    /// 開いた利用者の項目を足した形を含む）。広い群の項目があれば閉じない。
+    /// 管理者・SYSTEM と、個別のアカウントの読みと実行だけのときに閉じる（前の版が作った形と、エクスプローラーの
+    /// 「続行」が開いた利用者の読みを足した形を含む）。広い群の項目や、ほかの書きの権限があれば閉じない。
     Sets,
     /// 設定で移した置き場。サービスに書きの権限が付けてあり、中が全部 `layout` のとおりの名前（根からの名前の並び・
     /// フォルダか）で、持ち主が管理者・SYSTEM・サービスか `people`（手で移した本人）で、ファイルが 1 つ以上ある
@@ -610,7 +610,8 @@ fn closed_root(sddl: &str, service_sid: &str) -> Result<bool, String> {
     }
 }
 
-/// 組の置き場の根が、この製品が作った形か（`Place::Sets`）。
+/// 組の置き場の根が、この製品が作った形か（`Place::Sets`）。サービス・管理者・SYSTEM のほかは、個別のアカウントの
+/// 読みと実行だけを許す。
 fn sets_form(sddl: &str, service_sid: &str) -> bool {
     let Some((true, entries)) = dacl_parts(sddl) else {
         return false;
@@ -620,14 +621,28 @@ fn sets_form(sddl: &str, service_sid: &str) -> bool {
     entries.contains(&writes.as_str())
         && entries.iter().all(|entry| {
             let fields: Vec<_> = entry.trim_matches(['(', ')']).split(';').collect();
-            matches!(fields[..], ["A", _, _, "", "", who]
-                if who == service_sid || matches!(who, "BA" | "SY") || one_person(who))
+            matches!(fields[..], ["A", _, mask, "", "", who]
+                if who == service_sid
+                    || matches!(who, "BA" | "SY")
+                    || own_account(who) && only_reads(mask))
         })
 }
 
-/// 1 人の利用者か（`LA` は組み込みの管理者。決まった群の番号は 1000 より小さい）。
-fn one_person(who: &str) -> bool {
+/// 読みと実行（`0x1200a9`）に収まる権限か。知らない書き方は収まらないとみなす。
+fn only_reads(mask: &str) -> bool {
+    const READ_AND_EXECUTE: u32 = 0x0012_00A9;
+    matches!(mask, "FR" | "FX")
+        || mask
+            .strip_prefix("0x")
+            .and_then(|digits| u32::from_str_radix(digits, 16).ok())
+            .is_some_and(|mask| mask & !READ_AND_EXECUTE == 0)
+}
+
+/// この PC・ドメイン・Microsoft Entra（`S-1-12-1-`）のアカウントか（`LA` は組み込みの管理者。決まったアカウントと群の番号は 1000 より小さい）。
+/// 番号からは利用者と手で作った群を見分けられず、消えたアカウントは名前も引けない。どちらでも読みだけなので受ける。
+fn own_account(who: &str) -> bool {
     who == "LA"
+        || who.starts_with("S-1-12-1-")
         || who.starts_with("S-1-5-21-")
             && who
                 .rsplit('-')
@@ -840,7 +855,7 @@ fn close_from(
     result.count(close_one(root, path, Kind::Root, service_sid)?);
     // 組は、変わらない原本を前の組と同じ中身のまま別の名前で指すので、名前の全部が中にあれば閉じる
     let mut directories = HashSet::from([file_id(&information(root, path)?)]);
-    let mut shared: HashMap<u64, Child> = HashMap::new();
+    let mut shared: HashMap<u64, Vec<Child>> = HashMap::new();
     // フォルダを替えた後に中を並べるので、この後に出来る物は初めから新しい形を受け継ぐ
     let mut waiting = children(root, path, &[])?;
     listed(path);
@@ -848,7 +863,7 @@ fn close_from(
         match close_child(&child, service_sid, &mut waits) {
             Ok(Seen::Gone) => {}
             Ok(Seen::Shared(id)) => {
-                shared.entry(id).or_insert(child);
+                shared.entry(id).or_default().push(child);
             }
             Ok(Seen::Closed {
                 changed,
@@ -866,17 +881,21 @@ fn close_from(
             Err(error) => failures.push(error),
         }
     }
-    for child in shared.into_values() {
-        match child.open(&mut waits) {
-            Ok(Some((handle, _))) if named_only_inside(&handle, &directories) => {
-                match close_one(&handle, &child.path, Kind::File, service_sid) {
-                    Ok(changed) => result.count(changed),
-                    Err(error) => failures.push(error),
+    for names in shared.into_values() {
+        // 動いているサーバが古い組を消すと、名前の一部が無くなる。残った名前で開く
+        for child in names {
+            match child.open(&mut waits) {
+                Ok(None) => continue,
+                Ok(Some((handle, _))) if named_only_inside(&handle, &directories) => {
+                    match close_one(&handle, &child.path, Kind::File, service_sid) {
+                        Ok(changed) => result.count(changed),
+                        Err(error) => failures.push(error),
+                    }
                 }
+                Ok(Some(_)) => result.linked += 1,
+                Err(error) => failures.push(error),
             }
-            Ok(Some(_)) => result.linked += 1,
-            Ok(None) => {}
-            Err(error) => failures.push(error),
+            break;
         }
     }
     if let Some(first) = failures.first() {
@@ -1090,6 +1109,14 @@ mod tests {
             let wide = base.join(group);
             older(&wide, ADMINS, group);
             refused(&wide, &wide);
+        }
+        // 1 人の利用者でも、読みと実行のほかが付いていれば閉じない（書き・消す・権限や持ち主の変更）
+        for mask in ["M", "F", "(W)", "(D)", "(DC)", "(WDAC)", "(WO)", "(RX,WEA)"] {
+            let writable = base.join(format!("mask-{}", mask.replace(['(', ')', ','], "")));
+            older(&writable, ADMINS, "S-1-5-21-1-2-3-1001");
+            let grant = format!("*{me}:(OI)(CI){mask}");
+            icacls(&writable, &["/grant", &grant]);
+            refused(&writable, &writable);
         }
         let foreign = base.join("foreign");
         older(&foreign, "S-1-5-19", &me);

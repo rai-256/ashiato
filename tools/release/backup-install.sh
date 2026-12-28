@@ -1290,12 +1290,17 @@ PY
   printf 'x' >"$STATE/media.before-restore/2026/x.jpg"
   with_settings_write set_setting ASHIATO_MEDIA_DIR "$DRIVE_E:\\moved-media"
   with_settings_write set_setting ASHIATO_ARCHIVE_COPY_DIR "$DRIVE_E:\\mixed"
+  # 1 回目の走らせ直しより前に控える（途中で止めた回が替えても見えるように）
+  for folder in "$e" "$f"; do
+    [[ "$(owner_of "$folder")" == S-1-5-32-544 || "$(owner_of "$folder")" == "$(lp_service_sid ashiato-server)" ]] &&
+      ! acl_of "$folder" | grep -Fi 'BUILTIN\Administrators' >/dev/null || die "前の版の形になっていない: $folder"
+  done
+  for folder in "$e" "$f" "$moved" "$mixed"; do before_acl+="$(acl_of "$folder")"$'\n'; done
   # DB の設定を書く間に電源が切れた形。書く間だけ付けた権限も、走らせ直しで消える
   if run_setup "$WORK/database-crash.out" install ASHIATO_SETUP_TEST_TRACE=1 ASHIATO_SETUP_TEST_CRASH_AT=database-write; then
     die 'DB の設定を書く間に止まるはずの走らせ直しが終わった'
   fi
   assert_contains "$(tr -d '\r' <"$WORK/database-crash.out")" 'database-write で止まりました' '途中で止めた走らせ直しの出力'
-  for folder in "$e" "$f" "$moved" "$mixed"; do before_acl+="$(acl_of "$folder")"$'\n'; done
   # 閉じきれなかった回も、サービスは起こしてから失敗を返す
   if run_setup "$WORK/close-fail.out" install ASHIATO_SETUP_TEST_TRACE=1 'ASHIATO_SETUP_TEST_CLOSE_FAIL=閉じきれなかった試験'; then
     die '閉じきれなかった走らせ直しが成功で終わった'

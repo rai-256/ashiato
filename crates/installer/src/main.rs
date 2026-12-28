@@ -1032,7 +1032,7 @@ fn close_folder(layout: &layout::Layout, target: &str, trace: bool) -> Result<()
         format!("{path} を閉じられませんでした（{error}）。手順: docs/install.md")
     })?;
     terminal_line(
-        &format!("閉じました: {path}（普段の権限では開けません。中の物は動かしていません）"),
+        &format!("閉じました: {path}（普段の権限では開けません。「替えていません」と出た物があれば、それは除きます。中の物は動かしていません）"),
         false,
     );
     Ok(())

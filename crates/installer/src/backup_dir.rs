@@ -546,7 +546,8 @@ pub fn outside_notice(
         lines.push(match close_folder_line(layout, &path) {
             Some(command) => format!("  {what}: {command}"),
             None => format!(
-                "  {what}: 記録されている場所の形が違うので、命令を出せません（docs/install.md の手順で、場所を見て打ってください）"
+                "  {what}: 「{}」は、そのまま貼れる命令を出せません（docs/install.md の手順で、場所を見て打ってください）",
+                path.replace(char::is_control, "?")
             ),
         });
     }
