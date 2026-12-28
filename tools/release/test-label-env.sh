@@ -83,7 +83,7 @@ test_label_env_self_test() {
     { echo 'NG: 配る形の zip で落ちた' >&2; return 1; }
   [[ ! -e "$work/dev" && ! -e "$work/release" ]] || { echo 'NG: 開発版か配る形の zip に署名ファイルを置いた' >&2; return 1; }
   echo "== 試験の公開鍵を渡す台本は、展開した置き場へ署名ファイルも写す"
-  for script in install-check.sh update-check-install.sh update-apply-install.sh soak-install.sh backup-install.sh; do
+  for script in install-check.sh update-check-install.sh update-apply-install.sh soak-install.sh backup-install.sh; do # restore-install.sh は backup-install.sh の口を使う
     grep -q 'place_test_label_signature ' "$here/$script" ||
       { echo "NG: $script が試験の zip の署名ファイルを写さない" >&2; return 1; }
   done

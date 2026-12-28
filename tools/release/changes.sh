@@ -7,8 +7,9 @@ code() {
   local files
   files="$(cat)"
   # 衛星向けの API の版の一覧はサーバに埋め込まれ（include_str!）、受ける版・確かめる口・Sunset を決めるので製品に数える（ST42 review/code.md R6）
+  # 手で戻す手順書は、書いてある命令を CI の Windows がそのまま打つので（restore-install.sh）、変えたら試す
   # パイプでつながない（先の grep が SIGPIPE で落ち、pipefail が「文書だけ」と誤読する。大きな一覧で起きる）
-  if grep -qE '^docs/satellite-api/versions\.json$' <<<"$files" || grep -qvE '^(docs/|openspec/)|\.md$' <<<"$files"; then
+  if grep -qE '^docs/(satellite-api/versions\.json|backup-restore\.md)$' <<<"$files" || grep -qvE '^(docs/|openspec/)|\.md$' <<<"$files"; then
     exit 0
   fi
   exit 1
