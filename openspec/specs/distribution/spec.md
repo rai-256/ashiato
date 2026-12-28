@@ -4695,7 +4695,7 @@ THE SYSTEM SHALL Git タグの push で起きる workflow を持たない（記�
 ### Requirement: ラベルを付けられるのは、main の番号で、下書きに配布物が揃っているものだけ
 
 THE SYSTEM SHALL ラベルを付ける前に、次のすべてを確かめ、1 つでも満たさなければ配布元に何も書かない。
-- その番号の Git タグ `build-<番号>` があり、main に直に並ぶ commit（first-parent の上の commit）を指す。すぐ下の番号の commit（main に直に並ぶ物）は、その commit より前にある
+- その番号の Git タグ `build-<番号>` があり、main に直に並ぶ commit（first-parent の上の commit）を指す。それより小さい番号の Git タグのうち main にある物は、全部、その commit より前にある
 - 下書き `build-<番号>` の説明文の `ashiato-build: <番号> <commit>` の commit が、タグの commit と同じ
 - 下書きに 5 つの配布物（サーバの 2 つ・PC の収集アプリ・debug の鍵の APK・署名していない APK）が揃い、配布物の検査（組み立ての印・`.dirty`・資格情報・名前・版番号・許諾）を通る
 - 下書きの 5 つの配布物の 1 つずつに、枝 `main` の `.github/workflows/attest.yml` が、GitHub の用意した runner で、その番号の commit の番号付けの実行に付けた出どころの証明があり、証明の配布物の名前と SHA-256 が手元の物と同じ。証明は、配布物の中身を開く検査より前に照らす
@@ -4707,7 +4707,7 @@ THE SYSTEM SHALL 急ぎの直しを、main で直して次の番号へ正式版�
 ★ 2026-12-28: 出どころの証明を足し、「main の祖先」を「main に直に並ぶ commit」にした（番号が付くのは first-parent の commit だけ。配布物の出どころを署名の前に確かめるため。本人の承認 2026-12-28）。
 
 #### Scenario: 番号の順と main の commit の順が合わない番号にはラベルを付けない
-- **GIVEN** `0.2.5` より前の main の commit を指す Git タグ `build-9.9.9` を持つ使い捨ての木
+- **GIVEN** `0.2.5` より前の main の commit を指す Git タグ `build-9.9.9` を持つ使い捨ての木と、さらに前の commit を指す `build-9.9.8` を足した木
 - **WHEN** ラベル `beta` を番号 `9.9.9` へ動かす判定を走らせる
 - **THEN** 判定は 0 でない終了コードで終わり、順が合わないことが示され、配布元へ書く要求は出ない
 

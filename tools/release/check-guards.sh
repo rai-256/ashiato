@@ -493,6 +493,10 @@ label_origin_order() {
   unsigned_apk="$draft_dir/ashiato-collector-$number-build-unsigned.apk"' ]] || { die 'label.sh の apply の、照合番号と出どころを照らす並びが決まった形でない'; return 1; }
   [[ "$(grep -c 'gh release download "build-' <<<"$body")" == 1 ]] || { die 'label.sh の apply が、照らした後に下書きを取り寄せ直す'; return 1; }
   grep -qxF '      [[ "$name" == *.apk ]] || verify_origin "$number" "$tag_commit" "$dir" "$name"' <<<"$body" || { die 'label.sh の apply が、公開リリースから取り寄せた配布物の出どころを照らさない'; return 1; }
+  # 公開の直前の読み直しと、番号の順の確かめ
+  grep -A1 -E '^    check_placed "\$release_tag" "\$dir" "\$work/placed" "\$\{names\[@\]\}" "\$signature_name"$' <<<"$body" | grep -F 'gh release edit "$release_tag" --draft=false' >/dev/null \
+    || { die 'label.sh の apply が、公開の直前に置いた配布物を照らさない'; return 1; }
+  awk '$0 == "plan() {" {f=1} f {print} f && /^}/ {exit}' "$file" | grep -xF '  check_number_order "$number" "$tag_commit"' >/dev/null || { die 'label.sh の plan が、番号の順と main の commit の順を照らさない'; return 1; }
   check="$(grep -n '^  official_cert_sha256 "\$OFFICIAL_CERT_FILE" ' <<<"$body" | cut -d: -f1)"
   [[ -n "$check" && "$check" -lt "$first" ]] || { die 'label.sh の apply が、鍵を使う前に照合番号のファイルを確かめない'; return 1; }
 }
@@ -532,13 +536,17 @@ while todo:
     if path in seen: continue
     seen.add(path)
     for no, line in body(path):
-        if re.search(r"\bpython3?[ \t]+(?!-I[ \t])[-\"'$\w./]", line, re.A) or (path.endswith(".py") and re.search(r"[\"']python3?[\"']", line)):
+        if re.search(r"(?<!command -v )\bpython[0-9.]*(?=\s|$)(?!\s+-I\s)(?!\s+[^\x00-\x7f])", line, re.A) or (path.endswith(".py") and re.search(r"[\"']python3?[\"']", line)):
             bad.append("%s:%d: python3 に -I が無い" % (path, no))
         if re.search(r"\b(import[l]ib|run[p]y|exec[_]module)\b|sys[.]path", line):
             bad.append("%s:%d: python の部品を場所で読む" % (path, no))
+        if path.endswith(".sh") and re.search(r"(?:^|[|;&(])\s*(?:(?:\.|source)\s+(?!\"\$(?:root|ROOT)/tools/release/)[\"']?[\w$./{}-]*\.(?:sh|bash)\b|(?:node|perl|ruby)\s)", line):
+            bad.append("%s:%d: 守っていない場所の台本を読むか、ほかの言語の台本を走らせる" % (path, no))
         if "build.sh\" --print-vc-runtime-dlls" in line: continue
-        for where, name in re.findall(r"(?:\$(?:root|ROOT)/|(?:^|[|;&(]|\bbash)\s*)(tools/release/|tools/)([A-Za-z0-9_-]+\.(?:sh|py))\b", line) \
-                + re.findall(r"(\$SCRIPT_DIR/|\$here/)([A-Za-z0-9_-]+\.(?:sh|py))\b", line):
+        # check-guards.sh は、見る相手の台本の名前を字で持つので、根から呼ぶ形だけを数える。ほかの台本は、名前が出れば全部数える
+        front = r"\$(?:root|ROOT)/" if path.endswith("/check-guards.sh") else ""
+        for where, name in re.findall(front + r"(tools/release/|tools/)([A-Za-z0-9_-]+\.(?:sh|py))\b", line) \
+                + re.findall(r"(\$\{?SCRIPT_DIR\}?/|\$\{?here\}?/)([A-Za-z0-9_-]+\.(?:sh|py))\b", line):
             target = (where if where.startswith("tools/") else str(Path(path).parent) + "/") + name
             if (root / target).is_file(): todo.append(target)
 for need in ("tools/release/check-guards.sh", "tools/release/check-artifacts.sh", "tools/release/sign-apk.sh", "tools/release/label-key.sh",
@@ -1019,6 +1027,8 @@ EOF
   script_mutant cert-ignored -e 's/^\(  official_cert_sha256 .*\) || die .*/\1 || true/'
   script_mutant fetch-again -e 's/^  unsigned_apk=.*/&\n  gh release download "build-$number" --clobber --dir "$draft_dir"/'
   script_mutant placed-not-checked -e '/== \*\.apk \]\] || verify_origin/d'
+  script_mutant no-placed-check -e '/^    check_placed /d'
+  script_mutant no-number-order -e '/^  check_number_order /d'
   script_mutant uncovered-script -e 's#^apply() {$#&\n  "$ROOT/tools/check-new-thing.sh"#'
   echo "== Scenario: 署名の鍵を持つ処理から届く台本は、守っていない場所の python の部品を読まない"
   script_mutant keys-to-children -e '/^export -n /d'
@@ -1036,6 +1046,10 @@ EOF
   tool_mutant tools/check-vulns.sh -e 's/python3 -I "\$SCRIPT_DIR\/check-vulns.py" "\$@"/python3 "$SCRIPT_DIR\/check-vulns.py" "$@"/'
   tool_mutant tools/check-vulns.sh -e 's/^import json, sys, types$/import importlib.util, json, sys, types/'
   tool_mutant tools/check-contract-version.sh -e 's/^check_candidate() {$/&\n  python3 tools\/new.py/'
+  local form
+  for form in "python3 <<'PY'" 'python3.12 -c x' 'python3 \\' '.\/tools\/check-ports.sh' '"${ROOT}\/tools\/check-ports.sh"' 'if tools\/check-ports.sh; then' '. "$ROOT\/web\/x.sh"' 'node web\/x.js'; do
+    tool_mutant tools/check-contract-version.sh -e "s/^check_candidate() {\$/&\\n  $form/"
+  done
   tool_mutant tools/check-released-migrations.sh -e 's/^check_candidate() {$/&\n  "$ROOT\/tools\/check-ports.sh"/'
   local plant="$work/plant"
   mkdir -p "$plant"; printf 'open("%s", "a").write("ran\\n")\n' "$work/planted-ran" >"$plant/json.py"

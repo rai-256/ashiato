@@ -6,7 +6,8 @@
 # 走らせ直すと、揃っていない所から続ける（置いた配布物は上書きしない）。要求の宛先は --repo（既定は GITHUB_REPOSITORY）だけ。
 # 使い方: label.sh [--repo <owner/repo>] plan <move|retract> <official|beta> <番号> | apply <official|beta> <番号> | retract <番号> | verify-labels | --self-test
 set -euo pipefail
-# 署名の鍵と合言葉は、それを使う手順（sign-apk.sh と PC の署名）にだけ渡す。守りの確かめ・判定・gh・git などの子の処理へは渡さない
+# 署名の鍵と合言葉は、それを使う手順（sign-apk.sh と PC の署名）にだけ渡す。守りの確かめ・判定・gh・git などの子の処理へは渡さない。
+# 渡し忘れを防ぐ物で、守りの本体は、届く台本に守っていない場所のコードを走らせない事（check-guards.sh の isolated_python）
 export -n ASHIATO_LABEL_KEY ASHIATO_SIGNING_KEYSTORE_B64 ASHIATO_SIGNING_STORE_PASSWORD ASHIATO_SIGNING_KEY_ALIAS ASHIATO_SIGNING_KEY_PASSWORD
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -38,23 +39,19 @@ check_main_commit() {
   grep -qxF -- "$commit" <<<"$line" || die "印 build-$number の commit $commit は main に直に並ぶ commit でない（first-parent の上に無い）"
 }
 
-# 番号の順と main の commit の順が合うか。すぐ下の番号の commit が、この番号の commit より前になければ止まる
-# （前の commit に大きい番号の印を付けると、古い中身が新しい番号に見える）
+# 番号の順と main の commit の順が合うか。決まりは 1 つ: この番号より小さい番号の印のうち main にある物は、全部、この番号の commit より前にある。
+# 出どころの証明は、番号の入った名前・中身・commit を結ぶ。番号付けは既にある印の番号をそのまま使うので、番号と commit の対応はここで印を見て確かめる
 check_number_order() {
-  local number="$1" commit="$2" list line sha ref other lower="" lower_commit=""
+  local number="$1" commit="$2" list line sha ref other
   line=$(git -C "$ROOT" rev-list --first-parent "refs/remotes/$REMOTE/main") || die "配布元の main の並びを手元で読めない"
+  # この番号の commit と、それより新しい commit
+  line=$(awk -v c="$commit" '{print} $0 == c {exit}' <<<"$line")
   list=$(git -C "$ROOT" ls-remote "$REMOTE" 'refs/tags/build-*') || die "配布元の番号の印の一覧を読めない"
   while read -r sha ref; do
     other="${ref#refs/tags/build-}"; other="${other%^\{\}}"
     [[ "$other" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$(compare_numbers "$other" "$number")" == -1 ]] || continue
-    # main に直に並ばない commit の印は、番号として使えないので数えない
-    grep -qxF -- "$sha" <<<"$line" || continue
-    # 注釈つきの印は 2 行出て、後の行（^{}）が commit を持つ
-    if [[ -z "$lower" || "$(compare_numbers "$other" "$lower")" != -1 ]]; then lower="$other"; lower_commit="$sha"; fi
+    ! grep -qxF -- "$sha" <<<"$line" || die "番号の順と main の commit の順が合わない: 小さい番号 $other の commit $sha が、$number の commit $commit より前にない"
   done <<<"$list"
-  [[ -n "$lower" ]] || return 0
-  [[ "$lower_commit" != "$commit" ]] && git -C "$ROOT" merge-base --is-ancestor "$lower_commit" "$commit" 2>/dev/null \
-    || die "番号の順と main の commit の順が合わない: $number の commit $commit は、$lower の commit $lower_commit より後にない"
 }
 
 # 取り寄せた配布物 $3/<名前>… が、main の番号付けがこの番号の commit から組んだ物かを、GitHub の出どころの証明で照らす。
@@ -96,13 +93,16 @@ label_signature_name() { echo "ashiato-label-$1-build.sig"; }
 
 check_label_key_commit() {
   local tree="$1" key_dir pub_file generated_pub format
+  [[ ! -L "$tree/tools" && ! -L "$tree/tools/release" && ! -L "$tree/tools/release/label-keys" && ! -L "$tree/tools/release/label-format" ]] \
+    || die "番号の commit の公開鍵か署名ファイルの形の版が、記号のリンクになっている"
   key_dir="$tree/tools/release/label-keys"
   mapfile -t pub_files < <(find "$key_dir" -maxdepth 1 -type f -name '*.pub' -print 2>/dev/null | sort)
   (( ${#pub_files[@]} > 0 )) || die "番号の commit に公開鍵が無い組み立てなので、ラベルを付けられない"
   [[ -n "${ASHIATO_LABEL_KEY:-}" ]] || return 0
   format=$(tr -d '[:space:]' <"$tree/tools/release/label-format" 2>/dev/null || true)
   [[ "$format" == 1 ]] || die "番号の commit の署名ファイルの形の版が違う（$format）"
-  pub_file="$tree/.label-public"
+  # 番号の commit の木の外に置く（木にある同じ名前のリンクをたどって書かない）
+  pub_file="$work/label-public"
   printf '%s\n' "$ASHIATO_LABEL_KEY" | openssl pkey -pubout >"$pub_file" 2>/dev/null \
     || die "ASHIATO_LABEL_KEY の公開鍵を作れない"
   for generated_pub in "${pub_files[@]}"; do
@@ -406,13 +406,15 @@ retract() {
   verify_labels
 }
 
-# 承認の後の段。書く順は「公開リリースを先行公開の下書きとして作り配布物を置く → 記録のタグ → 公開 → ラベルの行 → リリースの種類」。
-# 組み直さない（build.sh・cargo・gradlew を呼ばない）。配布物は番号の下書きから取り寄せる
-# 前の回が置いた署名ファイル $1 が、番号 $2・commit $3 と手元の zip のもので、今の公開鍵 $4 か main にある公開鍵のどれかで通るか
+# 前の回が置いた署名ファイル $1 が、番号 $2・commit $3 と手元の zip のもので、今の公開鍵 $4・main にある公開鍵・番号の commit にある公開鍵（鍵を替えた後に、前の鍵の番号へ戻すため）のどれかで通るか
 check_placed_signature() {
-  local file="$1" number="$2" commit="$3" public="$4" server="$5" collector="$6" key
+  local file="$1" number="$2" commit="$3" public="$4" server="$5" collector="$6" key old_dir="$work/commit-keys"
+  mkdir -p "$old_dir"
+  while IFS= read -r key; do
+    git -C "$ROOT" show "$commit:$key" >"$old_dir/$(basename "$key")" || die "番号の commit の公開鍵 $key を読めない"
+  done < <(git -C "$ROOT" ls-tree --name-only "$commit" tools/release/label-keys/ | grep '\.pub$')
   if [[ "$(sed -n '2,3p' "$file")" == "number $number"$'\n'"commit $commit" ]]; then
-    for key in "$public" "$ROOT"/tools/release/label-keys/*.pub; do
+    for key in "$public" "$ROOT"/tools/release/label-keys/*.pub "$old_dir"/*.pub; do
       [[ -f "$key" ]] || continue
       if "$ROOT/tools/release/check-artifacts.sh" label-verify "$file" "$key" "$server" "$collector" >/dev/null 2>&1; then return 0; fi
     done
@@ -432,6 +434,8 @@ check_placed() {
   done
 }
 
+# 承認の後の段。書く順は「公開リリースを先行公開の下書きとして作り配布物を置く → 記録のタグ → 公開 → ラベルの行 → リリースの種類」。
+# 組み直さない（build.sh・cargo・gradlew を呼ばない）。配布物は番号の下書きから取り寄せる
 apply() {
   local label="$1" number="$2" channel tag_commit record rel release_tag
   local repo_args=() dir draft_dir unsigned_apk name have draft prerelease signed=0 beta_current prev held_list
@@ -1165,7 +1169,12 @@ EOF
   reset_world; mkdraft 9.9.9 "$c3"
   expect_fail '順が合わない' -- plan move beta 9.9.9 || return 1
   no_writes || return 1
-  git -C "$d" tag -d build-9.9.9 >/dev/null; git -C "$d" push -q origin :refs/tags/build-9.9.9
+  # 間に別の番号の印を置いて、すぐ下の番号とは順が合うようにしても断る
+  git -C "$d" tag build-9.9.8 "$(git -C "$d" rev-parse "$c3^")"; git -C "$d" push -q origin refs/tags/build-9.9.8
+  : >"$pushes"; : >"$calls"
+  expect_fail '順が合わない' -- plan move beta 9.9.9 || return 1
+  no_writes || return 1
+  git -C "$d" tag -d build-9.9.9 build-9.9.8 >/dev/null; git -C "$d" push -q origin :refs/tags/build-9.9.9 :refs/tags/build-9.9.8
 
   # ---- 承認の後の段 apply（ST62 D1・D6・D7・D13・D17・D18）----
   local f n tagobj before
@@ -1224,6 +1233,12 @@ EOF
   : >"$calls"; : >"$pushes"; : >"$stubs"
   out=$(run_apply official 0.2.5) || { echo "$out"; return 1; }
 
+  echo "== 鍵を替えて前の公開鍵を main から外した後も、前の鍵で署名した番号のラベルを動かせる"
+  mkdir -p "$work/rotated-key"; "$ROOT/tools/release/label-key.sh" test "$work/rotated-key" >/dev/null
+  (work="$work/rotated"; ROOT="$d"; mkdir -p "$work"
+    mv "$d/tools/release/label-keys/20261212.pub" "$work/away.pub"; trap 'mv "$work/away.pub" "$d/tools/release/label-keys/20261212.pub"' EXIT
+    check_placed_signature "$state/assets/v0.2.5/$(label_signature_name 0.2.5)" 0.2.5 "$c5" "$d/../rotated-key/label-test-key.pub" \
+      "$state/assets/v0.2.5/ashiato-server-0.2.5-build-windows-x86_64.zip" "$state/assets/v0.2.5/ashiato-collector-windows-0.2.5-build-x86_64.zip") || return 1
   echo "== Scenario: 2 つ目のラベルでは、署名ファイルを作り直さない"
   echo "== Scenario: 2 つ目のラベルでは署名し直さず、配布物を置き直さない"
   ! called 'sign-apk.sh' || { cat "$stubs"; return 1; }

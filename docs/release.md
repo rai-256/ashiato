@@ -87,7 +87,7 @@
 
 ### 3.1 エージェントの資格情報
 
-最初の公開の前に、ハーネスの token を fine-grained token に差し替える。持たせる権限は Contents の読み書き、Pull requests と Issues の読み書き、Workflows の書き、Actions の読みだけとし、Administration・Environments・Deployments・Secrets は持たせない。
+最初の公開の前に、ハーネスの token を、本人と別のアカウントの fine-grained token に差し替える（PR も push もそのアカウントの名義になる）。持たせる権限は Contents の読み書き、Pull requests と Issues の読み書き、Workflows の書き、Actions の読みだけとし、Administration・Environments・Deployments・Secrets は持たせない。
 
 **正式な鍵を `release` に置く前に、ST53 で「受け入れて進める（リリースの前に判断し直す）」とした IMP-01・IMP-02 を判断し直す**（`python3 scripts/imp_ledger.py risks .` に出る。印を push できる人が main を通さずに鍵を読む経路と、本人の管理者の資格情報がエージェントと同じ OS の利用者に残る件。鍵は一度読まれると取り返せないので、鍵を置く前にここで必ず判断する）。
 
@@ -136,7 +136,7 @@ tools/release/check-guards.sh owner --repo rai-256/ashiato
 
 1. Actions から `label.yml` を起こす。入力は `op`（`move`＝ラベルを番号へ動かす・`retract`＝取り下げ）・`label`（`official` / `beta`）・`number`（例 `0.4.1`）。起こすのは本人でもエージェントでも操作盤でもよい
 2. `plan` の job が、書かずに判定して run の要約に出す: ラベル・今の番号・次の番号・前の番号へ戻すか・ベータ版も動くか・付けられるか・その番号の依存の脆弱性の検査で効いた例外。下書きから取り寄せた 5 つの配布物は、中身を開く前に出どころの証明と照らす（`.github/workflows/attest.yml`・枝 `main`・番号の commit・配布物の名前と SHA-256）。要約の「次の番号の commit」の日時が、出したい版の頃かを見る。`plan` は Environment も鍵も持たず、main から起こしたときだけ走る（ほかの枝を選ぶと飛ばされ、`apply` も始まらない）
-3. 要約を見て、`apply` の job を承認する（Environment `release`。本人）。`apply` は `check-guards.sh rules`・`environments`・`approvals` を走らせ、判定をもう一度行う。続けて、照合番号のファイル（§5）があることを確かめ、下書きの配布物を取り寄せ直して出どころを照らし、その照らした物だけを使う。公開リリースの下書きに決めた名前でない物があれば止まり、公開の直前にも、置いた物が手元の物と同じかを見る。初めて付けるときだけ署名して、配布物を検査してから書く。落ちれば鍵を使わず何も書かない
+3. 要約を見て、`apply` の job を承認する（Environment `release`。本人）。`apply` は `check-guards.sh rules`・`environments`・`approvals` を走らせ、判定をもう一度行う。続けて、照合番号のファイル（§5）があることを確かめ、下書きの配布物を取り寄せ直して出どころを照らし、その照らした物だけを使う。公開リリースの下書きに決めた名前でない物があれば止まり、公開の直前にも、置いた物が手元の物と同じかを見る。初めて付けるときだけ署名して、配布物を検査してから書く。落ちれば鍵を使わず何も書かない。書き始めた後に公開の直前の照らし合わせで止まったときは、下書き `v<番号>` の、名前の出た配布物を消してから走らせ直す（記録のタグは残してよい）
 4. `apply` は書いた後に `tools/release/label.sh verify-labels` を走らせる。見るのは公開リリースの説明文の行 `ashiato-labels:` の数の決まりだけ（`official` は通常のリリースがあればちょうど 1 つ・無ければ 0、`beta` は 1 つまで）。記録のタグ `v<番号>` との突き合わせはしない。手元から `tools/release/label.sh verify-labels` を走らせても同じものを見る
 5. 公開した配布物を手元で確かめるときは、最新の main を checkout した手元で取り寄せて検査する（`--channel` は `official` なら `release`、`beta` なら `beta`）。検査の台本は main の物を使う（記録のタグの commit には照合番号のファイルが無いことがある）。検査は APK の署名が正式な鍵かを見るので、次の 2 つが要る（無いと落ち、配布物が壊れて見える）
    - Android SDK の build-tools と cmdline-tools（`apksigner`・`aapt2`・`apkanalyzer`）。PATH に無ければ `ANDROID_HOME` で SDK を指す（`tools/release/android-tools.sh` が探す）
