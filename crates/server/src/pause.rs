@@ -34,6 +34,8 @@ pub const HIDDEN_BY: &str = "user:pause";
 pub const SPAN_NOTE: &str = "pause";
 /// 錠の鍵（`pg_advisory_xact_lock(鍵, 利用者)`）。
 const LOCK_KEY: i32 = 0x5061_7573;
+/// 停止の操作が、先に走っている操作・取り込みを待つ長さ。超えたら 503 を返し、送り直させる（携帯の 1 回の待ちの 15 秒より短く）。
+const LOCK_WAIT: &str = "5s";
 /// 選んだ始まりが、押すまでの間に過ぎていても「今から」とみなす幅（始まりの入力は、画面も携帯も分の刻み）。
 const START_GRACE: Duration = Duration::minutes(1);
 
@@ -274,7 +276,7 @@ pub(crate) async fn lock_all(conn: &mut PgConnection) -> sqlx::Result<()> {
     Ok(())
 }
 
-async fn lock_exclusive(conn: &mut PgConnection, user: Uuid) -> sqlx::Result<()> {
+pub(crate) async fn lock_exclusive(conn: &mut PgConnection, user: Uuid) -> sqlx::Result<()> {
     sqlx::query("SELECT pg_advisory_xact_lock($1, hashtext($2::text))")
         .bind(LOCK_KEY)
         .bind(user)
@@ -863,7 +865,24 @@ async fn op_one(
     let now = micros(app.now());
     let db = |e| internal_at("pause.op", e);
     let mut tx = app.pool.begin().await.map_err(db)?;
-    lock_exclusive(&mut tx, req.user_id).await.map_err(db)?;
+    // 長い操作が走っている間の送り直しは、接続を握って待ち続けずに諦める（待ちが重なると、画面の読み出しまで接続が取れない）
+    sqlx::query("SELECT set_config('lock_timeout', $1, true)")
+        .bind(LOCK_WAIT)
+        .execute(&mut *tx)
+        .await
+        .map_err(db)?;
+    lock_exclusive(&mut tx, req.user_id).await.map_err(|e| {
+        match e.as_database_error().and_then(|d| d.code()) {
+            Some(code) if code == "55P03" => {
+                (StatusCode::SERVICE_UNAVAILABLE, "pause_busy".to_owned())
+            }
+            _ => db(e),
+        }
+    })?;
+    sqlx::query("SELECT set_config('lock_timeout', '0', true)")
+        .execute(&mut *tx)
+        .await
+        .map_err(db)?;
 
     // **送り直しは、時計と今の状態を見る前に答える**（終わった後に届いた再送を断らない）
     let stored: Option<StoredOp> = sqlx::query_as(
@@ -967,20 +986,17 @@ async fn op_one(
     let (hidden, restored, days) = reconcile(&mut tx, req.user_id, req.pause_id, &added)
         .await
         .map_err(db)?;
-    // 隠した・戻した位置の日の滞在も、**同じまとまりの中で**作り直す。確定の後に回すと、失敗した時や直後に止まった時に、
-    // 止めた時間に居た場所が滞在に残り、送り直しは「もう受けた」になって直らない。失敗したら操作ごと無かった事にして、送り直させる
+    // 隠した・戻した位置の日の滞在も、**同じまとまりの中で**作り直す。確定の後に回すと、直後に止まった時に、記録と滞在が
+    // 食い違ったまま、送り直しは「もう受けた」になって直らない
     let started = std::time::Instant::now();
     let rebuilt = days.len();
     for day in days {
-        if let Err(e) = stay_store::rebuild_day_in(&mut tx, req.user_id, day).await {
-            tracing::error!(
-                kind = "stay.rebuild",
-                op = "pause",
-                failure = %stay_store::failure_kind(&e),
-                "滞在を作り直せないので、停止の操作を受けなかった"
-            );
-            return Err((StatusCode::INTERNAL_SERVER_ERROR, "internal error".into()));
-        }
+        stay_store::rebuild_paused_day(&mut tx, req.user_id, day)
+            .await
+            .map_err(|e| match e.downcast::<sqlx::Error>() {
+                Ok(e) => db(e),
+                Err(_) => (StatusCode::INTERNAL_SERVER_ERROR, "internal error".into()),
+            })?;
     }
     tx.commit().await.map_err(db)?;
     if rebuilt > 0 {

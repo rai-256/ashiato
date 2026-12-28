@@ -866,12 +866,62 @@ pub(crate) async fn rebuild_sources(
     conn: &mut sqlx::PgConnection,
     user: uuid::Uuid,
 ) -> sqlx::Result<Vec<String>> {
-    let criteria = current_criteria(&mut *conn, user)
-        .await?
-        .unwrap_or_else(Criteria::default_values);
-    let mut sources = with_archive_sources(&criteria.sources);
+    // 前の基準で作った滞在も残りうるので、基準の全部の版のソースを数える
+    let mut base: Vec<String> = sqlx::query_scalar(
+        "SELECT DISTINCT unnest(sources) FROM core.stay_criteria WHERE user_id = $1",
+    )
+    .bind(user)
+    .fetch_all(&mut *conn)
+    .await?;
+    base.extend(Criteria::default_values().sources);
+    let mut sources = with_archive_sources(&base);
     sources.extend(item_sources(conn).await?);
     Ok(sources)
+}
+
+/// 停止の操作で位置を隠した・戻した日を、**操作と同じまとまりの中で**作り直す。作り直せたら真。
+///
+/// 作り直せなくても操作は止めない（止める方を優先する）。その日の滞在のうち、止めた時間に重なる物を、吸収と同じ印で隠す
+/// （行も番号も残るので、次にその日を作り直せた時に、同じ番号で戻る）。`Err` は DB の失敗で、操作ごと巻き戻る。
+pub(crate) async fn rebuild_paused_day(
+    tx: &mut Transaction<'_, Postgres>,
+    user: uuid::Uuid,
+    day: NaiveDate,
+) -> anyhow::Result<bool> {
+    let mut attempt = sqlx::Connection::begin(&mut **tx).await?;
+    match rebuild_day_in(&mut attempt, user, day).await {
+        Ok(_) => {
+            attempt.commit().await?;
+            return Ok(true);
+        }
+        Err(e) => {
+            attempt.rollback().await?;
+            tracing::error!(
+                kind = "stay.rebuild",
+                op = "pause",
+                failure = %failure_kind(&e),
+                "停止の操作で滞在を作り直せず、止めた時間に重なる滞在を隠した（その日の位置が次に届くか、手の作り直しで戻る）"
+            );
+        }
+    }
+    let c = ensure_criteria(tx, user).await?;
+    let (from, to) = day_bounds(day);
+    let paused: Vec<(DateTime<Utc>, DateTime<Utc>)> = sqlx::query_as(
+        "SELECT started_at, ended_at FROM core.coverage_span
+          WHERE user_id = $1 AND kind = 'stopped' AND note = $2 AND logical_source = ANY($3)",
+    )
+    .bind(user)
+    .bind(crate::pause::SPAN_NOTE)
+    .bind(rebuild_sources(tx, user).await?)
+    .fetch_all(&mut **tx)
+    .await?;
+    for e in load_existing(tx, user, from, to).await? {
+        let hit = paused.iter().any(|(s, u)| e.start < *u && e.end >= *s);
+        if e.mark == Mark::Live && hit {
+            absorb(tx, user, &e, None, c.id).await?;
+        }
+    }
+    Ok(false)
 }
 
 /// 「本人が消した滞在」の SQL 条件（`alias` は `core.stay_erased` の別名、`prefix` は作り直しの印の接頭辞を束ねる `$n` の番号）。

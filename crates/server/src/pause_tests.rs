@@ -877,11 +877,11 @@ async fn a_late_pause_rebuilds_stays() {
     assert_eq!(count().await, 0);
 }
 
-/// 滞在の作り直しに失敗したら、停止の操作も再開も無かった事にする（滞在だけが、止めた時間に居た場所を残さない）。
-/// 送り直しは「もう受けた」にならず、効く。commit の後の仕事に頼らないので、直後に止まっても同じ。
-// Scenario: 滞在を作り直せない時は、停止の操作ごと無かった事になる
+/// 滞在を作り直せなくても、停止は効く（作り直しの失敗で、止める操作を断らない）。止めた時間に重なる滞在は見えなくなり、
+/// 後で作り直せると同じ番号で戻る。確定の後の仕事に頼らないので、直後に止まっても同じ。
+// Scenario: 滞在を作り直せなくても止まり、止めた時間に重なる滞在は見えなくなる
 #[tokio::test]
-async fn a_late_pause_and_its_stays_change_together() {
+async fn a_late_pause_hides_stays_it_cannot_rebuild() {
     let good = Bench::new().await;
     // 操作を確定した後の作り直しは、いつも失敗する（確定の直後にサーバが止まったのと同じ）
     let b = Bench {
@@ -895,44 +895,65 @@ async fn a_late_pause_and_its_stays_change_together() {
         ..good
     };
     good.hour_at_one_place().await;
+    for n in 0..60 {
+        // 同じ日の、止めない時間の滞在
+        let far = json!({"lat": 36.0, "lon": 139.0});
+        let at = noon() + h(3) + Duration::minutes(n);
+        assert!(is_stored(
+            &good.ingest(good.record("c01-location", at, far)).await
+        ));
+    }
     let state = || async {
-        let uri = format!("/pauses?user_id={}", b.user);
-        let (_, got) = b
-            .at(noon() + h(1))
-            .send(true, Method::GET, &uri, Value::Null)
-            .await;
-        let spans = got["kinds"][0]["spans"].as_array().unwrap().len();
-        let stays: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM core.event WHERE user_id = $1 AND logical_source = 's01-stay' AND deleted_at IS NULL",
+        let stays: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT id FROM core.event WHERE user_id = $1 AND logical_source = 's01-stay' AND deleted_at IS NULL
+              ORDER BY event_time",
         )
         .bind(b.user)
-        .fetch_one(&b.app.pool)
+        .fetch_all(&b.app.pool)
         .await
         .unwrap();
-        (spans, b.live("c01-location").await.len(), stays)
+        (b.live("c01-location").await.len(), stays)
     };
+    let (count, stays) = state().await;
+    assert_eq!((count, stays.len()), (120, 2));
     let pause = Uuid::new_v4();
     let late = b.at(noon() + h(10));
     let mut start = late.phone_op(pause, "start", noon());
-    start["kinds"] = json!(["location"]);
+    start["kinds"] = json!(["location", "pc_window"]);
     start["end_at"] = json!(noon() + h(1));
     // 始まる前に取り消した事にする再開（隠した記録が全部戻る）
     let resume = late.phone_op(pause, "resume", noon());
-    let (open, stopped) = ((0, 60, 1), (1, 0, 0));
-    assert_eq!(state().await, open);
-    for (op, before, after) in [(start, open, stopped), (resume, stopped, open)] {
-        crate::stay_store::FAIL_REBUILD_IN.with(|f| f.set(true));
-        let (code, _) = late.send(false, Method::POST, "/pauses", json!([op])).await;
-        crate::stay_store::FAIL_REBUILD_IN.with(|f| f.set(false));
-        assert_eq!(code, StatusCode::INTERNAL_SERVER_ERROR);
-        assert_eq!(state().await, before);
-        let got = late.op(false, op).await;
-        assert_eq!(
-            (&got["accepted"], &got["duplicate"]),
-            (&json!(true), &json!(false))
-        );
-        assert_eq!(state().await, after);
-    }
+    crate::stay_store::FAIL_REBUILD_IN.with(|f| f.set(true));
+    assert_eq!(late.op(false, start).await["accepted"], true);
+    assert_eq!(state().await, (60, vec![stays[1]]));
+    assert_eq!(late.op(false, resume).await["accepted"], true);
+    assert_eq!(state().await, (120, vec![stays[1]]));
+    crate::stay_store::FAIL_REBUILD_IN.with(|f| f.set(false));
+    crate::stay_store::rebuild_all(&b.app.pool, b.user)
+        .await
+        .unwrap();
+    assert_eq!(state().await, (120, stays));
+}
+
+/// 長い操作が走っている間の送り直しは、接続を握り続けずに「あとで」と答える。
+#[tokio::test]
+async fn a_pause_does_not_wait_forever_for_another() {
+    let b = Bench::new().await;
+    let pause = Uuid::new_v4();
+    let mut start = b.phone_op(pause, "start", noon());
+    start["kinds"] = json!(["location"]);
+    start["end_at"] = json!(noon() + h(1));
+    assert_eq!(b.op(false, start).await["accepted"], true);
+    let mut busy = b.app.pool.begin().await.unwrap();
+    crate::pause::lock_exclusive(&mut busy, b.user)
+        .await
+        .unwrap();
+    let resume = json!([b.phone_op(pause, "resume", noon())]);
+    let (code, _) = b.send(false, Method::POST, "/pauses", resume.clone()).await;
+    assert_eq!(code, StatusCode::SERVICE_UNAVAILABLE);
+    busy.rollback().await.unwrap();
+    let (code, got) = b.send(false, Method::POST, "/pauses", resume).await;
+    assert_eq!((code, &got[0]["accepted"]), (StatusCode::OK, &json!(true)));
 }
 
 /// 滞在に関わらない種類の停止は、滞在を作り直せない時も受ける。
