@@ -49,11 +49,10 @@ lp_assert_settings_closed() {
 }
 
 # 記録・原本・写し・組が入るフォルダは、中の既存のファイルまで、書くサービス・管理者・SYSTEM だけが開ける（issue #627）。
-# 全部のファイルとフォルダの、項目の並びと持ち主を見る。$1 = いつの後か、残り = 別の場所の「サービス=フォルダ」。
-# LP_STOPPED_OWNER があれば、更新の途中で止まった直後として、移行の前の退避に限りその持ち主も受ける（項目は同じく見る）
+# 全部のファイルとフォルダの、項目の並びと持ち主を見る。$1 = いつの後か、残り = 別の場所の「サービス=フォルダ」
 LP_CONTENT=(ashiato-db=db ashiato-server=backups ashiato-server=media ashiato-server=archive-copies ashiato-server=offsite)
 lp_content_offenders() { # サービスの SID フォルダ
-  LP_SID="$1" LP_PATH="$2" LP_STOPPED_OWNER="${LP_STOPPED_OWNER:-}" powershell.exe -NoProfile -NonInteractive -Command '
+  LP_SID="$1" LP_PATH="$2" powershell.exe -NoProfile -NonInteractive -Command '
     $ErrorActionPreference = "Stop"
     $sid = $env:LP_SID; $count = 0
     $trusted = @("S-1-5-32-544", "S-1-5-18", $sid)
@@ -68,8 +67,7 @@ lp_content_offenders() { # サービスの SID フォルダ
       $sddl = $acl.GetSecurityDescriptorSddlForm("Access")
       $entries = [regex]::Matches($sddl, "\([^)]*\)") | ForEach-Object { $_.Value } | Sort-Object
       $owner = $acl.GetOwner([System.Security.Principal.SecurityIdentifier]).Value
-      $stopped = $owner -eq $env:LP_STOPPED_OWNER -and $item.FullName -like ($root.FullName + "\pre-migrate\*")
-      if ($acl.AreAccessRulesProtected -ne $isRoot -or ($entries -join "") -ne ((Wanted $flags) -join "") -or ($trusted -notcontains $owner -and -not $stopped)) {
+      if ($acl.AreAccessRulesProtected -ne $isRoot -or ($entries -join "") -ne ((Wanted $flags) -join "") -or $trusted -notcontains $owner) {
         "{0} {1} {2}" -f $item.FullName, $owner, $sddl
       }
     }
@@ -95,9 +93,6 @@ lp_assert_closed() { # いつの後か 別の場所の「サービス=フォル�
   lp_assert_settings_closed "$1"
   lp_assert_content_closed "$@"
 }
-
-# 更新の途中で止まった直後。走らせ直すまで、取ったばかりの退避は走らせた管理者の持ち物のまま残る（2026-12-28 本人が認めた隙）
-lp_assert_closed_when_stopped() { local LP_STOPPED_OWNER; LP_STOPPED_OWNER="$(lp_current_sid)"; lp_assert_closed "$@"; }
 
 # 前の版の形にする: 中身のフォルダは本人（走らせている利用者）が読め、原本の 1 つは本人の持ち物で、受け継ぎも切れている。
 # 先に管理者の項目がある間に、中の持ち主と項目をそろえる

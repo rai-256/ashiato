@@ -2241,6 +2241,8 @@ fn update_install_attempt(
         return Err("更新を移行の段で停止しました".into());
     }
     run_migrate_with_backup(layout, &generated, trace, Some(&backup))?;
+    // 取ったばかりの退避は走らせた管理者の持ち物なので、次の段へ進む前に置き場ごと閉じる（issue #627）
+    ensure_backup_sets(layout, trace)?;
     test_crash_at("after-migrate");
     if test_hook!("STOP_AT").as_deref() == Some("after-migrate") {
         return Err("更新を移行後の段で停止しました".into());
@@ -2255,7 +2257,6 @@ fn update_install_attempt(
     )?;
     // 移行の後・新しい版のサーバを起こす前に、変更の要約の設定と写しの役割を整える（ST30 D25（仮））。
     // 落ちたら移行の失敗と同じく前の版へ戻る。名前を表せないときは D56 のとおり戻さず続ける
-    ensure_backup_sets(layout, trace)?;
     let owner_sid =
         state::owner_sid_for_rerun(settings["ASHIATO_OWNER_SID"].as_str(), &identity.owner);
     configure_backup_database(layout, &identity.invoking, owner_sid, trace)?;
