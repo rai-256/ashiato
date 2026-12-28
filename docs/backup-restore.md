@@ -1,6 +1,6 @@
 # バックアップの組から手で戻す
 
-毎日と毎週のバックアップ（ST30）の組から、DB・原本の置き場・書庫の写しの置き場を、その組を取った時点の中身に戻す手順です。戻す命令ができるまでは、この手順を手で打ちます。**拠点外の写しから戻せるかどうかだけなら、画面の設定の「バックアップ」の「戻せるか試す」で確かめられます**（いまの記録には触りません）。DB の組み直し（`pg_combinebackup`）と原本・書庫の写しの組み直し（`tools/backup-restore-files.sh`）は機械で確かめますが、Windows の権限の付け外しを含む通しの手順は、本物の Windows ではまだ確かめていません。
+毎日と毎週のバックアップ（ST30）の組から、DB・原本の置き場・書庫の写しの置き場を、その組を取った時点の中身に戻す手順です。戻す命令ができるまでは、この手順を手で打ちます。**拠点外の写しから戻せるかどうかだけなら、画面の設定の「バックアップ」の「戻せるか試す」で確かめられます**（いまの記録には触りません）。手順 1〜8 の命令は、このページから取り出したものを CI の Windows で毎回打ち、記録の件数・原本・書庫の写しが組を取った時点と合うこと、戻した後の権限、サービスが次の組を取れることまで確かめます（`tools/release/restore-install.sh`。台本は Git Bash で打ちます）。管理者の端末から開いた WSL で打つ形と、本物の外付けのドライブは確かめていません。
 
 ## 戻る前に知ること
 
@@ -86,49 +86,65 @@ tools/backup-restore-files.sh --chain /mnt/c/ProgramData/ashiato/backups/sets/20
 
 依る組が置き場に無ければ、無い組の名前を示して止まります。その場合は、より前の組か、もう一方の置き場の組を選び直してください。
 
-## 2. サービスを止める
+## 2. 場所を決めて、サービスを止める
+
+**ここから手順 6 まで、管理者の PowerShell の同じ窓で、上から順に打ちます。** どれかがエラーを出したら、次へ進まずに原因を直します。最初に、戻す組に合わせて次の 4 つを決めます。`$chain` には、手順 1 で出た名前を出た順に全部並べます（完全だけを戻すなら 1 つ）。
+
+```powershell
+$state = "C:\ProgramData\ashiato"
+$program = "C:\Program Files\ashiato"
+$sets = "$state\backups\sets"
+$chain = "20261101T170000Z-full", "20261102T170000Z-incr", "20261103T170000Z-incr"
+```
+
+選んだ置き場の組を戻すなら、`$sets` をその場所にします（例: `"E:\keep\ashiato-backups\sets"`）。開発版は、上の表の場所とサービスの名前に読み替えます。
 
 ```powershell
 Stop-Service ashiato-server
 Stop-Service ashiato-db
+Get-Service ashiato-server, ashiato-db
 ```
 
-`Get-Service ashiato-server, ashiato-db` で、どちらも `Stopped` になったことを確かめます。
+どちらも `Stopped` になったことを確かめます。
 
-## 3. 一時の書きの権限を足す
+## 3. 一時の書きの権限を足し、戻す先を閉じた形で作る
 
-状態の置き場は、管理者にも書けない権限になっています。戻す間だけ管理者の群（`S-1-5-32-544`）に権限を足します。
+状態の置き場の根は、管理者にも書けない権限になっています。戻す間だけ、根に管理者の群（`S-1-5-32-544`）の権限を足します（手順 6 で必ず外します）。**DB の置き場に足す管理者と SYSTEM の権限は、外さずに残します。**
 
 ```powershell
-icacls "C:\ProgramData\ashiato" /grant "*S-1-5-32-544:(OI)(CI)F"
-icacls "C:\ProgramData\ashiato\db" /grant "*S-1-5-32-544:(OI)(CI)F"
+$admins = "*S-1-5-32-544:(OI)(CI)F"
+$system = "*S-1-5-18:(OI)(CI)F"
+icacls $state /grant $admins
+icacls "$state\db" /grant $admins $system
 ```
 
-足した権限は手順 6 で必ず外します。
+原本と書庫の写しを戻す先は、中身を入れる前に、サーバのサービスと管理者だけが開ける形で作ります。入れてから閉じると、その間は普段の権限のプログラムにも読めます。
+
+```powershell
+foreach ($name in "media.restored", "archive-copies.restored") {
+  New-Item -ItemType Directory "$state\$name"
+  icacls "$state\$name" /inheritance:r /grant:r "NT SERVICE\ashiato-server:(OI)(CI)M" $admins $system
+}
+```
 
 ## 4. DB を組み直して入れ替える
 
-手順 1 で出た順に、各組の `db` を渡します（完全だけを戻すときも 1 つ渡します）。
-
 ```powershell
-$sets = "C:\ProgramData\ashiato\backups\sets"
-& "C:\Program Files\ashiato\pgsql\bin\pg_combinebackup.exe" `
-  "$sets\20261101T170000Z-full\db" `
-  "$sets\20261102T170000Z-incr\db" `
-  "$sets\20261103T170000Z-incr\db" `
-  -o "C:\ProgramData\ashiato\db\17.restored"
+$databases = $chain | ForEach-Object { "$sets\$_\db" }
+& "$program\pgsql\bin\pg_combinebackup.exe" $databases -o "$state\db\17.restored"
+& "$program\pgsql\bin\pg_verifybackup.exe" "$state\db\17.restored"
 ```
 
-依る組が欠けていると、`pg_combinebackup` は組み直さずに断ります。成功したら、いまの DB の置き場と入れ替えます。いまのものは消さずに名前を変えます。
+依る組が欠けていると、`pg_combinebackup` は組み直さずに断ります。`backup successfully verified` と出たら、いまの DB の置き場と入れ替えます。いまのものは消さずに名前を変えます。
 
 ```powershell
-Rename-Item "C:\ProgramData\ashiato\db\17" "17.before-restore"
-Rename-Item "C:\ProgramData\ashiato\db\17.restored" "17"
+Rename-Item "$state\db\17" "17.before-restore"
+Rename-Item "$state\db\17.restored" "17"
 ```
 
 ## 5. 原本と書庫の写しを組み直して入れ替える
 
-**渡すのは、戻したい時点の組（手順 1 で出た並びの最後）のフォルダ 1 つだけです**（依る組は台本が同じ置き場から辿ります。手順 4 のように並べて渡しません）。引数は、組のフォルダ・原本の出力・書庫の写しの出力・状態の置き場の順です（開発版は先頭に `--dev` を付けます）。出力は無いか空のフォルダにします。
+ここだけは、管理者の端末から開いた WSL か Git Bash で打ちます（下は WSL の例。Git Bash では `/mnt/c/` を `C:/` にします）。**渡すのは、戻したい時点の組（手順 1 で出た並びの最後）のフォルダ 1 つだけです**（依る組は台本が同じ置き場から辿ります。手順 4 のように並べて渡しません）。引数は、組のフォルダ・原本の出力・書庫の写しの出力・状態の置き場の順です（開発版は先頭に `--dev` を付けます）。出力は手順 3 で作った空のフォルダです。
 
 ```bash
 tools/backup-restore-files.sh \
@@ -140,24 +156,34 @@ tools/backup-restore-files.sh \
 
 この台本は、完全の組から順に目録を当てて組み直します。依る組が置き場に無ければ先へ進まず、増分の組で消えたファイルとして載ったものは戻しません。組み直した中身が目録と合うことを確かめてから、**最後に戻した印 `backups\restored`（開発版は `backups\restored-dev`）を状態の置き場に置きます**。
 
-台本が成功を出さずに止まったときは、サービスを起こさず、**戻した印も手で作らず**に原因を直し、出力のフォルダを消してこの手順をやり直します。成功したら入れ替えます。
+台本が成功を出さずに止まったときは、サービスを起こさず、**戻した印も手で作らず**に原因を直し、出力のフォルダの**中身だけ**を消してこの手順をやり直します（フォルダごと消すと、手順 3 で閉じた権限も消えます）。
+
+**戻した印を必ず確かめてください。** PowerShell の窓に戻り、次が `True` であることを見ます。
 
 ```powershell
-Rename-Item "C:\ProgramData\ashiato\media" "media.before-restore"
-Rename-Item "C:\ProgramData\ashiato\media.restored" "media"
-Rename-Item "C:\ProgramData\ashiato\archive-copies" "archive-copies.before-restore"
-Rename-Item "C:\ProgramData\ashiato\archive-copies.restored" "archive-copies"
+Test-Path "$state\backups\restored"
 ```
 
-元のフォルダがまだ無い場合（新しく入れた PC など）は、その行の 1 つ目を飛ばします。
+`True` でなければ、台本が途中で止まっています（中身が目録と合うかを確かめ終えていません）。印だけを作って先へ進まず、この手順 5 の台本からやり直します。印があると、**戻した後の最初の回は完全のバックアップになります**。印が無いまま戻すと、次の増分が戻す前と分かれた歴史に積まれ、気づかないまま組み直せてしまいます。印はサーバが次の組を取れたときに消します。
 
-**戻した印を必ず確かめてください。** `Test-Path "C:\ProgramData\ashiato\backups\restored"` が `True` であることを見ます。`True` でなければ、台本が途中で止まっています（中身が目録と合うかを確かめ終えていません）。印だけを作って先へ進まず、この手順 5 の台本からやり直します。印があると、**戻した後の最初の回は完全のバックアップになります**。印が無いまま戻すと、次の増分が戻す前と分かれた歴史に積まれ、気づかないまま組み直せてしまいます。印はサーバが次の組を取れたときに消します。
-
-## 6. 権限を外してサービスを開始する
+`True` なら入れ替えます。元のフォルダが無ければ（新しく入れた PC など）、名前を変える 1 つ目は飛ばされます。
 
 ```powershell
-icacls "C:\ProgramData\ashiato\db" /remove:g "*S-1-5-32-544"
-icacls "C:\ProgramData\ashiato" /remove:g "*S-1-5-32-544"
+foreach ($name in "media", "archive-copies") {
+  if (Test-Path "$state\$name") { Rename-Item "$state\$name" "$name.before-restore" }
+  Rename-Item "$state\$name.restored" $name
+}
+```
+
+## 6. 持ち主をそろえ、一時の権限を外して、サービスを開始する
+
+戻したファイルの持ち主は、打った利用者になっています。持ち主は普段の権限でもファイルの権限を書き換えられるので、管理者の群に替えます。その後で、根に足した権限を外します。
+
+```powershell
+foreach ($path in "db\17", "media", "archive-copies") {
+  icacls "$state\$path" /setowner "*S-1-5-32-544" /T /L /Q
+}
+icacls $state /remove:g "*S-1-5-32-544"
 Start-Service ashiato-db
 Start-Service ashiato-server
 ```
@@ -173,9 +199,7 @@ Rename-Item "C:\ProgramData\ashiato\settings\server.json" "server.json.before-re
 & "C:\Program Files\ashiato\ashiato-setup.exe" repair
 ```
 
-名前を変えるのを断られたら、設定のフォルダを管理者が開けない前の版です。手順 3 の 1 行目で根に権限を足し、名前を変えた後に、手順 6 の 2 行目で外します。
-
-`repair` の前に、手順 3 で足した権限を必ず外してください（残っていると、`repair` が本人を 1 人に決められずに止まります）。`repair` は DB の役割の合言葉と設定を作り直します。記録は変えません（[install.md](install.md) の「秘密が欠けて止まったとき」）。
+`repair` の前に、手順 6 で根の権限を外したことを確かめてください（残っていると、`repair` が本人を 1 人に決められずに止まります）。`repair` は DB の役割の合言葉と設定を作り直します。記録は変えません（[install.md](install.md) の「秘密が欠けて止まったとき」）。
 
 **`repair` が作り直した設定は、組の置き場が既定に戻ります。** 別のフォルダを選んでいた場合は、`backup-dir` で選び直します（渡すのは `ashiato-backups` の親の、選んだフォルダです）。
 
@@ -185,9 +209,13 @@ Rename-Item "C:\ProgramData\ashiato\settings\server.json" "server.json.before-re
 
 `server.json` に手で足していた鍵（原本の置き場の変更など）があれば、退けたファイルと見比べてください。退けたファイルには前の秘密が入っているので、確かめたら消します。
 
-**`repair` が要らなかったときも、`tools/prod-status.py` を使っているなら、同じ版のインストーラを 1 回走らせ直します。** 様子だけを読む役割の合言葉も、組を取ったときのものに戻っています。走らせ直すと、役割と合言葉が揃います（`repair` を走らせた場合は揃っています）。
+## 8. インストーラを走らせ直し、携帯と PC を確かめる
 
-## 8. 携帯と PC の合言葉を確かめる
+`repair` を走らせなかったときは、同じ版のインストーラを 1 回走らせ直します。本番の様子だけを読む役割（`tools/prod-status.py`）の合言葉も組を取ったときのものに戻っているので、走らせ直して揃えます。`repair` を走らせた場合は揃っています。
+
+```powershell
+& "$program\ashiato-setup.exe" install
+```
 
 携帯と PC の収集アプリから送れることを確かめます。`repair` を走らせた場合は、画面の合言葉と収集アプリの合言葉（`API_TOKEN`）が新しくなっています。画面の「収集アプリの設定」から文字列を作り直し、使っているすべての携帯と PC に貼り直します（[collector-setup.md](collector-setup.md)）。
 
