@@ -1,9 +1,9 @@
 # 整合の確認 — FR-72 を #611 で正典 data-durability に置き換えた（2026-12-27）
 
-- 基準: `56f7133096485ace9d1ca81a15361cf389369d95`..`56f7133096485ace9d1ca81a15361cf389369d95`
+- 基準: `56f7133096485ace9d1ca81a15361cf389369d95`..`adff14cc91e7e0efbbf7f2ba42bb9df8467a338f`
 
 harness3 の題なので `/requirements` は通していない。#611 を作った会話の AI が、`git grep` で FR-72・ST10・突き合わせに触れる文書を引いて読んだ
-（`scripts/` の台本は harness2 にあり、この会話からは走らせられない）。基準の後ろも main の commit にしてあるのは、squash で取り込むと枝の commit が main に残らないため。
+（`scripts/` の台本は harness2 にあり、この会話からは走らせられない）。基準の後ろは、この改訂が main に入った commit（#632）。squash で取り込むと枝の commit が main に残らないので、入った後に書き直した。
 
 ## C1. 正典の「サーバの異常の一覧」の注記が、突き合わせの領域の例を `reconcile` と書いている
 - 重大度: 低
