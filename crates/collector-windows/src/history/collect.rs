@@ -22,6 +22,7 @@ use crate::history::fetch::{
 use crate::history::ledger::LedgerStore;
 use crate::history::locate::{self, Browser};
 use crate::history::read::{self, ReadHistory};
+use crate::pause::Span;
 
 /// 未送信の「消えた」記録に既に載っている消えた訪問の識別子（ブラウザの名前・プロファイルのディレクトリ名ごと。
 /// CH34 design D4）。取得を始める時に見回りの側が写して渡し、`queue_vanished` が新しく積む分から除く。
@@ -284,6 +285,10 @@ pub struct HistoryCollector {
     sent_version_unreadable: bool,
     /// 次の取得で使う、未送信の「消えた」記録に載っている訪問（取得を始める時に見回りの側が渡す）
     pending_vanished: PendingVanished,
+    /// 本人が止めた時間（取得を始める時に見回りの側が渡す。issue #612）
+    pauses: Vec<Span>,
+    /// 止めていた時間が止めていない事になったので、契機を待たずに読み直す
+    reread: bool,
 }
 
 impl std::fmt::Debug for HistoryCollector {
@@ -361,12 +366,29 @@ impl HistoryCollector {
             mark_remove_failed: 0,
             sent_version_unreadable: false,
             pending_vanished: PendingVanished::new(),
+            pauses: Vec::new(),
+            reread: false,
         }
+    }
+
+    /// 本人が止めた時間を渡す。次に始める取得は、その時間の訪問を積まない。**帳面にも書かない**ので、
+    /// 後から止めていない事になれば（画面で早めに再開されていた）、次の取得が新しい訪問として拾う。
+    pub fn set_pauses(&mut self, pauses: Vec<Span>) {
+        self.pauses = pauses;
+    }
+
+    /// 24 時間の契機を待たずに読み直す。
+    pub fn request_reread(&mut self) {
+        self.reread = true;
+    }
+
+    fn due(&self, wall: DateTime<Utc>) -> bool {
+        self.reread || self.schedule.due(wall)
     }
 
     /// 次の `tick` が取得を始めるか（見回りが未送信を写すかどうかの判定。契機でないときは写さない）。
     pub fn starts_fetch(&self, wall: DateTime<Utc>) -> bool {
-        matches!(self.stage, Stage::Idle) && self.schedule.due(wall)
+        matches!(self.stage, Stage::Idle) && self.due(wall)
     }
 
     /// 未送信の「消えた」記録に載っている訪問を渡す。次に始める取得の `queue_vanished` が、これらを新しく積む分から除く
@@ -514,7 +536,8 @@ impl HistoryCollector {
             };
             return Some(self.finish(wall, Some(read_at), health, worker.join()));
         }
-        if self.schedule.due(wall) {
+        if self.due(wall) {
+            self.reread = false;
             let planner = Planner {
                 reader: Arc::clone(&self.reader),
                 dir: self.dir.clone(),
@@ -522,6 +545,7 @@ impl HistoryCollector {
                 quarantined: Cell::new(0),
                 sent_version_unreadable: Cell::new(false),
                 pending_vanished: std::mem::take(&mut self.pending_vanished),
+                pauses: self.pauses.clone(),
             };
             self.stage = Stage::Reading(HistoryWorker::spawn(move || planner.fetch(wall)));
         }
@@ -616,6 +640,8 @@ struct Planner {
     sent_version_unreadable: Cell<bool>,
     /// 未送信の「消えた」記録に既に載っている訪問（取得を始める時の写し）
     pending_vanished: PendingVanished,
+    /// 本人が止めた時間
+    pauses: Vec<Span>,
 }
 
 impl Planner {
@@ -666,8 +692,14 @@ impl Planner {
                 .iter()
                 .map(|v| Visit::from_read(profile.browser, &profile.directory, v))
                 .collect::<anyhow::Result<Vec<_>>>()?;
+            // 本人が止めた時間の訪問は、積まず・帳面にも書かない（除外の件数にも数えない。issue #612）
+            let collected: Vec<Visit> = visits
+                .iter()
+                .filter(|v| !self.pauses.iter().any(|s| s.contains(v.at)))
+                .cloned()
+                .collect();
             let (kept, newly_excluded) =
-                apply_history_exclusions(store.ledger_mut(), &exclusions, &visits);
+                apply_history_exclusions(store.ledger_mut(), &exclusions, &collected);
             // 除外の件数は「その回に新しく除外した数」1 件。0 なら書かない。識別子は中身から決まるので、
             // 積んだ後・帳面の保存の前に落ちたやり直しでも同じ 1 件に畳まれる（D6 / D11）
             if !newly_excluded.is_empty() {

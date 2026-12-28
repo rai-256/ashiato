@@ -108,7 +108,8 @@ data class IngestRequest(
  */
 @Serializable
 data class IngestResult(
-    val id: String? = null,
+    /** 入った記録の識別子。**受理されて null なら、止めた時間の記録なので入らなかった**（issue #612）。欄が無いのとは区別する */
+    val id: String? = "",
     val duplicate: Boolean = false,
     /** 未送信から取り除いてよいか。**収集側はこれだけを見る**。**既定値を置かない** */
     val accepted: Boolean,

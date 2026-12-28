@@ -198,12 +198,20 @@ class SegmentStore<T : Outboxable>(
      * 先頭から、取り除かれていない行を最大 `limit` 件。`skip` の識別子は飛ばす（数に入れない）。
      * **読み戻しでメモリに載るのは返す分だけ**（spec「読み戻しでメモリに載る件数は 1 回に載る件数を超えない」）。
      */
-    fun head(limit: Int, skip: Set<String> = emptySet(), maxVersion: Int = Int.MAX_VALUE): List<Stored<T>> {
+    fun head(
+        limit: Int,
+        skip: Set<String> = emptySet(),
+        maxVersion: Int = Int.MAX_VALUE,
+        /** 飛ばす論理ソース（止める操作がまだ届いていない種類の記録。issue #612） */
+        skipSources: Set<String> = emptySet(),
+    ): List<Stored<T>> {
         val out = ArrayList<Stored<T>>(minOf(limit, 256))
         if (limit <= 0) return out
         scan { entry ->
             // 契約の版が `maxVersion` より新しい行は飛ばす（数に入れない。ST50 / D9）
-            if (entry.item.id !in skip && entry.item.contractVersion <= maxVersion) out += entry
+            val wanted = entry.item.id !in skip && entry.item.contractVersion <= maxVersion &&
+                entry.item.logicalSource !in skipSources
+            if (wanted) out += entry
             out.size < limit
         }
         return out

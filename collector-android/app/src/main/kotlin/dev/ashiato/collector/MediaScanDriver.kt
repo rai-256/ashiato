@@ -106,6 +106,12 @@ class MediaScanDriver(
         }
     }
 
+    /** すぐ 1 回見直す（収集を止めた時間が終わった・止めていない事になった）。 */
+    @Synchronized
+    fun scanNow() {
+        if (running) timer.after(0) { scanner.scan(onOutcome) }
+    }
+
     private fun review() {
         try {
             scanner.scan(onOutcome)

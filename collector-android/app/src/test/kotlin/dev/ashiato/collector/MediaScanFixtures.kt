@@ -231,6 +231,9 @@ class MediaScanEnv(
     /** 原本の欠けの報告の口（無ければ報告しない） */
     var missing: OriginalMissingReporter? = null
 
+    /** 止める時間の控え（issue #612） */
+    var pauses: PauseStore? = null
+
     /** 1 GiB を超える動画の行を積んだ走査の後に呼ばれた回数（CH30 D16 の手元の契機） */
     var largeVideoCalls = 0
 
@@ -250,6 +253,7 @@ class MediaScanEnv(
         log = { lines += it },
         missing = missing,
         onLargeVideoQueued = { largeVideoCalls++ },
+        pauses = pauses,
     )
 
     var scanner: MediaScanner = newScanner()

@@ -251,6 +251,8 @@ class Drainer(
     private val maxRounds: Int = 100_000,
     /** 記録の送信が 1 件以上を受理され、未送信から取り除いたときに呼ぶ（「最後に届いた時」を書く。CH33 D5（仮）） */
     private val onDelivered: () -> Unit = {},
+    /** 記録より先に、止める操作を送って止める時間を聞く（issue #612）。S-01 が答えた契機だけ呼ぶ */
+    private val beforeRecords: () -> Unit = {},
 ) {
     /** 1 回の契機。記録を送った回数を返す。 */
     fun tick(): Int {
@@ -264,6 +266,12 @@ class Drainer(
         }
         // **確かめは 1 つの契機で 1 回**。続けて送る間も同じ答えを使い、覚えない（D18（仮））
         val answer = contract?.let { runCatching { it.ask() }.getOrDefault(ContractAnswer.Transient) }
+        // 届かないと分かった契機では、もう一度待たない
+        if (answer !is ContractAnswer.Transient && answer !is ContractAnswer.ChannelMismatch) {
+            runCatching { beforeRecords() }.onFailure {
+                log(Telemetry.line("pause_sync_crashed", source = null, error = it.javaClass.simpleName))
+            }
+        }
         val outcomes = ArrayList<ContractOutcome>()
         // 続けて送っている間に別の送り先が保存されたら（保存と同じ編集で保留が立つ）、次の 1 本から送らない。
         // 送り先は要求ごとに読むので、頭の 1 回の確かめだけでは残りが新しい送り先へ届く（review/code.md R31）

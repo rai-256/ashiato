@@ -18,6 +18,7 @@ use chrono::{DateTime, Duration, Utc};
 
 use crate::contract::{rfc3339, AwayReason, EndedBy, RecordKind, Transition, WindowPayload};
 use crate::exclusion::Exclusions;
+use crate::pause::Span;
 
 /// 題名だけの変化の最小滞留（design D8・**仮**）。
 ///
@@ -185,6 +186,8 @@ pub struct Engine {
     min_dwell: Duration,
     idle_threshold: Duration,
     shown: Option<Shown>,
+    /// [`Self::shown`] の記録の時刻
+    shown_since: Option<DateTime<Utc>>,
     /// 滞留を待っている題名だけの変化と、それが前景に現れた時刻
     pending: Option<(Shown, DateTime<Utc>)>,
     away: Option<Away>,
@@ -195,6 +198,8 @@ pub struct Engine {
     last_idle: Option<(DateTime<Utc>, Duration)>,
     /// 経過時間が読めなくなった時刻
     idle_unreadable_since: Option<DateTime<Utc>>,
+    /// 最後に再開した時刻。離席の始まりを、止めた時間の中までさかのぼらせない（issue #612）
+    floor: Option<DateTime<Utc>>,
 }
 
 /// **本文を出さない**（R35）。状態の有無だけを出す。
@@ -231,13 +236,103 @@ impl Engine {
             min_dwell,
             idle_threshold,
             shown: None,
+            shown_since: None,
             pending: None,
             away: None,
             excluded: None,
             excluded_key: None,
             last_idle: None,
             idle_unreadable_since: None,
+            floor: None,
         }
+    }
+
+    /// 最後に再開した時刻を渡す（見回りごと）。
+    pub fn set_floor(&mut self, floor: Option<DateTime<Utc>>) {
+        // 記録の時刻はミリ秒で切り捨てて書く。切り上げておかないと、端数のぶん止めた時間の中に見えて捨てられる
+        self.floor = floor.map(ceil_ms);
+    }
+
+    /// 本人が止めた時間を当てる。**止め始めまでの分だけ**を記録にして、前景を忘れる（issue #612）。
+    ///
+    /// 忘れるので、再開した後の最初の観測が「いま前にある窓」の 1 件になる。止めた時間に始まった分は残さない。
+    pub fn pause(&mut self, span: Span) -> Vec<WindowPayload> {
+        self.cut(span, false)
+    }
+
+    /// **もう終わっている停止を、後から知った**（圏外・スリープを挟んだ停止）。その間も見回りは続いていたので、
+    /// 前から続いている窓と離席は、終わりの時刻から開き直す。開き直さないと、終わりから知った時までの事が残らない。
+    /// 再開した後に始まった分には触らない。
+    pub fn pause_ended(&mut self, span: Span) -> Vec<WindowPayload> {
+        self.cut(span, true)
+    }
+
+    fn cut(&mut self, span: Span, ended: bool) -> Vec<WindowPayload> {
+        let mut out = Vec::new();
+        let at = span.start_at;
+        let resumed = ceil_ms(span.end_at);
+        let before = |t: DateTime<Utc>| t < span.end_at;
+        if let Some(away) = self.away.filter(|a| before(a.since)) {
+            if away.since < at {
+                let mut p = leave_record(away.since, at, away.reason);
+                p.ended_by = Some(EndedBy::Superseded);
+                out.push(p);
+            }
+            self.away = None;
+            if ended {
+                // 止めていた間の経過は載せない（読めていれば 0 から数える）
+                let idle = self.last_idle.map(|_| Duration::zero());
+                out.push(enter_record(resumed, away.reason, idle));
+                self.away = Some(Away {
+                    since: resumed,
+                    reason: away.reason,
+                });
+            }
+        }
+        if let Some(ex) = self.excluded.filter(|e| before(e.since)) {
+            let key = self.excluded_key.take();
+            if ex.since < at {
+                out.extend(self.close_excluded(at, false));
+            }
+            self.excluded = None;
+            self.excluded_key = None;
+            if ended {
+                self.excluded = Some(ExcludedCount {
+                    since: resumed,
+                    count: 1,
+                });
+                self.excluded_key = key;
+            }
+        }
+        // 待っていた題名も、いま前にある窓
+        let mut front = None;
+        if self
+            .pending
+            .as_ref()
+            .is_some_and(|(_, since)| before(*since))
+        {
+            front = self.pending.as_ref().map(|(p, _)| p.clone());
+            out.extend(self.take_dwelled_pending(at));
+        }
+        if self.shown_since.is_none_or(before) {
+            let shown = self.shown.take();
+            if let Some(shown) = front.or(shown).filter(|_| ended) {
+                out.push(foreground_record(&shown, resumed));
+                self.show(shown, resumed);
+            }
+        }
+        if self.last_idle.is_some_and(|(t, _)| before(t)) {
+            self.last_idle = None;
+        }
+        if self.idle_unreadable_since.is_some_and(before) {
+            self.idle_unreadable_since = None;
+        }
+        out
+    }
+
+    fn show(&mut self, shown: Shown, since: DateTime<Utc>) {
+        self.shown = Some(shown);
+        self.shown_since = Some(since);
     }
 
     /// 置き場に落とす状態。
@@ -330,6 +425,9 @@ impl Engine {
         match (self.away, now_away) {
             (None, Some(reason)) => {
                 let since = enter_time(reason, elapsed, obs.at);
+                // 止めた時間に入力が無かった事は書かない（再開した時刻から数える）
+                let since = self.floor.map_or(since, |floor| since.max(floor));
+                let elapsed = self.since_floor(elapsed, obs.at);
                 out.push(enter_record(since, reason, elapsed));
                 self.away = Some(Away { since, reason });
             }
@@ -346,6 +444,7 @@ impl Engine {
                 let mut p = leave_record(away.since, obs.at.max(away.since), away.reason);
                 p.ended_by = Some(EndedBy::Superseded);
                 out.push(p);
+                let elapsed = self.since_floor(elapsed, obs.at);
                 out.push(enter_record(obs.at, reason, elapsed));
                 self.away = Some(Away {
                     since: obs.at,
@@ -355,6 +454,12 @@ impl Engine {
             _ => {}
         }
         out
+    }
+
+    /// 最後の入力からの経過を、再開した時刻より前へさかのぼらせない。
+    fn since_floor(&self, elapsed: Option<Duration>, at: DateTime<Utc>) -> Option<Duration> {
+        let most = self.floor.map(|floor| (at - floor).max(Duration::zero()));
+        elapsed.map(|d| most.map_or(d, |m| d.min(m)))
     }
 
     /// 前景の変化（FR-12）と除外（FR-83）。
@@ -399,7 +504,7 @@ impl Engine {
         match self.shown.clone() {
             None => {
                 out.push(foreground_record(&next, obs.at));
-                self.shown = Some(next);
+                self.show(next, obs.at);
                 self.pending = None;
             }
             Some(cur) if cur.key() == next.key() => {
@@ -414,7 +519,7 @@ impl Engine {
                             // **現れた時刻で記録する** —— 見つけた時刻にすると
                             // 滞留のぶん記録が後ろへずれる
                             out.push(foreground_record(&next, since));
-                            self.shown = Some(next);
+                            self.show(next, since);
                             self.pending = None;
                         }
                     }
@@ -430,7 +535,7 @@ impl Engine {
                 // アプリか URL の変化。**滞留に関わらず必ず 1 件**（Q6 の決定）
                 out.extend(self.take_dwelled_pending(obs.at));
                 out.push(foreground_record(&next, obs.at));
-                self.shown = Some(next);
+                self.show(next, obs.at);
                 self.pending = None;
             }
         }
@@ -442,7 +547,7 @@ impl Engine {
         match self.pending.take() {
             Some((p, since)) if now - since >= self.min_dwell => {
                 let r = foreground_record(&p, since);
-                self.shown = Some(p);
+                self.show(p, since);
                 vec![r]
             }
             _ => Vec::new(),
@@ -491,7 +596,7 @@ impl Engine {
         if let Some((p, since)) = self.pending.clone() {
             if now - since >= self.min_dwell {
                 out.push(foreground_record(&p, since));
-                self.shown = Some(p);
+                self.show(p, since);
                 self.pending = None;
             }
         }
@@ -532,6 +637,16 @@ impl Engine {
             self.excluded_key = None;
         }
         out
+    }
+}
+
+/// ミリ秒に切り上げる。
+fn ceil_ms(t: DateTime<Utc>) -> DateTime<Utc> {
+    let cut = Duration::nanoseconds(i64::from(t.timestamp_subsec_nanos() % 1_000_000));
+    if cut.is_zero() {
+        t
+    } else {
+        t - cut + Duration::milliseconds(1)
     }
 }
 

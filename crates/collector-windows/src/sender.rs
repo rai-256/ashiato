@@ -603,6 +603,9 @@ pub const CONNECT_TIMEOUT_SEC: u64 = 10;
 /// 1 回の要求全体の上限（R22）。**見回りの輪の中で呼ぶので、無期限に待たない** ——
 /// 待っている間は前景を 1 度も観測できず、2 分を超えると眠っていたことにされる。
 pub const REQUEST_TIMEOUT_SEC: u64 = 30;
+/// 止める時間の問い合わせの打ち切り。見回りの 1 回で契約・記録・生存信号の待ちと重なっても、
+/// 「眠っていた」と読む長さ（[`crate::runtime::SUSPEND_GAP_SEC`]）に届かせない。
+pub const PAUSES_TIMEOUT_SEC: u64 = 10;
 
 /// 状態符号を「失敗」にしない `ureq` の係。**400 の本文を読むため**（R22）——
 /// 既定のままだと 400 で本文ごと捨てられ、1 件ごとの理由が読めず、
@@ -674,10 +677,18 @@ impl Transport for HttpTransport {
 
     fn get(&self, path: &str) -> anyhow::Result<Reply> {
         let url = format!("{}{path}", self.base_url.borrow());
-        let mut res = self
+        let mut req = self
             .agent
             .get(&url)
-            .header("authorization", &format!("Bearer {}", self.token.borrow()))
+            .header("authorization", &format!("Bearer {}", self.token.borrow()));
+        if path.starts_with("/pauses") {
+            // 見回りの中で聞くので短く諦める（残してある答えのまま続けられる）
+            req = req
+                .config()
+                .timeout_global(Some(std::time::Duration::from_secs(PAUSES_TIMEOUT_SEC)))
+                .build();
+        }
+        let mut res = req
             .call()
             .map_err(|e| anyhow::anyhow!("get failed: {}", e))?;
         let status = res.status().as_u16();
@@ -2795,6 +2806,17 @@ mod tests {
         );
         // 合言葉は Debug にも出ない（R11）
         assert!(!format!("{t:?}").contains("secret-token"));
+    }
+
+    /// 止める時間の問い合わせは、見回りを長く止めないよう短く諦める。
+    #[test]
+    fn pauses_give_up_early() {
+        let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", silent.local_addr().unwrap());
+        let t = HttpTransport::new(&base, "secret-token-0123456789");
+        let began = std::time::Instant::now();
+        assert!(t.get("/pauses?user_id=x").is_err());
+        assert!(began.elapsed().as_secs() < PAUSES_TIMEOUT_SEC + 5);
     }
 
     /// 応答しない相手を**無期限に待たない**（R22）。

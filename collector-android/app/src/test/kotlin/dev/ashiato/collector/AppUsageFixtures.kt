@@ -39,6 +39,9 @@ class UsageTestEnv(
     private var ids = 0
     private var current: AppUsageSourceAdapter? = null
 
+    /** 止める時間の控え（issue #612）。[clock] を共有する */
+    val pauses = PauseStore(File(dir, "pauses.json"), clock)
+
     /** いまの端末の壁時計。親が窓を組み立てるのに使う値そのもの */
     val now: Instant get() = Instant.ofEpochMilli(clock.wall)
 
@@ -62,6 +65,7 @@ class UsageTestEnv(
         newId = { "r${ids++}" },
         capabilityOf = { Capability.of(permission = true, sensor = true, network = true) },
         log = log,
+        pauses = pauses,
     ).also { current = it }
 
     /**
