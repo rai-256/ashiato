@@ -693,11 +693,16 @@ PY
 }
 
 # ほかの利用者（管理者でない）として PowerShell の式を走らせ、その終了コードを返す。
+# 起こせなかった時は 0 が返る（空の終了コード）ので、開けた・断られたのどちらにも数えず、その場で止まる
 run_as_other() {
-  powershell.exe -NoProfile -NonInteractive -Command "
+  local out rc=0
+  out="$(powershell.exe -NoProfile -NonInteractive -Command "
     \$c = New-Object System.Management.Automation.PSCredential('$OTHER_USER', (ConvertTo-SecureString '$OTHER_PASSWORD' -AsPlainText -Force))
     \$p = Start-Process powershell.exe -Credential \$c -WorkingDirectory 'C:\\Users\\Public' -Wait -PassThru -WindowStyle Hidden -ArgumentList '-NoProfile','-NonInteractive','-Command',\"$1\"
-    exit \$p.ExitCode" >/dev/null 2>&1
+    if (-not \$p) { 'not-started' }
+    exit \$p.ExitCode" 2>/dev/null)" || rc=$?
+  [[ "$out" != *not-started* ]] || die '別の利用者として命令を起こせない（確かめの前提が崩れた）'
+  return "$rc"
 }
 
 # 別の利用者としてファイル $1 を開く: `opens` は開けたときだけ、`refused` は権限で断られたときだけ成功する（道の間違い
