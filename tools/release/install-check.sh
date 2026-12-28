@@ -700,6 +700,13 @@ run_as_other() {
     exit \$p.ExitCode" >/dev/null 2>&1
 }
 
+# 別の利用者としてファイル $1 を開く: `opens` は開けたときだけ、`refused` は権限で断られたときだけ成功する（道の間違い
+# などの失敗を、断られたと数えない）。メソッドの例外は止まらず次へ進むので、捕まえて分ける
+opens_as_other() { run_as_other "try { [IO.File]::OpenRead('$(win "$1")').Dispose() } catch { throw }; exit 0"; }
+refused_as_other() {
+  run_as_other "try { [IO.File]::OpenRead('$(win "$1")').Dispose() } catch [UnauthorizedAccessException] { exit 0 }; throw 'opened'"
+}
+
 # 管理者 $1（合言葉 $2）として、上がった札でコマンドの行 $3 を走らせ、その終了コードを返す（タスクの最上位の特権）。
 # タスクとその .cmd は呼び出しごとに作って消す 1 つの名前（どの管理者で走らせても同じ。一度に 1 つしか走らせない）
 run_as_admin() {
@@ -1602,12 +1609,13 @@ check_installed_pc() {
 
   echo '== Scenario: 記録と原本とバックアップのファイルは、本人の普段の権限では開けない'
   local content
+  opens_as_other "$LP_READER" || die '本人が読めるはずのファイルを、同じ開き方で開けない'
   mkdir -p "$STATE/media/2026/01" "$STATE/backups/pre-migrate"
   printf 'x' >"$STATE/media/2026/01/check.jpg"
   printf 'x' >"$STATE/backups/pre-migrate/check.dump"
   for content in db/17/PG_VERSION media/2026/01/check.jpg backups/pre-migrate/check.dump; do
     [[ -f "$STATE/$content" ]] || die "確かめるファイルが無い: $content"
-    if run_as_other "[IO.File]::OpenRead('$(win "$STATE/$content")').Dispose(); exit 0"; then die "本人が普段の権限で開けた: $content"; fi
+    refused_as_other "$STATE/$content" || die "本人が普段の権限で開いて、権限で断られない: $content"
     if run_as_other "Get-ChildItem -LiteralPath '$(win "$STATE/${content%/*}")' -ErrorAction Stop | Out-Null; exit 0"; then die "本人が普段の権限で中を並べられた: $content"; fi
   done
   run_as_other "Get-ChildItem -LiteralPath '$(win "$STATE")\logs\server' -ErrorAction Stop | Out-Null; exit 0" || die '本人がログのフォルダを開けない'
