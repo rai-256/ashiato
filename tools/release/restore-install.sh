@@ -152,6 +152,20 @@ take_now() {
     sleep 1
   done
 }
+# 「今すぐ」の組が、日曜でも増分になるようにする。予定の回の完全が 1 つ要り、完全の曜日は今日から遠い日にする。
+# 始まりの時刻は今の時刻に合わせ、試験の間に次の予定が来ないようにする
+prepare_incrementals() {
+  local hour weekday code
+  take_a_set "$SETS" "$(set_manifests "$SETS")" "$ROOMY_DRIVE"
+  roomy_server
+  read -r hour weekday < <(PY -c 'import datetime
+now = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=9)))
+print(now.hour, ("mon", "tue", "wed", "thu", "fri", "sat", "sun")[(now.weekday() - 3) % 7])')
+  weekday="${weekday%$'\r'}"
+  web_login
+  code="$(web_put /backup/settings/local "{\"hour\":$hour,\"frequency\":\"daily\",\"full_weekday\":\"$weekday\",\"password\":\"$SCREEN_PASSWORD\"}" "$WORK/schedule.json")"
+  [[ "$code" == 200 ]] || die "予定を保存できない（HTTP $code・$(web_error "$WORK/schedule.json")）"
+}
 # サーバのサービスに、C: の空きだけを差し込む（runner の C: は余白に足りないことがある。backup-install.sh と同じ理由）
 roomy_server() {
   reg.exe add "$SERVICE_ENVIRONMENT_KEY" /v Environment /t REG_MULTI_SZ /d "ASHIATO_SERVER_TEST_BACKUP_SPACE=$ROOMY_DRIVE" /f >/dev/null ||
@@ -278,8 +292,8 @@ check_restore_by_hand() {
   must_setup '手で戻す試験の初めてのインストール' "$out" install
   wait_healthz
   assert_equal "$(app_sql "UPDATE core.source SET fetch_interval_sec = 1 WHERE logical_source = 's01-archive-inbox' RETURNING 1")" 1 '見回りの間隔を短くした行'
-  roomy_server
   send_records
+  prepare_incrementals
   root_before="$(lp_acl_shape "$STATE")"
 
   # 1 回目: 今の権限の形から
