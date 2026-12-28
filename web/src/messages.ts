@@ -62,6 +62,18 @@ const ja = {
   /** 見出しの上のサーバの異常の帯（ServerAlertBand.tsx / serverAlerts.ts。CH39 / design D7（仮）・D10（仮））。携帯と PC の通知と同じ言葉 */
   serverAlert: {
     line: (title: string, body: string): string => `${title}（${body}）`,
+    originals_mismatch: {
+      title: "写真か動画の原本が、置いた場所に見つからないか、変わっています",
+      body: (): string => "バックアップが残っているうちに戻せます。稼働状況の「原本の確かめ」に一覧があります",
+    },
+    originals_unreadable: {
+      title: "写真と動画の原本の置き場を読めません",
+      body: (): string => "原本が残っているかを確かめられません。置き場のドライブがつながっているか確かめてください",
+    },
+    originals_check_stale: {
+      title: "写真と動画の原本が残っているかを、2 週間以上確かめられていません",
+      body: (at: string | null): string => (at === null ? "まだ一度も確かめ終えていません" : `最後に確かめ終えたのは ${at} です`),
+    },
     backup_stale: {
       title: "バックアップが取れていません",
       body: (at: string | null): string => (at === null ? "まだ一度も取れていません" : `最後に取れたのは ${at} です`),
@@ -894,6 +906,22 @@ const ja = {
     reminderSave: "通知の時刻を保存",
     reminderSaved: (at: string): string => `通知の時刻を ${at} にしました`,
     reminderNotSaved: "通知の時刻を保存できませんでした。入れた時刻はそのまま残っています",
+  },
+
+  /** 稼働状況の「原本の確かめ」の欄（OriginalsCheckPanel.tsx。#611） */
+  originalsCheck: {
+    title: "原本の確かめ",
+    explain: "受け取った写真と動画の原本が、置いた時の中身のまま残っているかを毎週確かめます",
+    loading: "原本の確かめの結果を読み込み中…",
+    failed: "原本の確かめの結果を読み出せませんでした（問題が無いのではありません）",
+    never: "まだ一度も確かめ終えていません",
+    last: (at: string, checked: number): string => `最後に確かめ終えた時刻 ${at}（原本 ${checked} 件）`,
+    unreadable: (since: string): string => `${since} から原本の置き場を読めません。置き場のドライブがつながっているか確かめてください。つながっているのに出るときは、置き場が別のフォルダになったか、原本が失われています（docs/storage.md）`,
+    none: "食い違いはありません",
+    found: (count: number): string => `食い違い ${count} 件。バックアップの写しから戻せます（写しは 30 日で消えます。手順は docs/storage.md）。戻すと 1 時間ほどで一覧から消えます`,
+    more: (count: number): string => `ほか ${count} 件`,
+    problem: { missing: "ありません", changed: "中身が変わっています", unreadable: "読めません" } as Record<string, string>,
+    item: (source: string, at: string, paths: string[], problem: string): string => `${source}・${at} 撮影・${paths.join(" か ")}: ${problem}`,
   },
 
   /** 稼働状況の「原本の置き場」の欄（MediaStoragePanel.tsx / mediaStorage.ts。CH30 / design D10） */

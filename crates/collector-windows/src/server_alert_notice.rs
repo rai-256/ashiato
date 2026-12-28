@@ -16,6 +16,10 @@ pub const TITLE_UNREADABLE: &str = "バックアップの状態を読めませ�
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum AlertKind {
+    /// 原本の確かめ（#611）。食い違いと「確かめられない」は別の領域で、別の異常として届く。
+    OriginalsMismatch,
+    OriginalsUnreadable,
+    OriginalsCheckStale,
     ChosenUnavailable,
     Stale,
     Unreadable,
@@ -28,6 +32,9 @@ pub enum AlertKind {
 impl AlertKind {
     fn parse(s: &str) -> Option<Self> {
         Some(match s {
+            "originals_mismatch" => Self::OriginalsMismatch,
+            "originals_unreadable" => Self::OriginalsUnreadable,
+            "originals_check_stale" => Self::OriginalsCheckStale,
             "backup_chosen_unavailable" => Self::ChosenUnavailable,
             "backup_stale" => Self::Stale,
             "backup_unreadable" => Self::Unreadable,
@@ -43,6 +50,8 @@ impl AlertKind {
             Self::ChosenUnavailable => 1,
             Self::Stale | Self::Unreadable => 2,
             Self::BackupOffLong | Self::OffsiteOffLong => 3,
+            Self::OriginalsCheckStale => 1,
+            Self::OriginalsMismatch | Self::OriginalsUnreadable => 2,
         }
     }
 }
@@ -85,6 +94,18 @@ pub struct NoticeDecision {
     pub next: NoticeState,
 }
 
+/// 原本の確かめの知っている種類で、その種類の領域のものか。
+fn is_originals(a: &ServerAlert) -> bool {
+    matches!(
+        (a.domain.as_str(), a.kind.as_str()),
+        ("originals", "originals_mismatch")
+            | (
+                "originals_check",
+                "originals_unreadable" | "originals_check_stale"
+            )
+    )
+}
+
 pub fn decide(state: &NoticeState, result: &ServerAlertResult) -> NoticeDecision {
     let ServerAlertResult::Ready(all) = result else {
         return NoticeDecision {
@@ -108,6 +129,7 @@ pub fn decide(state: &NoticeState, result: &ServerAlertResult) -> NoticeDecision
                         | ("restore_trial", "restore_trial_due")
                 )
         })
+        .chain(all.iter().filter(|a| is_originals(a)))
         .cloned()
         .collect();
     let ids: std::collections::BTreeSet<i64> = all.iter().map(|a| a.alert_id).collect();
@@ -232,11 +254,27 @@ where
         (AlertKind::Unreadable, _) => {
             "サーバのバックアップの設定か状態の記録を確かめてください".into()
         }
+        (AlertKind::OriginalsMismatch, _) => {
+            "自宅の原本に食い違いがあります。画面の稼働状況の「原本の確かめ」に一覧があります"
+                .into()
+        }
+        (AlertKind::OriginalsUnreadable, _) => {
+            "写真と動画の原本の置き場のドライブが、PC につながっているか確かめてください".into()
+        }
+        (AlertKind::OriginalsCheckStale, Some(at)) => {
+            format!("写真と動画の原本を最後に確かめ終えたのは {at} です")
+        }
+        (AlertKind::OriginalsCheckStale, None) => {
+            "写真と動画の原本を、まだ一度も確かめ終えていません".into()
+        }
     }
 }
 
 pub fn title(alert: &ServerAlert) -> &'static str {
     match AlertKind::parse(&alert.kind) {
+        Some(AlertKind::OriginalsMismatch) => "写真か動画の原本が見つからないか、変わっています",
+        Some(AlertKind::OriginalsUnreadable) => "写真と動画の原本の置き場を読めません",
+        Some(AlertKind::OriginalsCheckStale) => "原本が残っているかを確かめられていません",
         Some(AlertKind::Stale) => TITLE_STALE,
         Some(AlertKind::ChosenUnavailable) => TITLE_CHOSEN_UNAVAILABLE,
         Some(AlertKind::BackupOffLong) => "拠点内のバックアップを切っています",
@@ -581,6 +619,39 @@ mod tests {
             decide(&s, &ServerAlertResult::Pending).action,
             NoticeAction::Nothing
         );
+    }
+    // Scenario: 原本の食い違いを、携帯と PC の通知で 1 回鳴らして知らせる
+    #[test]
+    fn originals_notice_sounds_once_per_alert() {
+        let mut lost = item(7, "originals_mismatch", None);
+        lost.domain = "originals".into();
+        let first = decide(&NoticeState::default(), &ready(vec![lost.clone()]));
+        assert_eq!(sound(&first.action), Some(true));
+        let again = decide(&first.next, &ready(vec![lost.clone()]));
+        assert_eq!(sound(&again.action), Some(false));
+        // 新しく増えた食い違いは別の識別子で届き、もう一度鳴る
+        lost.alert_id = 8;
+        assert_eq!(
+            sound(&decide(&again.next, &ready(vec![lost.clone()])).action),
+            Some(true)
+        );
+        assert!(toast_xml(&[lost.clone()], true).contains("「原本の確かめ」に一覧があります"));
+        // 領域の違う 1 件は飛ばす
+        lost.domain = "backup".into();
+        assert_eq!(
+            decide(&NoticeState::default(), &ready(vec![lost])).action,
+            NoticeAction::Nothing
+        );
+        for (kind, words) in [
+            ("originals_unreadable", "ドライブが、PC につながっているか"),
+            ("originals_check_stale", "まだ一度も確かめ終えていません"),
+        ] {
+            let mut alert = item(9, kind, None);
+            alert.domain = "originals_check".into();
+            let shown = decide(&NoticeState::default(), &ready(vec![alert.clone()]));
+            assert_eq!(sound(&shown.action), Some(true));
+            assert!(body(&alert).contains(words));
+        }
     }
     // Scenario: 知らない種類の 1 件は飛ばす
     #[test]

@@ -22,6 +22,10 @@ sealed interface ServerAlertResult {
 private const val OFF_LONG_WEIGHT = 3
 
 enum class ServerAlertKind(val wire: String, val weight: Int) {
+    /** 原本の確かめ（#611）。食い違いと「確かめられない」は別の領域で、別の異常として届く。 */
+    ORIGINALS_MISMATCH("originals_mismatch", 2),
+    ORIGINALS_UNREADABLE("originals_unreadable", 2),
+    ORIGINALS_CHECK_STALE("originals_check_stale", 1),
     CHOSEN_UNAVAILABLE("backup_chosen_unavailable", 1),
     STALE("backup_stale", 2),
     UNREADABLE("backup_unreadable", 2),
@@ -33,6 +37,14 @@ enum class ServerAlertKind(val wire: String, val weight: Int) {
     ;
 
     companion object { fun parse(wire: String) = entries.firstOrNull { it.wire == wire } }
+}
+
+/** 原本の確かめの知っている種類で、その種類の領域のものか。 */
+private fun isOriginals(alert: ServerAlert) = when (ServerAlertKind.parse(alert.kind)) {
+    ServerAlertKind.ORIGINALS_MISMATCH -> alert.domain == "originals"
+    ServerAlertKind.ORIGINALS_UNREADABLE, ServerAlertKind.ORIGINALS_CHECK_STALE ->
+        alert.domain == "originals_check"
+    else -> false
 }
 
 data class ServerAlertNoticeState(
@@ -103,6 +115,9 @@ class ServerAlertNotice(private val prefs: SharedPreferences) {
                     storageLevel == StorageLevel.BACKUP_STOPPED &&
                         it.kind == ServerAlertKind.STALE.wire
                 }
+                // 原本の種類は、上の「ほかは backup」では見ない。領域の合う物だけを足す
+                .filterNot { it.kind.startsWith("originals_") }
+                .plus(all.filter(::isOriginals))
             if (known.isEmpty()) {
                 return ServerAlertNoticeDecision(
                     if (state.shown) ServerAlertNoticeAction.Dismiss else ServerAlertNoticeAction.Nothing,

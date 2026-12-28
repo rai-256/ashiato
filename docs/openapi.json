@@ -1472,6 +1472,48 @@
         }
       }
     },
+    "/media/originals-check": {
+      "get": {
+        "tags": [
+          "originals_check"
+        ],
+        "summary": "原本の確かめの結果。ファイルの名前を含むので、収集アプリと衛星には返さない（`collector_scope`）。",
+        "operationId": "check_get",
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "query",
+            "description": "利用者",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OriginalsCheckView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": ""
+          },
+          "401": {
+            "description": ""
+          },
+          "403": {
+            "description": "API の合言葉では通らない"
+          }
+        }
+      }
+    },
     "/media/originals/{sha256}": {
       "put": {
         "tags": [
@@ -6477,6 +6519,40 @@
           }
         }
       },
+      "MismatchView": {
+        "type": "object",
+        "description": "食い違い 1 件。",
+        "required": [
+          "problem",
+          "logical_source",
+          "captured_at",
+          "paths",
+          "found_at"
+        ],
+        "properties": {
+          "captured_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "found_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "logical_source": {
+            "type": "string"
+          },
+          "paths": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "あるはずの場所（原本の置き場からの相対。`<年>/<月>/<名前>`）。バックアップの組の `media` の下も同じ並び。\n受け取った後に名前か時刻の変わった記録の原本が無いときは、候補を全部並べる"
+          },
+          "problem": {
+            "$ref": "#/components/schemas/Problem"
+          }
+        }
+      },
       "MissingByReason": {
         "type": "object",
         "description": "原本の欠けの、理由ごとの件数。",
@@ -6801,6 +6877,51 @@
           },
           "status": {
             "type": "string"
+          }
+        }
+      },
+      "OriginalsCheckView": {
+        "type": "object",
+        "required": [
+          "mismatch_count",
+          "mismatches"
+        ],
+        "properties": {
+          "checked": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "その回に確かめた原本の数",
+            "minimum": 0
+          },
+          "last_completed_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "最後に最後まで確かめた時刻。一度も無ければ `null`"
+          },
+          "mismatch_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "mismatches": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MismatchView"
+            },
+            "description": "食い違い（200 件まで）"
+          },
+          "place_unreadable_since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "原本の置き場ごと読めなくなった時刻"
           }
         }
       },
@@ -7189,6 +7310,14 @@
             "type": "string"
           }
         }
+      },
+      "Problem": {
+        "type": "string",
+        "enum": [
+          "missing",
+          "changed",
+          "unreadable"
+        ]
       },
       "PurgeCounts": {
         "type": "object",

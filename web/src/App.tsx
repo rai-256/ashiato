@@ -8,6 +8,7 @@ import { type ArchivesStatus } from "./archives";
 import { LatestArchive } from "./LatestArchive";
 import { MediaStoragePanel } from "./MediaStoragePanel";
 import { type MediaStorage } from "./mediaStorage";
+import { OriginalsCheckPanel } from "./OriginalsCheckPanel";
 import { sourceNote, type SourcesResponse } from "./sources";
 import { msg } from "./messages";
 import { FailureDetails } from "./FailureDetails";
@@ -185,6 +186,7 @@ export function App(): React.ReactElement {
         status={mediaStorage.at === "ok" ? mediaStorage.value : null}
         failed={mediaStorage.at === "failed"}
       />
+      <OriginalsCheckPanel userId={NIL_USER} />
     </main>
   );
 }
