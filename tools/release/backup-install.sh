@@ -1327,6 +1327,8 @@ PY
   mixed_acl="$(acl_of "$mixed")"
   if run_close_folder "$WORK/close-folder.out" "$(win "$mixed")"; then die 'ほかの物も入ったフォルダを閉じた'; fi
   assert_contains "$(tr -d '\r' <"$WORK/close-folder.out")" 'ほかの物も入っています' '閉じなかったフォルダの知らせ'
+  if ASHIATO_SETUP_TEST_DRIVE_TYPE=Network run_close_folder "$WORK/close-folder.out" "$(win "$mixed")"; then die 'ネットワークのドライブを閉じた'; fi
+  assert_contains "$(tr -d '\r' <"$WORK/close-folder.out")" 'ネットワークのドライブは選べません' 'ネットワークのドライブの断り'
   assert_equal "$(acl_of "$mixed")" "$mixed_acl" 'ほかの物も入ったフォルダの権限'
   if run_close_folder "$WORK/close-folder.out" '\\nas\ashiato-backups\sets'; then die 'ネットワークの場所を閉じようとした'; fi
   assert_contains "$(tr -d '\r' <"$WORK/close-folder.out")" 'ネットワークの場所は選べません' 'ネットワークの場所の断り'

@@ -5215,5 +5215,18 @@ mod tests {
         );
         assert!(script.contains("-Verb RunAs"), "{script}");
         assert!(!script.contains("uninstall"), "{script}");
+        // 選ばれなければ既定の枝（消す）へ落ちるので、close-folder も枝ごと見る
+        let place = r"E:\ashiato-backups\sets";
+        assert_eq!(
+            super::elevation_script_for(
+                "close-folder",
+                exe,
+                "S",
+                "P",
+                "D",
+                &["close-folder", place]
+            ),
+            commands::close_folder_elevation_command(exe, place)
+        );
     }
 }
