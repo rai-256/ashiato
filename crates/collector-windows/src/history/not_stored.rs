@@ -25,24 +25,52 @@ struct Entry {
     asked: bool,
 }
 
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct Stored {
+    visits: BTreeMap<String, Entry>,
+    /// 前の控えを読めなかった。どの訪問が入らなかったか分からないので、次の取得で全部を送り直す（S-01 が同じ 1 件に畳む）
+    lost: bool,
+}
+
+/// 取得に渡す写し。
+#[derive(Debug, Clone, Default)]
+pub struct Unsent {
+    ids: BTreeSet<String>,
+    all: bool,
+}
+
+impl Unsent {
+    pub fn contains(&self, id: &str) -> bool {
+        self.all || self.ids.contains(id)
+    }
+
+    pub fn is_all(&self) -> bool {
+        self.all
+    }
+}
+
 #[derive(Debug)]
 pub struct NotStored {
     path: PathBuf,
-    entries: BTreeMap<String, Entry>,
+    stored: Stored,
     asked_at: Option<DateTime<Utc>>,
 }
 
 impl NotStored {
-    /// 読めなければ無いものとして始める（失うのは、送り直す手がかりだけ）。
     pub fn open(dir: &Path) -> Self {
         let path = dir.join(FILE);
-        let entries = std::fs::read(&path)
-            .ok()
-            .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default();
+        let lost = || Stored {
+            lost: true,
+            ..Stored::default()
+        };
+        let stored = match std::fs::read(&path) {
+            Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|_| lost()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Stored::default(),
+            Err(_) => lost(),
+        };
         Self {
             path,
-            entries,
+            stored,
             asked_at: None,
         }
     }
@@ -53,24 +81,38 @@ impl NotStored {
             return Ok(());
         }
         for (id, at) in visits {
-            self.entries.insert(id, Entry { at, asked: false });
+            self.stored.visits.insert(id, Entry { at, asked: false });
         }
         self.save()
     }
 
     /// 積み直した訪問を外す。書けなければ、次の起動の後にもう一度送るだけ（S-01 が同じ 1 件に畳む）。
     pub fn queued<'a>(&mut self, ids: impl Iterator<Item = &'a String>) {
-        let before = self.entries.len();
+        let before = self.stored.visits.len();
         for id in ids {
-            self.entries.remove(id);
+            self.stored.visits.remove(id);
         }
-        if self.entries.len() != before {
+        if self.stored.visits.len() != before {
             self.save().ok();
         }
     }
 
-    pub fn ids(&self) -> BTreeSet<String> {
-        self.entries.keys().cloned().collect()
+    pub fn unsent(&self) -> Unsent {
+        Unsent {
+            ids: self.stored.visits.keys().cloned().collect(),
+            all: self.stored.lost,
+        }
+    }
+
+    /// 取得が帳面まで書き終わった。[`Self::wants_reread`] の印はここで初めて残す —— 頼んだ直後に落ちても、
+    /// 起動し直した後にもう一度頼む。`resent_all` は、その取得が全部を送り直したか。
+    pub fn fetched(&mut self, resent_all: bool) {
+        if resent_all {
+            self.stored.lost = false;
+        }
+        if resent_all || self.stored.visits.values().any(|e| e.asked) {
+            self.save().ok();
+        }
     }
 
     /// 止めた時間 `spans` を聞いた後に呼ぶ。止めていない事になった訪問があれば真（1 つの訪問につき 1 回、1 時間に 1 回まで）。
@@ -82,7 +124,7 @@ impl NotStored {
             return false;
         }
         let mut found = false;
-        for entry in self.entries.values_mut() {
+        for entry in self.stored.visits.values_mut() {
             if !entry.asked && !spans.iter().any(|s| s.contains(entry.at)) {
                 entry.asked = true;
                 found = true;
@@ -90,13 +132,12 @@ impl NotStored {
         }
         if found {
             self.asked_at = Some(now);
-            self.save().ok();
         }
         found
     }
 
     fn save(&self) -> anyhow::Result<()> {
-        crate::fsutil::atomic_write(&self.path, &serde_json::to_vec(&self.entries)?)
+        crate::fsutil::atomic_write(&self.path, &serde_json::to_vec(&self.stored)?)
     }
 }
 
@@ -116,6 +157,7 @@ mod tests {
             .unwrap();
         let t = |h: i64| DateTime::<Utc>::UNIX_EPOCH + Duration::hours(h);
         let mut kept = NotStored::open(dir.path());
+        assert!(!kept.unsent().is_all());
         kept.add(vec![("gone".into(), t(5)), ("again".into(), t(6))])
             .unwrap();
         let span = |s, e| Span {
@@ -124,13 +166,17 @@ mod tests {
         };
         assert!(!kept.wants_reread(&[span(4, 8)], t(10)));
         assert!(kept.wants_reread(&[span(4, 5)], t(11)));
+        // 読み直す前に落ちたら、起動し直した後にもう一度頼む
+        kept = NotStored::open(dir.path());
+        assert!(kept.wants_reread(&[span(4, 5)], t(12)));
+        kept.fetched(false);
         kept.queued(std::iter::once(&"again".to_owned()));
         for restart in [false, true] {
             if restart {
                 kept = NotStored::open(dir.path());
             }
             assert!(!kept.wants_reread(&[span(4, 5)], t(20)), "{restart}");
-            assert_eq!(kept.ids(), BTreeSet::from(["gone".to_owned()]));
+            assert!(kept.unsent().contains("gone") && !kept.unsent().contains("again"));
         }
     }
 }

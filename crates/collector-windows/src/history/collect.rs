@@ -22,7 +22,7 @@ use crate::history::fetch::{
 };
 use crate::history::ledger::LedgerStore;
 use crate::history::locate::{self, Browser};
-use crate::history::not_stored::NotStored;
+use crate::history::not_stored::{NotStored, Unsent};
 use crate::history::read::{self, ReadHistory};
 use crate::pause::Span;
 
@@ -240,6 +240,8 @@ struct Plan {
     /// 載せる版（`source_updated_at`）。読んだ時刻。ただし前に送った版より前にしない（deep.md 第 6 回 Q11 / D15・D16（仮））
     version: DateTime<Utc>,
     queued: usize,
+    /// 入らなかった訪問の控えを失ったので、全部を送り直す取得か
+    resend_all: bool,
 }
 
 /// 別スレッドで読み、積む分を組んだもの。
@@ -259,7 +261,13 @@ enum Stage {
     /// 見回りごとに少しずつ未送信へ積む
     Queueing(Plan, Vec<ProfileHealth>),
     /// 帳面と前回の成功を書く（別スレッド）
-    Saving(HistoryWorker<usize>, Vec<ProfileHealth>, DateTime<Utc>),
+    /// 最後の値は、全部を送り直す取得か
+    Saving(
+        HistoryWorker<usize>,
+        Vec<ProfileHealth>,
+        DateTime<Utc>,
+        bool,
+    ),
 }
 
 /// 取得の契機・別スレッドの読み・未送信への積み込みを持つ。
@@ -302,6 +310,11 @@ impl std::fmt::Debug for HistoryCollector {
             .finish()
     }
 }
+
+/// これより長く間が空く停止では、止め始めに 1 回読む。Chromium が訪問を消す 90 日より十分に短くする。
+const LONG_PAUSE: chrono::Duration = chrono::Duration::days(60);
+/// 止め始めの読みを試す回数。読めないプロファイルが残っても、止めている間ずっと読み続けない。
+const LAST_READ_TRIES: u32 = 10;
 
 /// 直近の取得が送る準備を終えられなかった印。在れば「取得できない」（中身は持たない）。
 const NOT_QUEUED_MARK: &str = "last_not_queued";
@@ -386,6 +399,19 @@ impl HistoryCollector {
     /// 24 時間の契機を待たずに読み直す。
     pub fn request_reread(&mut self) {
         self.reread = true;
+    }
+
+    /// 長い停止 `pause` に入った時に、止め始めより前の取り残しを 1 回だけ読む（読んだ分から、止めた時間の訪問は除く）。
+    /// ブラウザは古い訪問を消すので（Chromium は 90 日）、再開してからでは取れない。短い停止なら読まない ——
+    /// 再開した後の取得で間に合う。読めなければ間隔を空けて試し直し、[`LAST_READ_TRIES`] 回で諦める。
+    pub fn wants_last_read(&mut self, pause: Span) -> bool {
+        let wants = self
+            .schedule
+            .last_success()
+            .is_some_and(|last| last < pause.start_at && pause.end_at - last >= LONG_PAUSE)
+            && self.schedule.failures() < LAST_READ_TRIES;
+        self.reread |= wants && self.schedule.failures() == 0;
+        wants
     }
 
     /// S-01 が入れなかった記録を渡す（未送信から取り除く前）。覚えるのは訪問だけ —— 「消えた」「除外した件数」
@@ -543,12 +569,13 @@ impl HistoryCollector {
             if more {
                 self.stage = Stage::Queueing(plan, health);
             } else {
-                let read_at = plan.read_at;
+                let (read_at, resend_all) = (plan.read_at, plan.resend_all);
                 let dir = self.dir.clone();
                 self.stage = Stage::Saving(
                     HistoryWorker::spawn(move || plan.save(&dir)),
                     health,
                     read_at,
+                    resend_all,
                 );
             }
             return None;
@@ -557,12 +584,16 @@ impl HistoryCollector {
             if !worker.is_finished() {
                 return None;
             }
-            let Stage::Saving(worker, health, read_at) =
+            let Stage::Saving(worker, health, read_at, resend_all) =
                 std::mem::replace(&mut self.stage, Stage::Idle)
             else {
                 unreachable!()
             };
-            return Some(self.finish(wall, Some(read_at), health, worker.join()));
+            let saved = worker.join();
+            if saved.is_ok() {
+                self.not_stored.fetched(resend_all);
+            }
+            return Some(self.finish(wall, Some(read_at), health, saved));
         }
         if self.due(wall) {
             self.reread = false;
@@ -574,7 +605,7 @@ impl HistoryCollector {
                 sent_version_unreadable: Cell::new(false),
                 pending_vanished: std::mem::take(&mut self.pending_vanished),
                 pauses: self.pauses.clone(),
-                not_stored: self.not_stored.ids(),
+                not_stored: self.not_stored.unsent(),
             };
             self.stage = Stage::Reading(HistoryWorker::spawn(move || planner.fetch(wall)));
         }
@@ -672,7 +703,7 @@ struct Planner {
     /// 本人が止めた時間
     pauses: Vec<Span>,
     /// S-01 が入れなかった訪問
-    not_stored: BTreeSet<String>,
+    not_stored: Unsent,
 }
 
 impl Planner {
@@ -785,6 +816,7 @@ impl Planner {
             items: items.into(),
             stores: stores.into_values().collect(),
             unreadable,
+            resend_all: self.not_stored.is_all(),
             read_at: wall,
             version,
         })

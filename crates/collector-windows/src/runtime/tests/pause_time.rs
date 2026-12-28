@@ -539,6 +539,107 @@ fn pause_history_not_stored_rereads_at_most_hourly() {
     assert!(server.stored_visits.borrow().is_empty());
 }
 
+/// ブラウザが訪問を消すほど長く止める時は、止め始めに 1 回だけ読み、直前の訪問を拾う。止めた時間の訪問は積まない。
+/// 短い停止では読まない。後から長く延びた時も、延びたと分かった時に読む。
+// Scenario: 90 日を超えて止めても、止める直前の訪問が残る
+#[test]
+fn pause_history_reads_once_before_a_long_pause() {
+    const DAY: i64 = 86_400;
+    for (first, later, want) in [(91, 91, 2), (2, 2, 1), (2, 91, 2)] {
+        let (cfg, _tmp) = cfg();
+        let server = PauseServer::default();
+        let reference = FixedReference::new(t(0));
+        let visit = |id: i64, sec: i64| {
+            let mut v = read_visit(id, "a");
+            v.at = t(sec);
+            v
+        };
+        let reader = FakeReader::new(vec![visit(1, 0)]);
+        let engine = Engine::new(Exclusions::default());
+        let mut rt =
+            HistoryRuntime(runtime(&cfg, engine, &server, &reference).with_history(reader.clone()));
+        let mut src = FakeSource::new("editor");
+        rt.start_at(&src, t(100), t(100));
+        tick_until_read(&mut rt, &mut src, &reader, 100);
+        // 読んだ後に 1 件、止めた後に 1 件
+        *reader.visits.lock().unwrap() = vec![visit(1, 0), visit(2, 4000), visit(3, 6000)];
+        for (days, from) in [(first, 5000), (later, 7000)] {
+            *server.spans.borrow_mut() = vec![(5000, 5000 + days * DAY)];
+            rt.send_at(t(from));
+            for sec in (from..from + 1000).step_by(100) {
+                rt.tick_at(&mut src, t(sec), t(sec));
+                tick_until_history_idle(&mut rt, &mut src, sec);
+            }
+        }
+        assert_eq!(reader.reads(), want, "{first} 日 → {later} 日");
+        rt.send_at(t(8000));
+        let stored = server.stored_visits.borrow().clone();
+        assert_eq!(stored, if want == 2 { vec![1, 2] } else { vec![1] });
+    }
+}
+
+/// 読めないプロファイルが残っても、止めている間ずっと読み続けない。
+#[test]
+fn pause_history_last_read_gives_up() {
+    let (cfg, _tmp) = cfg();
+    let server = PauseServer::default();
+    let reference = FixedReference::new(t(0));
+    let reader = FakeReader::new(vec![]);
+    let engine = Engine::new(Exclusions::default());
+    let mut rt =
+        HistoryRuntime(runtime(&cfg, engine, &server, &reference).with_history(reader.clone()));
+    let mut src = FakeSource::new("editor");
+    rt.start_at(&src, t(100), t(100));
+    tick_until_read(&mut rt, &mut src, &reader, 100);
+    *reader.profile.lock().unwrap() = ProfileState::Unreadable;
+    *server.spans.borrow_mut() = vec![(5000, 5000 + 91 * 86_400)];
+    rt.send_at(t(5000));
+    for sec in (5000..5000 + 172_800).step_by(100) {
+        rt.tick_at(&mut src, t(sec), t(sec));
+        tick_until_history_idle(&mut rt, &mut src, sec);
+    }
+    assert_eq!(reader.reads(), 1 + 10);
+}
+
+/// 入らなかった訪問の控えが壊れたら、どれが入らなかったか分からないので、1 回だけ全部を送り直す。
+#[test]
+fn pause_history_broken_not_stored_resends_everything_once() {
+    let (cfg, _tmp) = cfg();
+    let server = PauseServer::default();
+    server.old.set(true);
+    *server.spans.borrow_mut() = vec![(1000, 5000)];
+    let reference = FixedReference::new(t(0));
+    let visits = [(1, 999), (2, 3000)].map(|(id, sec)| {
+        let mut v = read_visit(id, "a");
+        v.at = t(sec);
+        v
+    });
+    let reader = FakeReader::new(visits.to_vec());
+    let mut src = FakeSource::new("editor");
+    let start = || {
+        let engine = Engine::new(Exclusions::default());
+        HistoryRuntime(runtime(&cfg, engine, &server, &reference).with_history(reader.clone()))
+    };
+    let mut rt = start();
+    rt.start_at(&src, t(7000), t(7000));
+    tick_until_read(&mut rt, &mut src, &reader, 7000);
+    rt.send_at(t(9000));
+    assert_eq!(*server.stored_visits.borrow(), vec![1]);
+    drop(rt);
+    let file = cfg.state_dir.join("browser-history/not_stored.json");
+    std::fs::write(&file, b"{broken").unwrap();
+    server.spans.borrow_mut().clear();
+    let mut rt = start();
+    rt.start_at(&src, t(10_000), t(10_000));
+    let mut day = |from: i64| {
+        tick_until_read_again(&mut rt, &mut src, &reader, from);
+        rt.send_at(t(from + 3000));
+        server.stored_visits.borrow().clone()
+    };
+    assert_eq!(day(100_000), vec![1, 1, 2]);
+    assert_eq!(day(200_000), vec![1, 1, 2], "毎日は送り直さない");
+}
+
 /// 止めている間に落ちて起動し直した PC は、止めた時間に収まる「電源が切れていた」を積まない。停止をはみ出す分は積む。
 #[test]
 fn pause_drops_power_off_inside_the_pause() {

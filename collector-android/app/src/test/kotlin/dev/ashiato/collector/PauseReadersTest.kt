@@ -307,6 +307,63 @@ class PauseReadersTest {
         }
     }
 
+    /** 携帯の時計が遅れていて、サーバの書いた止め始めが今より先に見えても、読み切りは落ちない。 */
+    @Test
+    fun `止め始めが今より先に見えても 今までの分を読む`() {
+        val t0 = Instant.parse("2026-05-20T09:00:00Z").toEpochMilli()
+        val env = UsageTestEnv(tmp.newFolder(), FakeUsageSource(listOf(usageEvent(at(t0 + hour)))))
+        env.collect()
+        env.advance(2 * hour)
+        env.adapter().finishBefore(env.now.plusSeconds(1200), env.now)
+        assertEquals(1, env.records().count { it.eventTime == at(t0 + hour) })
+        assertEquals(env.now, env.savedEnd())
+    }
+
+    /** 前の日の合計が確定した後、次の契機の前に長く止めても、確定した箱が残る。止め始めより後は問い合わせない。 */
+    // Scenario: 10 日を超えて止めても、止める直前のアプリ利用が残る
+    @Test
+    fun `集計も 止め始めまでの箱を読み切ってから休む`() {
+        val dir = tmp.newFolder()
+        val clock = FakeDeviceClock(wall = Instant.parse("2026-05-02T00:30:00Z").toEpochMilli())
+        val pauses = PauseStore(File(dir, "pauses.json"), clock)
+        val yesterday = usageRollup(firstAt = "2026-05-01T00:00:00Z", lastAt = "2026-05-02T00:00:00Z")
+        val today = usageRollup(firstAt = "2026-05-02T00:00:00Z", lastAt = "2026-05-02T02:00:00Z")
+        val source = FakeUsageSource(
+            storedRollups = mapOf(UsageGranularity.DAILY to listOf(yesterday, today)),
+            unreadable = "locked",
+        )
+        val outbox = testOutbox(File(dir, "outbox"))
+        val name = APP_USAGE_ROLLUP_LOGICAL_SOURCE
+        var ids = 0
+        val adapter = AppUsageRollupSourceAdapter(
+            source = source,
+            outbox = outbox,
+            progressStore = UsageRollupProgressStore(usageRollupProgressFile(dir, name), name) {},
+            seenStore = UsageRollupSeenStore(usageRollupSeenFile(dir, name), name) {},
+            labels = { "例" },
+            userId = { "user-1" },
+            deviceId = "device-1",
+            zone = { java.time.ZoneId.of("Asia/Tokyo") },
+            newId = { "r${ids++}" },
+            capabilityOf = { Capability.of(permission = true, sensor = true, network = true) },
+            pauses = pauses,
+        )
+        pauses.start(listOf(PauseKind.APP_USAGE), null, clock.wall + 12 * 24 * hour)
+        val since = checkNotNull(pauses.pausedSince(PauseKind.APP_USAGE))
+        clock.advance(6 * hour)
+        val now = Instant.ofEpochMilli(clock.wall)
+        // 読めなければ、次の契機でもう一度試す
+        adapter.finishBefore(since, now)
+        assertEquals(0, outbox.size())
+        source.unreadable = null
+        adapter.finishBefore(since, now)
+        assertEquals("止めた時間に入る今日の箱は積まない", 1, outbox.size())
+        assertTrue(source.rollupQueries.all { it.second.end == since })
+        val reads = source.rollupQueries.size
+        adapter.finishBefore(since, now)
+        assertEquals("読み切ったら、もう読まない", reads, source.rollupQueries.size)
+    }
+
     // Scenario: 早めに再開したのを後で知ったら、その間の写真とアプリ利用を拾う
     @Test
     fun `アプリ利用は止めた時間の分だけを飛ばし 早めの再開を後で知ったら拾う`() {

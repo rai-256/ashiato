@@ -54,12 +54,17 @@ object PauseText {
         val active = views.filter { it.active }
         // 同じ種類を重ねて止めていれば、遅いほうの終わりまで止まる
         val ends = PauseKind.entries.mapNotNull { kind ->
-            active.filter { kind in it.kinds }.maxOfOrNull { it.span.endUs }?.let { kind to it / US_PER_MS }
+            active.filter { kind in it.kinds }.maxOfOrNull { it.span.endUs }
+                ?.let { kind to untilUs(views.filter { v -> kind in v.kinds }, it) / US_PER_MS }
         }
         return ends.groupBy({ it.second }, { it.first }).toSortedMap().map { (end, kinds) ->
             "止めている（${moment(end, nowMs, end = true, zone = zone)} まで）: ${names(kinds)}"
         }
     }
+
+    /** 隙間なく続く次の停止があれば、その終わりまでたどる（始まりの早い順に並んでいる）。 */
+    private fun untilUs(views: List<PauseView>, endUs: Long): Long =
+        views.fold(endUs) { end, v -> if (v.span.startUs <= end) maxOf(end, v.span.endUs) else end }
 
     /** 7 日を超える停止を積む前の確かめ。**終わりの年は、今年でも必ず出す** */
     fun longAsk(kinds: Collection<PauseKind>, startMs: Long, endMs: Long, nowMs: Long): String {

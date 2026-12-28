@@ -1199,6 +1199,13 @@ impl<'a> Runtime<'a> {
 
     /// 履歴の取得を進める。**読みの完了は待たない**（待つと眠りの判定に化ける。design D3）。
     fn maybe_history(&mut self, wall: DateTime<Utc>) {
+        let last_read = match (
+            self.pauses.active(pause::BROWSER, wall),
+            self.history.as_mut(),
+        ) {
+            (Some(pause), Some(history)) => history.wants_last_read(pause),
+            _ => false,
+        };
         if self.history.as_ref().is_some_and(|h| h.starts_fetch(wall)) {
             // 読む前に聞く（送る契機で聞いたばかりなら聞き直さない）
             if self
@@ -1209,7 +1216,7 @@ impl<'a> Runtime<'a> {
                 self.refresh_pauses(wall);
             }
             // 止めている間は読まない。契機は過ぎたまま残るので、再開したら読む
-            if self.pauses.active(pause::BROWSER, wall).is_some() {
+            if self.pauses.active(pause::BROWSER, wall).is_some() && !last_read {
                 return;
             }
         }

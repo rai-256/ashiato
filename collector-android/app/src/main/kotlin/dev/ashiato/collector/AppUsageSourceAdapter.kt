@@ -164,7 +164,7 @@ class AppUsageSourceAdapter(
         if (covered && reread?.isBefore(since) != true) return
         stopAt = since
         try {
-            collect(CollectionWindow(since, now))
+            collect(CollectionWindow(minOf(since, now), now))
         } finally {
             stopAt = null
         }

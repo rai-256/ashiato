@@ -261,6 +261,24 @@ class AppUsageRollupSourceAdapter(
 
     override fun capability(context: Context): Capability = capabilityOf(context)
 
+    /** 直前の [collect] で積んだ全件が置き場に書けたか */
+    private var allPersisted = false
+
+    /** 読み切った停止の始まり。起動し直すと忘れるが、もう一度読むだけ（積んだ箱は台帳が止める） */
+    private var finished: Instant? = null
+
+    /**
+     * 止め始めまでの箱を読み切る。日ごとの箱も約 10 日で消えるので、それより長く止めると、
+     * 前の契機（6 時間ごと）の後に確定した前の日の合計を、再開してからでは取れない。
+     */
+    @Synchronized
+    override fun finishBefore(since: Instant, now: Instant) {
+        if (finished == since) return
+        val end = minOf(since, now)
+        val read = collect(CollectionWindow(end, end))
+        if (read is CollectionResult.Collected && allPersisted) finished = since
+    }
+
     /**
      * その契機ぶんを取り込む。
      *
@@ -359,6 +377,7 @@ class AppUsageRollupSourceAdapter(
             pauses?.rereadDone(PauseReread.USAGE_ROLLUPS, reread)
         }
         pauses?.stored(again)
+        allPersisted = persisted == enqueued.size
         // **台帳が動いたときだけ書く。** 動く道は「書けた分を足した」と「忘れる幅で落とした」の 2 つだけ
         val pruned = pruneRollupSeen(seen, at)
         if (persisted > 0 || pruned.size != seenBefore) seenStore.save(pruned)

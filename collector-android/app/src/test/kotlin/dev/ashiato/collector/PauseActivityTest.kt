@@ -177,9 +177,12 @@ class PauseActivityTest {
         val nextYear = Instant.parse("2027-01-02T15:00:00Z").toEpochMilli()
         shared.start(listOf(PauseKind.MEDIA, PauseKind.PC_WINDOW), null, nextYear)
         shared.start(listOf(PauseKind.APP_USAGE), clock.wall + hour, clock.wall + 2 * hour)
+        // 隙間なく続く予定があれば、その終わりまで止まる。離れた予定は足さない
+        shared.start(listOf(PauseKind.LOCATION), clock.wall + hour, clock.wall + 2 * hour)
+        shared.start(listOf(PauseKind.LOCATION), clock.wall + 3 * hour, clock.wall + 4 * hour)
         assertEquals(
             listOf(
-                "止めている（12/28 13:00 まで）: ${PauseKind.LOCATION.label}",
+                "止めている（12/28 14:00 まで）: ${PauseKind.LOCATION.label}",
                 "止めている（2027/1/2 24:00 まで）: ${PauseKind.MEDIA.label}、${PauseKind.PC_WINDOW.label}",
             ),
             PauseText.stopped(shared.views(), clock.wall, zone),
