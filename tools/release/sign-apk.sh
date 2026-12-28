@@ -45,16 +45,22 @@ sign_apk() {
     printf '%s' "$b64" | base64 --decode >"$tmp_keystore" || die "署名の鍵を復元できない"
   fi
   # 渡された鍵がそのチャンネルの鍵かを、証明書の指紋で確かめる（識別子とチャンネルが合っていても、
-  # 鍵だけを取り違えれば署名しない。code_verify R26）。正式は ASHIATO_EXPECT_CERT_SHA256、開発版は ASHIATO_EXPECT_DEV_CERT_SHA256
-  local expect_var=ASHIATO_EXPECT_CERT_SHA256 expect_cert key_cert
-  [[ "$channel" == dev ]] && expect_var=ASHIATO_EXPECT_DEV_CERT_SHA256
-  expect_cert="$(normalize_cert "${!expect_var:-}")"
-  [[ -n "$expect_cert" ]] || die "$expect_var（このチャンネルの鍵の指紋）が無い"
+  # 鍵だけを取り違えれば署名しない。code_verify R26）。正式は同じ木のファイル official-cert.sha256 だけ（環境変数は見ない）、
+  # 開発版は ASHIATO_EXPECT_DEV_CERT_SHA256
+  local expect_from expect_cert key_cert
+  if [[ "$channel" == official ]]; then
+    expect_from=tools/release/official-cert.sha256
+    expect_cert="$(official_cert_sha256 "$root/$expect_from")" || die "正式な証明書の照合番号のファイル $expect_from が無いか、形（小文字 16 進 64 桁の 1 行）が違う。署名しない"
+  else
+    expect_from=ASHIATO_EXPECT_DEV_CERT_SHA256
+    expect_cert="$(normalize_cert "${ASHIATO_EXPECT_DEV_CERT_SHA256:-}")"
+    [[ -n "$expect_cert" ]] || die "$expect_from（このチャンネルの鍵の指紋）が無い"
+  fi
   # keytool が落ちても（alias 違いなど）黙って終えず、空の入力の sha256 として下の die に理由を出させる（re-review の Minor）
   key_cert="$( { ASHIATO_SIGN_STOREPASS="$store_password" keytool_en -exportcert -keystore "$tmp_keystore" -alias "$key_alias" \
     -storepass:env ASHIATO_SIGN_STOREPASS 2>/dev/null || true; } | sha256sum | cut -d' ' -f1)"
   [[ -n "$key_cert" && "$key_cert" != e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 ]] || die "署名の鍵の証明書を読めない"
-  [[ "$key_cert" == "$expect_cert" ]] || die "署名の鍵がチャンネル $channel の鍵でない（指紋が $expect_var と違う）"
+  [[ "$key_cert" == "$expect_cert" ]] || die "署名の鍵がチャンネル $channel の鍵でない（指紋が $expect_from と違う）"
   mkdir -p "$(dirname "$output")"
   "$signer" sign --ks "$tmp_keystore" --ks-pass "pass:$store_password" \
     --ks-key-alias "$key_alias" --key-pass "pass:$key_password" --out "$signed_tmp" "$apk" >/dev/null
@@ -88,13 +94,19 @@ self_test() {
   official_key_cert="$(keytool_en -list -v -keystore "$work/official.jks" -storepass "$password" 2>/dev/null | sed -n 's/^\s*SHA256: //p' | tr -d ':' | tr 'A-F' 'a-f' | awk -v n=1 'NR<=n')"
   dev_key_cert="$(keytool_en -list -v -keystore "$work/dev.jks" -storepass "$password" 2>/dev/null | sed -n 's/^\s*SHA256: //p' | tr -d ':' | tr 'A-F' 'a-f' | awk -v n=1 'NR<=n')"
   [[ -n "$official_key_cert" && -n "$dev_key_cert" ]]
-  export ASHIATO_EXPECT_CERT_SHA256="$official_key_cert" ASHIATO_EXPECT_DEV_CERT_SHA256="$dev_key_cert"
+  export ASHIATO_EXPECT_DEV_CERT_SHA256="$dev_key_cert"
+  # 照合番号は台本と同じ木のファイルから読むので、使い捨ての鍵の番号を置いた写しの木で走らせる
+  local tree="$work/tree/tools/release" self cert_file
+  mkdir -p "$tree"
+  cp "$root/tools/release/sign-apk.sh" "$root/tools/release/android-tools.sh" "$tree/"
+  self="$tree/sign-apk.sh"; cert_file="$tree/official-cert.sha256"
+  printf '%s\n' "$official_key_cert" >"$cert_file"
   echo "== Scenario: 正式版の APK は、正式な識別子と正式な鍵で署名されている"
   ASHIATO_SIGNING_KEYSTORE_B64="$official_b64" ASHIATO_SIGNING_STORE_PASSWORD="$password" ASHIATO_SIGNING_KEY_ALIAS=ashiato-official ASHIATO_SIGNING_KEY_PASSWORD="$password" \
-    "$0" "$work/official-unsigned.apk" official "$work/official.apk"
+    "$self" "$work/official-unsigned.apk" official "$work/official.apk"
   echo "== Scenario: 開発版の APK は、.dev の識別子と開発版の鍵で署名されている"
   ASHIATO_SIGNING_KEYSTORE_B64="$dev_b64" ASHIATO_SIGNING_STORE_PASSWORD="$password" ASHIATO_SIGNING_KEY_ALIAS=ashiato-dev ASHIATO_SIGNING_KEY_PASSWORD="$password" \
-    "$0" "$work/dev-unsigned.apk" dev "$work/dev.apk"
+    "$self" "$work/dev-unsigned.apk" dev "$work/dev.apk"
   official_cert="$(apk_cert_sha256 "$(apksigner_bin)" "$work/official.apk")"
   dev_cert="$(apk_cert_sha256 "$(apksigner_bin)" "$work/dev.apk")"
   official_cert="$(tr -d ':' <<<"$official_cert" | tr 'A-F' 'a-f')"
@@ -102,23 +114,37 @@ self_test() {
   [[ -n "$official_cert" && "$official_cert" == "$official_key_cert" ]]
   [[ -n "$dev_cert" && "$dev_cert" == "$dev_key_cert" && "$dev_cert" != "$official_key_cert" ]]
   echo "== Scenario: 識別子とチャンネルの鍵を取り違えると、署名しない"
-  if ASHIATO_SIGNING_KEYSTORE_B64="$official_b64" ASHIATO_SIGNING_STORE_PASSWORD="$password" ASHIATO_SIGNING_KEY_ALIAS=ashiato-official ASHIATO_SIGNING_KEY_PASSWORD="$password" "$0" "$work/dev-unsigned.apk" official "$work/wrong.apk" >/dev/null 2>&1; then die '開発版 APK に正式版を署名した'; fi
+  if ASHIATO_SIGNING_KEYSTORE_B64="$official_b64" ASHIATO_SIGNING_STORE_PASSWORD="$password" ASHIATO_SIGNING_KEY_ALIAS=ashiato-official ASHIATO_SIGNING_KEY_PASSWORD="$password" "$self" "$work/dev-unsigned.apk" official "$work/wrong.apk" >/dev/null 2>&1; then die '開発版 APK に正式版を署名した'; fi
   [[ ! -e "$work/wrong.apk" ]]
-  if ASHIATO_SIGNING_KEYSTORE_B64="$dev_b64" ASHIATO_SIGNING_STORE_PASSWORD="$password" ASHIATO_SIGNING_KEY_ALIAS=ashiato-dev ASHIATO_SIGNING_KEY_PASSWORD="$password" "$0" "$work/official-unsigned.apk" dev "$work/wrong.apk" >/dev/null 2>&1; then die '正式版 APK に開発版を署名した'; fi
+  if ASHIATO_SIGNING_KEYSTORE_B64="$dev_b64" ASHIATO_SIGNING_STORE_PASSWORD="$password" ASHIATO_SIGNING_KEY_ALIAS=ashiato-dev ASHIATO_SIGNING_KEY_PASSWORD="$password" "$self" "$work/official-unsigned.apk" dev "$work/wrong.apk" >/dev/null 2>&1; then die '正式版 APK に開発版を署名した'; fi
   [[ ! -e "$work/wrong.apk" ]]
   # 識別子とチャンネルの引数は合っていて、鍵だけが違う（code_verify R26）
-  if out="$(ASHIATO_SIGNING_KEYSTORE_B64="$official_b64" ASHIATO_SIGNING_STORE_PASSWORD="$password" ASHIATO_SIGNING_KEY_ALIAS=ashiato-official ASHIATO_SIGNING_KEY_PASSWORD="$password" "$0" "$work/dev-unsigned.apk" dev "$work/wrong.apk" 2>&1)"; then die '開発版 APK に正式な鍵で署名した'; fi
+  if out="$(ASHIATO_SIGNING_KEYSTORE_B64="$official_b64" ASHIATO_SIGNING_STORE_PASSWORD="$password" ASHIATO_SIGNING_KEY_ALIAS=ashiato-official ASHIATO_SIGNING_KEY_PASSWORD="$password" "$self" "$work/dev-unsigned.apk" dev "$work/wrong.apk" 2>&1)"; then die '開発版 APK に正式な鍵で署名した'; fi
   grep -q 'チャンネル dev の鍵でない' <<<"$out" || die "鍵の取り違えの理由が違う: $out"
   [[ ! -e "$work/wrong.apk" ]]
-  if out="$(ASHIATO_SIGNING_KEYSTORE_B64="$dev_b64" ASHIATO_SIGNING_STORE_PASSWORD="$password" ASHIATO_SIGNING_KEY_ALIAS=ashiato-dev ASHIATO_SIGNING_KEY_PASSWORD="$password" "$0" "$work/official-unsigned.apk" official "$work/wrong.apk" 2>&1)"; then die '正式版 APK に開発版の鍵で署名した'; fi
+  if out="$(ASHIATO_SIGNING_KEYSTORE_B64="$dev_b64" ASHIATO_SIGNING_STORE_PASSWORD="$password" ASHIATO_SIGNING_KEY_ALIAS=ashiato-dev ASHIATO_SIGNING_KEY_PASSWORD="$password" "$self" "$work/official-unsigned.apk" official "$work/wrong.apk" 2>&1)"; then die '正式版 APK に開発版の鍵で署名した'; fi
   grep -q 'チャンネル official の鍵でない' <<<"$out" || die "鍵の取り違えの理由が違う: $out"
   [[ ! -e "$work/wrong.apk" ]]
-  # 期待の指紋が置かれていなければ署名しない
-  if (unset ASHIATO_EXPECT_CERT_SHA256; ASHIATO_SIGNING_KEYSTORE_B64="$official_b64" ASHIATO_SIGNING_STORE_PASSWORD="$password" ASHIATO_SIGNING_KEY_ALIAS=ashiato-official ASHIATO_SIGNING_KEY_PASSWORD="$password" "$0" "$work/official-unsigned.apk" official "$work/wrong.apk" >/dev/null 2>&1); then die '期待の指紋なしで署名した'; fi
-  [[ ! -e "$work/wrong.apk" ]]
+  echo "== Scenario: 照合番号のファイルが無い・空・形が違う・別の番号なら、正式版に署名しない"
+  # 正しい番号を環境変数で渡しても、ファイルの代わりにはならない
+  local bad_cert
+  for bad_cert in missing empty short upper two-lines other; do
+    case "$bad_cert" in
+      missing) rm -f "$cert_file" ;;
+      empty) : >"$cert_file" ;;
+      short) printf '%s\n' "${official_key_cert:0:63}" >"$cert_file" ;;
+      upper) printf 'A%s\n' "${official_key_cert:1}" >"$cert_file" ;;
+      two-lines) printf '%s\n%s\n' "$dev_key_cert" "$official_key_cert" >"$cert_file" ;;
+      other) printf '%s\n' "$dev_key_cert" >"$cert_file" ;;
+    esac
+    if out="$(ASHIATO_EXPECT_CERT_SHA256="$official_key_cert" ASHIATO_SIGNING_KEYSTORE_B64="$official_b64" ASHIATO_SIGNING_STORE_PASSWORD="$password" ASHIATO_SIGNING_KEY_ALIAS=ashiato-official ASHIATO_SIGNING_KEY_PASSWORD="$password" "$self" "$work/official-unsigned.apk" official "$work/wrong.apk" 2>&1)"; then die "照合番号のファイルが $bad_cert なのに署名した"; fi
+    grep -q 'official-cert.sha256' <<<"$out" || die "照合番号のファイル（$bad_cert）で断った理由が違う: $out"
+    [[ ! -e "$work/wrong.apk" ]] || die "照合番号のファイル（$bad_cert）で署名した APK ができた"
+  done
+  printf '%s\n' "$official_key_cert" >"$cert_file"
   # 鍵が置き場に無ければ署名しない（公開リリースを作らない側の確かめは label.sh --self-test の Scenario「鍵が置き場に無ければ、署名しない APK を公開しない」）
   echo "== 鍵が置き場に無ければ、署名しない"
-  if env -u ASHIATO_SIGNING_KEYSTORE_B64 "$0" "$work/official-unsigned.apk" official "$work/missing.apk" >/dev/null 2>&1; then die '鍵無しで署名した'; fi
+  if env -u ASHIATO_SIGNING_KEYSTORE_B64 "$self" "$work/official-unsigned.apk" official "$work/missing.apk" >/dev/null 2>&1; then die '鍵無しで署名した'; fi
   [[ ! -e "$work/missing.apk" ]]
   echo "== Scenario: PR の組み立ての APK は debug の鍵で署名される"
   # runner に既定の debug.keystore が無くても、AGP がこの自己試験専用の置き場に

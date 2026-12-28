@@ -11,6 +11,10 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 REMOTE="${ASHIATO_LABEL_REMOTE:-origin}"
 # 自己試験で署名した APK の指紋を読む（android_tool・apk_cert_sha256）。RETURN の trap を持つ関数の中で source しない
 . "$ROOT/tools/release/android-tools.sh"
+# 正式な証明書の照合番号（docs/release.md §5）
+OFFICIAL_CERT_FILE="$ROOT/tools/release/official-cert.sha256"
+# 番号の組み立ての出どころの証明（.github/workflows/attest.yml が付ける）の種類の名前。リポジトリの名前が変わっても変えない印
+ORIGIN_PREDICATE="https://github.com/rai-256/ashiato/number-build/v1"
 # 90 日を過ぎた番号はラベルを付けない（D19）
 EXPIRE_SECONDS=$((90 * 86400))
 
@@ -22,6 +26,36 @@ usage() {
 
 check_number() {
   [[ "$1" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "番号の形が違う: $1"
+}
+
+# 番号の commit が、main に直に並ぶ commit（first-parent）か。PR の枝の途中の commit は main の祖先でも通さない。
+# 番号付け（version.sh number）が番号を付けるのも first-parent の commit だけ
+check_main_commit() {
+  local number="$1" commit="$2" line
+  line=$(git -C "$ROOT" rev-list --first-parent "refs/remotes/$REMOTE/main") || die "配布元の main の並びを手元で読めない"
+  grep -qxF -- "$commit" <<<"$line" || die "印 build-$number の commit $commit は main に直に並ぶ commit でない（first-parent の上に無い）"
+}
+
+# 取り寄せた配布物 $3/<名前>… が、main の番号付けがこの番号の commit から組んだ物かを、GitHub の出どころの証明で照らす。
+# 見るのは 5 つ: 証明を付けた workflow（attest.yml）・枝 main・GitHub の用意した runner・番号の commit・配布物の名前と SHA-256。
+# 1 つでも違うか、証明が無いか、証明を読めなければ止まる
+verify_origin() {
+  local number="$1" commit="$2" dir="$3" name out sha
+  shift 3
+  [[ -n "${GH_REPO:-}" ]] || die "リポジトリの名前（--repo か GITHUB_REPOSITORY）が無く、配布物の出どころを照らせない"
+  (( $# > 0 )) || die "出どころを照らす配布物が無い"
+  check_main_commit "$number" "$commit"
+  for name in "$@"; do
+    [[ -f "$dir/$name" ]] || die "出どころを照らす配布物が無い: $name"
+    out=$(gh attestation verify "$dir/$name" --repo "$GH_REPO" \
+      --cert-identity "https://github.com/$GH_REPO/.github/workflows/attest.yml@refs/heads/main" --source-ref refs/heads/main \
+      --deny-self-hosted-runners --predicate-type "$ORIGIN_PREDICATE" --limit 1000 --format json) \
+      || die "配布物 $name が main の番号付けの組み立てだという証明が無い（中身・workflow・枝のどれかが違うか、証明を読めない）。署名も公開もしない"
+    sha=$(sha256sum "$dir/$name" | cut -d' ' -f1)
+    jq -e --arg run "number $commit" --arg name "$name" --arg sha "$sha" \
+      'any(.[].verificationResult.statement; .predicate.number_run_title == $run and any(.subject[]; .name == $name and .digest.sha256 == $sha))' <<<"$out" >/dev/null \
+      || die "配布物 $name の証明が、番号 $number の commit $commit の組み立ての物でない。署名も公開もしない"
+  done
 }
 
 # 今の UTC の日時。自己試験だけが ASHIATO_NOW で差し替える
@@ -153,7 +187,7 @@ plan() {
   local op="$1" label="$2" number="$3"
   local shallow tag_commit view body line built_at built now now_text dir tree name have record_tag
   local current beta_current exceptions vulns_out
-  local -a missing=() assets=()
+  local -a missing=() assets=() names=()
   case "$op" in move | retract) ;; *) die "操作は move か retract: $op" ;; esac
   case "$label" in official | beta) ;; *) die "ラベルは official か beta: $label" ;; esac
   check_number "$number"
@@ -174,6 +208,7 @@ plan() {
   git -C "$ROOT" rev-parse --verify -q "refs/remotes/$REMOTE/main" >/dev/null || die "配布元の main を手元で読めない"
   git -C "$ROOT" merge-base --is-ancestor "$tag_commit" "refs/remotes/$REMOTE/main" \
     || die "印 build-$number の commit $tag_commit は main の祖先でない"
+  check_main_commit "$number" "$tag_commit"
 
   # 下書きの説明文の commit とタグの commit が同じ
   view=$(gh release view "build-$number" --json body,isDraft,assets 2>/dev/null) || die "下書き build-$number を読めない"
@@ -212,6 +247,9 @@ plan() {
   dir="$work/assets"; tree="$work/tree"
   mkdir -p "$dir" "$tree"
   gh release download "build-$number" --dir "$dir" >/dev/null || die "下書き build-$number の配布物を取り寄せられない"
+  # 中身を開く検査より前に、出どころを照らす
+  mapfile -t names < <(expected_names "$number")
+  verify_origin "$number" "$tag_commit" "$dir" "${names[@]}"
   "$ROOT/tools/release/check-artifacts.sh" "$dir" --allow-debug-key --expect-version "$number" --asset-version "$number-build" >/dev/null \
     || die "配布物の検査に落ちた"
 
@@ -249,6 +287,7 @@ plan() {
         echo "- ベータ版のラベルは動かない"
       fi
     fi
+    echo "- 配布物の出どころの証明: main の番号付けが commit $tag_commit から組んだ物（5 つとも）"
     echo "- 配布物の検査・凍結と契約の検査・依存の脆弱性の検査: 通った"
     echo "- 効いた例外（この番号の依存の脆弱性の検査で使った行）:"
     if [[ -n "$exceptions" ]]; then sed 's/^/  - /' <<<"$exceptions"; else echo "  - なし"; fi
@@ -348,9 +387,9 @@ retract() {
 # 組み直さない（build.sh・cargo・gradlew を呼ばない）。配布物は番号の下書きから取り寄せる
 apply() {
   local label="$1" number="$2" channel tag_commit record rel release_tag
-  local repo_args=() dir unsigned_dir name have draft prerelease signed=0 beta_current prev held_list
+  local repo_args=() dir draft_dir unsigned_apk name have draft prerelease signed=0 beta_current prev held_list
   local label_key_file label_public_file signature_name signature_have=0 signature_path server_zip collector_zip
-  local -a names=() missing=() held=() move_labels=() place=()
+  local -a names=() drafts=() missing=() held=() move_labels=() place=()
   case "$label" in official | beta) ;; *) die "ラベルは official か beta: $label" ;; esac
   check_number "$number"
   release_tag="v$number"
@@ -376,8 +415,15 @@ apply() {
   # EXIT の trap は関数の外で走るので、置き場は local にしない（die で抜けても消す）
   work=$(mktemp -d "${TMPDIR:-/tmp}/label-apply.XXXXXX")
   trap 'rm -rf "${work:-}"' EXIT
-  dir="$work/public"; unsigned_dir="$work/unsigned"
-  mkdir -p "$dir" "$unsigned_dir"
+  dir="$work/public"; draft_dir="$work/draft"
+  mkdir -p "$dir" "$draft_dir"
+  # 鍵を使う前に、正式な証明書の照合番号と、下書きの 5 つの出どころを照らす。判定が見た物でなく、ここで取り寄せた物を照らし、
+  # 署名にも公開にも同じ物を使う（判定の後に下書きを差し替えられても、照らしていない物を使わない）
+  official_cert_sha256 "$OFFICIAL_CERT_FILE" >/dev/null || die "正式な証明書の照合番号のファイル tools/release/official-cert.sha256 が無いか形が違う。署名しない"
+  gh release download "build-$number" --dir "$draft_dir" >/dev/null || die "下書き build-$number の配布物を取り寄せられない"
+  mapfile -t drafts < <(expected_names "$number")
+  verify_origin "$number" "$tag_commit" "$draft_dir" "${drafts[@]}"
+  unsigned_apk="$draft_dir/ashiato-collector-$number-build-unsigned.apk"
   label_key_file="$work/label-key.pem"; label_public_file="$work/label-key.pub"
   [[ -n "${ASHIATO_LABEL_KEY:-}" ]] || die "ASHIATO_LABEL_KEY が無い。署名ファイルを作らない"
   umask 077; printf '%s\n' "$ASHIATO_LABEL_KEY" >"$label_key_file"; umask 022
@@ -392,15 +438,15 @@ apply() {
     if [[ -n "$rel" ]] && jq -e --arg n "$name" '.assets[] | select(.name == $n)' <<<"$rel" >/dev/null; then have=1; fi
     if (( have )); then
       gh release download "$release_tag" --dir "$dir" --pattern "$name" >/dev/null || die "$release_tag の $name を取り寄せられない"
+      # 前の回が置いた物も、そのまま信じない。携帯の APK は正式な鍵の署名を下の配布物の検査が見る
+      [[ "$name" == *.apk ]] || verify_origin "$number" "$tag_commit" "$dir" "$name"
     elif [[ "$name" == *.apk ]]; then
-      gh release download "build-$number" --dir "$unsigned_dir" --pattern "ashiato-collector-$number-build-unsigned.apk" >/dev/null \
-        || die "下書き build-$number の署名していない APK を取り寄せられない"
-      "$ROOT/tools/release/sign-apk.sh" "$unsigned_dir/ashiato-collector-$number-build-unsigned.apk" official "$dir/$name" >/dev/null \
+      "$ROOT/tools/release/sign-apk.sh" "$unsigned_apk" official "$dir/$name" >/dev/null \
         || die "携帯の APK に署名できない。公開リリースも記録のタグも作らない"
       signed=1
       missing+=("$name")
     else
-      gh release download "build-$number" --dir "$dir" --pattern "$name" >/dev/null || die "下書き build-$number の $name を取り寄せられない"
+      cp "$draft_dir/$name" "$dir/$name" || die "下書き build-$number の $name を写せない"
       missing+=("$name")
     fi
   done
@@ -415,7 +461,7 @@ apply() {
 
   # 署名した APK は署名していない APK と、署名のファイル以外が同じ（D18）
   if (( signed )); then
-    "$ROOT/tools/release/check-artifacts.sh" apk-same "$dir/ashiato-collector-$number-build.apk" "$unsigned_dir/ashiato-collector-$number-build-unsigned.apk" >/dev/null \
+    "$ROOT/tools/release/check-artifacts.sh" apk-same "$dir/ashiato-collector-$number-build.apk" "$unsigned_apk" >/dev/null \
       || die "署名した APK の中身が署名していない APK と違う"
   fi
   if (( ! signature_have )); then
@@ -520,6 +566,22 @@ printf '%s\n' "${GH_REPO:-}" >>"${LABEL_FAKE_REPOS:?}"
 state="${LABEL_FAKE_STATE:?}"
 edit_json() { jq "$@" "$f" >"$f.new" && mv "$f.new" "$f"; }
 case "$1" in
+  attestation)
+    # 本物の gh と同じく、証明の repo・workflow と枝（証明書の名前）・枝・種類が全部合う物だけを JSON で返す。1 つも無ければ 1 で終わる。
+    # 証明は $state/attest/<sha256>.json の並び。自前の runner の物は --deny-self-hosted-runners があれば数えない
+    [[ "$2" == verify ]] || exit 98
+    file="$3"; shift 3; repo=""; identity=""; ref=""; type=""; hosted=0
+    while [[ $# -gt 0 ]]; do
+      case "$1" in
+        --repo) repo="$2"; shift 2 ;; --cert-identity) identity="$2"; shift 2 ;; --source-ref) ref="$2"; shift 2 ;;
+        --predicate-type) type="$2"; shift 2 ;; --deny-self-hosted-runners) hosted=1; shift ;; --limit | --format) shift 2 ;; *) exit 98 ;;
+      esac
+    done
+    f="$state/attest/$(sha256sum "$file" | cut -d' ' -f1).json"
+    [[ -f "$f" ]] || { echo "HTTP 404: Not Found" >&2; exit 1; }
+    jq -e --arg repo "$repo" --arg id "$identity" --arg ref "$ref" --arg type "$type" --argjson hosted "$hosted" \
+      '[.[] | select(.repo == $repo and ($id == "" or .identity == $id) and ($ref == "" or .ref == $ref) and .statement.predicateType == $type and ($hosted == 0 or .hosted))
+        | {verificationResult: {statement: .statement}}] | if length == 0 then empty else . end' "$f" || { echo "verifying with issuer" >&2; exit 1; } ;;
   api)
     f="$state/api/$(printf '%s' "$2" | tr '/?=&' '____')"
     [[ -f "$f" ]] || exit 1
@@ -538,7 +600,11 @@ case "$1" in
         while [[ $# -gt 0 ]]; do
           case "$1" in --dir) out="$2"; shift 2 ;; --pattern) pat="$2"; shift 2 ;; *) shift ;; esac
         done
-        if [[ -n "$pat" ]]; then cp "$state/assets/$tag/$pat" "$out/"; else cp "$state/assets/$tag"/* "$out/"; fi ;;
+        if [[ -n "$pat" ]]; then cp "$state/assets/$tag/$pat" "$out/"; else cp "$state/assets/$tag"/* "$out/"; fi
+        # 判定（1 回目）の後に下書きが差し替わる配布元
+        if [[ -n "${LABEL_FAKE_SWAP_SECOND_DOWNLOAD:-}" && "$tag" == build-* && "$(grep -c "^release download $tag" "$LABEL_FAKE_CALLS")" -ge 2 ]]; then
+          for a in "$out"/*.zip; do printf x >>"$a"; done
+        fi ;;
       create)
         tag="$3"; shift 3; draft=false; pre=false; notes=""
         while [[ $# -gt 0 ]]; do
@@ -615,11 +681,12 @@ else
 fi
 EOF
   chmod +x "$d/tools/release/check-artifacts.sh"
-  # 署名の手順は本物。呼ばれたことだけ控える
+  # 署名の手順は本物の写し（照合番号は使い捨ての木のファイルから読む）。呼ばれたことだけ控える
+  cp "$ROOT/tools/release/sign-apk.sh" "$d/tools/release/sign-apk.real.sh"
   cat >"$d/tools/release/sign-apk.sh" <<EOF
 #!/usr/bin/env bash
 echo "tools/release/sign-apk.sh \$*" >>"$stubs"
-exec "$ROOT/tools/release/sign-apk.sh" "\$@"
+exec "$d/tools/release/sign-apk.real.sh" "\$@"
 EOF
   chmod +x "$d/tools/release/sign-apk.sh"
   mkdir -p "$work/server-fixture" "$work/collector-fixture"
@@ -688,6 +755,18 @@ EOF
         *) printf '%s\n' "$n" >"$state/assets/$tag/$f" ;;
       esac
     done < <(expected_names "$n" | awk -v n="$count" 'NR<=n')
+    for f in "$state/assets/$tag"/*; do [[ ! -f "$f" ]] || attest "$f" "$c"; done
+  }
+  # 配布物 $1 に、main の attest.yml が commit $2 の番号付けの組み立てに付けた証明を足す。残りの引数 <項目>=<値> で 1 つだけ違う証明にする
+  attest() {
+    local file="$1" commit="$2" repo=o/throwaway wf=attest.yml ref=refs/heads/main hosted=true name sha kv f
+    name=$(basename "$file"); shift 2
+    for kv in "$@"; do local "$kv"; done
+    sha=$(sha256sum "$file" | cut -d' ' -f1); f="$state/attest/$sha.json"
+    mkdir -p "$state/attest"; [[ -f "$f" ]] || echo '[]' >"$f"
+    jq --arg repo "$repo" --arg id "https://github.com/$repo/.github/workflows/$wf@$ref" --arg ref "$ref" --argjson hosted "$hosted" --arg type "$ORIGIN_PREDICATE" \
+      --arg title "number $commit" --arg name "$name" --arg sha "$sha" \
+      '. += [{repo: $repo, identity: $id, ref: $ref, hosted: $hosted, statement: {predicateType: $type, predicate: {number_run_title: $title}, subject: [{name: $name, digest: {sha256: $sha}}]}}]' "$f" >"$f.new" && mv "$f.new" "$f"
   }
   # 公開リリース v<n>（ラベルの行つき）
   mkpublic() {
@@ -728,7 +807,9 @@ EOF
     echo '{"protection_rules":[{"type":"required_reviewers","reviewers":[{"type":"User","reviewer":{"login":"o"}}]}],"can_admins_bypass":false}' >"$o/$(key "repos/$repo/environments/release")"
   }
   reset_world() {
-    rm -rf "$state/rel" "$state/assets"; mkdir -p "$state/rel" "$state/assets"
+    rm -rf "$state/rel" "$state/assets" "$state/attest"; mkdir -p "$state/rel" "$state/assets"
+    # 使い捨ての鍵の照合番号（枝を行き来すると消えるので毎回置く）
+    printf '%s\n' "$official_cert" >"$cert_file"
     for t in $(git -C "$bare" tag --list 'v[0-9]*'); do git -C "$bare" tag -d "$t" >/dev/null; git -C "$d" tag -d "$t" >/dev/null 2>&1 || true; done
     : >"$calls"; : >"$pushes"; : >"$stubs"; : >"$repos"
     good_guards
@@ -764,12 +845,13 @@ EOF
   official_cert=$(keytool -J-Duser.language=en -J-Duser.country=US -list -v -keystore "$work/official.jks" -storepass "$store_pw" 2>/dev/null \
     | sed -n 's/^\s*SHA256: //p' | tr -d ':' | tr 'A-F' 'a-f' | awk -v n=1 'NR<=n')
   [[ -n "$official_cert" ]] || { echo "使い捨ての鍵の指紋を読めない"; return 1; }
+  local cert_file="$d/tools/release/official-cert.sha256"
 
-  # 承認の後の段。鍵と期待する指紋を渡し、偽の配布元 o/throwaway に向けて走らせる（$@ は label.sh apply への引数）
+  # 承認の後の段。鍵を渡し（照合番号は環境変数でなくファイルから読む）、偽の配布元 o/throwaway に向けて走らせる（$@ は label.sh apply への引数）
   run_apply() {
     env -u GITHUB_STEP_SUMMARY -u GITHUB_REPOSITORY PATH="$fake:$PATH" LABEL_FAKE_CALLS="$calls" LABEL_FAKE_STATE="$state" ASHIATO_LABELS_OPEN=1 ASHIATO_NOW="$now_s" \
       ASHIATO_LABEL_KEY="${LABEL_TEST_LABEL_KEY-$(cat "$label_private")}" \
-      ASHIATO_EXPECT_CERT_SHA256="$official_cert" ASHIATO_SIGNING_KEYSTORE_B64="${LABEL_TEST_KEYSTORE_B64-$official_b64}" ASHIATO_SIGNING_STORE_PASSWORD="$store_pw" \
+      ASHIATO_SIGNING_KEYSTORE_B64="${LABEL_TEST_KEYSTORE_B64-$official_b64}" ASHIATO_SIGNING_STORE_PASSWORD="$store_pw" \
       ASHIATO_SIGNING_KEY_ALIAS=ashiato-official ASHIATO_SIGNING_KEY_PASSWORD="$store_pw" "$ls" --repo o/throwaway apply "$@" 2>&1
   }
   # 配布元へ書く要求（リリースの作成・変更・配布物・削除、git の push）が無い
@@ -907,6 +989,79 @@ EOF
     if out=$(LABEL_FAKE_FAIL="$s" run_plan plan move official 0.2.5); then echo "$s が落ちても通った"; return 1; fi
     no_writes || return 1
   done
+
+  # ---- 配布物の出どころの証明と、正式な証明書の照合番号 ----
+  # 下書きの 1 つ（$1 = 名前の一部）の証明を消し、<項目>=<値> だけが違う証明に置き換える（項目が無ければ証明なし）
+  replace_attest() {
+    local file; file=$(ls "$state/assets/build-0.2.5"/*"$1"); shift
+    rm -f "$state/attest/$(sha_of "$file").json"
+    if [[ $# -gt 0 ]]; then attest "$file" "${attest_commit:-$c5}" "$@"; fi
+  }
+  # 判定も承認の後の段も落ち、署名の手順も配布元へ書く要求も出ない（$1 = 出力に含む語）
+  refuses() {
+    local word="$1" kind
+    for kind in plan apply; do
+      : >"$pushes"; : >"$calls"; : >"$stubs"
+      if [[ "$kind" == plan ]]; then
+        if out=$(run_plan plan move beta 0.2.5); then echo "$out"; echo "判定が通した: $case_name"; return 1; fi
+      elif out=$(run_apply beta 0.2.5); then echo "$out"; echo "承認の後の段が通した: $case_name"; return 1; fi
+      grep -q -- "$word" <<<"$out" || { echo "$out"; echo "断った理由が違う（$kind）: $case_name"; return 1; }
+      ! called 'sign-apk.sh' || { echo "署名の手順を呼んだ: $case_name"; return 1; }
+      no_remote_writes || return 1
+    done
+  }
+  local case_name asset attest_commit
+  echo "== Scenario: 出どころの証明が無い・中身・workflow・枝・リポジトリ・runner・commit・名前が違う配布物には、署名も公開もしない"
+  for asset in linux-x86_64.tar.gz windows-x86_64.zip collector-windows-0.2.5-build-x86_64.zip collector-0.2.5-build.apk unsigned.apk; do
+    case_name="$asset の証明が無い"; reset_world; mkdraft 0.2.5 "$c5"; replace_attest "$asset"; refuses '証明が無い' || return 1
+    case_name="$asset の中身が 1 バイト違う"; reset_world; mkdraft 0.2.5 "$c5"; printf x >>"$(ls "$state/assets/build-0.2.5"/*"$asset")"; refuses '証明が無い' || return 1
+  done
+  for case_name in wf=number.yml wf=evil.yml ref=refs/heads/h3/x ref=refs/tags/main repo=o/other hosted=false; do
+    reset_world; mkdraft 0.2.5 "$c5"; replace_attest windows-x86_64.zip "$case_name"; refuses '証明が無い' || return 1
+  done
+  case_name="別の commit の組み立て"; reset_world; mkdraft 0.2.5 "$c5"; attest_commit=$c3 replace_attest windows-x86_64.zip wf=attest.yml; refuses 'の組み立ての物でない' || return 1
+  case_name="別の名前の配布物"; reset_world; mkdraft 0.2.5 "$c5"; replace_attest windows-x86_64.zip name=ashiato-server-0.2.3-build-windows-x86_64.zip; refuses 'の組み立ての物でない' || return 1
+
+  echo "== Scenario: 判定の後に差し替えた下書きの配布物には、署名しない"
+  # 取り寄せの 2 回目（承認の後の段が署名に使う物）だけ中身が変わる配布元
+  reset_world; mkdraft 0.2.5 "$c5"; : >"$pushes"; : >"$calls"; : >"$stubs"
+  if out=$(LABEL_FAKE_SWAP_SECOND_DOWNLOAD=1 run_apply beta 0.2.5); then echo "$out"; return 1; fi
+  grep -q '証明が無い' <<<"$out" && [[ "$(grep -c '^release download build-0.2.5' "$calls")" == 2 ]] || { echo "$out"; cat "$calls"; return 1; }
+  ! called 'sign-apk.sh' || { cat "$stubs"; return 1; }
+  no_remote_writes || return 1
+
+  echo "== Scenario: 前の回が公開リリースの下書きに置いた配布物も、出どころを照らしてから使う"
+  reset_world; mkdraft 0.2.5 "$c5"; mkrelease 0.2.5 "" 0; printf x >>"$state/assets/v0.2.5/ashiato-server-0.2.5-build-windows-x86_64.zip"
+  : >"$pushes"; : >"$calls"
+  if out=$(run_apply beta 0.2.5); then echo "$out"; return 1; fi
+  grep -q '証明が無い' <<<"$out" || { echo "$out"; return 1; }
+  no_remote_writes || return 1
+
+  echo "== Scenario: 照合番号のファイルが無い・空・形が違う・別の番号なら、署名も公開もしない"
+  for case_name in missing empty bad other; do
+    reset_world; mkdraft 0.2.5 "$c5"; : >"$pushes"; : >"$calls"; : >"$stubs"
+    case "$case_name" in
+      missing) rm -f "$cert_file" ;;
+      empty) : >"$cert_file" ;;
+      bad) printf '%s x\n' "$official_cert" >"$cert_file" ;;
+      other) printf '%064d\n' 0 >"$cert_file" ;;
+    esac
+    # 正しい番号を環境変数で渡しても通らない
+    if out=$(ASHIATO_EXPECT_CERT_SHA256="$official_cert" run_apply beta 0.2.5); then echo "$out"; echo "照合番号のファイルが $case_name なのに通した"; return 1; fi
+    grep -Eq '照合番号のファイル|APK に署名できない' <<<"$out" || { echo "$out"; return 1; }
+    # ファイルが読めないなら、署名の手順を呼ぶ前に止まる
+    [[ "$case_name" == other ]] || ! called 'sign-apk.sh' || { echo "照合番号のファイルが $case_name なのに署名の手順を呼んだ"; return 1; }
+    no_remote_writes || return 1
+  done
+
+  echo "== Scenario: main の祖先でも、main に直に並ばない commit の番号にはラベルを付けない"
+  git -C "$d" checkout -q -b topic; echo t >"$d/topic"; git -C "$d" add topic; git -C "$d" commit -q -m topic
+  local ctopic; ctopic=$(git -C "$d" rev-parse HEAD)
+  git -C "$d" checkout -q main; git -C "$d" merge -q --no-ff -m 'merge topic' topic; git -C "$d" push -q origin main
+  git -C "$d" tag build-0.2.2 "$ctopic"; git -C "$d" push -q origin refs/tags/build-0.2.2
+  reset_world; mkdraft 0.2.2 "$ctopic"
+  expect_fail '直に並ぶ commit でない' -- plan move beta 0.2.2 || return 1
+  no_writes || return 1
 
   # ---- 承認の後の段 apply（ST62 D1・D6・D7・D13・D17・D18）----
   local f n tagobj before

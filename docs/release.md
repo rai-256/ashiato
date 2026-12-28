@@ -22,6 +22,7 @@
 
 - 番号を決めたら組む前に、その commit を指す印 `build-<番号>` を配布元へ push する（`tools/release/number.sh tag`）。同じ名前の印があれば断られる。配った印 `v*` ・開発版の印には数えない
 - 組み立てた配布物は、同じ名前の下書きのリリースに置く（`number.sh place`。署名していない携帯の APK `ashiato-collector-<番号>-unsigned.apk` も）。説明文の行は `ashiato-build: <番号> <commit の 40 桁>` と `ashiato-built-at: <UTC の日時>`。正式版かベータ版のラベルを一度も付けていない番号の下書きの配布物は、作った日時から 91 日を過ぎると番号付けが消す（`number.sh prune`。この change が入った時から消し、変数 `ASHIATO_LABELS_OPEN` は見ない。消す前に説明文へ `ashiato-pruned: <UTC の日時>` の行を足す）。ラベルを付けた番号の下書きとタグ `build-*` は消さない（下書きのリリースの説明文も残す）
+- 番号付けの run が終わると、`.github/workflows/attest.yml` が、その run の成果物に出どころの証明（GitHub の artifact attestations）を付ける。証明は、組んだ物の SHA-256 と名前・証明を付けた workflow と枝・番号の commit を持ち、ラベルの操作（§4）が照らす。証明が無い番号にはラベルを付けられない（証明を付け始める前の番号も）。`attest` の run が落ちたら、その run を走らせ直す（番号付けの run の成果物が残る 90 日の間）。成果物がもう無ければ、次の番号で出す
 - 組み立てが落ちた番号は、番号付けの run を走らせ直せば同じ番号の欠けた配布物だけを足す（消した番号（`ashiato-pruned:` の行）には何も足さない）。走らせ直さずに次の番号が付けば、落ちた番号は欠番になる（中身は次の番号の組み立てに入っている）。欠番を別の commit に作り直さない。印を消さず動かさない
 - 下書きの説明文の commit が渡した commit と違うとき、`number.sh` は何も置かずに止まる（印を消して別の commit に作り直した形）
 
@@ -100,6 +101,7 @@ tools/release/check-guards.sh agent-credential --repo rai-256/ashiato
 
 - ルールセット: 印 `v*` と `build-*` の作成・削除・付け替えを拒む（`creation`・`deletion`・`update` か `non_fast_forward`）。例外は GitHub Actions だけにする。開発版の印 `nightly` は毎回付け替えるので対象にしない
 - Environment `release`: 承認者は本人。管理者が飛ばせない設定にし、自分の承認を禁じない。**配る対象は枝 `main` だけ**（旧い印 `v*` ではない）。`nightly` Environment は今のまま枝 `main` だけ
+- 枝 `main` のルール: 配布の台本と CI の設定（`.github/CODEOWNERS` に並べた場所）の変更に、本人の承認を必須にする。`.github/CODEOWNERS` が main に入った後、Settings → Rules → Rulesets の main のルールの「Require a pull request before merging」で、「Require review from Code Owners」と「Require approval of the most recent reviewable push」を入れる。「Required approvals」の数は今のまま変えない（並べた場所に触れない PR の扱いを変えない）。入れた後、並べた場所に触れる PR が本人の承認の前にはマージできないことと、触れない PR が今までどおりマージできることを、画面で 1 本ずつ見る
 
 ```bash
 tools/release/check-guards.sh rules --repo rai-256/ashiato
@@ -121,7 +123,7 @@ tools/release/check-guards.sh owner --repo rai-256/ashiato
 
 ### 3.4 鍵
 
-§3.1〜§3.3 の後で、`release` Environment に正式な鍵を置く（§5）。
+§3.1〜§3.3 の後で、正式な証明書の照合番号を main のファイルに入れ、`release` Environment に正式な鍵を置く（§5）。
 
 ### 3.5 変数 `ASHIATO_LABELS_OPEN`
 
@@ -133,18 +135,27 @@ tools/release/check-guards.sh owner --repo rai-256/ashiato
 正式版（`official`）・ベータ版（`beta`）のラベルは、番号を指す。操作は手動実行の `.github/workflows/label.yml`（`tools/release/label.sh`）だけで、人間が印 `v*` を打たない。
 
 1. Actions から `label.yml` を起こす。入力は `op`（`move`＝ラベルを番号へ動かす・`retract`＝取り下げ）・`label`（`official` / `beta`）・`number`（例 `0.4.1`）。起こすのは本人でもエージェントでも操作盤でもよい
-2. `plan` の job が、書かずに判定して run の要約に出す: ラベル・今の番号・次の番号・前の番号へ戻すか・ベータ版も動くか・付けられるか・その番号の依存の脆弱性の検査で効いた例外。`plan` は Environment も鍵も持たず、main から起こしたときだけ走る（ほかの枝を選ぶと飛ばされ、`apply` も始まらない）
-3. 要約を見て、`apply` の job を承認する（Environment `release`。本人）。`apply` は `check-guards.sh rules`・`environments`・`approvals` を走らせ、判定をもう一度行い、初めて付けるときだけ署名して、配布物を検査してから書く。落ちれば鍵を使わず何も書かない
+2. `plan` の job が、書かずに判定して run の要約に出す: ラベル・今の番号・次の番号・前の番号へ戻すか・ベータ版も動くか・付けられるか・その番号の依存の脆弱性の検査で効いた例外。下書きから取り寄せた 5 つの配布物は、中身を開く前に出どころの証明と照らす（`.github/workflows/attest.yml`・枝 `main`・番号の commit・配布物の名前と SHA-256）。`plan` は Environment も鍵も持たず、main から起こしたときだけ走る（ほかの枝を選ぶと飛ばされ、`apply` も始まらない）
+3. 要約を見て、`apply` の job を承認する（Environment `release`。本人）。`apply` は `check-guards.sh rules`・`environments`・`approvals` を走らせ、判定をもう一度行う。続けて、照合番号のファイル（§5）があることを確かめ、下書きの配布物を取り寄せ直して出どころを照らし、その照らした物だけを使う。初めて付けるときだけ署名して、配布物を検査してから書く。落ちれば鍵を使わず何も書かない
 4. `apply` は書いた後に `tools/release/label.sh verify-labels` を走らせる。見るのは公開リリースの説明文の行 `ashiato-labels:` の数の決まりだけ（`official` は通常のリリースがあればちょうど 1 つ・無ければ 0、`beta` は 1 つまで）。記録のタグ `v<番号>` との突き合わせはしない。手元から `tools/release/label.sh verify-labels` を走らせても同じものを見る
-5. 公開した配布物を手元で確かめるときは、記録のタグ `v<番号>` を checkout した手元で取り寄せて検査する（`--channel` は `official` なら `release`、`beta` なら `beta`）。検査は APK の署名が正式な鍵かを見るので、次の 2 つが要る（無いと「apksigner が無い」「APK の署名の指紋が期待値と違う」で落ち、配布物が壊れて見える）
+5. 公開した配布物を手元で確かめるときは、最新の main を checkout した手元で取り寄せて検査する（`--channel` は `official` なら `release`、`beta` なら `beta`）。検査の台本は main の物を使う（記録のタグの commit には照合番号のファイルが無いことがある）。検査は APK の署名が正式な鍵かを見るので、次の 2 つが要る（無いと落ち、配布物が壊れて見える）
    - Android SDK の build-tools と cmdline-tools（`apksigner`・`aapt2`・`apkanalyzer`）。PATH に無ければ `ANDROID_HOME` で SDK を指す（`tools/release/android-tools.sh` が探す）
-   - 正式な証明書の SHA-256 を `ASHIATO_EXPECT_CERT_SHA256` に。§5 で `release` Environment の変数 `ASHIATO_CERT_SHA256` に置いた値を読む（値は画面やログに出さない。手元に keystore があれば §5 のコマンドで計算してもよい）
+   - 正式な証明書の照合番号のファイル `tools/release/official-cert.sha256`（§5。main にある）
 
    ```bash
    dir="$(mktemp -d)"
    gh release download v<番号> -D "$dir"
-   ASHIATO_EXPECT_CERT_SHA256="$(gh variable get ASHIATO_CERT_SHA256 --env release)" \
-     tools/release/check-artifacts.sh "$dir" --channel <release|beta> --expect-version <番号> --asset-version <番号>-build --expect-commit "$(git rev-parse 'v<番号>^{commit}')"
+   tools/release/check-artifacts.sh "$dir" --channel <release|beta> --expect-version <番号> --asset-version <番号>-build --expect-commit "$(git rev-parse 'v<番号>^{commit}')"
+   ```
+
+   サーバの 2 つと PC の収集アプリは、出どころの証明も手元で見られる（公開した携帯の APK は承認の後に正式な鍵で署名した物なので、証明でなく上の照合番号で見る）。
+
+   ```bash
+   for f in "$dir"/ashiato-server-* "$dir"/ashiato-collector-windows-*; do
+     gh attestation verify "$f" --repo rai-256/ashiato --source-ref refs/heads/main --deny-self-hosted-runners \
+       --cert-identity https://github.com/rai-256/ashiato/.github/workflows/attest.yml@refs/heads/main \
+       --predicate-type https://github.com/rai-256/ashiato/number-build/v1
+   done
    ```
 
 ラベルの操作の run は 1 本ずつ走る（`label.yml` の `concurrency`。group `label`。走っている run は止めない）。GitHub は group ごとに走っている run 1 本と待ちの run 1 本しか持たないので、次の 3 つに気を付ける。
@@ -182,13 +193,15 @@ tools/release/check-guards.sh owner --repo rai-256/ashiato
 
 ## 5. 鍵と Secrets
 
-§3.1〜§3.3 の後で、`release` Environment に正式な鍵を置く。`ASHIATO_SIGNING_KEYSTORE_B64`、`ASHIATO_SIGNING_STORE_PASSWORD`、`ASHIATO_SIGNING_KEY_ALIAS`、`ASHIATO_SIGNING_KEY_PASSWORD` を同じ名前で登録し、正式な証明書の SHA-256 を `ASHIATO_CERT_SHA256` に置く。keystore の値は `base64 -w0 <正式なkeystore>`（`-w` が無い環境では改行を除いた base64）から作る。
+§3.1〜§3.3 の後で、`release` Environment に正式な鍵を置く。`ASHIATO_SIGNING_KEYSTORE_B64`、`ASHIATO_SIGNING_STORE_PASSWORD`、`ASHIATO_SIGNING_KEY_ALIAS`、`ASHIATO_SIGNING_KEY_PASSWORD` を同じ名前で登録する。keystore の値は `base64 -w0 <正式なkeystore>`（`-w` が無い環境では改行を除いた base64）から作る。
 
-証明書の指紋は、次の完全なコマンドで計算し、値は手順・ログ・チャットに出さない。
+正式な証明書の照合番号（SHA-256）は、鍵を置く前に main のファイル `tools/release/official-cert.sha256` に入れる。中身は小文字の 16 進 64 桁の 1 行だけ。PR で入れ、本人が手元で計算した値と 1 文字ずつ同じことを見てから承認する。照合番号は配った APK から誰でも読める値で、秘密ではない（秘密は keystore と合言葉）。計算は次のコマンドでする。
 
 ```bash
 keytool -exportcert -keystore <正式なkeystore> -alias "$ASHIATO_SIGNING_KEY_ALIAS" -storepass:env ASHIATO_SIGNING_STORE_PASSWORD | sha256sum | cut -d' ' -f1
 ```
+
+このファイルが無い・空・形が違うとき、`sign-apk.sh … official` は署名せず、`check-artifacts.sh` は正式版とベータ版の配布物を通さない。渡した鍵の証明書が照合番号と違うときも署名しない。Environment の変数は見ない。
 
 `nightly` には正式な鍵、Secret、証明書指紋を置かない。携帯の開発版鍵を作って置くのは ST54 の作業とする（`sign-apk.sh … dev` は開発版の鍵の指紋を `ASHIATO_EXPECT_DEV_CERT_SHA256` で受け取り、無ければ署名しない）。
 

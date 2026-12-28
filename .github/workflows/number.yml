@@ -2,7 +2,10 @@ name: number
 # main の push で CI が成功した run の commit に番号の印 build-<番号> を付け、番号で組んだ配布物を下書きのリリースへ置く（ST61 D10・D12）。
 # 判定は tools/release/version.sh number、印と置くのは tools/release/number.sh。YAML には論理を書かない。
 # 配布物の名前の版は <番号>-build（ASHIATO_ASSET_VERSION）。組み立ての印の版番号は <番号> のまま（ST62 D6）。
+# 配布物の出どころの証明は、この run が終わった後に attest.yml が付ける。run の題（run-name）の commit は GitHub が event から書く値で、
+# attest.yml が証明に写し、label.sh が番号の commit と照らす。題の形を変えるときは 3 か所をそろえる。
 # number の job の最後で、ラベルの無い 91 日を過ぎた番号の下書きの配布物を消す（number.sh prune。ST62 D8・D19・D20）。
+run-name: number ${{ github.event.workflow_run.head_sha }}
 on:
   workflow_run:
     workflows: [ci]

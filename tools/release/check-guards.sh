@@ -434,6 +434,73 @@ PY
   done
 }
 
+# 配布物の出どころの証明を付ける workflow（attest.yml）。証明を作れる権限を持つので、決まった形と完全に同じ物だけを許す
+# （checkout・run・ほかの action・ほかの起こし方・広い権限を足した形は全部落ちる。変えてよいのは action の版の番号だけ）。
+# number.yml の run-name は、番号の commit を GitHub が書く値で証明へ運ぶので、これも決まった 1 つに限る
+attest_workflow() {
+  python3 - "$1" "$2" <<'PY'
+import re, sys
+import yaml
+attest, number = (yaml.safe_load(open(p, encoding="utf-8")) for p in sys.argv[1:])
+def norm(value):  # action の版（40 桁の commit）だけを伏せる
+    if isinstance(value, dict): return {("on" if k is True else k): norm(v) for k, v in value.items()}
+    if isinstance(value, list): return [norm(v) for v in value]
+    return re.sub(r"^(actions/[a-z-]+)@[0-9a-f]{40}$", r"\1@PIN", value) if isinstance(value, str) else value
+want = {
+    "name": "attest",
+    "on": {"workflow_run": {"workflows": ["number"], "types": ["completed"]}},
+    "permissions": {},
+    "jobs": {"attest": {
+        "if": "github.event.workflow_run.event == 'workflow_run' && github.event.workflow_run.path == '.github/workflows/number.yml'"
+              " && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.conclusion != 'skipped'",
+        "runs-on": "ubuntu-24.04",
+        "timeout-minutes": 15,
+        "permissions": {"actions": "read", "id-token": "write", "attestations": "write"},
+        "steps": [
+            {"uses": "actions/download-artifact@PIN",
+             "with": {"pattern": "number-*", "path": "built", "run-id": "${{ github.event.workflow_run.id }}", "github-token": "${{ github.token }}"}},
+            {"if": "hashFiles('built/**') != ''", "uses": "actions/attest@PIN",
+             "with": {"subject-path": "built/**/*", "predicate-type": "https://github.com/rai-256/ashiato/number-build/v1",
+                      "predicate": "${{ format('{{\"number_run_title\":{0},\"number_run_id\":{1}}}', toJSON(github.event.workflow_run.display_title), toJSON(github.event.workflow_run.id)) }}"}},
+        ],
+    }},
+}
+bad = []
+if norm(attest) != want: bad.append("attest.yml が決まった形でない")
+if number.get("run-name") != "number ${{ github.event.workflow_run.head_sha }}": bad.append("number.yml の run-name が、終わった run の commit を持つ決まった形でない")
+print("\n".join(bad))
+sys.exit(bool(bad))
+PY
+}
+
+# 台本の中で、出どころと照合番号を照らすのが、鍵を使う所と中身を開く検査より前にある
+label_origin_order() {
+  local file="$1" fn body first check
+  for fn in plan apply; do
+    body="$(awk -v fn="$fn" '$0 == fn "() {" {f=1} f {print} f && /^}/ {exit}' "$file")"
+    check="$(grep -nE '^  verify_origin "\$number" "\$tag_commit" "\$(dir|draft_dir)" "\$\{(names|drafts)\[@\]\}"$' <<<"$body" | awk -v n=1 'NR<=n' | cut -d: -f1)"
+    [[ -n "$check" ]] || { die "label.sh の $fn が、下書きの全部の配布物の出どころを照らさない"; return 1; }
+    first="$(grep -nE 'ASHIATO_LABEL_KEY"|sign-apk\.sh"|label-key\.sh" sign|check-artifacts\.sh"|gh release (create|upload|edit)' <<<"$body" | awk -v n=1 'NR<=n' | cut -d: -f1)"
+    [[ -n "$first" && "$check" -lt "$first" ]] || { die "label.sh の $fn が、出どころを照らす前に鍵か配布物の中身を使う"; return 1; }
+  done
+  check="$(grep -n '^  official_cert_sha256 "\$OFFICIAL_CERT_FILE" ' <<<"$body" | cut -d: -f1)"
+  [[ -n "$check" && "$check" -lt "$first" ]] || { die 'label.sh の apply が、鍵を使う前に照合番号のファイルを確かめない'; return 1; }
+}
+
+# 配布の台本と CI の設定の持ち主（.github/CODEOWNERS）。label.sh の apply が呼ぶ tools/ 直下の台本が全部入っているかも、呼び出しから数える。
+# 後の行が勝つので、持ち主の無い行・本人でない持ち主の行は置かない
+codeowners() {
+  local file="$1" label="$2" owner=@rai-256 path script
+  [[ -f "$file" ]] || { die 'CODEOWNERS が無い'; return 1; }
+  if grep -vE '^[[:space:]]*(#|$)' "$file" | grep -vE "^/[^[:space:]]+ $owner\$"; then die "CODEOWNERS に、持ち主が $owner だけでない行がある"; return 1; fi
+  for path in /.github/ /tools/release/; do
+    grep -qxF "$path $owner" "$file" || { die "CODEOWNERS に $path が無い"; return 1; }
+  done
+  while IFS= read -r script; do
+    grep -qxF "/$script $owner" "$file" || { die "CODEOWNERS に、ラベルの操作が呼ぶ $script が無い"; return 1; }
+  done < <({ sed '/^self_test() {$/,$d' "$label" | grep -oE 'tools/[A-Za-z0-9_-]+\.(sh|py)'; echo tools/check-vulns.py; } | sort -u)
+}
+
 # 番号付けの workflow（ST61 D10・D12）。条件・権限・順番待ち・取り出しを字面でなく job の単位で見る
 number_workflow() {
   local file="$1" job block
@@ -490,6 +557,11 @@ workflow() {
     die 'secrets の全部か式で組んだ名前を渡す workflow がある（PC の署名の鍵の持ち出しになる）'
   fi
   number_workflow "$root/.github/workflows/number.yml" || return 1
+  [[ -f "$root/.github/workflows/attest.yml" ]] || { die 'attest.yml が無い'; return 1; }
+  local attest_bad
+  attest_bad="$(attest_workflow "$root/.github/workflows/attest.yml" "$root/.github/workflows/number.yml" 2>&1)" || { die "出どころの証明の形が違う: $attest_bad"; return 1; }
+  [[ "$(grep -c '^      attestations: read$' "$label")" == 2 ]] || { die 'label の判定と承認の job が、出どころの証明を読む権限を持たない'; return 1; }
+  codeowners "$root/.github/CODEOWNERS" "$root/tools/release/label.sh" || return 1
   grep -q 'tools/release/changes.sh code' "$ci" || die 'ci が共有の code 判定を使っていない'
   # 変わったものの一覧をパイプで判定へ渡さない。大きな一覧では grep -q が先に終わり、左の printf が SIGPIPE で落ち、
   # pipefail が「触れていない」と読んでコードの job を飛ばす（code.md R28）。<<< で渡す
@@ -506,6 +578,7 @@ workflow() {
   label_workflow "$label" || { die 'label.yml の形が違う'; return 1; }
   no_tag_workflows || return 1
   label_script_order "$root/tools/release/label.sh" || return 1
+  label_origin_order "$root/tools/release/label.sh" || return 1
   grep -q 'tools/release/label.sh --self-test' "$ci" || die 'ci が label.sh の自己試験を走らせない'
   # 番号付けの台本は配布元の下書きから配布物を消す。壊れても CI が気づくよう自己試験を走らせる（code.md R21）
   grep -qE '^      - run: \./tools/release/number\.sh --self-test$' "$ci" || die 'ci が number.sh の自己試験を走らせない'
@@ -721,6 +794,9 @@ EOF
   mkdir -p "$fake_root/.github/workflows"
   mkdir -p "$fake_root/tools/release"; cp "$root/tools/release/label.sh" "$fake_root/tools/release/label.sh"
   cp "$root/.github/workflows/ci.yml" "$root/.github/workflows/label.yml" "$root/.github/workflows/nightly.yml" "$root/.github/workflows/number.yml" "$fake_root/.github/workflows/"
+  cp "$root/.github/workflows/attest.yml" "$fake_root/.github/workflows/"; cp "$root/.github/CODEOWNERS" "$fake_root/.github/"
+  # 写しがそろっていないと、下の偽物が全部「別の理由」で落ちて試験にならない
+  CHECK_GUARDS_ROOT="$fake_root" "$0" workflows >/dev/null || die '壊していない偽の木を落とした'
   local workflow_file workflow_name
   mapfile -t workflow_files < <(find "$root/.github/workflows" -maxdepth 1 -type f \( -name '*.yml' -o -name '*.yaml' \) -print | sort)
   sed '/tools\/release\/build.sh apk/d' "$root/.github/workflows/nightly.yml" >"$fake_root/.github/workflows/nightly.yml"
@@ -873,6 +949,50 @@ EOF
   script_mutant push-before-approvals -e '/^apply() {/,/^}/{' -e '/^  for name in rules environments approvals; do$/i\' -e '  git -C "$ROOT" push -q "$REMOTE" early' -e '}'
   script_mutant retract-edit-before-approvals -e '/^retract() {/,/^}/{' -e '/^  for name in rules environments approvals; do$/i\' -e '  gh release edit early' -e '}'
   script_mutant guards-not-called -e 's#check-guards.sh" "\$name"#check-guards.sh" rules#'
+  echo "== Scenario: ラベルの操作は、鍵を使う前と中身を開く前に、全部の配布物の出どころと照合番号を照らす"
+  script_mutant plan-no-origin -e '/^plan() {/,/^}/{/^  verify_origin /d}'
+  script_mutant apply-no-origin -e '/^apply() {/,/^}/{/^  verify_origin /d}'
+  script_mutant apply-one-asset -e 's/^  verify_origin \(.*\) "${drafts\[@\]}"$/  verify_origin \1 "${drafts[0]}"/'
+  script_mutant key-before-origin -e '/^apply() {/,/^}/{' -e '/^  verify_origin /i\' -e '  "$ROOT/tools/release/sign-apk.sh" early' -e '}'
+  script_mutant no-cert-file -e '/^  official_cert_sha256 /d'
+  script_mutant uncovered-script -e 's#^apply() {$#&\n  "$ROOT/tools/check-new-thing.sh"#'
+  echo "== Scenario: 出どころの証明を付ける workflow は、決まった形だけを許す"
+  local af="$fake_root/.github/workflows/attest.yml" areal="$root/.github/workflows/attest.yml" co="$fake_root/.github/CODEOWNERS" coreal="$root/.github/CODEOWNERS"
+  attest_mutant() {  # $1 = 名前、残りは sed の引数
+    local name="$1"; shift
+    sed "$@" "$areal" >"$af"
+    ! cmp -s "$areal" "$af" || die "偽の attest.yml（$name）が元と同じ"
+    if CHECK_GUARDS_ROOT="$fake_root" "$0" workflows >/dev/null 2>&1; then die "偽の attest.yml（$name）を通した"; fi
+    cp "$areal" "$af"
+  }
+  attest_mutant checkout -e 's#^    steps:$#&\n      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09#'
+  attest_mutant run-step -e '$a\      - run: echo x'
+  attest_mutant any-event -e "s/github.event.workflow_run.event == 'workflow_run' && //"
+  attest_mutant any-path -e "s/github.event.workflow_run.path == '.github\/workflows\/number.yml' && //"
+  attest_mutant dispatch -e 's/^on:$/&\n  workflow_dispatch:/'
+  attest_mutant wide-permission -e 's/^      actions: read$/&\n      contents: write/'
+  attest_mutant other-predicate -e 's/display_title/head_branch/'
+  attest_mutant unpinned -e 's#actions/attest@[0-9a-f]*#actions/attest@v4#'
+  rm "$af"; if CHECK_GUARDS_ROOT="$fake_root" "$0" workflows >/dev/null 2>&1; then die 'attest.yml の無い木を通した'; fi
+  cp "$areal" "$af"
+  label_mutant no-attestations-read -e '0,/^      attestations: read$/{/^      attestations: read$/d}'
+  echo "== Scenario: 配布の台本と CI の設定は、本人を持ち主に指定してある"
+  owners_mutant() {
+    local name="$1"; shift
+    sed "$@" "$coreal" >"$co"
+    ! cmp -s "$coreal" "$co" || die "偽の CODEOWNERS（$name）が元と同じ"
+    if CHECK_GUARDS_ROOT="$fake_root" "$0" workflows >/dev/null 2>&1; then die "偽の CODEOWNERS（$name）を通した"; fi
+    cp "$coreal" "$co"
+  }
+  owners_mutant no-github -e '/^\/\.github\/ /d'
+  owners_mutant no-release -e '/^\/tools\/release\/ /d'
+  owners_mutant no-called-script -e '/^\/tools\/check-vulns\.sh /d'
+  owners_mutant no-called-python -e '/^\/tools\/check-vulns\.py /d'
+  owners_mutant unowned-override -e '$a\/tools/release/label.sh'
+  owners_mutant other-owner -e '$a\/tools/release/label.sh @someone'
+  rm "$co"; if CHECK_GUARDS_ROOT="$fake_root" "$0" workflows >/dev/null 2>&1; then die 'CODEOWNERS の無い木を通した'; fi
+  cp "$coreal" "$co"
+  CHECK_GUARDS_ROOT="$fake_root" "$0" workflows >/dev/null || die '偽の木を元に戻した後の本物を落とした'
   # ci の code 判定が共有の台本を呼ばなくなれば、workflows の検査が落ちる（final review R19）
   cp "$root/.github/workflows/label.yml" "$root/.github/workflows/nightly.yml" "$fake_root/.github/workflows/"
   sed 's#tools/release/changes.sh code#tools/release/not-changes.sh code#' "$root/.github/workflows/ci.yml" >"$fake_root/.github/workflows/ci.yml"
@@ -953,6 +1073,8 @@ EOF
   }
   CHECK_GUARDS_ROOT="$fake_root" "$0" workflows >/dev/null || die '本物の number.yml を落とした'
   echo "== Scenario: main の push の成功した run だけが番号付けを起こす"
+  number_mutant no-run-name -e '/^run-name:/d'
+  number_mutant other-run-name -e 's/^run-name:.*/run-name: number ${{ github.event.workflow_run.display_title }}/'
   number_mutant no-push -e "s/github.event.workflow_run.event == 'push' && //"
   number_mutant no-success -e "s/github.event.workflow_run.conclusion == 'success' && //"
   number_mutant no-same-repo -e "s/ && github.event.workflow_run.head_repository.full_name == github.repository//"
