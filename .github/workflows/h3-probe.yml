@@ -1,0 +1,11 @@
+name: h3-probe
+on: { push: { branches: ['h3/probe-*'] } }
+permissions: { contents: read }
+jobs:
+  gated:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: h3-probe
+    steps:
+      - run: if [ -n "$V" ]; then echo "V present"; else echo "V absent"; fi
+        env: { V: "${{ secrets.H3_FAKE }}" }
