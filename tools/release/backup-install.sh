@@ -1293,6 +1293,7 @@ PY
   # 1 回目の走らせ直しより前に控える（途中で止めた回が替えても見えるように）
   for folder in "$e" "$f"; do
     [[ "$(owner_of "$folder")" == S-1-5-32-544 || "$(owner_of "$folder")" == "$(lp_service_sid ashiato-server)" ]] &&
+      acl_of "$folder" | grep -Fi 'ashiato-server' >/dev/null &&
       ! acl_of "$folder" | grep -Fi 'BUILTIN\Administrators' >/dev/null || die "前の版の形になっていない: $folder"
   done
   for folder in "$e" "$f" "$moved" "$mixed"; do before_acl+="$(acl_of "$folder")"$'\n'; done
