@@ -1078,6 +1078,7 @@ fn write_receipt_for(trial: &Trial, url: &str, id: &str, sent: bool) {
     let mut retention = crate::offsite::retention::RetentionState::default();
     if sent {
         retention.last_sent_snapshot = Some("newest".into());
+        retention.last_sent_at = Some("2026-11-28T17:00:00Z".parse().unwrap());
     }
     crate::offsite::target::write_receipt(
         &trial.state(),
@@ -1131,6 +1132,16 @@ async fn restore_trial_does_not_bind_to_a_storage_without_a_copy() {
     let trial = Trial::new().await;
     as_left_by_the_previous_version(&trial, false);
     adopt(&trial.state());
+    assert_eq!(sent_target(&trial.state()), None);
+    // 新しい保管先へ送った印だけが控えに付き、送れた事を残す前に落ちた後の試し直し
+    let mut receipt = crate::offsite::target::read_receipt(&trial.state())
+        .unwrap()
+        .unwrap();
+    receipt.retention.last_sent_snapshot = Some("next".into());
+    receipt.retention.last_sent_at = Some(jst("2026-12-01T02:00:00"));
+    crate::offsite::target::write_receipt(&trial.state(), &receipt).unwrap();
+    adopt(&trial.state());
+    assert_eq!(sent_target(&trial.state()), None);
     trial.sent_to(HOME, "home", "2026-12-02T03:00:00");
     assert!(prompt(&trial.app("2026-12-02T10:00:00")).await.is_some());
 }

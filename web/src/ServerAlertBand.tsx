@@ -24,7 +24,7 @@ export function ServerAlertBand(): React.ReactElement | null {
           if (seq === latest) setLines(parsed);
         })
         .catch(() => {
-          if (seq === latest) setLines(null);
+          // 読めなければ前の表示を残す（初めの 1 回なら出さない）。読み直しの失敗で、出ている異常を消さない
         });
     };
     load();

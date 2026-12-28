@@ -133,6 +133,21 @@ test("ほかの頁にいる間に試しが終わった後の帯", async ({ page 
   await expect(band(page)).toContainText("（まだ戻せていません。");
 });
 
+test("帯の読み直しに失敗しても、出ていた帯は残る", async ({ page }) => {
+  const served = await serve(page);
+  await page.goto("/#/settings");
+  await expect(band(page)).toBeVisible();
+  let failures = 0;
+  await page.route("**/api/server-alerts*", (route) => { failures += 1; return route.fulfill({ status: 500, body: "" }); });
+  await trial(page).getByLabel("紙に書いた暗号化の鍵").fill(TYPED);
+  await trial(page).getByRole("button", { name: "戻せるか試す" }).click();
+  await expect(trial(page)).toContainText("試しています");
+  served.state = mismatch;
+  await expect(trial(page)).toContainText("戻せるかの試し: まだ戻せていません", { timeout: 15_000 });
+  await expect.poll(() => failures).toBe(1);
+  await expect(band(page)).toBeVisible();
+});
+
 // Scenario: 保管先か鍵を替えると、帯と設定の行が、替えてからまだ試していないと言う
 test("保管先か鍵を替えた後", async ({ page }) => {
   const served = await serve(page);

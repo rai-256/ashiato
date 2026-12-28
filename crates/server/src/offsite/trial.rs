@@ -218,14 +218,18 @@ fn counted_success(record: &TrialRecord, now: DateTime<Utc>) -> Option<&TrialSuc
 /// 結び付けた保管庫と違うので数えなくなる。
 pub fn adopt(state_root: &Path) {
     let mut sent = super::status::read(state_root);
-    if sent.sent_target.is_some() || sent.last_sent.is_none() {
+    let Some(last_sent) = sent
+        .last_sent
+        .as_ref()
+        .filter(|_| sent.sent_target.is_none())
+    else {
         return;
-    }
-    // 控えだけあって送り終えていない保管庫（替えた直後）は、最後に送れた保管庫ではない
+    };
+    // 控えの保管庫へ最後に送った組が、最後に送れた組と違えば、替えた直後で、まだ送り終えていない
     let Some(receipt) = super::target::read_receipt(state_root)
         .ok()
         .flatten()
-        .filter(|receipt| receipt.retention.last_sent_snapshot.is_some())
+        .filter(|receipt| receipt.retention.last_sent_at == Some(last_sent.started_at))
     else {
         return;
     };

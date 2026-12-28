@@ -697,7 +697,7 @@ fn server_startup_binds_the_restore_trial_of_the_previous_version() {
         ),
         (
             "state.json",
-            r#"{"url":"rest:http://127.0.0.1:1/r","id":"home","retention":{"last_sent_snapshot":"newest"}}"#,
+            r#"{"url":"rest:http://127.0.0.1:1/r","id":"home","retention":{"last_sent_snapshot":"newest","last_sent_at":"2026-11-28T17:00:00Z"}}"#,
         ),
     ] {
         std::fs::write(offsite.join(file), body).unwrap();
