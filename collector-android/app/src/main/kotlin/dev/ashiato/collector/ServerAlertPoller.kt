@@ -22,6 +22,7 @@ private data class AlertDto(
     val kind: String,
     val since: String,
     @SerialName("last_success_at") val lastSuccessAt: String? = null,
+    @SerialName("trial_standing") val trialStanding: String? = null,
 )
 
 @Serializable
@@ -79,6 +80,7 @@ class ServerAlertPoller(
             ServerAlertNoticeAction.Nothing -> true
             ServerAlertNoticeAction.Dismiss -> true.also { notifier.dismiss() }
             is ServerAlertNoticeAction.Show -> notifier.show(action.alerts, action.sound)
+            is ServerAlertNoticeAction.Update -> notifier.update(action.alerts)
         }
         if (delivered) notice.save(decision.next)
     }
@@ -101,6 +103,7 @@ class ServerAlertPoller(
                             alert.lastSuccessAt?.let {
                                 OffsetDateTime.parse(it).toInstant()
                             },
+                            alert.trialStanding,
                         )
                     }.getOrNull()
                 },

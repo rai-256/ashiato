@@ -345,6 +345,9 @@ mod tests {
         fn show_backup(&self, xml: &str, sound: bool) -> anyhow::Result<()> {
             <Self as Toaster>::show(self, xml, sound)
         }
+        fn update_backup(&self, xml: &str) -> anyhow::Result<()> {
+            <Self as Toaster>::show(self, xml, false)
+        }
         fn dismiss_backup(&self) -> anyhow::Result<()> {
             <Self as Toaster>::dismiss(self)
         }
@@ -439,6 +442,7 @@ mod tests {
             kind: "backup_stale".into(),
             since: at("2026-12-10T08:00:00Z"),
             last_success_at: None,
+            trial_standing: None,
         }
     }
 
