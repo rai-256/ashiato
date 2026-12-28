@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import { dateOnly, dateTime, driveLabel, needsPassword, type BackupDrive, type BackupSettings, type BackupStatus, type SaveKind } from "./backup";
 import { msg } from "./messages";
+import { RestoreTrial } from "./RestoreTrial";
 import { FOCUS_ATTR, useScheme } from "./scheme";
 import { controlStyle, inputStyle, primaryStyle, sectionStyle } from "./surface";
 import { font, SCHEMES, SPACE, TYPE } from "./tokens";
@@ -137,5 +138,6 @@ export function BackupPanel(): React.ReactElement {
     {!askingPassword && <button type="button" onClick={() => void doSave()} disabled={busy} {...{ [FOCUS_ATTR]: "" }} style={primaryStyle(c)}>{m.save}</button>}
     {settings.retained.map((copy, index) => copy.place !== "" ? <p key={`place-${index}`}>{m.retainedPlace(copy.place)}</p> : <p key={`repo-${index}`}>{m.retainedRepository(copy.repository)} <button type="button" style={controlStyle(c)} onClick={() => void (async () => { try { await actionError(await fetch(`/api/backup/leftovers/repos/${index}?repository=${encodeURIComponent(copy.repository)}`, { method: "DELETE" })); await reload(); } catch { setNotice(m.notSaved); } })()}>{m.cleanup}</button></p>)}
     {notice && <p role="status">{notice}</p>}
+    {settings.offsite.url !== null && !noKey && status.restore_trial !== undefined && <RestoreTrial initial={status.restore_trial} />}
   </section>;
 }

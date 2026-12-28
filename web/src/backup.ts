@@ -43,6 +43,15 @@ export type BackupStatus = {
   local: { enabled: boolean; off_since: string | null; next_due: string | null; taking: string | null; now_pending: boolean };
   last_success: { at: string; kind: "incremental" | "full"; place: "default" | "chosen" } | null;
   offsite: { enabled: boolean; off_since: string | null; last_sent: { at: string; kind: string } | null; sending: unknown; status: string; key_fingerprint: string | null };
+  restore_trial?: RestoreTrialStatus;
+};
+export type RestoreTrialStatus = {
+  ready: boolean;
+  due: boolean;
+  next_due: string | null;
+  running_since: string | null;
+  last_success: { at: string; copy_taken_at: string; records: number } | null;
+  last_failure: { at: string; reason: string; needed_bytes: number | null; free_bytes: number | null } | null;
 };
 
 export type SaveKind = "local" | "offsite";
@@ -59,6 +68,11 @@ export function needsPassword(kind: SaveKind, current: BackupSettings, draft: Ba
 export function dateTime(value: string | null | undefined): string {
   if (value === null || value === undefined) return "";
   return new Intl.DateTimeFormat("ja-JP", { timeZone: "Asia/Tokyo", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date(value));
+}
+
+/** 年の入る日付（半年先など、年をまたぐ日に使う）。 */
+export function dateWithYear(value: string): string {
+  return new Intl.DateTimeFormat("ja-JP", { timeZone: "Asia/Tokyo", year: "numeric", month: "numeric", day: "numeric" }).format(new Date(value));
 }
 
 export function dateOnly(value: string | null | undefined): string {

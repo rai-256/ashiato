@@ -956,6 +956,8 @@ pub struct App {
     pub(crate) backup_now: backup::NowGate,
     /// 予定の送りと今すぐ送るが共有する送り手。
     pub(crate) backup_sender: backup::SenderSlot,
+    /// 戻せるかの試しを 1 つだけ走らせるゲート（#610）。
+    pub(crate) restore_trial: offsite::trial::TrialGate,
     /// 受け口が受け付けた件数の箱（1 時間ごとのログ。CH35 / design D10（仮））。
     tally: ingest_tally::IngestTally,
     /// S-01 が受け付ける契約の版（ST50 / design D4）。本番は定数のまま。設定や環境変数では変えられない。
@@ -1020,6 +1022,7 @@ impl App {
             maintenance: purge_compaction::MaintenanceLock::default(),
             backup_now: backup::NowGate::default(),
             backup_sender: std::sync::Arc::new(std::sync::Mutex::new(None)),
+            restore_trial: offsite::trial::TrialGate::default(),
             tally: ingest_tally::IngestTally::default(),
             contract_version: contract_version::CONTRACT_VERSION,
             satellite_versions: satellite_api::ApiVersions::embedded(),
@@ -4754,7 +4757,7 @@ pub async fn server_alerts_get(
             })
         })
         .unwrap_or(Ok(backup::alert::AlertControls::default()));
-    let judged = backup::alert::judge_with_controls(
+    let mut judged = backup::alert::judge_with_controls(
         &app.backup_state,
         match &record {
             Ok(Some(record)) => Ok(Some(record)),
@@ -4778,6 +4781,28 @@ pub async fn server_alerts_get(
                 | backup::alert::BackupAlertKind::LocalOffLong
         )
     });
+    // 戻せるかを試す時期（#610）。バックアップの異常とは別の領域にして、並べて出す
+    let trial = match (&app.backup_state, backup) {
+        (backup::BackupState::Off, _) | (_, None) => None,
+        (_, Some(config)) => {
+            tokio::task::spawn_blocking(move || offsite::trial::alert(&config, now))
+                .await
+                .map_err(|_| {
+                    (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "internal error".to_owned(),
+                    )
+                })?
+        }
+    };
+    judged.extend(
+        trial.map(|(since, last_success_at)| backup::alert::BackupAlert {
+            kind: backup::alert::BackupAlertKind::RestoreTrialDue,
+            since: Some(since),
+            last_success_at,
+        }),
+    );
+    let has_trial = trial.is_some();
     let has_offsite = judged.iter().any(|alert| {
         matches!(
             alert.kind,
@@ -4786,12 +4811,11 @@ pub async fn server_alerts_get(
                 | backup::alert::BackupAlertKind::OffsiteNoSource
         )
     });
-    for domain in ["backup", "offsite"] {
-        let present = if domain == "backup" {
-            has_backup
-        } else {
-            has_offsite
-        };
+    for (domain, present) in [
+        ("backup", has_backup),
+        ("offsite", has_offsite),
+        ("restore_trial", has_trial),
+    ] {
         if !present {
             alerts.extend(
                 server_alert_store::close_domain(
@@ -5491,6 +5515,10 @@ fn api_router(app: App) -> Router {
         )
         .route("/backup/take-now", post(backup::now::take_now))
         .route("/backup/offsite/send-now", post(backup::now::send_now))
+        .route(
+            "/backup/offsite/restore-trial",
+            post(offsite::trial::start).delete(offsite::trial::cancel),
+        )
         // 衛星向けの口（ST42）。契約は `satellite_api::SatelliteApiDoc` が持ち、内部の口の契約に載せない
         .route(
             "/satellite/v1/me",
@@ -5853,6 +5881,9 @@ pub(crate) async fn run_inner() -> anyhow::Result<()> {
         .with_backup_sender(backup_sender)
         .with_storage_watch(watch);
     state.maintenance = maintenance;
+    if let Some(config) = &state.backup {
+        offsite::trial::spawn_recovery(&state.restore_trial, config, chrono::Utc::now());
+    }
     // 1 時間ごとの受け付けた件数の行（要求が無い時間も書く。CH35 D10（仮））。`run` が終わると止まる
     let _tally_job = ingest_tally::spawn_hourly(state.tally.clone());
     let mut app = router(state);
@@ -5977,7 +6008,9 @@ pub(crate) async fn run_inner() -> anyhow::Result<()> {
         backup::settings::put_offsite,
         backup::settings::delete_leftover_repo,
         backup::now::take_now,
-        backup::now::send_now
+        backup::now::send_now,
+        offsite::trial::start,
+        offsite::trial::cancel
     ),
     components(schemas(
         IngestResult,
@@ -6145,6 +6178,8 @@ pub(crate) async fn run_inner() -> anyhow::Result<()> {
         backup::status::BackupSets,
         backup::status::BackupChosenUnavailable,
         backup::status::OffsiteStatus,
+        offsite::trial::RestoreTrialStatus,
+        offsite::trial::RestoreTrialRequest,
         backup::settings::BackupSettings,
         backup::settings::LocalSettings,
         backup::settings::OffsiteSettings,

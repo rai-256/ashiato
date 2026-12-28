@@ -23,6 +23,7 @@ fn kind_name(kind: BackupAlertKind) -> (&'static str, &'static str) {
         BackupAlertKind::OffsiteOff => ("offsite", "offsite_off"),
         BackupAlertKind::OffsiteOffLong => ("offsite", "offsite_off_long"),
         BackupAlertKind::OffsiteNoSource => ("offsite", "offsite_no_source"),
+        BackupAlertKind::RestoreTrialDue => ("restore_trial", "restore_trial_due"),
     }
 }
 

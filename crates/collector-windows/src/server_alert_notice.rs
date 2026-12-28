@@ -21,6 +21,8 @@ pub enum AlertKind {
     Unreadable,
     BackupOffLong,
     OffsiteOffLong,
+    /// 戻せるかを試す時期（#610）。異常ではないので一番軽い。
+    RestoreTrialDue,
 }
 
 impl AlertKind {
@@ -31,11 +33,13 @@ impl AlertKind {
             "backup_unreadable" => Self::Unreadable,
             "backup_off_long" => Self::BackupOffLong,
             "offsite_off_long" => Self::OffsiteOffLong,
+            "restore_trial_due" => Self::RestoreTrialDue,
             _ => return None,
         })
     }
     fn weight(self) -> u8 {
         match self {
+            Self::RestoreTrialDue => 0,
             Self::ChosenUnavailable => 1,
             Self::Stale | Self::Unreadable => 2,
             Self::BackupOffLong | Self::OffsiteOffLong => 3,
@@ -101,6 +105,7 @@ pub fn decide(state: &NoticeState, result: &ServerAlertResult) -> NoticeDecision
                             | "backup_unreadable"
                             | "backup_off_long"
                     ) | ("offsite", "offsite_off_long")
+                        | ("restore_trial", "restore_trial_due")
                 )
         })
         .cloned()
@@ -142,6 +147,18 @@ pub fn decide(state: &NoticeState, result: &ServerAlertResult) -> NoticeDecision
                 _ => false,
             },
         );
+    // 試す時期の知らせだけが前から続いているなら、出し直さない（本人が払ったら戻さない）
+    if !sound
+        && known
+            .iter()
+            .all(|a| AlertKind::parse(&a.kind) == Some(AlertKind::RestoreTrialDue))
+        && known.iter().map(|a| &a.alert_id).eq(state.sounded.keys())
+    {
+        return NoticeDecision {
+            action: NoticeAction::Nothing,
+            next: state.clone(),
+        };
+    }
     if sound {
         for a in &known {
             if let Some(kind) = AlertKind::parse(&a.kind) {
@@ -187,6 +204,12 @@ where
     .map(|at| at.with_timezone(zone).format("%-m/%-d %H:%M").to_string());
     match (kind, date) {
         (AlertKind::Stale, Some(at)) => format!("最後に取れたのは {at} です"),
+        (AlertKind::RestoreTrialDue, Some(at)) => {
+            format!("前に戻せたのは {at} です。設定のバックアップから試せます")
+        }
+        (AlertKind::RestoreTrialDue, None) => {
+            "まだ一度も試していません。設定のバックアップから試せます".into()
+        }
         (AlertKind::Stale, None) => "まだ一度も取れていません".into(),
         (AlertKind::ChosenUnavailable, Some(at)) => format!(
             "選んだ置き場に最後に取れたのは {at} です。いまは既定の置き場にだけ取っています"
@@ -218,6 +241,7 @@ pub fn title(alert: &ServerAlert) -> &'static str {
         Some(AlertKind::ChosenUnavailable) => TITLE_CHOSEN_UNAVAILABLE,
         Some(AlertKind::BackupOffLong) => "拠点内のバックアップを切っています",
         Some(AlertKind::OffsiteOffLong) => "拠点外へのバックアップを切っています",
+        Some(AlertKind::RestoreTrialDue) => "バックアップから戻せるか、試す時期です",
         Some(AlertKind::Unreadable) | None => TITLE_UNREADABLE,
     }
 }
@@ -233,7 +257,20 @@ pub fn toast_xml(alerts: &[ServerAlert], sound: bool) -> String {
             .unwrap_or_default()
     });
     let t = first.map_or(TITLE_UNREADABLE, title);
-    let b = alerts.iter().map(body).collect::<Vec<_>>().join("\n");
+    // 試す時期の知らせは、ほかの題の下に並ぶと何の事か分からないので題を添える
+    let b = alerts
+        .iter()
+        .map(|alert| {
+            if AlertKind::parse(&alert.kind) == Some(AlertKind::RestoreTrialDue)
+                && Some(alert) != first
+            {
+                format!("{}（{}）", title(alert), body(alert))
+            } else {
+                body(alert)
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
     format!(
         r#"<toast><visual><binding template="ToastGeneric"><text>{t}</text><text>{b}</text></binding></visual>{audio}</toast>"#
     )
@@ -771,5 +808,38 @@ mod tests {
         );
         assert_eq!(d.action, NoticeAction::Nothing);
         assert!(d.next.sounded.is_empty());
+    }
+
+    // Scenario: 試す時期になると、PC に通知が 1 回出る
+    #[test]
+    fn restore_trial_notice_is_shown_once_and_not_brought_back() {
+        let mut trial = item(7, "restore_trial_due", None);
+        trial.domain = "restore_trial".into();
+        let first = decide(&NoticeState::default(), &ready(vec![trial.clone()]));
+        assert_eq!(sound(&first.action), Some(true));
+        let again = decide(&first.next, &ready(vec![trial.clone()]));
+        assert_eq!(again.action, NoticeAction::Nothing);
+        assert_eq!(again.next, first.next);
+        assert_eq!(
+            decide(&again.next, &ready(vec![])).action,
+            NoticeAction::Dismiss
+        );
+        // ほかの異常が直ったら、試す時期の知らせだけに黙って差し替える
+        let stale = item(8, "backup_stale", None);
+        let both = decide(
+            &NoticeState::default(),
+            &ready(vec![trial.clone(), stale.clone()]),
+        );
+        let left = decide(&both.next, &ready(vec![trial.clone()]));
+        assert_eq!(sound(&left.action), Some(false));
+        assert_eq!(
+            decide(&left.next, &ready(vec![trial.clone()])).action,
+            NoticeAction::Nothing
+        );
+        assert!(toast_xml(&[trial.clone(), stale], true).contains(
+            "バックアップから戻せるか、試す時期です（まだ一度も試していません。設定のバックアップから試せます）"
+        ));
+        assert!(toast_xml(&[trial], true)
+            .contains("<text>まだ一度も試していません。設定のバックアップから試せます</text>"));
     }
 }
