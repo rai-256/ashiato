@@ -32,6 +32,36 @@ class RestoreTrialNoticeTest {
     }
 
     @Test
+    fun `訳が変わると出ている通知の文だけを1回合わせる`() { // Scenario: 試して戻せなければ、携帯と PC の通知の文も「まだ戻せていません」になる
+        val never = trial.copy(trialStanding = "never")
+        val failed = trial.copy(trialStanding = "failed")
+        val first = decide(ServerAlertNoticeState(), never)
+        val changed = decide(first.next, failed)
+        assertEquals(ServerAlertNoticeAction.Update(listOf(failed)), changed.action)
+        assertEquals(ServerAlertNoticeAction.Nothing, decide(changed.next, failed).action)
+        // 保管先を替えた後の促しは別の知らせ（番号が違う）として届き、また 1 回鳴る
+        val replaced = trial.copy(alertId = 9, trialStanding = "replaced")
+        assertTrue((decide(changed.next, replaced).action as ServerAlertNoticeAction.Show).sound)
+    }
+
+    @Test
+    fun `まだ戻せていない訳を言い分け知らない訳でも時期は出す`() {
+        val texts = mapOf(
+            null to "まだ一度も試していません",
+            "never" to "まだ一度も試していません",
+            "failed" to "まだ戻せていません",
+            "replaced" to "保管先か鍵を替えてから、まだ試していません",
+            "later" to "まだ一度も試していません",
+        )
+        texts.forEach { (standing, text) ->
+            assertEquals(
+                "$text。設定のバックアップから試せます",
+                ServerAlertNotifier.body(trial.copy(trialStanding = standing)),
+            )
+        }
+    }
+
+    @Test
     fun `領域の違う試す時期の知らせは出さない`() {
         val wrong = alert(7, "restore_trial_due", "backup")
         assertEquals(ServerAlertNoticeAction.Nothing, decide(ServerAlertNoticeState(), wrong).action)
