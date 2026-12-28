@@ -861,6 +861,19 @@ pub(crate) fn with_archive_sources(base: &[String]) -> Vec<String> {
     all
 }
 
+/// その日の作り直し（`rebuild_day_in`）が読む・印を付ける論理ソース。ほかのソースが変わっても、滞在は変わらない。
+pub(crate) async fn rebuild_sources(
+    conn: &mut sqlx::PgConnection,
+    user: uuid::Uuid,
+) -> sqlx::Result<Vec<String>> {
+    let criteria = current_criteria(&mut *conn, user)
+        .await?
+        .unwrap_or_else(Criteria::default_values);
+    let mut sources = with_archive_sources(&criteria.sources);
+    sources.extend(item_sources(conn).await?);
+    Ok(sources)
+}
+
 /// 「本人が消した滞在」の SQL 条件（`alias` は `core.stay_erased` の別名、`prefix` は作り直しの印の接頭辞を束ねる `$n` の番号）。
 /// `mark_late_for_user` の範囲と `mark_late_arrivals` の候補が同じ判定を使う（D6）。
 /// ビューが派生の滞在・削除済み・`user:purged` 除外を持つので、ここは台帳の最新の行が erase で、

@@ -877,6 +877,85 @@ async fn a_late_pause_rebuilds_stays() {
     assert_eq!(count().await, 0);
 }
 
+/// 滞在の作り直しに失敗したら、停止の操作も再開も無かった事にする（滞在だけが、止めた時間に居た場所を残さない）。
+/// 送り直しは「もう受けた」にならず、効く。commit の後の仕事に頼らないので、直後に止まっても同じ。
+// Scenario: 滞在を作り直せない時は、停止の操作ごと無かった事になる
+#[tokio::test]
+async fn a_late_pause_and_its_stays_change_together() {
+    let good = Bench::new().await;
+    // 操作を確定した後の作り直しは、いつも失敗する（確定の直後にサーバが止まったのと同じ）
+    let b = Bench {
+        app: App {
+            stays: crate::StayRebuilder::from_fn(|_, _, _| {
+                Box::pin(async { anyhow::bail!("確定の後の作り直しは走らない") })
+            }),
+            ..good.app.clone()
+        },
+        cookie: good.cookie.clone(),
+        ..good
+    };
+    good.hour_at_one_place().await;
+    let state = || async {
+        let uri = format!("/pauses?user_id={}", b.user);
+        let (_, got) = b
+            .at(noon() + h(1))
+            .send(true, Method::GET, &uri, Value::Null)
+            .await;
+        let spans = got["kinds"][0]["spans"].as_array().unwrap().len();
+        let stays: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM core.event WHERE user_id = $1 AND logical_source = 's01-stay' AND deleted_at IS NULL",
+        )
+        .bind(b.user)
+        .fetch_one(&b.app.pool)
+        .await
+        .unwrap();
+        (spans, b.live("c01-location").await.len(), stays)
+    };
+    let pause = Uuid::new_v4();
+    let late = b.at(noon() + h(10));
+    let mut start = late.phone_op(pause, "start", noon());
+    start["kinds"] = json!(["location"]);
+    start["end_at"] = json!(noon() + h(1));
+    // 始まる前に取り消した事にする再開（隠した記録が全部戻る）
+    let resume = late.phone_op(pause, "resume", noon());
+    let (open, stopped) = ((0, 60, 1), (1, 0, 0));
+    assert_eq!(state().await, open);
+    for (op, before, after) in [(start, open, stopped), (resume, stopped, open)] {
+        crate::stay_store::FAIL_REBUILD_IN.with(|f| f.set(true));
+        let (code, _) = late.send(false, Method::POST, "/pauses", json!([op])).await;
+        crate::stay_store::FAIL_REBUILD_IN.with(|f| f.set(false));
+        assert_eq!(code, StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(state().await, before);
+        let got = late.op(false, op).await;
+        assert_eq!(
+            (&got["accepted"], &got["duplicate"]),
+            (&json!(true), &json!(false))
+        );
+        assert_eq!(state().await, after);
+    }
+}
+
+/// 滞在に関わらない種類の停止は、滞在を作り直せない時も受ける。
+#[tokio::test]
+async fn a_pause_without_places_does_not_need_the_stays() {
+    let b = Bench::new().await;
+    let window = json!({"kind": "foreground", "app_name": "Browser", "process_name": "b", "exe_path": "b", "title": "x"});
+    let window = b.record("c02-window", noon(), window);
+    assert!(is_stored(&b.ingest(window).await));
+    let late = b.at(noon() + h(10));
+    let pause = Uuid::new_v4();
+    let mut start = late.phone_op(pause, "start", noon());
+    start["kinds"] = json!(["pc_window"]);
+    start["end_at"] = json!(noon() + h(1));
+    let resume = late.phone_op(pause, "resume", noon());
+    crate::stay_store::FAIL_REBUILD_IN.with(|f| f.set(true));
+    for (op, left) in [(start, 0), (resume, 1)] {
+        assert_eq!(late.op(false, op).await["accepted"], true);
+        assert_eq!(late.live("c02-window").await.len(), left);
+    }
+    crate::stay_store::FAIL_REBUILD_IN.with(|f| f.set(false));
+}
+
 /// 携帯の時計が 10 分進んでいても、すぐ届いたか後で届いたかで答えが変わらない。画面からの再開も効く。
 #[tokio::test]
 async fn a_fast_phone_clock_gives_one_answer() {

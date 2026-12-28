@@ -519,7 +519,7 @@ const BY_PAUSE: &str =
     "d.cause_event_id IN (SELECT pause_id FROM core.pause_op WHERE user_id = $1 AND action = 'start')";
 
 /// 停止の指定が後から届いた分: もう入っていた記録を隠し、止めないことになった記録を戻す。
-/// **本文は消さない**（戻せる側に倒す）。滞在を作り直す日を返す。
+/// **本文は消さない**（戻せる側に倒す）。滞在を作り直す日（滞在に関わるソースが変わった日だけ）を返す。
 ///
 /// 1 件が消えているかは、滞在を消す操作と同じく**原因ごとの台帳**で決める。先に滞在の方で消えていた記録にも停止を原因とする行を足し、
 /// 停止の側を外しても別の原因が残っていれば消えたままにする（どちらの順に戻しても、片方だけで見えるようにはならない）。
@@ -537,6 +537,7 @@ async fn reconcile(
         .await?;
     crate::withhold::lock_user(tx, user).await?;
 
+    let located = stay_store::rebuild_sources(tx, user).await?;
     let untouched = no_open_cause("e.id", &format!("AND {BY_PAUSE}"));
     let free = no_open_cause("x.id", "");
     let mut days = BTreeSet::new();
@@ -584,7 +585,9 @@ async fn reconcile(
         .fetch_all(&mut **tx)
         .await?;
         for (day, was_visible, n) in rows {
-            days.insert(day);
+            if located.contains(source) {
+                days.insert(day);
+            }
             hidden += if was_visible { n } else { 0 };
         }
     }
@@ -599,10 +602,11 @@ async fn reconcile(
            (event_id, user_id, logical_source, action, cause_event_id, mark, server_version)
          SELECT e.id, $1, e.logical_source, 'restore', l.cause_event_id, l.mark, $3
            FROM latest l
-          -- OFFSET 0: 結合に組み替えさせず、1 件ごとに主キーで引く（上の `no_open_cause` と同じ理由）
-          CROSS JOIN LATERAL (SELECT id, logical_source, event_time, end_time, payload, raw FROM core.event
-                               WHERE id = l.event_id AND user_id = $1 OFFSET 0) e
-          WHERE l.action = 'erase' AND e.raw <> ''
+          -- OFFSET 0: 結合に組み替えさせず、1 件ごとに主キーで引く（上の `no_open_cause` と同じ理由）。
+          -- 利用者は外で見る。中に書くと、統計が古い時に利用者の索引が選ばれ、1 件ごとに全部の記録を読む（13 万件で 5 分を超えた）
+          CROSS JOIN LATERAL (SELECT id, user_id, logical_source, event_time, end_time, payload, raw FROM core.event
+                               WHERE id = l.event_id OFFSET 0) e
+          WHERE l.action = 'erase' AND e.user_id = $1 AND e.raw <> ''
             AND NOT EXISTS (SELECT 1 FROM core.coverage_span s
                              WHERE s.user_id = $1 AND s.logical_source = e.logical_source
                                AND s.kind = 'stopped' AND s.note = $2
@@ -615,19 +619,24 @@ async fn reconcile(
     .bind(crate::BUILD_STAMP)
     .fetch_all(&mut **tx)
     .await?;
-    let back: Vec<(NaiveDate, i64)> = sqlx::query_as(&format!(
+    let back: Vec<(NaiveDate, bool, i64)> = sqlx::query_as(&format!(
         "WITH upd AS (
              UPDATE core.event x SET deleted_at = NULL, deleted_by = NULL
               WHERE x.id = ANY($1) AND x.deleted_at IS NOT NULL
                 AND {free}
-             RETURNING x.event_time)
-         SELECT (event_time AT TIME ZONE '{DAY_TZ}')::date, count(*) FROM upd GROUP BY 1"
+             RETURNING x.event_time, x.logical_source)
+         SELECT (event_time AT TIME ZONE '{DAY_TZ}')::date, logical_source = ANY($2), count(*)
+           FROM upd GROUP BY 1, 2"
     ))
     .bind(&closed)
+    .bind(&located)
     .fetch_all(&mut **tx)
     .await?;
-    let restored = back.iter().map(|(_, n)| n).sum();
-    days.extend(back.into_iter().map(|(day, _)| day));
+    let restored = back.iter().map(|(_, _, n)| n).sum();
+    days.extend(
+        back.into_iter()
+            .filter_map(|(day, located, _)| located.then_some(day)),
+    );
     Ok((hidden, restored, days))
 }
 
@@ -958,7 +967,31 @@ async fn op_one(
     let (hidden, restored, days) = reconcile(&mut tx, req.user_id, req.pause_id, &added)
         .await
         .map_err(db)?;
+    // 隠した・戻した位置の日の滞在も、**同じまとまりの中で**作り直す。確定の後に回すと、失敗した時や直後に止まった時に、
+    // 止めた時間に居た場所が滞在に残り、送り直しは「もう受けた」になって直らない。失敗したら操作ごと無かった事にして、送り直させる
+    let started = std::time::Instant::now();
+    let rebuilt = days.len();
+    for day in days {
+        if let Err(e) = stay_store::rebuild_day_in(&mut tx, req.user_id, day).await {
+            tracing::error!(
+                kind = "stay.rebuild",
+                op = "pause",
+                failure = %stay_store::failure_kind(&e),
+                "滞在を作り直せないので、停止の操作を受けなかった"
+            );
+            return Err((StatusCode::INTERNAL_SERVER_ERROR, "internal error".into()));
+        }
+    }
     tx.commit().await.map_err(db)?;
+    if rebuilt > 0 {
+        tracing::info!(
+            kind = "stay.rebuild",
+            op = "pause",
+            days = rebuilt,
+            took_ms = started.elapsed().as_millis() as u64,
+            "停止の操作で滞在を作り直した"
+        );
+    }
     // 件数だけを出す（時刻も止めた種類も出さない）
     tracing::info!(
         kind = "pause_op",
@@ -971,18 +1004,6 @@ async fn op_one(
             count = restored,
             "隠した記録を戻した"
         );
-    }
-
-    // 隠した・戻した位置の日の滞在を作り直す。失敗しても操作は確定している（位置が次に届いた日に作り直る）
-    for day in days {
-        if let Err(e) = (app.stays.0)(app.pool.clone(), req.user_id, day).await {
-            tracing::error!(
-                kind = "stay.rebuild",
-                op = "pause",
-                failure = %stay_store::failure_kind(&e),
-                "停止の操作の後の滞在の作り直しに失敗"
-            );
-        }
     }
     Ok(PauseOpResult {
         id: Some(req.id),
