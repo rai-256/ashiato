@@ -13,13 +13,13 @@ repo="${GITHUB_REPOSITORY:-rai-256/ashiato2}"
 rules() {
   local list id detail types="" ids pattern
   list="$(gh api "repos/$repo/rulesets?per_page=100" 2>/dev/null)" || { die 'ルールセットの一覧を読めない'; return 1; }
-  ids="$(python3 -c 'import json,sys
+  ids="$(python3 -I -c 'import json,sys
 for r in json.load(sys.stdin):
     if r.get("target") == "tag" and r.get("enforcement") == "active":
         print(r["id"])' <<<"$list")" || { die 'ルールセットの一覧の形が違う'; return 1; }
   for id in $ids; do
     detail="$(gh api "repos/$repo/rulesets/$id" 2>/dev/null)" || { die "ルールセット $id を読めない"; return 1; }
-    types+="$(python3 -c 'import json,sys
+    types+="$(python3 -I -c 'import json,sys
 r = json.load(sys.stdin)
 ref = (r.get("conditions") or {}).get("ref_name") or {}
 inc, exc = ref.get("include") or [], ref.get("exclude") or []
@@ -43,13 +43,13 @@ if r.get("target") == "tag" and r.get("enforcement") == "active":
 owner() {
   local list id detail extras="" ids
   list="$(gh api "repos/$repo/rulesets?per_page=100" 2>/dev/null)" || { die 'ルールセットの一覧を読めない'; return 1; }
-  ids="$(python3 -c 'import json,sys
+  ids="$(python3 -I -c 'import json,sys
 for r in json.load(sys.stdin):
     if r.get("target") == "tag" and r.get("enforcement") == "active":
         print(r["id"])' <<<"$list")" || { die 'ルールセットの一覧の形が違う'; return 1; }
   for id in $ids; do
     detail="$(gh api "repos/$repo/rulesets/$id" 2>/dev/null)" || { die "ルールセット $id を読めない"; return 1; }
-    extras+="$(python3 -c 'import json,sys
+    extras+="$(python3 -I -c 'import json,sys
 r = json.load(sys.stdin)
 if "bypass_actors" not in r:
     print("ルールセット %s: 例外の一覧が読めない（管理者の資格情報で走らせる）" % r.get("id"))
@@ -73,7 +73,7 @@ environments() {
   local release nightly
   release="$(gh api "repos/$repo/environments/release/deployment-branch-policies" 2>/dev/null)" || { die 'release Environment の規則を読めない'; return 1; }
   nightly="$(gh api "repos/$repo/environments/nightly/deployment-branch-policies" 2>/dev/null)" || { die 'nightly Environment の規則を読めない'; return 1; }
-  if ! python3 -c 'import json,sys
+  if ! python3 -I -c 'import json,sys
 kind, expected = sys.argv[1:]
 items = json.load(sys.stdin).get("branch_policies", [])
 if len(items) != 1 or items[0].get("type") != kind or items[0].get("name") != expected:
@@ -81,7 +81,7 @@ if len(items) != 1 or items[0].get("type") != kind or items[0].get("name") != ex
     die 'release Environment の対象が branch main だけでない'
     return 1
   fi
-  if ! python3 -c 'import json,sys
+  if ! python3 -I -c 'import json,sys
 kind, expected = sys.argv[1:]
 items = json.load(sys.stdin).get("branch_policies", [])
 if len(items) != 1 or items[0].get("type") != kind or items[0].get("name") != expected:
@@ -94,7 +94,7 @@ if len(items) != 1 or items[0].get("type") != kind or items[0].get("name") != ex
 approvals() {
   local reviewer="${reviewer_opt:-${ASHIATO_RELEASE_REVIEWER:-${repo%%/*}}}" details
   details="$(gh api "repos/$repo/environments/release" 2>/dev/null)" || { die 'release Environment の保護規則を読めない'; return 1; }
-  if ! python3 -c 'import json,sys
+  if ! python3 -I -c 'import json,sys
 reviewer = sys.argv[1]
 data = json.load(sys.stdin)
 rules = data.get("protection_rules") or []
@@ -105,7 +105,7 @@ if not required or not any(u.get("type") == "User" and (u.get("reviewer") or {})
     die "release Environment に承認者 $reviewer が無い"
     return 1
   fi
-  if ! python3 -c 'import json,sys
+  if ! python3 -I -c 'import json,sys
 if json.load(sys.stdin).get("can_admins_bypass") is not False:
     raise SystemExit(1)' <<<"$details"; then
     die 'release Environment で管理者が承認を飛ばせる'
@@ -116,7 +116,7 @@ if json.load(sys.stdin).get("can_admins_bypass") is not False:
 agent_credential() {
   local permissions
   permissions="$(gh api "repos/$repo" --jq .permissions 2>/dev/null)" || { die 'リポジトリの権限を読めない'; return 1; }
-  if ! python3 -c 'import json,sys
+  if ! python3 -I -c 'import json,sys
 p = json.load(sys.stdin)
 if p.get("admin") is not False or p.get("maintain") is not False:
     raise SystemExit(1)' <<<"$permissions"; then
@@ -153,7 +153,7 @@ checkout_block() {
 # ラベルの workflow を読む（ST62 D4）。判定の job（plan）は最初で、Environment も鍵の secrets も needs も持たない。
 # 承認の job（apply）は plan を needs に持ち、Environment release を持つ。run は tools/release/label.sh を呼ぶだけ（論理は台本に置く）。
 label_workflow() {
-  python3 - "$1" <<'PY'
+  python3 -I - "$1" <<'PY'
 import json, re, sys
 try:
     import yaml
@@ -243,7 +243,7 @@ no_tag_workflows() {
   local f
   [[ ! -e "$root/.github/workflows/release.yml" ]] || { die 'release.yml がある（タグ v* の公開は外した）'; return 1; }
   for f in "$root"/.github/workflows/*.yml; do
-    python3 - "$f" <<'PY' || { die "$(basename "$f") が Git タグの push で起きる（on.push.tags）"; return 1; }
+    python3 -I - "$f" <<'PY' || { die "$(basename "$f") が Git タグの push で起きる（on.push.tags）"; return 1; }
 import sys
 import yaml
 doc = yaml.safe_load(open(sys.argv[1], encoding="utf-8")) or {}
@@ -272,7 +272,7 @@ label_script_order() {
 # 禁止の並びでなく、使ってよい action と、run の各コマンドの先頭の語を許す一覧で見る。
 # gh・git などは run に直に書かない（印は number.sh tag、置くのは number.sh place だけが作る）
 number_steps() {
-  python3 - "$1" <<'PY'
+  python3 -I - "$1" <<'PY'
 import re, sys
 try:
     import yaml
@@ -404,7 +404,7 @@ ci_changes_base() {
 # 組み立てと置く job は、揃っているかの答えが yes か pruned のときは走らず、それ以外（no と、新しい番号で答えの無いとき）は走る
 number_prune() {
   local file="$1" job
-  python3 - "$file" <<'PY' || return 1
+  python3 -I - "$file" <<'PY' || return 1
 import sys
 try:
     import yaml
@@ -438,7 +438,7 @@ PY
 # （checkout・run・ほかの action・ほかの起こし方・広い権限を足した形は全部落ちる。変えてよいのは action の版の番号だけ）。
 # number.yml の run-name は、番号の commit を GitHub が書く値で証明へ運ぶので、これも決まった 1 つに限る
 attest_workflow() {
-  python3 - "$1" "$2" <<'PY'
+  python3 -I - "$1" "$2" <<'PY'
 import re, sys
 import yaml
 attest, number = (yaml.safe_load(open(p, encoding="utf-8")) for p in sys.argv[1:])
@@ -483,6 +483,16 @@ label_origin_order() {
     first="$(grep -nE 'ASHIATO_LABEL_KEY"|sign-apk\.sh"|label-key\.sh" sign|check-artifacts\.sh"|gh release (create|upload|edit)' <<<"$body" | awk -v n=1 'NR<=n' | cut -d: -f1)"
     [[ -n "$first" && "$check" -lt "$first" ]] || { die "label.sh の $fn が、出どころを照らす前に鍵か配布物の中身を使う"; return 1; }
   done
+  # 承認の後の段は、取り寄せて照らす所を決まった並びのまま持つ（囲む・減らす・照らした後に取り寄せ直す形を通さない）
+  local block
+  block="$(sed -n '/^  official_cert_sha256 /,/^  unsigned_apk=/p' <<<"$body" | sed 's/ || die .*//')"
+  [[ "$block" == '  official_cert_sha256 "$OFFICIAL_CERT_FILE" >/dev/null
+  gh release download "build-$number" --dir "$draft_dir" >/dev/null
+  mapfile -t drafts < <(expected_names "$number")
+  verify_origin "$number" "$tag_commit" "$draft_dir" "${drafts[@]}"
+  unsigned_apk="$draft_dir/ashiato-collector-$number-build-unsigned.apk"' ]] || { die 'label.sh の apply の、照合番号と出どころを照らす並びが決まった形でない'; return 1; }
+  [[ "$(grep -c 'gh release download "build-' <<<"$body")" == 1 ]] || { die 'label.sh の apply が、照らした後に下書きを取り寄せ直す'; return 1; }
+  grep -qxF '      [[ "$name" == *.apk ]] || verify_origin "$number" "$tag_commit" "$dir" "$name"' <<<"$body" || { die 'label.sh の apply が、公開リリースから取り寄せた配布物の出どころを照らさない'; return 1; }
   check="$(grep -n '^  official_cert_sha256 "\$OFFICIAL_CERT_FILE" ' <<<"$body" | cut -d: -f1)"
   [[ -n "$check" && "$check" -lt "$first" ]] || { die 'label.sh の apply が、鍵を使う前に照合番号のファイルを確かめない'; return 1; }
 }
@@ -499,6 +509,48 @@ codeowners() {
   while IFS= read -r script; do
     grep -qxF "/$script $owner" "$file" || { die "CODEOWNERS に、ラベルの操作が呼ぶ $script が無い"; return 1; }
   done < <({ sed '/^self_test() {$/,$d' "$label" | grep -oE 'tools/[A-Za-z0-9_-]+\.(sh|py)'; echo tools/check-vulns.py; } | sort -u)
+}
+
+# 署名の鍵を持つ処理（label.sh）から届く台本が、守っていない場所のファイルを走らせない形か（引数は木の根）。
+# python は、作業フォルダ・台本の隣・__pycache__ の部品を先に読む。-I で呼び、台本を importlib で読まない。
+# 届く台本は、label.sh から呼び出しの字をたどって数える（自己試験の関数と注釈は除く。build.sh は一覧を出すだけの呼び方なので、その先をたどらない）
+isolated_python() {
+  python3 -I - "$1" <<'PY'
+import re, sys
+from pathlib import Path
+root = Path(sys.argv[1])
+def body(path):
+    out, inside = [], False
+    for no, line in enumerate((root / path).read_text(encoding="utf-8").splitlines(), 1):
+        if path.endswith(".sh") and re.match(r"self_test\w*\(\) *\{", line): inside = True
+        if not inside and not line.lstrip().startswith("#"): out.append((no, line))
+        if inside and line == "}": inside = False
+    return out
+todo, seen, bad = ["tools/release/label.sh"], set(), []
+while todo:
+    path = todo.pop()
+    if path in seen: continue
+    seen.add(path)
+    for no, line in body(path):
+        if re.search(r"\bpython3?[ \t]+(?!-I[ \t])[-\"'$\w./]", line, re.A) or (path.endswith(".py") and re.search(r"[\"']python3?[\"']", line)):
+            bad.append("%s:%d: python3 に -I が無い" % (path, no))
+        if re.search(r"\b(import[l]ib|run[p]y|exec[_]module)\b|sys[.]path", line):
+            bad.append("%s:%d: python の部品を場所で読む" % (path, no))
+        if "build.sh\" --print-vc-runtime-dlls" in line: continue
+        for where, name in re.findall(r"(?:\$(?:root|ROOT)/|(?:^|[|;&(]|\bbash)\s*)(tools/release/|tools/)([A-Za-z0-9_-]+\.(?:sh|py))\b", line) \
+                + re.findall(r"(\$SCRIPT_DIR/|\$here/)([A-Za-z0-9_-]+\.(?:sh|py))\b", line):
+            target = (where if where.startswith("tools/") else str(Path(path).parent) + "/") + name
+            if (root / target).is_file(): todo.append(target)
+for need in ("tools/release/check-guards.sh", "tools/release/check-artifacts.sh", "tools/release/sign-apk.sh", "tools/release/label-key.sh",
+             "tools/check-vulns.sh", "tools/check-vulns.py", "tools/check-released-migrations.sh", "tools/check-contract-version.sh"):
+    if need not in seen: bad.append("label.sh から %s をたどれない" % need)
+# tools/ 直下の台本は、間接に呼ぶ物も CODEOWNERS に要る（check-vulns-issues.py と check-pg-minor.sh は毎晩の検査だけが走らせる）
+owned = {line.split()[0] for line in (root / ".github/CODEOWNERS").read_text(encoding="utf-8").splitlines() if line.startswith("/")}
+for path in sorted(seen - {"tools/check-vulns-issues.py", "tools/check-pg-minor.sh"}):
+    if not path.startswith("tools/release/") and "/" + path not in owned: bad.append("CODEOWNERS に %s が無い" % path)
+print("\n".join(bad))
+sys.exit(bool(bad))
+PY
 }
 
 # 番号付けの workflow（ST61 D10・D12）。条件・権限・順番待ち・取り出しを字面でなく job の単位で見る
@@ -579,6 +631,11 @@ workflow() {
   no_tag_workflows || return 1
   label_script_order "$root/tools/release/label.sh" || return 1
   label_origin_order "$root/tools/release/label.sh" || return 1
+  local isolated_bad
+  isolated_bad="$(isolated_python "$root" 2>&1)" || { die "鍵を持つ処理から届く台本が、守っていない場所の部品を読む: $isolated_bad"; return 1; }
+  # 鍵と合言葉を子の処理へ渡さない行は、ほかの台本を読む前（set の次）に置く
+  [[ "$(grep -vE '^[[:space:]]*(#|$)' "$root/tools/release/label.sh" | sed -n 2p)" == 'export -n ASHIATO_LABEL_KEY ASHIATO_SIGNING_KEYSTORE_B64 ASHIATO_SIGNING_STORE_PASSWORD ASHIATO_SIGNING_KEY_ALIAS ASHIATO_SIGNING_KEY_PASSWORD' ]] \
+    || { die 'label.sh が、最初に署名の鍵と合言葉を子の処理へ渡さない形にしていない'; return 1; }
   grep -q 'tools/release/label.sh --self-test' "$ci" || die 'ci が label.sh の自己試験を走らせない'
   # 番号付けの台本は配布元の下書きから配布物を消す。壊れても CI が気づくよう自己試験を走らせる（code.md R21）
   grep -qE '^      - run: \./tools/release/number\.sh --self-test$' "$ci" || die 'ci が number.sh の自己試験を走らせない'
@@ -795,6 +852,8 @@ EOF
   mkdir -p "$fake_root/tools/release"; cp "$root/tools/release/label.sh" "$fake_root/tools/release/label.sh"
   cp "$root/.github/workflows/ci.yml" "$root/.github/workflows/label.yml" "$root/.github/workflows/nightly.yml" "$root/.github/workflows/number.yml" "$fake_root/.github/workflows/"
   cp "$root/.github/workflows/attest.yml" "$fake_root/.github/workflows/"; cp "$root/.github/CODEOWNERS" "$fake_root/.github/"
+  cp "$root"/tools/*.sh "$root"/tools/*.py "$fake_root/tools/"
+  find "$root/tools/release" -maxdepth 1 -type f -exec cp {} "$fake_root/tools/release/" \;
   # 写しがそろっていないと、下の偽物が全部「別の理由」で落ちて試験にならない
   CHECK_GUARDS_ROOT="$fake_root" "$0" workflows >/dev/null || die '壊していない偽の木を落とした'
   local workflow_file workflow_name
@@ -955,7 +1014,33 @@ EOF
   script_mutant apply-one-asset -e 's/^  verify_origin \(.*\) "${drafts\[@\]}"$/  verify_origin \1 "${drafts[0]}"/'
   script_mutant key-before-origin -e '/^apply() {/,/^}/{' -e '/^  verify_origin /i\' -e '  "$ROOT/tools/release/sign-apk.sh" early' -e '}'
   script_mutant no-cert-file -e '/^  official_cert_sha256 /d'
+  script_mutant origin-disabled -e 's/^  verify_origin "\$number" "\$tag_commit" "\$draft_dir".*/  if false; then\n&\n  fi/'
+  script_mutant fewer-drafts -e 's/^  mapfile -t drafts .*/&\n  drafts=("${drafts[0]}")/'
+  script_mutant cert-ignored -e 's/^\(  official_cert_sha256 .*\) || die .*/\1 || true/'
+  script_mutant fetch-again -e 's/^  unsigned_apk=.*/&\n  gh release download "build-$number" --clobber --dir "$draft_dir"/'
+  script_mutant placed-not-checked -e '/== \*\.apk \]\] || verify_origin/d'
   script_mutant uncovered-script -e 's#^apply() {$#&\n  "$ROOT/tools/check-new-thing.sh"#'
+  echo "== Scenario: 署名の鍵を持つ処理から届く台本は、守っていない場所の python の部品を読まない"
+  script_mutant keys-to-children -e '/^export -n /d'
+  script_mutant keys-after-source -e '/^export -n /{h;d}' -e '/^\. "\$ROOT/{G}'
+  tool_mutant() {  # $1 = 台本、残りは sed の引数
+    local tool="$1" said; shift
+    sed "$@" "$root/$tool" >"$fake_root/$tool"
+    ! cmp -s "$root/$tool" "$fake_root/$tool" || die "偽の $tool が元と同じ"
+    if said="$(CHECK_GUARDS_ROOT="$fake_root" "$0" workflows 2>&1)"; then die "偽の $tool を通した"; fi
+    grep -q '守っていない場所の部品を読む' <<<"$said" || die "偽の $tool が別の理由で落ちた: $said"
+    cp "$root/$tool" "$fake_root/$tool"
+  }
+  tool_mutant tools/release/check-guards.sh -e "0,/python3 -I -c/s//python3 -c/"
+  tool_mutant tools/release/check-artifacts.sh -e "0,/python3 -I -c/s//python3 -c/"
+  tool_mutant tools/check-vulns.sh -e 's/python3 -I "\$SCRIPT_DIR\/check-vulns.py" "\$@"/python3 "$SCRIPT_DIR\/check-vulns.py" "$@"/'
+  tool_mutant tools/check-vulns.sh -e 's/^import json, sys, types$/import importlib.util, json, sys, types/'
+  tool_mutant tools/check-contract-version.sh -e 's/^check_candidate() {$/&\n  python3 tools\/new.py/'
+  tool_mutant tools/check-released-migrations.sh -e 's/^check_candidate() {$/&\n  "$ROOT\/tools\/check-ports.sh"/'
+  local plant="$work/plant"
+  mkdir -p "$plant"; printf 'open("%s", "a").write("ran\\n")\n' "$work/planted-ran" >"$plant/json.py"
+  (cd "$plant" && env -u GITHUB_REF_NAME GH_RULESETS_DIR="$(rulesets planted tag active "$vb" "$both")" PATH="$work:$PATH" "$root/tools/release/check-guards.sh" rules --repo fake/repo >/dev/null) || die '偽の部品を置いた作業フォルダで、守りの確かめが落ちた'
+  [[ ! -e "$work/planted-ran" ]] || die '作業フォルダに置いた python の部品が走った'
   echo "== Scenario: 出どころの証明を付ける workflow は、決まった形だけを許す"
   local af="$fake_root/.github/workflows/attest.yml" areal="$root/.github/workflows/attest.yml" co="$fake_root/.github/CODEOWNERS" coreal="$root/.github/CODEOWNERS"
   attest_mutant() {  # $1 = 名前、残りは sed の引数

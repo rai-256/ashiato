@@ -22,7 +22,7 @@
 
 - 番号を決めたら組む前に、その commit を指す印 `build-<番号>` を配布元へ push する（`tools/release/number.sh tag`）。同じ名前の印があれば断られる。配った印 `v*` ・開発版の印には数えない
 - 組み立てた配布物は、同じ名前の下書きのリリースに置く（`number.sh place`。署名していない携帯の APK `ashiato-collector-<番号>-unsigned.apk` も）。説明文の行は `ashiato-build: <番号> <commit の 40 桁>` と `ashiato-built-at: <UTC の日時>`。正式版かベータ版のラベルを一度も付けていない番号の下書きの配布物は、作った日時から 91 日を過ぎると番号付けが消す（`number.sh prune`。この change が入った時から消し、変数 `ASHIATO_LABELS_OPEN` は見ない。消す前に説明文へ `ashiato-pruned: <UTC の日時>` の行を足す）。ラベルを付けた番号の下書きとタグ `build-*` は消さない（下書きのリリースの説明文も残す）
-- 番号付けの run が終わると、`.github/workflows/attest.yml` が、その run の成果物に出どころの証明（GitHub の artifact attestations）を付ける。証明は、組んだ物の SHA-256 と名前・証明を付けた workflow と枝・番号の commit を持ち、ラベルの操作（§4）が照らす。証明が無い番号にはラベルを付けられない（証明を付け始める前の番号も）。`attest` の run が落ちたら、その run を走らせ直す（番号付けの run の成果物が残る 90 日の間）。成果物がもう無ければ、次の番号で出す
+- 番号付けの run が終わると、`.github/workflows/attest.yml` が、その run の成果物に出どころの証明（GitHub の artifact attestations）を付ける。証明は、組んだ物の SHA-256 と名前・証明を付けた workflow と枝・番号の commit を持ち、ラベルの操作（§4）が照らす。証明が無い番号にはラベルを付けられない（証明を付け始める前の番号も）。`attest` の run が落ちたら、番号付けの run より先に、その `attest` の run を走らせ直す（GitHub が走らせ直しを許すのは、最初に走ってから 30 日の間）。番号付けの run を走らせ直すときは「Re-run failed jobs」を選ぶ（全部を組み直すと、先に下書きへ置いた物の証明を付けられなくなる）。30 日を過ぎたら、次の番号で出す
 - 組み立てが落ちた番号は、番号付けの run を走らせ直せば同じ番号の欠けた配布物だけを足す（消した番号（`ashiato-pruned:` の行）には何も足さない）。走らせ直さずに次の番号が付けば、落ちた番号は欠番になる（中身は次の番号の組み立てに入っている）。欠番を別の commit に作り直さない。印を消さず動かさない
 - 下書きの説明文の commit が渡した commit と違うとき、`number.sh` は何も置かずに止まる（印を消して別の commit に作り直した形）
 
@@ -101,7 +101,7 @@ tools/release/check-guards.sh agent-credential --repo rai-256/ashiato
 
 - ルールセット: 印 `v*` と `build-*` の作成・削除・付け替えを拒む（`creation`・`deletion`・`update` か `non_fast_forward`）。例外は GitHub Actions だけにする。開発版の印 `nightly` は毎回付け替えるので対象にしない
 - Environment `release`: 承認者は本人。管理者が飛ばせない設定にし、自分の承認を禁じない。**配る対象は枝 `main` だけ**（旧い印 `v*` ではない）。`nightly` Environment は今のまま枝 `main` だけ
-- 枝 `main` のルール: 配布の台本と CI の設定（`.github/CODEOWNERS` に並べた場所）の変更に、本人の承認を必須にする。`.github/CODEOWNERS` が main に入った後、Settings → Rules → Rulesets の main のルールの「Require a pull request before merging」で、「Require review from Code Owners」と「Require approval of the most recent reviewable push」を入れる。「Required approvals」の数は今のまま変えない（並べた場所に触れない PR の扱いを変えない）。入れた後、並べた場所に触れる PR が本人の承認の前にはマージできないことと、触れない PR が今までどおりマージできることを、画面で 1 本ずつ見る
+- 枝 `main` のルール: 配布の台本と CI の設定（`.github/CODEOWNERS` に並べた場所）の変更に、本人の承認を必須にする。GitHub では PR を出した人は自分の PR を承認できないので、エージェントの PR を本人と別の名義で出すようにした後（§3.1）に入れる。`.github/CODEOWNERS` が main に入った後、Settings → Rules → Rulesets の main のルールの「Require a pull request before merging」で、「Require review from Code Owners」と「Require approval of the most recent reviewable push」を入れる。「Required approvals」の数は今のまま変えない（並べた場所に触れない PR の扱いを変えない）。入れた後、並べた場所に触れる PR が本人の承認の前にはマージできないことと、触れない PR が今までどおりマージできることを、画面で 1 本ずつ見る。触れない PR まで止まるなら、「Require approval of the most recent reviewable push」を外す
 
 ```bash
 tools/release/check-guards.sh rules --repo rai-256/ashiato
@@ -135,8 +135,8 @@ tools/release/check-guards.sh owner --repo rai-256/ashiato
 正式版（`official`）・ベータ版（`beta`）のラベルは、番号を指す。操作は手動実行の `.github/workflows/label.yml`（`tools/release/label.sh`）だけで、人間が印 `v*` を打たない。
 
 1. Actions から `label.yml` を起こす。入力は `op`（`move`＝ラベルを番号へ動かす・`retract`＝取り下げ）・`label`（`official` / `beta`）・`number`（例 `0.4.1`）。起こすのは本人でもエージェントでも操作盤でもよい
-2. `plan` の job が、書かずに判定して run の要約に出す: ラベル・今の番号・次の番号・前の番号へ戻すか・ベータ版も動くか・付けられるか・その番号の依存の脆弱性の検査で効いた例外。下書きから取り寄せた 5 つの配布物は、中身を開く前に出どころの証明と照らす（`.github/workflows/attest.yml`・枝 `main`・番号の commit・配布物の名前と SHA-256）。`plan` は Environment も鍵も持たず、main から起こしたときだけ走る（ほかの枝を選ぶと飛ばされ、`apply` も始まらない）
-3. 要約を見て、`apply` の job を承認する（Environment `release`。本人）。`apply` は `check-guards.sh rules`・`environments`・`approvals` を走らせ、判定をもう一度行う。続けて、照合番号のファイル（§5）があることを確かめ、下書きの配布物を取り寄せ直して出どころを照らし、その照らした物だけを使う。初めて付けるときだけ署名して、配布物を検査してから書く。落ちれば鍵を使わず何も書かない
+2. `plan` の job が、書かずに判定して run の要約に出す: ラベル・今の番号・次の番号・前の番号へ戻すか・ベータ版も動くか・付けられるか・その番号の依存の脆弱性の検査で効いた例外。下書きから取り寄せた 5 つの配布物は、中身を開く前に出どころの証明と照らす（`.github/workflows/attest.yml`・枝 `main`・番号の commit・配布物の名前と SHA-256）。要約の「次の番号の commit」の日時が、出したい版の頃かを見る。`plan` は Environment も鍵も持たず、main から起こしたときだけ走る（ほかの枝を選ぶと飛ばされ、`apply` も始まらない）
+3. 要約を見て、`apply` の job を承認する（Environment `release`。本人）。`apply` は `check-guards.sh rules`・`environments`・`approvals` を走らせ、判定をもう一度行う。続けて、照合番号のファイル（§5）があることを確かめ、下書きの配布物を取り寄せ直して出どころを照らし、その照らした物だけを使う。公開リリースの下書きに決めた名前でない物があれば止まり、公開の直前にも、置いた物が手元の物と同じかを見る。初めて付けるときだけ署名して、配布物を検査してから書く。落ちれば鍵を使わず何も書かない
 4. `apply` は書いた後に `tools/release/label.sh verify-labels` を走らせる。見るのは公開リリースの説明文の行 `ashiato-labels:` の数の決まりだけ（`official` は通常のリリースがあればちょうど 1 つ・無ければ 0、`beta` は 1 つまで）。記録のタグ `v<番号>` との突き合わせはしない。手元から `tools/release/label.sh verify-labels` を走らせても同じものを見る
 5. 公開した配布物を手元で確かめるときは、最新の main を checkout した手元で取り寄せて検査する（`--channel` は `official` なら `release`、`beta` なら `beta`）。検査の台本は main の物を使う（記録のタグの commit には照合番号のファイルが無いことがある）。検査は APK の署名が正式な鍵かを見るので、次の 2 つが要る（無いと落ち、配布物が壊れて見える）
    - Android SDK の build-tools と cmdline-tools（`apksigner`・`aapt2`・`apkanalyzer`）。PATH に無ければ `ANDROID_HOME` で SDK を指す（`tools/release/android-tools.sh` が探す）

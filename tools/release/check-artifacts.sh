@@ -169,7 +169,7 @@ check_artifact_files() {
   fi
   # 部品の置き場を取り違えると（Windows のバックスラッシュの置き場で dirname が . になる等）、
   # すべての部品に木の LICENSE が入る。部品の本文がすべて木の LICENSE を含む一覧は落とす
-  if ! python3 -c '
+  if ! python3 -I -c '
 import re, sys
 license=open(sys.argv[1], encoding="utf-8").read().strip()
 notices=sys.stdin.read()
@@ -943,7 +943,7 @@ self_test() {
     echo "$output"
     return 1
   fi
-  echo "== Scenario: 照合番号のファイルが無い・空・別の番号なら、配布物の検査が落ちる"
+  echo "== 照合番号のファイルが無い・空・別の番号なら、配布物の検査が落ちる"
   # 正しい番号を環境変数で渡しても、ファイルの代わりにはならない
   local bad_cert
   for bad_cert in missing empty other; do

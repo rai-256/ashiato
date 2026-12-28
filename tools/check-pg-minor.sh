@@ -32,7 +32,7 @@ fetch_versions() {
 }
 
 version_info() {
-  python3 - "$1" "$2" <<'PY'
+  python3 -I - "$1" "$2" <<'PY'
 import json
 import sys
 
@@ -105,7 +105,7 @@ check() {
     return 0
   fi
   today="$(date -u +%F)"
-  age="$(python3 - "$rel_date" "$today" <<'PY'
+  age="$(python3 -I - "$rel_date" "$today" <<'PY'
 from datetime import date
 import sys
 print((date.fromisoformat(sys.argv[2]) - date.fromisoformat(sys.argv[1])).days)

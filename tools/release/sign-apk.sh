@@ -125,7 +125,7 @@ self_test() {
   if out="$(ASHIATO_SIGNING_KEYSTORE_B64="$dev_b64" ASHIATO_SIGNING_STORE_PASSWORD="$password" ASHIATO_SIGNING_KEY_ALIAS=ashiato-dev ASHIATO_SIGNING_KEY_PASSWORD="$password" "$self" "$work/official-unsigned.apk" official "$work/wrong.apk" 2>&1)"; then die '正式版 APK に開発版の鍵で署名した'; fi
   grep -q 'チャンネル official の鍵でない' <<<"$out" || die "鍵の取り違えの理由が違う: $out"
   [[ ! -e "$work/wrong.apk" ]]
-  echo "== Scenario: 照合番号のファイルが無い・空・形が違う・別の番号なら、正式版に署名しない"
+  echo "== Scenario: 照合番号のファイルが無い・空・形が違う・別の番号なら、署名も公開もしない"
   # 正しい番号を環境変数で渡しても、ファイルの代わりにはならない
   local bad_cert
   for bad_cert in missing empty short upper two-lines other; do
