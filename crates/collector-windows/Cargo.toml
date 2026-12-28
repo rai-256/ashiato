@@ -51,14 +51,14 @@ sysinfo = { version = "0.37", default-features = false, features = ["system"] }
 ctrlc = { version = "3", features = ["termination"] }
 # 通知の差出人（AUMID）を利用者の登録簿に書く（design D11）
 winreg = "0.56"
-# 途切れの通知（ST14 / design D11）。**機能は 3 つだけ**（全機能の `windows` crate はコンパイルが OOM する）。
+# 途切れの通知（ST14 / design D11）。**機能は要る物だけ**（全機能の `windows` crate はコンパイルが OOM する）。
 # 差出人（AUMID）の登録は `winreg`（unsafe を書かない。作業場は `unsafe_code = "forbid"`）
-windows = { version = "0.62", features = ["UI_Notifications", "Data_Xml_Dom", "Foundation", "Win32_Security_Cryptography"] }
+windows = { version = "0.62", features = ["UI_Notifications", "Data_Xml_Dom", "Foundation", "Foundation_Collections", "Win32_Security_Cryptography"] }
 
 [dev-dependencies]
 # 試験の一時フォルダ（panic しても消える）。CH03
 tempfile = "3"
 
 [target.'cfg(windows)'.dev-dependencies]
-# 実行時テストが通知の履歴の件数（`IVectorView::Size`）を読むため。本体の機能は増やさない
+# 実行時テストが通知の履歴を読むため
 windows = { version = "0.62", features = ["UI_Notifications", "Data_Xml_Dom", "Foundation", "Foundation_Collections"] }

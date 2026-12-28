@@ -45,6 +45,10 @@ class ServerAlertNotifier(private val context: Context, private val log: (String
         return true
     }
 
+    /** まだ出ているときだけ、音なしで差し替える。出し直すと、本人が払った通知が戻る。 */
+    fun update(alerts: List<ServerAlert>): Boolean =
+        manager.activeNotifications.none { it.id == NOTIFICATION_ID } || show(alerts, sound = false)
+
     fun dismiss() = manager.cancel(NOTIFICATION_ID)
 
     private fun canPost(): Boolean {
@@ -73,6 +77,13 @@ class ServerAlertNotifier(private val context: Context, private val log: (String
             else -> alert.lastSuccessAt?.let {
                 "写真と動画の原本を最後に確かめ終えたのは ${FORMAT.withZone(zone).format(it)} です"
             } ?: "写真と動画の原本を、まだ一度も確かめ終えていません"
+        }
+
+        /** 試す時期の知らせの、まだ戻せていない訳。知らない訳は「まだ一度も」に倒す。 */
+        private fun untriedText(alert: ServerAlert) = when (alert.trialStanding) {
+            "failed" -> "まだ戻せていません"
+            "replaced" -> "保管先か鍵を替えてから、まだ試していません"
+            else -> "まだ一度も試していません"
         }
 
         fun title(alert: ServerAlert) = when (ServerAlertKind.parse(alert.kind)) {
@@ -109,7 +120,7 @@ class ServerAlertNotifier(private val context: Context, private val log: (String
                 "${FORMAT.withZone(zone).format(alert.since)} から送っていません。設定のバックアップで入れ直せます"
             ServerAlertKind.RESTORE_TRIAL_DUE -> alert.lastSuccessAt?.let {
                 "前に戻せたのは ${FORMAT.withZone(zone).format(it)} です。設定のバックアップから試せます"
-            } ?: "まだ一度も試していません。設定のバックアップから試せます"
+            } ?: "${untriedText(alert)}。設定のバックアップから試せます"
             ServerAlertKind.STALE -> alert.lastSuccessAt?.let {
                 "最後に取れたのは ${FORMAT.withZone(zone).format(it)} です"
             }

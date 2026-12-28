@@ -10,6 +10,8 @@ data class ServerAlert(
     val kind: String,
     val since: Instant,
     val lastSuccessAt: Instant?,
+    /** 試す時期の知らせで、まだ戻せていない訳（`never` / `failed` / `replaced`）。前の版のサーバは返さない。 */
+    val trialStanding: String? = null,
 )
 
 sealed interface ServerAlertResult {
@@ -50,12 +52,17 @@ private fun isOriginals(alert: ServerAlert) = when (ServerAlertKind.parse(alert.
 data class ServerAlertNoticeState(
     val sounded: Map<Long, ServerAlertKind> = emptyMap(),
     val shown: Boolean = false,
+    /** 最後に出した試す時期の知らせの訳。変わったら、出ている通知の文を合わせる。 */
+    val trialStanding: String? = null,
 )
 
 sealed interface ServerAlertNoticeAction {
     data object Nothing : ServerAlertNoticeAction
     data object Dismiss : ServerAlertNoticeAction
     data class Show(val alerts: List<ServerAlert>, val sound: Boolean) : ServerAlertNoticeAction
+
+    /** まだ出ている通知の文だけを、音なしで差し替える。本人が払っていれば何も出さない。 */
+    data class Update(val alerts: List<ServerAlert>) : ServerAlertNoticeAction
 }
 
 data class ServerAlertNoticeDecision(
@@ -71,12 +78,14 @@ class ServerAlertNotice(private val prefs: SharedPreferences) {
             parts.getOrNull(0)?.toLongOrNull()?.let { id -> kind?.let { id to it } }
         }.toMap(),
         shown = prefs.getBoolean(SHOWN, false),
+        trialStanding = prefs.getString(TRIAL_STANDING, null),
     )
 
     fun save(state: ServerAlertNoticeState) {
         prefs.edit()
             .putStringSet(SOUNDED, state.sounded.map { (id, kind) -> "$id:${kind.wire}" }.toSet())
             .putBoolean(SHOWN, state.shown)
+            .putString(TRIAL_STANDING, state.trialStanding)
             .apply()
     }
 
@@ -84,6 +93,7 @@ class ServerAlertNotice(private val prefs: SharedPreferences) {
         const val PREFS = "server_alert_notice"
         private const val SOUNDED = "sounded"
         private const val SHOWN = "shown"
+        private const val TRIAL_STANDING = "trial_standing"
 
         /** 知っている種類で、その種類の領域のものか。 */
         private fun isKnown(alert: ServerAlert): Boolean = when (ServerAlertKind.parse(alert.kind)) {
@@ -129,8 +139,16 @@ class ServerAlertNotice(private val prefs: SharedPreferences) {
                 val old = state.sounded[alert.alertId]
                 old == null || now.weight > old.weight
             }
+            val standing = known.firstOrNull { it.kind == ServerAlertKind.RESTORE_TRIAL_DUE.wire }?.trialStanding
             if (isOnlyOldTrial(known, state)) {
-                return ServerAlertNoticeDecision(ServerAlertNoticeAction.Nothing, state)
+                return ServerAlertNoticeDecision(
+                    if (standing == state.trialStanding) {
+                        ServerAlertNoticeAction.Nothing
+                    } else {
+                        ServerAlertNoticeAction.Update(known)
+                    },
+                    state.copy(trialStanding = standing),
+                )
             }
             val nextSound = state.sounded.toMutableMap()
             if (sound) {
@@ -142,7 +160,7 @@ class ServerAlertNotice(private val prefs: SharedPreferences) {
             }
             return ServerAlertNoticeDecision(
                 ServerAlertNoticeAction.Show(known, sound),
-                ServerAlertNoticeState(nextSound.filterKeys(ids::contains), true),
+                ServerAlertNoticeState(nextSound.filterKeys(ids::contains), true, standing),
             )
         }
     }

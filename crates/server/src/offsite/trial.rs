@@ -9,6 +9,9 @@
 //!
 //! **打たれた鍵**は restic の環境変数へだけ渡す。状態・ログ・応答・引数・ファイルに書かない。サーバが持つ鍵は使わない
 //! （紙の鍵で戻せるかを見るため）。
+//!
+//! **結果は、試した保管庫の物として残す**（[`CopyTarget`]）。保管先か鍵を替えると保管庫が替わるので、前の結果は
+//! 数えなくなり、新しい保管庫へ初めて送れた時にまた促す。鍵から作った値は使わない。
 
 use std::fs;
 use std::io;
@@ -26,6 +29,7 @@ use sha2::{Digest as _, Sha256};
 
 use super::key::OffsiteKey;
 use super::restic::{self, Restic, ResticError, ResticFailure};
+use super::status::{CopyTarget, SentTarget};
 use crate::backup::now::{accepts_json_content_type, error};
 use crate::backup::plan::{has_room, SetKind, MARGIN_BYTES};
 use crate::backup::run::{BackupConfig, SetManifest, DB_SUBDIR, SET_MANIFEST};
@@ -122,8 +126,24 @@ pub struct TrialFailure {
 pub struct TrialRecord {
     pub last_success: Option<TrialSuccess>,
     pub last_failure: Option<TrialFailure>,
+    /// `last_success` を試した保管庫。これを持たない版が書いた記録では空（[`adopt`] が起動のときに埋める）。
+    pub success_target: Option<CopyTarget>,
+    /// `last_failure` を試した保管庫。
+    pub failure_target: Option<CopyTarget>,
     /// 走っている試しの始まり。起動のときに残っていれば、前の試しは途中で止まった。
     pub running: Option<DateTime<Utc>>,
+}
+
+/// いまの保管先と鍵で、まだ戻せていない訳。帯と通知の文を分ける。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TrialStanding {
+    /// 一度も試していない。
+    Never,
+    /// 試したが、戻せていない。
+    Failed,
+    /// 保管先か鍵を替える前には試したが、替えてからは試していない。
+    Replaced,
 }
 
 /// 状態の口に出す形。
@@ -137,8 +157,12 @@ pub struct RestoreTrialStatus {
     pub next_due: Option<DateTime<Utc>>,
     /// 走っている試しの始まり。
     pub running_since: Option<DateTime<Utc>>,
+    /// いまの保管先で最後に戻せた試し。保管先か鍵を替える前の物は出さない。
     pub last_success: Option<TrialSuccess>,
+    /// いまの保管先で最後の、戻せなかった試し。保管先か鍵を替える前の物は出さない。
     pub last_failure: Option<TrialFailure>,
+    /// まだ戻せていない訳。戻せていれば空。
+    pub standing: Option<TrialStanding>,
 }
 
 fn record_path(state_root: &Path) -> PathBuf {
@@ -186,6 +210,55 @@ fn counted_success(record: &TrialRecord, now: DateTime<Utc>) -> Option<&TrialSuc
         .filter(|success| success.at <= now + CLOCK_SLACK)
 }
 
+/// 前の版が残した送りと試しを、いまの控えの保管庫の物とみなして結び付ける。起動のとき、送りが始まる前に 1 回呼ぶ。
+///
+/// 前の版の結果には、どの保管庫で試したかが無い。版を上げただけで促し直さないために、控えと同じ保管庫だったとみなす
+/// （前の版のうちに替えていた時だけ外れるが、そのときも前に戻せてから 6 か月で促す）。上げた後に替えれば、ここで
+/// 結び付けた保管庫と違うので数えなくなる。
+pub fn adopt(state_root: &Path) {
+    let mut sent = super::status::read(state_root);
+    if sent.sent_target.is_some() || sent.last_sent.is_none() {
+        return;
+    }
+    // 控えだけあって送り終えていない保管庫（替えた直後）は、最後に送れた保管庫ではない
+    let Some(receipt) = super::target::read_receipt(state_root)
+        .ok()
+        .flatten()
+        .filter(|receipt| receipt.retention.last_sent_snapshot.is_some())
+    else {
+        return;
+    };
+    let copy = CopyTarget::new(&receipt.url, &receipt.id);
+    let mut record = read(state_root);
+    let mut bound = false;
+    if record.last_success.is_some() && record.success_target.is_none() {
+        record.success_target = Some(copy.clone());
+        bound = true;
+    }
+    if record.last_failure.is_some() && record.failure_target.is_none() {
+        record.failure_target = Some(copy.clone());
+        bound = true;
+    }
+    sent.sent_target = Some(SentTarget {
+        copy,
+        replaced_at: None,
+    });
+    // 試しの側を先に書く。片方で落ちても、次の起動でやり直せる
+    let written = if bound {
+        write(state_root, &record)
+    } else {
+        Ok(())
+    }
+    .and_then(|()| super::status::write(state_root, &sent));
+    if written.is_err() {
+        tracing::warn!(
+            kind = "restore_trial",
+            reason = "record_failed",
+            "前の版の試しの記録を、保管庫に結び付けられない"
+        );
+    }
+}
+
 /// 促す時期なら、いつからか。`copy_since` は拠点外へ送れた時刻（送れていなければ試す写しが無いので促さない）。
 pub fn due_since(
     record: &TrialRecord,
@@ -196,17 +269,69 @@ pub fn due_since(
     if !configured {
         return None;
     }
+    let copy_since = copy_since?;
     match counted_success(record, now) {
         Some(success) => Some(next_due(success.at)).filter(|due| *due <= now),
-        None => copy_since.map(|at| at.min(now)),
+        None => Some(copy_since.min(now)),
     }
 }
 
-/// 拠点外へ最後に送れた時刻。
-fn copy_since(state_root: &Path) -> Option<DateTime<Utc>> {
-    super::status::read(state_root)
-        .last_sent
-        .map(|sent| sent.finished_at)
+/// いまの保管先から見た、送りと試し。
+struct Current {
+    /// いまの保管先の結果だけを残した記録。
+    record: TrialRecord,
+    /// いまの保管先へ最後に送れた時刻。保管先を替えて、まだ送れていなければ空。
+    copy_since: Option<DateTime<Utc>>,
+    /// 保管先か鍵を替えて、初めて送れた時刻。
+    replaced_at: Option<DateTime<Utc>>,
+    /// 替える前の保管先の結果がある。
+    tried_elsewhere: bool,
+}
+
+fn current(config: &BackupConfig) -> Current {
+    let root = &config.offsite.state_dir;
+    let url = config.offsite.repository.as_deref().unwrap_or_default();
+    let sent = super::status::read(root);
+    let target = sent.sent_target.as_ref();
+    let here = target.is_none_or(|target| target.copy.has_url(url));
+    let counts = |tried: Option<&CopyTarget>| match (tried, target) {
+        (Some(tried), Some(target)) if here => *tried == target.copy,
+        (Some(tried), _) => tried.has_url(url),
+        (None, target) => target.is_none(),
+    };
+    let mut record = read(root);
+    let mut tried_elsewhere = false;
+    if record.last_success.is_some() && !counts(record.success_target.as_ref()) {
+        record.last_success = None;
+        tried_elsewhere = true;
+    }
+    if record.last_failure.is_some() && !counts(record.failure_target.as_ref()) {
+        record.last_failure = None;
+        tried_elsewhere = true;
+    }
+    Current {
+        record,
+        copy_since: sent.last_sent.filter(|_| here).map(|sent| sent.finished_at),
+        replaced_at: sent
+            .sent_target
+            .filter(|_| here)
+            .and_then(|target| target.replaced_at),
+        tried_elsewhere,
+    }
+}
+
+impl Current {
+    fn standing(&self, now: DateTime<Utc>) -> Option<TrialStanding> {
+        if counted_success(&self.record, now).is_some() {
+            None
+        } else if self.record.last_failure.is_some() {
+            Some(TrialStanding::Failed)
+        } else if self.tried_elsewhere {
+            Some(TrialStanding::Replaced)
+        } else {
+            Some(TrialStanding::Never)
+        }
+    }
 }
 
 /// 促してよい設定か。拠点外が未設定なら試す物が無く、切ってあれば本人が止めている。
@@ -216,33 +341,42 @@ fn promptable(config: &BackupConfig) -> bool {
             .map_or(true, |controls| controls.offsite.enabled)
 }
 
-/// 知らせの判定に渡す材料（促す時期なら、いつからかと、前に戻せた時刻）。
-pub fn alert(
-    config: &BackupConfig,
-    now: DateTime<Utc>,
-) -> Option<(DateTime<Utc>, Option<DateTime<Utc>>)> {
-    let root = &config.offsite.state_dir;
-    let record = read(root);
-    let since = due_since(&record, promptable(config), copy_since(root), now)?;
-    Some((
-        since,
-        counted_success(&record, now).map(|success| success.at),
-    ))
+/// 試す時期の知らせ。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Prompt {
+    pub since: DateTime<Utc>,
+    pub last_success_at: Option<DateTime<Utc>>,
+    pub standing: Option<TrialStanding>,
+    /// 保管先か鍵を替えて、初めて送れた時刻。これより前から出ている知らせは、替える前の物。
+    /// `since` はこれより前にならない（なると、知らせを開き直し続ける）。
+    pub replaced_at: Option<DateTime<Utc>>,
+}
+
+/// 促す時期なら、知らせの材料。
+pub fn alert(config: &BackupConfig, now: DateTime<Utc>) -> Option<Prompt> {
+    let current = current(config);
+    let since = due_since(&current.record, promptable(config), current.copy_since, now)?;
+    let replaced_at = current.replaced_at.filter(|at| *at <= now);
+    Some(Prompt {
+        since: replaced_at.map_or(since, |at| since.max(at)),
+        last_success_at: counted_success(&current.record, now).map(|success| success.at),
+        standing: current.standing(now),
+        replaced_at,
+    })
 }
 
 /// 状態の口の欄。
 pub fn status(config: &BackupConfig, gate: &TrialGate, now: DateTime<Utc>) -> RestoreTrialStatus {
-    let root = &config.offsite.state_dir;
-    let record = read(root);
+    let current = current(config);
     let configured = config.offsite.configuration_status() == "ok";
-    let copy = copy_since(root);
     RestoreTrialStatus {
-        ready: configured && copy.is_some(),
-        due: due_since(&record, promptable(config), copy, now).is_some(),
-        next_due: counted_success(&record, now).map(|success| next_due(success.at)),
+        ready: configured && current.copy_since.is_some(),
+        due: due_since(&current.record, promptable(config), current.copy_since, now).is_some(),
+        next_due: counted_success(&current.record, now).map(|success| next_due(success.at)),
         running_since: gate.running_since(),
-        last_success: record.last_success,
-        last_failure: record.last_failure,
+        standing: current.standing(now),
+        last_success: current.record.last_success,
+        last_failure: current.record.last_failure,
     }
 }
 
@@ -406,6 +540,7 @@ fn recover(state_root: &Path, now: DateTime<Utc>, stopped: impl Fn() -> bool) {
     let mut record = read(state_root);
     if record.running.take().is_some() {
         record.last_failure = Some(failure(now, TrialFailureReason::Interrupted));
+        record.failure_target = sent_target(state_root);
         if write(state_root, &record).is_err() {
             tracing::warn!(
                 kind = "restore_trial",
@@ -417,6 +552,13 @@ fn recover(state_root: &Path, now: DateTime<Utc>, stopped: impl Fn() -> bool) {
     while !clean(state_root) && !stopped() {
         std::thread::sleep(CLEAN_RETRY);
     }
+}
+
+/// 最後に送れた保管庫。試しの間は送り手の錠を持つので替わらない。
+fn sent_target(state_root: &Path) -> Option<CopyTarget> {
+    super::status::read(state_root)
+        .sent_target
+        .map(|target| target.copy)
 }
 
 /// 起動の後の片付けを裏で起こす。終わるまで新しい試しは受けない。
@@ -490,7 +632,11 @@ fn run(config: &BackupConfig, key: &OffsiteKey, permit: &TrialPermit, clock: &Cl
     let at = clock();
     record.running = None;
     match outcome {
-        Ok((copy_taken_at, records)) => {
+        Ok(Restored {
+            copy_taken_at,
+            records,
+            target,
+        }) => {
             tracing::info!(
                 kind = "restore_trial",
                 reason = "restored",
@@ -501,7 +647,9 @@ fn run(config: &BackupConfig, key: &OffsiteKey, permit: &TrialPermit, clock: &Cl
                 copy_taken_at,
                 records,
             });
+            record.success_target = Some(target);
             record.last_failure = None;
+            record.failure_target = None;
         }
         Err(stop) => {
             tracing::warn!(
@@ -515,6 +663,7 @@ fn run(config: &BackupConfig, key: &OffsiteKey, permit: &TrialPermit, clock: &Cl
                 needed_bytes: stop.needed_bytes,
                 free_bytes: stop.free_bytes,
             });
+            record.failure_target = sent_target(root);
         }
     }
     if write(root, &record).is_err() {
@@ -526,12 +675,20 @@ fn run(config: &BackupConfig, key: &OffsiteKey, permit: &TrialPermit, clock: &Cl
     }
 }
 
+/// 戻せた写し。
+struct Restored {
+    copy_taken_at: DateTime<Utc>,
+    records: u64,
+    /// 打たれた鍵で開いた保管庫。
+    target: CopyTarget,
+}
+
 fn attempt(
     config: &BackupConfig,
     key: &OffsiteKey,
     running: &Running,
     now: DateTime<Utc>,
-) -> Result<(DateTime<Utc>, u64), Stop> {
+) -> Result<Restored, Stop> {
     let stop = config.stop;
     let cancel = running.cancel.clone();
     let outcome = restore_and_open(config, key, &cancel, now);
@@ -553,7 +710,7 @@ fn restore_and_open(
     key: &OffsiteKey,
     cancel: &Arc<AtomicBool>,
     now: DateTime<Utc>,
-) -> Result<(DateTime<Utc>, u64), Stop> {
+) -> Result<Restored, Stop> {
     let root = &config.offsite.state_dir;
     let dir = trial_dir(root);
     let failed = |_| Stop::from(TrialFailureReason::Failed);
@@ -574,7 +731,7 @@ fn restore_and_open(
         config.stop,
     )
     .read_only(cancel.clone());
-    restic
+    let id = restic
         .repository_id()
         .map_err(|error| restic_reason(&error, TrialFailureReason::Failed))?;
     let (snapshot, paths) = newest_full(
@@ -640,7 +797,11 @@ fn restore_and_open(
             stop
         }
     })?;
-    Ok((manifest.taken_at, records))
+    Ok(Restored {
+        copy_taken_at: manifest.taken_at,
+        records,
+        target: CopyTarget::new(repository, &id),
+    })
 }
 
 /// 最も新しい完全の写し。時計が狂った回の先の日付の写しは、ほかに無いときだけ選ぶ。
@@ -837,7 +998,7 @@ pub async fn start(
     else {
         return error(StatusCode::CONFLICT, "not_configured");
     };
-    if copy_since(&config.offsite.state_dir).is_none() {
+    if current(&config).copy_since.is_none() {
         return error(StatusCode::CONFLICT, "no_copy");
     }
     let clock_app = app.clone();

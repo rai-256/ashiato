@@ -24,7 +24,8 @@ function stateText(trial: RestoreTrialStatus): string {
     return m.succeeded(dateWithYear(at), dateTime(copy_taken_at), records.toLocaleString("ja-JP")) + next;
   }
   if (!trial.ready) return m.noCopy;
-  return trial.last_failure === null ? m.never : m.notYet;
+  if (trial.last_failure !== null) return m.notYet;
+  return trial.standing === "replaced" ? m.replaced : m.never;
 }
 
 function failureText(failure: NonNullable<RestoreTrialStatus["last_failure"]>): string {

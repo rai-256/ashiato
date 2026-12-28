@@ -12,6 +12,13 @@
 
 import type { RefusalKind } from "./satellites";
 
+/** 戻せるかの試しで、まだ戻せていない訳。帯と設定の行が同じ言葉で言う（携帯と PC の通知も同じ文。#610）。 */
+const UNTRIED = {
+  never: "まだ一度も試していません",
+  failed: "まだ戻せていません",
+  replaced: "保管先か鍵を替えてから、まだ試していません",
+} as const;
+
 const ja = {
   /** 数の書き方（`toLocaleString` / `Intl.DateTimeFormat`）に渡す地域。 */
   locale: "ja-JP",
@@ -111,7 +118,8 @@ const ja = {
     },
     restore_trial_due: {
       title: "バックアップから戻せるか、試す時期です",
-      body: (at: string | null): string => `${at === null ? "まだ一度も試していません" : `前に戻せたのは ${at} です`}。設定のバックアップから試せます`,
+      body: (at: string | null, standing: "never" | "failed" | "replaced" = "never"): string =>
+        `${at === null ? UNTRIED[standing] : `前に戻せたのは ${at} です`}。設定のバックアップから試せます`,
     },
   },
 
@@ -180,7 +188,7 @@ const ja = {
     /** 戻せるかの試し（RestoreTrial.tsx。#610） */
     restoreTrial: {
       line: (state: string): string => `戻せるかの試し: ${state}`,
-      never: "まだ試していません", notYet: "まだ戻せていません",
+      never: "まだ試していません", notYet: UNTRIED.failed, replaced: UNTRIED.replaced,
       noCopy: "拠点外へ送れた写しがまだ無いので、試せません",
       succeeded: (at: string, taken: string, records: string): string => `${at} に戻せました（${taken} の写しに ${records} 件の記録）`,
       next: (at: string): string => `・次は ${at} から`,

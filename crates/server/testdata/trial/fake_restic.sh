@@ -3,6 +3,7 @@
 # 偽の restic（戻せるかの試しの試験）。呼ばれた名前（試験ごとの symlink）の隣のファイルで振る舞いを変える:
 #   restic_key   保管庫を開ける鍵。違えば本物と同じ文で断る
 #   restic_mode  ok（既定）/ unreachable / unauthorized / hang（取り出しの途中で止まる）/ no-space / corrupt
+#   repository_id  保管庫の id（既定は trial-repository）
 #   snapshot     取り出すと出てくる組のフォルダの場所
 #   snapshots    写しの一覧（JSON）
 dir=$(dirname "$0")
@@ -23,7 +24,7 @@ for arg in "$@"; do
   previous=$arg
 done
 case "$command" in
-  cat) echo '{"version":2,"id":"trial-repository"}' ;;
+  cat) echo "{\"version\":2,\"id\":\"$(cat "$dir/repository_id" 2>/dev/null || echo trial-repository)\"}" ;;
   snapshots) cat "$dir/snapshots" ;;
   stats) echo '{"total_size":1000000,"total_file_count":3,"snapshots_count":1}' ;;
   restore)

@@ -7855,7 +7855,8 @@
                 "type": "null"
               },
               {
-                "$ref": "#/components/schemas/TrialFailure"
+                "$ref": "#/components/schemas/TrialFailure",
+                "description": "いまの保管先で最後の、戻せなかった試し。保管先か鍵を替える前の物は出さない。"
               }
             ]
           },
@@ -7865,7 +7866,8 @@
                 "type": "null"
               },
               {
-                "$ref": "#/components/schemas/TrialSuccess"
+                "$ref": "#/components/schemas/TrialSuccess",
+                "description": "いまの保管先で最後に戻せた試し。保管先か鍵を替える前の物は出さない。"
               }
             ]
           },
@@ -7888,6 +7890,17 @@
             ],
             "format": "date-time",
             "description": "走っている試しの始まり。"
+          },
+          "standing": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/TrialStanding",
+                "description": "まだ戻せていない訳。戻せていれば空。"
+              }
+            ]
           }
         }
       },
@@ -8182,6 +8195,17 @@
           "since": {
             "type": "string",
             "format": "date-time"
+          },
+          "trial_standing": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/TrialStanding",
+                "description": "戻せるかを試す時期の知らせで、まだ戻せていない訳。戻せた事があるとき（`last_success_at` がある）と、ほかの知らせには無い。"
+              }
+            ]
           }
         }
       },
@@ -8787,6 +8811,15 @@
           "interrupted",
           "cancelled",
           "failed"
+        ]
+      },
+      "TrialStanding": {
+        "type": "string",
+        "description": "いまの保管先と鍵で、まだ戻せていない訳。帯と通知の文を分ける。",
+        "enum": [
+          "never",
+          "failed",
+          "replaced"
         ]
       },
       "TrialSuccess": {

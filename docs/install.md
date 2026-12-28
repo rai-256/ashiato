@@ -151,7 +151,7 @@ rest-server --path /srv/ashiato-rest --private-repos
 
 `offsite-key new` で作った鍵を紙に書き、鍵・機器の置き場所・PC なしで機器に入る手立て（機器のコンソール、または別の管理端末への接続方法）を記録します。紙と機器は同じ場所に置かず、保管庫はごみ箱やスナップショットの自動削除の対象外にしてください。
 
-鍵を入れ直すときは、管理者の端末で `ashiato-setup.exe offsite-key enter` を実行し、端末の入力欄へ紙の鍵を打ちます（端末でない標準入力からは受け付けません）。鍵を替えるときは `offsite-key new --replace <場所>` を使い、表示された前の保管庫の場所と、前の紙を 30 日残す案内に従います。
+鍵を入れ直すときは、管理者の端末で `ashiato-setup.exe offsite-key enter` を実行し、端末の入力欄へ紙の鍵を打ちます（端末でない標準入力からは受け付けません）。鍵を替えるときは `offsite-key new --replace <場所>` を使い、表示された前の保管庫の場所と、前の紙を 30 日残す案内に従います。新しい保管先へ初めて送れると、画面の帯と通知が、新しい紙で戻せるかの試しを促します。
 
 主なサブコマンドは `offsite-key new|enter`、`offsite-dest <場所>|off`、`offsite-repo new`、`backup-encrypt on|off`、`backup-decrypt <組> <出力>` です。`offsite-dest off` や `uninstall` は保管庫を消しません。出力された場所を確認し、不要と判断したときだけ機器側でその保管庫を手で削除します。
 
