@@ -18,14 +18,20 @@ import tempfile
 import xml.etree.ElementTree as ET
 
 PKG = "dev.ashiato.collector."
-# 分ける前から、この job でなく夜間（tools/usage-volume.sh・tools/runtime-tests/volume-android.sh）が走らせる物
-ELSEWHERE = {PKG + "UsageVolumeInstrumentedTest", PKG + "Ch46VolumeInstrumentedTest"}
+# 分ける前から、この job では走らない物。前の物は手で走らせる採寸（tools/usage-volume.sh）、後の物は夜間（tools/runtime-tests/volume-android.sh）。
+# 1 本ずつ書く（クラスで書くと、同じクラスに足した試験が黙って抜ける）
+ELSEWHERE = {
+    PKG + "UsageVolumeInstrumentedTest#writeOneHourOfBufferedUsageEvents",
+    PKG + "Ch46VolumeInstrumentedTest#ninetyOneDayOldBacklogOfConfiguredVolumeIsDeliveredWithoutDrops",
+}
 # 入れ直しの予行（tools/android-st64-reinstall.sh）は計測テストでないので、最後まで進んだ印で見る
 REINSTALL = [
     "== Scenario: 鍵の違う版は、上書きでは入らない",
     "== Scenario: 携帯は追いついたことを確かめてから入れ直すと、記録が届き続ける",
     "== 入れ直した後: ",
 ]
+# 予行の前に溜まっているアプリの利用が、送りの 1 束（200 件）を越えること。少ないと、読み直しが束をまたぐ場面にならない
+USAGE_FLOOR = 200
 
 
 def instrument(text: str) -> tuple[set[str], set[str]]:
@@ -63,13 +69,18 @@ def check(root: pathlib.Path) -> list[str]:
     passed |= {f"{PKG}St58PackageReplacedInstrumentedTest#{n}" for n in re.findall(r"^OK \(1 test\) (\w+)$", text("st58.txt"), re.M)}
 
     listing = text("all.txt")
-    if "INSTRUMENTATION_CODE: -1" not in listing:
-        bad.append("走るはずの一覧（all.txt）が無いか、途中で切れている")
-    want = {n for n in instrument(listing)[0] if n.split("#")[0] not in ELSEWHERE}
-    bad += [f"走っていない: {n}" for n in sorted(want - passed)]
-    bad += [f"一覧に無い: {n}" for n in sorted(passed - want)]
+    want = instrument(listing)[0] - ELSEWHERE
+    if want and "INSTRUMENTATION_CODE: -1" in listing:
+        bad += [f"走っていない: {n}" for n in sorted(want - passed)]
+        bad += [f"一覧に無い: {n}" for n in sorted(passed - want)]
+    else:  # 差は出さない（通った試験が全部「一覧に無い」と並び、本当の原因が埋もれる）
+        bad.append("走るはずの一覧（all.txt）が無いか、空か、途中で切れている（rest の組が最後まで進んでいない）")
     reinstall = text("st64.txt")
     bad += [f"入れ直しの予行の印が無い: {m}" for m in REINSTALL if m not in reinstall]
+    usage = re.search(r"^== 入れ直す前: .*アプリ利用=(\d+)", reinstall, re.M)
+    if not usage or int(usage[1]) <= USAGE_FLOOR:
+        bad.append(f"入れ直しの予行の前のアプリの利用が {usage[1] if usage else '?'} 件しか無い（{USAGE_FLOOR} 件を越えること）")
+    print("\n".join(line for line in reinstall.splitlines() if line.startswith("== 入れ直")) + "\n")
 
     print(f"走るはずの試験 {len(want)} 本、走って通った試験 {len(passed)} 本\n\n| 分 | 試験 |\n|---:|---|")
     for sec, name in sorted(times, reverse=True)[:10]:
@@ -81,7 +92,7 @@ def keep(name: str) -> int:
     found = list(pathlib.Path(__file__).resolve().parent.parent.glob(
         "collector-android/app/build/outputs/androidTest-results/**/TEST-*.xml"))
     if not found:
-        print("::error::計測テストの結果の XML が無い", file=sys.stderr)
+        print("計測テストの結果の XML が無い", file=sys.stderr)
         return 1
     dest = pathlib.Path(os.environ["RUNNER_TEMP"], "android-tests", name)
     dest.mkdir(parents=True)
@@ -96,7 +107,7 @@ def self_test() -> int:
         return f"INSTRUMENTATION_STATUS: class={PKG}{c}\nINSTRUMENTATION_STATUS: test={t}\nINSTRUMENTATION_STATUS_CODE: {code}\n"
 
     listed = ["RetentionInstrumentedTest#a", "HttpTest#b", "HttpTest#c", "St56BackupTest#v",
-              "St58PackageReplacedInstrumentedTest#r", "UsageVolumeInstrumentedTest#u"]
+              "St58PackageReplacedInstrumentedTest#r", "UsageVolumeInstrumentedTest#writeOneHourOfBufferedUsageEvents"]
     http = "rest/1/TEST-0.xml"
     case = '<testcase classname="{}" name="{}" time="60">{}</testcase>'
 
@@ -109,7 +120,7 @@ def self_test() -> int:
         "rest/st56-verify.txt": status("St56BackupTest#v", 1) + status("St56BackupTest#v", 0),
         "rest/st58.txt": "OK (1 test) r\n",
         "retention/1/TEST-0.xml": xml(("RetentionInstrumentedTest", "a", "")),
-        "reinstall/st64.txt": "\n".join(REINSTALL),
+        "reinstall/st64.txt": "\n".join(["== 入れ直す前: 写真類=2 アプリ利用=1400", *REINSTALL]),
     }
     new = status("NewTest#n", 1) + status("NewTest#n", 0)
     # 名前 → （変える物, 出るはずの言葉）。None は消す
@@ -123,6 +134,9 @@ def self_test() -> int:
         "入れ替えの試験が抜ける": ({"rest/st58.txt": None}, "走っていない: " + PKG + "St58PackageReplacedInstrumentedTest#r"),
         "一覧が無い": ({"rest/all.txt": None}, "all.txt"),
         "一覧が途中で切れる": ({"rest/all.txt": good["rest/all.txt"].replace("INSTRUMENTATION_CODE: -1\n", "")}, "all.txt"),
+        "一覧が空": ({"rest/all.txt": "INSTRUMENTATION_CODE: -1\n"}, "all.txt"),
+        "この job で走らないクラスに試験が足される": ({"rest/all.txt": new.replace("NewTest", "UsageVolumeInstrumentedTest") + good["rest/all.txt"]}, "走っていない: " + PKG + "UsageVolumeInstrumentedTest#n"),
+        "予行のアプリの利用が足りない": ({"reinstall/st64.txt": good["reinstall/st64.txt"].replace("1400", "200")}, "アプリの利用が 200 件"),
         "一覧に無い試験が走る": ({http: xml(("HttpTest", "b", ""), ("HttpTest", "c", ""), ("HttpTest", "d", ""))}, "一覧に無い: " + PKG + "HttpTest#d"),
         "予行が走らない": ({"reinstall/st64.txt": None}, "入れ直しの予行の印が無い"),
         "予行が途中で終わる": ({"reinstall/st64.txt": REINSTALL[0]}, "入れ直しの予行の印が無い"),

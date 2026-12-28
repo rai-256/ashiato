@@ -533,9 +533,11 @@ jobs:
               ../tools/android-tests-ran.py keep 6
               bash -o pipefail -c '../tools/android-st58-replace.sh | tee "$RUNNER_TEMP/android-tests/st58.txt"'
               bash -o pipefail -c 'adb shell am instrument -w -r -e log true dev.ashiato.collector.test/androidx.test.runner.AndroidJUnitRunner | tr -d "\r" >"$RUNNER_TEMP/android-tests/all.txt"'
-          # ST64: 入れ直しの予行（約 37 分。計測テストでない）
+          # ST64: 入れ直しの予行（約 37 分。計測テストでない）。前は計測テストの後の端末で走り、アプリの利用が毎回 1,400 件ほど溜まっていた。
+          # まっさらな端末でも読み直しと重なりの確かめが軽くならない様に、先に画面を行き来して利用を積む（積み方は tools/usage-volume.sh と同じ）
           - group: reinstall
             script: |
+              for i in $(seq 1 60); do adb shell am start -W -a android.settings.SETTINGS >/dev/null && adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.HOME >/dev/null || exit 1; done
               bash -o pipefail -c '../tools/android-st64-reinstall.sh | tee "$RUNNER_TEMP/android-tests/st64.txt"'
               adb shell am force-stop dev.ashiato.collector
               adb shell pm reset-permissions

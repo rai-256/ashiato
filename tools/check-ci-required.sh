@@ -24,8 +24,10 @@ else:
         bad.append("required に continue-on-error がある")
 # 携帯の試験の突き合わせは、試験の job が飛ばされても走らないといけない（一緒に飛ばされると、required が「飛ばした＝通った」と数える）
 ran = jobs.get("android-tests-ran") or {}
-if "!cancelled()" not in str(ran.get("if", "")) or "android-instrumented" not in (ran.get("needs") or []):
-    bad.append("android-tests-ran が無いか、!cancelled() か android-instrumented の needs が外れている")
+if ran.get("if") != "${{ !cancelled() && needs.changes.outputs.android == 'true' }}" or "android-instrumented" not in (ran.get("needs") or []):
+    bad.append("android-tests-ran が無いか、if か android-instrumented の needs が変わっている")
+if not any(str(s.get("run", "")).startswith("tools/android-tests-ran.py check ") and "if" not in s for s in ran.get("steps", [])):
+    bad.append("android-tests-ran が突き合わせ（android-tests-ran.py check）を走らせていない")
 for name in ("android-instrumented", "android-tests-ran"):
     j = jobs.get(name) or {}
     if j.get("continue-on-error") or any(s.get("continue-on-error") for s in j.get("steps", [])):
@@ -59,7 +61,9 @@ self_test() {
   local f
   sed 's/^    if: \${{ !cancelled() && /    if: ${{ /' "$src" >"$tmp/ran-if.yml"
   sed 's/^  android-tests-ran:$/&\n    continue-on-error: true/' "$src" >"$tmp/ran-coe.yml"
-  for f in job if none ran-if ran-coe; do
+  sed "s/!cancelled() && needs.changes.outputs.android == 'true'/!cancelled() \&\& false/" "$src" >"$tmp/ran-never.yml"
+  sed 's/run: tools\/android-tests-ran.py check .*/run: true/' "$src" >"$tmp/ran-nocheck.yml"
+  for f in job if none ran-if ran-coe ran-never ran-nocheck; do
     cmp -s "$src" "$tmp/$f.yml" && { echo "NG: 崩し方 $f が効いていない" >&2; return 1; }
     if check "$tmp/$f.yml" 2>/dev/null; then echo "NG: $f を崩しても通った" >&2; return 1; fi
   done
