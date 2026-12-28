@@ -258,6 +258,7 @@ async fn reassign_checked(
         };
     }
     let mut tx = db!(app.pool.begin().await);
+    db!(crate::pause::lock_all(&mut tx).await);
     let kind: Option<i16> = db!(sqlx::query_scalar(
         "SELECT id FROM core.data_kind WHERE name = $1 AND NOT field_only"
     )
@@ -294,6 +295,8 @@ async fn reassign_checked(
             ReassignError::NotReassignable,
         ));
     }
+    // 止めている時間の写しを、選び直した種類に合わせる（issue #612）
+    db!(crate::pause::resync_all(&mut tx).await);
     // 行を書けなければ、変えずに 500（commit しない）
     app.access.write(entry("ok", StatusCode::OK)).await?;
     if let Err(e) = tx.commit().await {

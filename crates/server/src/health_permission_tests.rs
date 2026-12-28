@@ -218,7 +218,9 @@ async fn st11_no_outage_when_no_record_arrives_for_30_days() {
     assert_eq!(code, StatusCode::OK, "{res:?}");
 
     let later = now + chrono::Duration::days(30);
-    let found = inputs(&app.pool, u, later).await.unwrap();
+    let found = inputs(&mut app.pool.acquire().await.unwrap(), u, later)
+        .await
+        .unwrap();
     let mine = found
         .iter()
         .find(|s| s.logical_source == SOURCE)

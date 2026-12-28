@@ -683,6 +683,10 @@ async fn put_inner(
         .map_err(Failure::Contract)?;
     let sha256 = parse_sha(sha_param)?;
     let user_id = q.user_id.ok_or(Failure::Malformed)?;
+    // 止めていた時間の原本は、本文を読まずに終える（issue #612）。何も書かない
+    if skipped(app, user_id, &sha256).await? {
+        return Ok(StatusCode::OK);
+    }
     let limit = app.media.body_limit;
     let declared = headers
         .get(header::CONTENT_LENGTH)
@@ -786,6 +790,14 @@ async fn put_inner(
     .map_err(|e| Failure::Internal(internal_at("media.receive", e)))?;
     tracing::info!(kind = "original_stored", count = 1_u32, "原本を置いた");
     Ok(StatusCode::CREATED)
+}
+
+/// 本人が収集を止めていた時間の写真・動画なので、記録を入れなかった原本か。端末には「受け取り済み」と同じ答えを返す ——
+/// 断ると、配ってある収集アプリが 7 日の間送り続けた後に「欠け」と報告する。
+async fn skipped(app: &App, user_id: uuid::Uuid, sha256: &str) -> Result<bool, Failure> {
+    crate::pause::original_was_skipped(&app.pool, user_id, sha256)
+        .await
+        .map_err(|e| Failure::Internal(internal_at("media.paused", e)))
 }
 
 #[derive(Debug)]
@@ -894,15 +906,25 @@ pub(crate) async fn original_paths(
         .collect())
 }
 
-/// 生きている記録が指す原本の、ソースと時刻（画面に出す）。
+/// 原本を指す記録の、ソースと時刻と、収集の停止で隠してあるか（原本の確かめの一覧に出す）。生きている記録があればそちら。
 pub(crate) async fn original_record(
     pool: &sqlx::PgPool,
     user_id: uuid::Uuid,
     sha256: &str,
-) -> Result<Option<(String, DateTime<Utc>)>, sqlx::Error> {
-    Ok(find_record(pool, user_id, sha256)
-        .await?
-        .map(|record| (record.logical_source, record.event_time)))
+) -> Result<Option<(String, DateTime<Utc>, bool)>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT logical_source, event_time, deleted_at IS NOT NULL
+           FROM core.event
+          WHERE user_id = $1 AND external_id = $2 AND (deleted_at IS NULL OR deleted_by = $4)
+            AND logical_source = ANY($3) AND payload->>'sha256' = $2
+          ORDER BY deleted_at IS NOT NULL, ingest_time, id LIMIT 1",
+    )
+    .bind(user_id)
+    .bind(sha256)
+    .bind(&ORIGINAL_SOURCES[..])
+    .bind(crate::pause::HIDDEN_BY)
+    .fetch_optional(pool)
+    .await
 }
 
 /// 問い合わせの答え: 受け取りの行があり、置いたファイルも残っているか。
@@ -1031,7 +1053,9 @@ pub async fn head_original(
             .map_err(Failure::Contract)?;
         let sha256 = parse_sha(&sha256)?;
         let user_id = q.user_id.ok_or(Failure::Malformed)?;
-        if received_and_on_disk(&app, user_id, &sha256).await? {
+        if skipped(&app, user_id, &sha256).await?
+            || received_and_on_disk(&app, user_id, &sha256).await?
+        {
             return Ok(true);
         }
         // まだ受け取っていない原本の問い合わせは、空きから示された大きさを引いた残りが下限を割っていれば断る

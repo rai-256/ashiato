@@ -167,6 +167,16 @@ pub struct DayCell {
     /// その日に重なる、端末が取りこぼしとして残した期間（ST14 / design D15）。
     /// **状態に関わらず返る**（「記録あり」の日にも、重なっていれば持つ）
     pub gaps: Vec<GapSpan>,
+    /// その日に重なる意図的な停止の時間を、その日で切った区間（issue #612）。**状態に関わらず返る** ——
+    /// 数時間だけ止めた日は、残りの時間の記録で状態が決まる
+    pub stopped_ranges: Vec<StoppedRange>,
+}
+
+/// その日の中で切った停止の区間。時刻は `Asia/Tokyo` の `HH:MM`（始まりは分に切り捨て、終わりは切り上げ。日の終わりは `24:00`）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+pub struct StoppedRange {
+    pub from: String,
+    pub to: String,
 }
 
 /// 取りこぼしの期間 `[begin, end)` と理由。`end` ちょうどの日には重ならない。
@@ -729,6 +739,8 @@ async fn facts(
                      WHERE ($1::uuid IS NULL OR user_id = $1) AND logical_source = ANY($2)
                        -- 取りこぼしの主張と時計の測定は数えない（D15）。稼働記録の件数には入る
                        AND NOT ((logical_source, coalesce(payload->>'kind', '')) IN ({non_obs}))
+                       -- 止めた時間の記録が、停止の指定より先に届いていて隠した分は数えない（issue #612）
+                       AND deleted_by IS DISTINCT FROM '{hidden}'
                        AND event_time >= ($3::date::timestamp AT TIME ZONE '{tz}')
                        AND event_time <  (($4::date + 1)::timestamp AT TIME ZONE '{tz}')
                      GROUP BY 1),
@@ -778,6 +790,7 @@ async fn facts(
           ORDER BY d.day",
         tz = DAY_TZ,
         non_obs = non_observation_grid_sql(),
+        hidden = crate::pause::HIDDEN_BY,
         islands = drop_islands_cte(DAY_TZ)
     );
     let rows: Vec<FactRow> = sqlx::query_as(&sql)
@@ -871,6 +884,50 @@ async fn gaps_by_day(
         out.entry(day)
             .or_default()
             .push(GapSpan { reason, begin, end });
+    }
+    Ok(out)
+}
+
+/// 意図的な停止の区間を日ごとに引く。引き継ぎの鎖で同じ時間が 2 本の名前にあるときは 1 つにまとめる。
+async fn stopped_by_day(
+    pool: &sqlx::PgPool,
+    user: Option<uuid::Uuid>,
+    sources: &[String],
+    from: chrono::NaiveDate,
+    to: chrono::NaiveDate,
+) -> Result<std::collections::HashMap<chrono::NaiveDate, Vec<StoppedRange>>, sqlx::Error> {
+    let sql = format!(
+        "WITH d AS (SELECT day,
+                           (day::timestamp AT TIME ZONE '{tz}') AS ds,
+                           ((day + 1)::timestamp AT TIME ZONE '{tz}') AS de
+                      FROM (SELECT generate_series($3::date, $4::date, '1 day')::date AS day) g),
+              cut AS (SELECT DISTINCT d.day, d.de, greatest(s.started_at, d.ds) AS cs,
+                             least(coalesce(s.ended_at, 'infinity'::timestamptz), d.de) AS ce
+                        FROM d JOIN core.coverage_span s
+                          ON s.started_at < d.de AND (s.ended_at IS NULL OR s.ended_at > d.ds)
+                       WHERE ($1::uuid IS NULL OR s.user_id = $1) AND s.logical_source = ANY($2)
+                         AND s.kind = 'stopped'),
+              up AS (SELECT day, de, cs, ce,
+                            date_trunc('minute', ce)
+                              + CASE WHEN ce > date_trunc('minute', ce)
+                                     THEN interval '1 minute' ELSE interval '0' END AS cr
+                       FROM cut)
+         SELECT day, to_char(cs AT TIME ZONE '{tz}', 'HH24:MI'),
+                CASE WHEN cr >= de THEN '24:00' ELSE to_char(cr AT TIME ZONE '{tz}', 'HH24:MI') END
+           FROM up ORDER BY day, cs, ce",
+        tz = DAY_TZ
+    );
+    let rows: Vec<(chrono::NaiveDate, String, String)> = sqlx::query_as(&sql)
+        .bind(user)
+        .bind(sources)
+        .bind(from)
+        .bind(to)
+        .fetch_all(pool)
+        .await?;
+    let mut out: std::collections::HashMap<chrono::NaiveDate, Vec<StoppedRange>> =
+        std::collections::HashMap::new();
+    for (day, from, to) in rows {
+        out.entry(day).or_default().push(StoppedRange { from, to });
     }
     Ok(out)
 }
@@ -1184,6 +1241,7 @@ pub async fn of_source(
     let active = active_days(pool, user, &src.chain, from, to, gap_days).await?;
     let mut by_day = intervals(pool, user, &src.chain, from, to).await?;
     let mut drops = dropped_by_day(pool, user, &src.chain, from, to).await?;
+    let mut stops = stopped_by_day(pool, user, &src.chain, from, to).await?;
     let days = facts
         .iter()
         .map(|f| DayCell {
@@ -1207,6 +1265,7 @@ pub async fn of_source(
             dropped_count: drops.get(&f.day).map_or(0, |d| d.count),
             dropped_ranges: drops.remove(&f.day).map(|d| d.ranges).unwrap_or_default(),
             gaps: f.gaps.clone(),
+            stopped_ranges: stops.remove(&f.day).unwrap_or_default(),
         })
         .collect();
     Ok(SourceCoverage {

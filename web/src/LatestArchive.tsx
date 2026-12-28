@@ -147,7 +147,7 @@ export function archiveBoxRows(
     default:
       rows.push({
         key: "latest",
-        text: m.read(name, seen, latest.inserted, latest.duplicate, latest.unreadable),
+        text: m.read(name, seen, latest.inserted, latest.duplicate, latest.unreadable, latest.paused ?? 0),
       });
   }
   return rows;

@@ -386,6 +386,33 @@ async fn restore_trial_does_not_prompt_without_a_copy() {
     assert!(body.contains("not_configured"));
 }
 
+// Scenario: 収集を全部止めている間も、戻せるかを試す時期を知らせる
+#[tokio::test]
+async fn restore_trial_prompts_while_collection_is_paused() {
+    let trial = Trial::new().await;
+    let app = trial.app(NOW);
+    let user = uuid::Uuid::new_v4();
+    let op = json!([{
+        "id": uuid::Uuid::new_v4(), "user_id": user, "pause_id": uuid::Uuid::new_v4(), "action": "start",
+        "kinds": ["location", "media", "app_usage", "pc_window", "pc_browser"],
+        "end_at": jst("2027-01-31T00:00:00"),
+    }]);
+    let session = cookie(&app).await;
+    let (status, body) = send(&app, "POST", "/pauses", Some(&session), op.to_string()).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let open = get(&app, &format!("/pauses?user_id={user}")).await["open"].clone();
+    assert_eq!(open[0]["state"], "active");
+    let alerts = get(&app, &format!("/server-alerts?user_id={user}")).await["alerts"].clone();
+    assert!(
+        alerts
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|alert| alert["kind"] == "restore_trial_due"),
+        "{alerts}"
+    );
+}
+
 #[tokio::test]
 async fn restore_trial_prompts_when_the_record_is_broken() {
     let trial = Trial::new().await;

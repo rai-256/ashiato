@@ -409,7 +409,9 @@ async fn erase_using_action(
               SELECT 1 FROM core.deletion_ledger d
                WHERE d.event_id = e.id AND d.action = 'erase'
                  AND e.deleted_by IS NOT DISTINCT FROM d.mark
-                 AND d.seq = (SELECT max(last.seq) FROM core.deletion_ledger last WHERE last.event_id = e.id)
+                 -- その記録の最後の行でなく、原因ごとの最後の行で見る。重なる原因の片方を戻した後も、もう片方で消えている（issue #612）
+                 AND d.seq = (SELECT max(last.seq) FROM core.deletion_ledger last
+                               WHERE last.event_id = e.id AND last.cause_event_id = d.cause_event_id)
             )"
     ))
     .bind(row.user_id)

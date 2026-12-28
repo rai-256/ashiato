@@ -17,6 +17,8 @@ export type LatestArchiveStatus = {
   unreadable_kind: string | null;
   inserted: number;
   duplicate: number;
+  /** 収集を止めていた時間なので入れなかった件数。古いサーバは返さない */
+  paused?: number;
   unreadable: number;
   previously_read_at: string | null;
 };

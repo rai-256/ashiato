@@ -149,6 +149,18 @@ async fn missing_one(
         .begin()
         .await
         .map_err(|e| internal_at("media_missing.begin", e))?;
+    // 止めていた時間の写真・動画の欠けは、受けたことにして残さない（issue #612。大きすぎる動画の一覧にも出さない）
+    if crate::pause::original_was_skipped(&mut *tx, req.user_id, &req.sha256)
+        .await
+        .map_err(|e| internal_at("media_missing.paused", e))?
+    {
+        return Ok(MediaMissingResult {
+            id: Some(req.id),
+            duplicate: false,
+            accepted: true,
+            error: None,
+        });
+    }
     let inserted: Option<(uuid::Uuid,)> = sqlx::query_as(
         "INSERT INTO core.media_missing
            (id, user_id, device_id, logical_source, sha256, reason, noticed_at,

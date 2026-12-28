@@ -62,7 +62,7 @@ function RootContent(): React.ReactElement {
     return <><Bands />{nav}<FeelView key={feel.date ?? "today"} date={feel.date} /></>;
   }
   // **S-7 設定**（ST33 / design D13）。共通の行き先から開く。
-  if (/^#\/settings(\/satellites)?\/?$/.test(hash)) return <><Bands />{nav}<SettingsView /></>;
+  if (/^#\/settings(\/(satellites|pause))?\/?$/.test(hash)) return <><Bands />{nav}<SettingsView /></>;
   // **S-1 稼働状況**（ST25 / design D12）。ルートではなく専用のアドレス
   if (/^#\/coverage\/?$/.test(hash)) return <><Bands />{nav}<App /></>;
   // 空・`#/`・解釈できないアドレスは今日の 1 日の画面

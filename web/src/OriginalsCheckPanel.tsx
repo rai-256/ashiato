@@ -14,7 +14,7 @@ type OriginalsCheck = {
   checked: number | null;
   place_unreadable_since: string | null;
   mismatch_count: number;
-  mismatches: { problem: string; logical_source: string; captured_at: string; paths: string[] }[];
+  mismatches: { problem: string; logical_source: string; captured_at: string; hidden: boolean; paths: string[] }[];
 };
 
 function isOriginalsCheck(v: unknown): v is OriginalsCheck {
@@ -44,7 +44,7 @@ function Result({ check }: { check: OriginalsCheck }): React.ReactElement {
       )}
       {check.mismatches.map((x, i) => (
         <p key={i} data-testid="originals-check-item" style={{ margin: 0, overflowWrap: "anywhere" }}>
-          {m.item(sourceLabel(x.logical_source), jstMoment(x.captured_at), x.paths, m.problem[x.problem] ?? x.problem)}
+          {m.item(sourceLabel(x.logical_source), jstMoment(x.captured_at), x.paths, m.problem[x.problem] ?? x.problem, x.hidden)}
         </p>
       ))}
       {more > 0 && check.mismatches.length > 0 && <p style={{ margin: 0 }}>{m.more(more)}</p>}

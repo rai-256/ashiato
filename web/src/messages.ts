@@ -424,6 +424,81 @@ const ja = {
     band: (n: string): string => `衛星の承認待ち ${n}`,
   },
 
+  /** 収集を種類と時刻を選んで止める（PausePanel.tsx / pauses.ts。issue #612） */
+  pause: {
+    title: "収集を止める",
+    lead: "止めた時間の記録は残しません。再開した後にも入りません。",
+    notes: [
+      "写真と動画は携帯に残ります。Google の書き出しファイルから後で入る同じ種類の分も入りません。",
+      "位置だけを止めても、写真に付いた撮影位置と、Google のほかの履歴（検索など）に付いた位置は、その記録と一緒に残ります。",
+      "短く止めても丸ごと入らない物があります。アプリ利用の「1 日の集計」は止めた日の分が、週・月・年の集計は最後に使った時刻が止めた時間の中の分が、Google の書き出しファイルの訪問と移動は、止めた時間に少しでもかかる分が入りません。",
+      "時間が来ると自動で再開します。過ぎた時間をさかのぼって止めることはできません。",
+    ],
+    kind: {
+      location: "位置",
+      media: "写真・動画・スクリーンショット",
+      app_usage: "携帯のアプリ利用",
+      pc_window: "PC のウィンドウ",
+      pc_browser: "PC のブラウザ履歴",
+    } as Record<string, string | undefined>,
+    kindSeparator: "、",
+    /** 止めた時間の印（稼働状況の格子と同じ形） */
+    mark: "Ⅱ ",
+    loadFailed: "止めている時間を読み出せませんでした。止めていないのではありません。",
+    none: "いまは何も止めていません。",
+    active: (kinds: string): string => `止めている: ${kinds}`,
+    scheduled: (kinds: string): string => `これから止める: ${kinds}`,
+    span: (from: string, to: string): string => `${from} 〜 ${to}`,
+    /** 7 日を超える停止の一覧に添える */
+    daysLeft: (days: number): string => `（あと約 ${days} 日）`,
+    daysLong: (days: number): string => `（約 ${days} 日間）`,
+    /** 7 日を超える停止を送る前の確かめ */
+    longAsk: (kinds: string, to: string, days: number, left: number): string =>
+      `${kinds}を、${to} まで、約 ${days} 日間止めます${left < 1 ? "" : `（終わりまで、あと約 ${left} 日）`}。その間の記録は残らず、再開した後にも戻りません。年と日付は合っていますか。`,
+    longStop: "この長さで止める",
+    longExtend: "この長さまで延ばす",
+    longBack: "やめて直す",
+    resume: "再開する",
+    resumeOf: (kinds: string): string => `${kinds}を再開する`,
+    resumed: (kinds: string): string => `再開しました: ${kinds}`,
+    /** 別の停止がまだ続いている種類（再開した停止と重なっていた） */
+    stillStopped: (done: string, kinds: string): string => `${done}。別の停止がまだ続いています: ${kinds}`,
+    cancel: "取り消す",
+    cancelOf: (kinds: string): string => `${kinds}の予定を取り消す`,
+    cancelled: (kinds: string): string => `予定を取り消しました: ${kinds}`,
+    extend: "延ばす",
+    extendOf: (kinds: string): string => `${kinds}の終わりを延ばす`,
+    extendTo: "終わりを延ばす先",
+    extended: (kinds: string, to: string): string => `${to} まで延ばしました: ${kinds}`,
+    what: "止める種類",
+    when: "止める時間",
+    fromNow: "今から",
+    pickTimes: "日時を選ぶ",
+    length: "長さ",
+    hours: (n: number): string => `${n} 時間`,
+    from: "始まり",
+    to: "終わり",
+    stop: "止める",
+    chooseKind: "止める種類を選んでください",
+    chooseTimes: "始まりと終わりを入れてください",
+    endBeforeStart: "終わりは、始まりより後にしてください",
+    started: (kinds: string, to: string): string => `${to} まで止めました: ${kinds}`,
+    reserved: (kinds: string, from: string, to: string): string => `${from} 〜 ${to} に止めます: ${kinds}`,
+    failed: "操作に失敗しました。もう一度お試しください。",
+    refused: {
+      clock_skew: "端末の時計がずれています。",
+      past_start: "始まりが過ぎています。過ぎた時間はさかのぼって止められません。",
+      invalid_range: "終わりは、始まりと今より後にしてください。",
+      already_ended: "この停止はもう終わっています。",
+      not_later: "今の終わりより後の時刻を選んでください。",
+      unknown_pause: "この停止が見つかりません。",
+    } as Record<string, string | undefined>,
+    /** 稼働状況の見出しの横 */
+    link: "収集を止める",
+    linkUnknown: "止めているかを読み出せませんでした",
+    linkActive: (kinds: string): string => `Ⅱ 止めている: ${kinds}`,
+  },
+
   /** S-1 稼働状況（App.tsx） */
   coverage: {
     title: "収集が動いていたか",
@@ -482,8 +557,8 @@ const ja = {
     alreadyRead: (name: string, seen: string, previously: string | null): string =>
       `${name}（${seen}）— 既に読んだ書庫です（${previously === null ? "前に読んだ時刻が分かりません" : `${previously} に読んだものと同じ中身`}）`,
     pendingLatest: (name: string, seen: string): string => `${name}（${seen}）— 形の確認を待っています`,
-    read: (name: string, seen: string, inserted: number, duplicate: number, unreadable: number): string =>
-      `${name}（${seen}）— 入った ${inserted} · 既にあった ${duplicate} · 読めなかった ${unreadable}`,
+    read: (name: string, seen: string, inserted: number, duplicate: number, unreadable: number, paused: number): string =>
+      `${name}（${seen}）— 入った ${inserted} · 既にあった ${duplicate} · 読めなかった ${unreadable}${paused > 0 ? ` · 止めていた時間なので入れなかった ${paused}` : ""}`,
     more: (hidden: number): string => `ほか ${hidden} 件`,
     /** 読めなかった理由の種別（design D7 の 4 つと、D8 の M8 が足した `file_unreadable` の 5 つ） */
     unreadableKind: {
@@ -540,6 +615,8 @@ const ja = {
       before_start: "導入前",
       retired: "退役",
     },
+    /** 一部だけ止めた日の時間（issue #612）。丸ごと止めた日は状態の名前が言う */
+    stoppedRange: (from: string, to: string): string => `意図的な停止（${from}〜${to}）`,
     droppedCount: (count: string): string => `— ${count} 件`,
     droppedRange: (count: string, from: string, to: string): string => `うち ${count} 件を破棄（${from}〜${to}）`,
     droppedRangeNoCount: (from: string, to: string): string => `破棄（${from}〜${to}）`,
@@ -921,7 +998,9 @@ const ja = {
     found: (count: number): string => `食い違い ${count} 件。バックアップの写しから戻せます（写しは 30 日で消えます。手順は docs/storage.md）。戻すと 1 時間ほどで一覧から消えます`,
     more: (count: number): string => `ほか ${count} 件`,
     problem: { missing: "ありません", changed: "中身が変わっています", unreadable: "読めません" } as Record<string, string>,
-    item: (source: string, at: string, paths: string[], problem: string): string => `${source}・${at} 撮影・${paths.join(" か ")}: ${problem}`,
+    /** `hidden`: 収集を止めた時間の物なので、ほかの画面には出ない（issue #612） */
+    item: (source: string, at: string, paths: string[], problem: string, hidden: boolean): string =>
+      `${source}・${at} 撮影・${paths.join(" か ")}: ${problem}${hidden ? "（収集を止めた時間の物。記録は隠してあり、ほかの画面には出ません）" : ""}`,
   },
 
   /** 稼働状況の「原本の置き場」の欄（MediaStoragePanel.tsx / mediaStorage.ts。CH30 / design D10） */

@@ -92,7 +92,9 @@ async fn ledger(pool: &sqlx::PgPool, user: uuid::Uuid, source: &str, ago: Durati
 /// 途切れの判定が、このソースを途切れとするか。
 async fn judged_outage(pool: &sqlx::PgPool, user: uuid::Uuid, source: &str) -> bool {
     testdb::set_started_on(pool, source, "2025-01-01").await;
-    let inputs = outage_store::inputs(pool, user, now()).await.unwrap();
+    let inputs = outage_store::inputs(&mut pool.acquire().await.unwrap(), user, now())
+        .await
+        .unwrap();
     outage::judge(&inputs, now())
         .iter()
         .any(|o| o.logical_source == source)
