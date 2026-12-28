@@ -10,7 +10,7 @@ pub use filesystem::{
 };
 
 mod tree;
-pub use tree::{close_directory_tree, ClosedTree, RootOwner};
+pub use tree::{close_directory_tree, ClosedTree, Place};
 
 use std::ffi::OsString;
 use std::sync::{Arc, OnceLock};

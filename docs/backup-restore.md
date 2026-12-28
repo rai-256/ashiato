@@ -22,11 +22,13 @@
 
 ### 拠点外の最新の写しを、別の場所へ取り出す
 
-いまの記録には触らず、空のフォルダへ取り出します。別の PC でも、サーバの Windows の zip を開けば同じ道具（`restic\restic.exe` と `pgsql\bin`）が入っています。保管機器の私設網につながっていて、写しがまるごと入る空きが要ります。
+いまの記録には触らず、空のフォルダへ取り出します。**管理者の PowerShell** で行い、使い終わったら取り出したフォルダを消します。別の PC でも、サーバの Windows の zip を開けば同じ道具（`restic\restic.exe` と `pgsql\bin`）が入っています。保管機器の私設網につながっていて、写しがまるごと入る空きが要ります。
 
 ```powershell
 $app = "C:\Program Files\ashiato"          # 別の PC では、zip を開いたフォルダ
 $out = "D:\ashiato-restore"                # 空のフォルダ（いまの状態の置き場の中にしない）
+New-Item -ItemType Directory $out | Out-Null
+icacls $out /inheritance:r /grant:r "*S-1-5-32-544:(OI)(CI)F" "*S-1-5-18:(OI)(CI)F" | Out-Null   # 記録の全部が入るので、先に閉じる
 $env:RESTIC_REST_USERNAME = "ashiato"
 $env:RESTIC_REST_PASSWORD = Read-Host "rest-server のパスワード"
 $repo = "rest:https://保管機器の名前/ashiato/"

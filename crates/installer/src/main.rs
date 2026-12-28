@@ -599,6 +599,7 @@ impl<'a> DatabaseWrite<'a> {
             &commands::database_write_acl_commands(layout, invoking, owner),
             trace,
         )?;
+        test_crash_at("database-write");
         Ok(guard)
     }
 
@@ -850,7 +851,7 @@ fn test_stop_after_backup_role(settings_path: &Path) -> Result<(), String> {
     Err("写しを取る役割を作った直後に停止しました".into())
 }
 
-/// バックアップの組の置き場を、無ければ状態の置き場の権限を継ぐ形で作る（D19）。
+/// バックアップの組の置き場を、無ければ `backups` の権限を継ぐ形で作り、中まで閉じる（D19。issue #627）。
 fn ensure_backup_sets(layout: &layout::Layout, trace: bool) -> Result<(), String> {
     // 親（`backups`）は、管理者が書けて本人は開けない形に閉じてある
     let directory = Path::new(layout.backup_sets_dir);
@@ -869,13 +870,16 @@ fn ensure_backup_sets(layout: &layout::Layout, trace: bool) -> Result<(), String
     )
 }
 
-/// 閉じるフォルダの場所。
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Place {
-    /// 状態の置き場の中と、設定で移した先。
+/// 閉じるフォルダの種類（`ashiato_winsvc::Place`）。
+#[derive(Clone, Copy)]
+#[cfg_attr(not(windows), allow(dead_code))] // 中の値を読むのは Windows の側だけ
+enum Place<'a> {
+    /// 状態の置き場の中。
     State,
-    /// 選んだドライブの組の置き場。前からほかの利用者が持ち主の物は閉じない。
-    Chosen,
+    /// 状態の置き場の外の、組の置き場。前の版の形なら、読めるのはこの利用者だけのはず（`None` は問わない）。
+    Sets(Option<&'a str>),
+    /// 設定で移した先。手で移した本人の持ち物でもよいが、中は全部サーバの置く名前であること。
+    Moved(&'a [String], backup_dir::ContentLayout),
 }
 
 /// 中身が入るフォルダを、中の既存のファイルと持ち主まで閉じる（issue #627）。もう閉じた物には書かないので、
@@ -884,27 +888,33 @@ enum Place {
 fn close_content_directory(
     path: &str,
     service: &str,
-    place: Place,
+    place: Place<'_>,
     trace: bool,
 ) -> Result<(), String> {
     let started = Instant::now();
-    let root_owner = match place {
-        Place::State => ashiato_winsvc::RootOwner::Any,
-        Place::Chosen => ashiato_winsvc::RootOwner::Trusted,
+    let place = match &place {
+        Place::State => ashiato_winsvc::Place::State,
+        Place::Sets(reader) => ashiato_winsvc::Place::Sets { reader: *reader },
+        Place::Moved(people, layout) => ashiato_winsvc::Place::Moved { people, layout },
     };
     let closed = ashiato_winsvc::close_directory_tree(
         Path::new(path),
         &commands::service_sid(service),
-        root_owner,
+        place,
     )?;
-    if closed.linked > 0 {
-        terminal_line(
-            &format!(
-                "{path} の中の {} 個のファイルは、別の場所にも名前があるので権限を替えていません",
-                closed.linked
-            ),
-            true,
-        );
+    for (count, reason) in [
+        (
+            closed.linked,
+            "ファイルは、別の場所にも名前があるので権限を替えていません",
+        ),
+        (
+            closed.links,
+            "項目は別の場所を指すリンクで、指す先の権限は替えていません",
+        ),
+    ] {
+        if count > 0 {
+            terminal_line(&format!("{path} の中の {count} 個の{reason}"), true);
+        }
     }
     if trace {
         terminal_line(
@@ -924,7 +934,7 @@ fn close_content_directory(
 fn close_content_directory(
     _path: &str,
     _service: &str,
-    _place: Place,
+    _place: Place<'_>,
     _trace: bool,
 ) -> Result<(), String> {
     Ok(())
@@ -940,28 +950,51 @@ fn close_state_directories(layout: &layout::Layout, trace: bool) -> Result<(), S
             )?;
         }
         close_content_directory(&path, service, Place::State, trace)?;
+        // 手で復元したときに退けた、前の中身
+        let before = format!("{path}.before-restore");
+        if present(Path::new(&before)) {
+            close_content_directory(&before, service, Place::State, trace)?;
+        }
         test_crash_at("content-closing");
     }
     Ok(())
 }
 
-/// 状態の置き場の外の、中身が入るフォルダ（選んでいる組の置き場・画面で前に選んだドライブの組の置き場・設定で
-/// 移した原本と書庫の写し）を閉じる。繋がっていないドライブや、閉じられない場所で、インストールは止めない。
+/// 状態の置き場の外の、中身が入るフォルダ（選んでいる組の置き場・画面で前に選んだ組の置き場・設定で移した原本と
+/// 書庫の写し）を閉じる。場所は設定とサーバの控えから読むが、閉じてよいかはフォルダそのものを見て決め、言い切れない
+/// ときは替えずに知らせる。繋がっていないドライブや、閉じられない場所で、インストールは止めない。
 fn close_chosen_directories(layout: &layout::Layout, settings: &serde_json::Value, trace: bool) {
-    let sets = backup_dir::outside_sets(layout, settings, &logical_drive_names())
-        .into_iter()
-        // 組の置き場の印があるフォルダだけ
-        .filter(|path| present(&Path::new(path).join(backup_dir::PLACE_MARK)))
-        .map(|path| ("バックアップの置き場", path, Place::Chosen));
-    let sources = backup_dir::moved_sources(settings)
-        .into_iter()
-        .filter(|(_, path)| present(Path::new(path)))
-        .map(|(what, path)| (what, path, Place::State));
-    for (what, path, place) in sets.chain(sources) {
-        let closed = if place == Place::State && !holds_only_server_content(&path) {
-            Err("ほかの物も入っています".to_owned())
+    let controls = Path::new(layout.backup_sets_dir).with_file_name(
+        if layout.backup_sets_dir.ends_with("-dev") {
+            "controls-dev.json"
         } else {
+            "controls.json"
+        },
+    );
+    let controls = fs::read(controls)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default();
+    let owner = settings["ASHIATO_OWNER_SID"].as_str();
+    let people: Vec<String> = owner
+        .map(str::to_owned)
+        .into_iter()
+        .chain(current_user_sid().ok())
+        .collect();
+    let sets = backup_dir::outside_sets(layout, settings, &controls)
+        .into_iter()
+        .map(|(path, chosen)| ("バックアップの置き場", path, Place::Sets(owner), chosen));
+    let sources = backup_dir::moved_sources(layout, settings)
+        .into_iter()
+        .map(|(what, path, content)| (what, path, Place::Moved(&people, content), true));
+    for (what, path, place, in_use) in sets.chain(sources) {
+        let closed = if present(Path::new(&path)) {
             close_content_directory(&path, layout.server_service, place, trace)
+        } else if in_use || !present(Path::new(&format!(r"{}\", &path[..2]))) {
+            Err("見つかりません。外したドライブなら、つないでからインストーラを走らせ直してください".into())
+        } else {
+            // 前に選んでいた置き場で、もう消してある
+            Ok(())
         };
         if let Err(error) = closed {
             terminal_line(
@@ -974,28 +1007,14 @@ fn close_chosen_directories(layout: &layout::Layout, settings: &serde_json::Valu
     }
 }
 
-fn holds_only_server_content(path: &str) -> bool {
-    fs::read_dir(path)
-        .and_then(|entries| {
-            entries
-                .map(|entry| entry.map(|entry| entry.file_name().to_string_lossy().into_owned()))
-                .collect::<Result<Vec<_>, _>>()
-        })
-        .is_ok_and(|names| backup_dir::only_server_content(&names))
-}
-
-#[cfg(windows)]
-fn logical_drive_names() -> Vec<String> {
-    ashiato_winsvc::logical_drives()
-        .into_iter()
-        .filter(|drive| drive.kind != "network")
-        .map(|drive| drive.name)
-        .collect()
-}
-
-#[cfg(not(windows))]
-fn logical_drive_names() -> Vec<String> {
-    Vec::new()
+/// 戻す途中では、閉じられない物があっても、前の版のサービスを起こす方を先にする。
+fn close_content_or_warn(layout: &layout::Layout, trace: bool) {
+    if let Err(error) = close_content(layout, trace) {
+        terminal_line(
+            &format!("中身のフォルダを、普段の権限で開けない形にしきれませんでした（{error}）。インストーラを走らせ直してください"),
+            true,
+        );
+    }
 }
 
 /// 中身が入るフォルダを、状態の置き場の中も外も閉じる。
@@ -2308,7 +2327,7 @@ fn rollback(layout: &layout::Layout, trace: bool) -> Result<(), String> {
         return Err("戻すものはありません".into());
     }
     // 前の版の更新が途中で止まった退避も、ここから読めるようにする（issue #627）
-    close_content(layout, trace)?;
+    close_content_or_warn(layout, trace);
     let state = read_update_state(layout)?;
     let stage = state["stage"].as_str().unwrap_or_default().to_owned();
     let stage_kind =
@@ -2535,8 +2554,9 @@ fn finish_restored(layout: &layout::Layout, trace: bool) -> Result<(), String> {
         }
         set_update_stage_fields(layout, &[("history_recorded", true.into())])?;
     }
-    // 前の版に戻しても、中身のフォルダは閉じたままにする（前の版のサービスも同じ項目で動く。issue #627）
-    close_content(layout, trace)?;
+    // 前の版に戻しても、中身のフォルダは閉じたままにする。前の版のサービスも同じ項目で動く。前の版の画面では、
+    // 置き場を新しく選べないことがある（選んである置き場には取り続ける。issue #627）
+    close_content_or_warn(layout, trace);
     start_previous_services(layout, trace)?;
     // Q10（FR-119）: 前の版が待ち受けを開いたら、落ちた DB（`ashiato_failed_*`）を直ちに消す。
     // 本人が消した記録を、本人に見えない写しに残さない。開かなければ残し、次に更新が通ったときに消す。
@@ -3415,8 +3435,8 @@ fn install(
             .map_err(|error| format!("移行の完了記録を書けない: {error}"))?;
     }
 
-    // この回に出来たファイルも閉じる
-    close_content(layout, trace)?;
+    // この回に出来たファイルも閉じる。閉じきれなくてもサーバは起こし、最後に失敗を返す
+    let closed = close_content(layout, trace);
 
     // (9) 取り込み待ちとダウンロードの権限
     fs::create_dir_all(commands::inbox_dir(profile))
@@ -3470,6 +3490,8 @@ fn install(
         &commands::uninstall_registration_commands(layout, env!("ASHIATO_VERSION")),
         trace,
     )?;
+
+    closed?;
 
     // (13) 案内
     open_browser(layout, trace);
@@ -3725,34 +3747,17 @@ struct ChosenSets {
     path: String,
     /// この回に作ったフォルダ（浅い順）。
     created: Vec<String>,
-    /// いつもの権限（既定の置き場と同じ）。
-    acl: SetupCommand,
-    /// 印を書く・片付ける間だけ、上がった利用者の書きを足す。
-    allow: SetupCommand,
 }
 
 /// 断るときの片付け。できない手があっても断る理由のほうを返すので止めず、残ったフォルダは知らせる。
 fn clean_up_backup_place(steps: &[backup_dir::Cleanup]) {
     for step in steps {
         match step {
-            // 足せなくても、消せるかは下の手で分かる
-            backup_dir::Cleanup::Run(command) => drop(run(command, false)),
             // 印を書く前に断った回は、印が無い
             backup_dir::Cleanup::RemoveFile(path) => drop(fs::remove_file(path)),
             // 前からあった印を前の中身に戻す。戻せなければ知らせる（設定の印と食い違ったまま）
             backup_dir::Cleanup::RestoreFile(path, bytes) => {
-                let restored = match fs::remove_file(path) {
-                    Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
-                    _ => fs::OpenOptions::new()
-                        .write(true)
-                        .create_new(true)
-                        .open(path)
-                        .and_then(|mut file| {
-                            file.write_all(bytes)?;
-                            file.sync_all()
-                        }),
-                };
-                if let Err(error) = restored {
+                if let Err(error) = write_admin_owned(Path::new(path), bytes) {
                     terminal_line(&format!("{path} を前の印に戻せない: {error}"), true);
                 }
             }
@@ -3775,7 +3780,6 @@ fn prepare_backup_place(
 ) -> Result<ChosenSets, String> {
     let folder = selected.resolved();
     let path = backup_dir::chosen_sets_dir(layout, folder);
-    let allow = backup_dir::sets_write_acl_command(layout, &path, invoking);
     let mut created = Vec::new();
     let made = backup_dir::directories_to_make(layout, folder)
         .into_iter()
@@ -3801,7 +3805,7 @@ fn prepare_backup_place(
             ensure_real_directory(Path::new(&path))
         });
     if let Err(error) = made {
-        clean_up_backup_place(&backup_dir::cleanup_steps(&created, &path, &allow));
+        clean_up_backup_place(&backup_dir::cleanup_steps(&created, &path));
         return Err(error);
     }
     let creator = created.contains(&path).then_some(invoking);
@@ -3819,29 +3823,20 @@ fn prepare_backup_place(
         Ok::<_, String>((default, chosen))
     })();
     let refusal = match read_back {
-        Ok((default, chosen)) => {
-            backup_dir::judge_readback(&default, &chosen, &created, &path, &allow)
-                .map_err(|cleanup| ("読み返した権限が既定の置き場と違う".to_owned(), cleanup))
-        }
-        Err(error) => Err((error, backup_dir::cleanup_steps(&created, &path, &allow))),
+        Ok((default, chosen)) => backup_dir::judge_readback(&default, &chosen, &created, &path)
+            .map_err(|cleanup| ("読み返した権限が既定の置き場と違う".to_owned(), cleanup)),
+        Err(error) => Err((error, backup_dir::cleanup_steps(&created, &path))),
     };
     if let Err((reason, cleanup)) = refusal {
         clean_up_backup_place(&cleanup);
         return Err(format!("{}: {path}（{reason}）", backup_dir::ACL_REFUSED));
     }
     // 前から在った組と印も、中まで閉じる（issue #627）
-    close_content_directory(&path, layout.server_service, Place::Chosen, trace)?;
+    close_content_directory(&path, layout.server_service, Place::Sets(None), trace)?;
     if trace {
         terminal_line("result=ok backup-dir acl", false);
     }
-    // 持ち主は上で管理者にしたので、以後の書き換えは管理者の持ち物だけを受ける
-    let acl = backup_dir::sets_acl_command(layout, &path, None);
-    Ok(ChosenSets {
-        path,
-        created,
-        acl,
-        allow,
-    })
+    Ok(ChosenSets { path, created })
 }
 
 /// 組の置き場の中身（印を書く前）。
@@ -3857,7 +3852,7 @@ fn place_contents(path: &str) -> Result<backup_dir::PlaceContents, String> {
     })
 }
 
-/// 置き場の印を新しく書く。書きの権限は書く間だけ足し、書けなくても外す。中身が
+/// 置き場の印を新しく書く（置き場は管理者が書ける。持ち主は管理者にする）。中身が
 /// [`backup_dir::check_contents`] を通らなければ、印に触れずに断る。
 /// 書き換える前の印を `before` に残す。後で断るとき戻すため（code.md R9）。
 fn write_place_mark(
@@ -3867,37 +3862,18 @@ fn write_place_mark(
     trace: bool,
 ) -> Result<(), String> {
     use backup_dir::MarkBefore;
-    run(&place.allow, false)?;
-    let checked = place_contents(&place.path).and_then(|contents| {
-        backup_dir::check_contents(place.created.contains(&place.path), contents)
-    });
-    if let Err(error) = checked {
-        run(&place.acl, false)?;
-        return Err(error);
-    }
+    backup_dir::check_contents(
+        place.created.contains(&place.path),
+        place_contents(&place.path)?,
+    )?;
     let mark = Path::new(&place.path).join(backup_dir::PLACE_MARK);
     match fs::read(&mark) {
         Ok(bytes) => *before = MarkBefore::Was(bytes),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => *before = MarkBefore::Absent,
-        Err(error) => {
-            run(&place.acl, false)?;
-            return Err(format!("置き場の印を読めない: {error}"));
-        }
+        Err(error) => return Err(format!("置き場の印を読めない: {error}")),
     }
-    let written = match fs::remove_file(&mark) {
-        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
-        _ => fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&mark)
-            .and_then(|mut file| {
-                file.write_all(&backup_dir::mark_json(id))?;
-                file.sync_all()
-            }),
-    }
-    .map_err(|error| format!("置き場の印を書けない: {error}"));
-    let restored = run(&place.acl, false);
-    written.and(restored)?;
+    write_admin_owned(&mark, &backup_dir::mark_json(id))
+        .map_err(|error| format!("置き場の印を書けない: {error}"))?;
     if trace {
         terminal_line("result=ok backup-dir place mark", false);
     }
@@ -3956,8 +3932,6 @@ fn select_backup_dir(
             clean_up_backup_place(&backup_dir::refused_steps(
                 &place.created,
                 &place.path,
-                &place.allow,
-                &place.acl,
                 &mark_before,
             ));
         }
@@ -4074,6 +4048,8 @@ fn repair_rewrite(
     // PostgreSQL は SSPI の利用者名を ANSI のコード頁のバイト列で受け取る（D9）。表せない名前なら、
     // サービスを止める・一時の書きを足す前に止まる（review/code.md R2）
     let ident_bytes = temporary_ident_bytes()?;
+    // 閉じられずに落ちるなら、サービスを止める前に落ちる
+    close_content(layout, trace)?;
     run(
         &commands::stop_service_and_wait_command(layout.server_service),
         trace,
@@ -4085,7 +4061,6 @@ fn repair_rewrite(
     run_all(&commands::repair_cleanup_commands(layout), trace)?;
     let owner = owner_from_state_acl(layout)?;
     let invoking = current_user_sid()?;
-    close_content(layout, trace)?;
     // 今回の管理者に、設定と DB の置き場の一時の書きを足す（前の回の残りは上で消える。D21・D28）
     let temporary = TemporaryWrite::grant(layout, trace)?;
     let database_write = DatabaseWrite::grant(layout, &invoking, &owner, trace)?;

@@ -355,9 +355,16 @@ fn prepare_place(
         .is_none();
     classify_contents(empty, sets.join(MARK).is_file())?;
     let (default_acl, mut chosen_acl) = acl_values(sets, default_sets)?;
-    if let Some(service) = older_place_service(&default_acl, &chosen_acl) {
-        // 前の版で選び、更新のときに繋がっていなかったドライブ。使う前に中まで閉じる（issue #627）
-        close_older_place(sets, service)?;
+    let older = older_place_service(&default_acl, &chosen_acl);
+    let service = older.or_else(|| {
+        same_acl(&default_acl, &chosen_acl)
+            .then(|| acl_subject(&default_acl, SERVICE_MASK))
+            .flatten()
+    });
+    if let Some(service) = service.filter(|_| !create) {
+        // 前からある置き場は、使う前に毎回中まで閉じる（issue #627）。途中で止まると根だけが閉じた形で残るので、
+        // 根の形では判断しない。もう閉じた物には書かない
+        close_existing_place(sets, service)?;
         chosen_acl = acl_values(sets, default_sets)?.1;
     }
     if !same_acl(&default_acl, &chosen_acl) {
@@ -383,16 +390,25 @@ pub(crate) fn older_place_service<'a>(default_sddl: &'a str, chosen_sddl: &str) 
     (protected && entries.len() == 2 && one_reader && service_writes).then_some(service)
 }
 
-/// サーバのサービスが作った置き場だけを閉じられる。インストーラが作った物は、インストーラの走らせ直しで閉じる。
-fn close_older_place(sets: &Path, service: &str) -> Result<(), &'static str> {
+/// 替える物が残っていて、その持ち主がサーバのサービスでなければ断る（インストーラの走らせ直しで閉じる）。
+/// 組の外と中身を分け合うファイルと、別の場所を指すリンクがあっても断る。
+fn close_existing_place(sets: &Path, service: &str) -> Result<(), &'static str> {
+    #[cfg(ashiato_test_build)]
+    if test_acl_values().is_some() {
+        return Ok(());
+    }
     #[cfg(windows)]
-    return ashiato_winsvc::close_directory_tree(sets, service, ashiato_winsvc::RootOwner::Trusted)
-        .map(|_| ())
-        .map_err(|_| "permissions");
+    {
+        let place = ashiato_winsvc::Place::Sets { reader: None };
+        match ashiato_winsvc::close_directory_tree(sets, service, place) {
+            Ok(closed) if closed.linked == 0 && closed.links == 0 => Ok(()),
+            _ => Err("permissions"),
+        }
+    }
     #[cfg(not(windows))]
     {
         let _ = (sets, service);
-        Err("permissions")
+        Ok(())
     }
 }
 

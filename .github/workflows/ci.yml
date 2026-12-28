@@ -722,7 +722,7 @@ jobs:
       # 中身のフォルダを、中の既存のファイルと持ち主まで閉じる部品（issue #627）。cfg(windows) の試験なので Windows でしか走らない
       - if: steps.reuse.outputs.cache-hit != 'true'
         run: |
-          n=$(cargo test -p ashiato-winsvc h627_ -- --list | grep -c ": test$"); [ "$n" -ge 3 ] || { echo "h627_ の試験が $n 本しかない"; exit 1; }; cargo test -p ashiato-winsvc h627_ -- --nocapture
+          n=$(cargo test -p ashiato-winsvc h627_ -- --list | grep -c ": test$"); [ "$n" -ge 7 ] || { echo "h627_ の試験が $n 本しかない"; exit 1; }; cargo test -p ashiato-winsvc h627_ -- --nocapture
         shell: bash
       # Windows の runner では build.sh が native の target で組む（gnu の target は使わない）。手順は bash で走らせる
       - if: steps.reuse.outputs.cache-hit != 'true'

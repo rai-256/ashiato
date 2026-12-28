@@ -1082,6 +1082,12 @@ PY
   code="$(web_put /backup/settings/local "{\"place\":\"$DRIVE_E:\",\"password\":\"$SCREEN_PASSWORD\"}" "$body")"
   [[ "$code" == 200 ]] || die "前の版で作った置き場を画面で選び直せない（HTTP $code・error: $(web_error "$body")）"
   lp_assert_content_closed '前の版の置き場を画面で選び直した後' "ashiato-server=$e"
+  # 途中で止まって、根だけが閉じて中が開いたままの形
+  MSYS2_ARG_CONV_EXCL='*' icacls.exe "$(win "$e")\\place.json" /grant "*$(lp_current_sid):R" /L >/dev/null ||
+    die '根だけが閉じた置き場の形にできない'
+  code="$(web_put /backup/settings/local "{\"place\":\"$DRIVE_E:\",\"password\":\"$SCREEN_PASSWORD\"}" "$body")"
+  [[ "$code" == 200 ]] || die "根だけが閉じた置き場を画面で選び直せない（HTTP $code・error: $(web_error "$body")）"
+  lp_assert_content_closed '根だけが閉じた置き場を画面で選び直した後' "ashiato-server=$e"
   echo '== Scenario: 前の版で作った置き場は、画面で選び直すと中まで閉じる'
 
   echo '== Scenario: 状態の置き場と同じドライブも選べ、そう示す'
@@ -1253,20 +1259,37 @@ check_backup_dir() {
   takeown.exe /F "$(win "$SETS")" >/dev/null || die '既定の置き場の持ち主を替えられない'
   [[ "$(owner_of "$SETS")" != S-1-5-32-544 ]] || die '既定の置き場の持ち主が替わっていない'
   # 前の版の形の、選んでいる置き場・画面で前に選んでいた置き場・手で移した原本。写しの置き場は、ほかの物も入ったフォルダ
-  local former="$DRIVE_E:/ashiato-backups/sets" moved="$DRIVE_E:/moved-media" mixed="$DRIVE_E:/mixed"
+  # 前に選んでいた置き場（$f。サーバの控えに載っている物）も、前の版の形にする
+  local moved="$DRIVE_E:/moved-media" mixed="$DRIVE_E:/mixed" folder
   local mixed_acl
   lp_make_old_place "$e"
-  mkdir -p "$former/20260101T000000Z-full" "$moved/2026/01" "$mixed/0a" "$mixed/family"
-  echo '{"id":"former"}' >"$former/place.json"
-  printf 'x' >"$former/20260101T000000Z-full/manifest.json"
-  printf 'x' >"$moved/2026/01/a.jpg"
-  lp_make_old_place "$former"
+  lp_make_old_place "$f"
+  PY - "$STATE/backups/controls.json" "$(win "$f")" <<'PY' || die 'サーバの控えに前の置き場を書けない'
+import json, os, sys
+controls = json.load(open(sys.argv[1], encoding="utf-8"))
+if not any(copy["place"] == sys.argv[2] for copy in controls["retained"]):
+    controls["retained"].append({"place": sys.argv[2], "repository": ""})
+with open(sys.argv[1], "w", encoding="utf-8") as out:
+    json.dump(controls, out)
+PY
+  mkdir -p "$moved/2026/01" "$mixed/0a" "$mixed/family"
+  printf 'x' >"$moved/2026/01/20260101-120000_a.jpg"
+  # 手で移したときと同じく、サービスに変更の権限を付ける（docs/storage.md §2）
+  for folder in "$moved" "$mixed"; do
+    MSYS2_ARG_CONV_EXCL='*' icacls.exe "$(win "$folder")" /grant "*$(lp_service_sid ashiato-server):(OI)(CI)M" >/dev/null ||
+      die "移した先の権限を作れない: $folder"
+  done
   mixed_acl="$(acl_of "$mixed")"
   with_settings_write set_setting ASHIATO_MEDIA_DIR "$DRIVE_E:\\moved-media"
   with_settings_write set_setting ASHIATO_ARCHIVE_COPY_DIR "$DRIVE_E:\\mixed"
+  # DB の設定を書く間に電源が切れた形。書く間だけ付けた権限も、走らせ直しで消える
+  if run_setup "$WORK/database-crash.out" install ASHIATO_SETUP_TEST_TRACE=1 ASHIATO_SETUP_TEST_CRASH_AT=database-write; then
+    die 'DB の設定を書く間に止まるはずの走らせ直しが終わった'
+  fi
+  assert_contains "$(tr -d '\r' <"$WORK/database-crash.out")" 'database-write で止まりました' '途中で止めた走らせ直しの出力'
   must_setup '置き場を選んだ後の走らせ直し' "$out" install ASHIATO_SETUP_TEST_TRACE=1
   wait_healthz
-  lp_assert_content_closed '置き場を選んだ後の走らせ直しの後' "ashiato-server=$e" "ashiato-server=$former" "ashiato-server=$moved"
+  lp_assert_content_closed '置き場を選んだ後の走らせ直しの後' "ashiato-server=$e" "ashiato-server=$f" "ashiato-server=$moved"
   assert_equal "$(acl_of "$mixed")" "$mixed_acl" 'ほかの物も入ったフォルダの権限'
   assert_contains "$(tr -d '\r' <"$out")" 'ほかの物も入っています' '閉じなかったフォルダの知らせ'
   echo '== Scenario: 走らせ直すと、前に選んでいた置き場と、移した原本の置き場も閉じる'
