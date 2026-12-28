@@ -671,7 +671,8 @@ case "$1" in
         done
         if [[ -n "$pat" ]]; then cp "$state/assets/$tag/$pat" "$out/"; else cp "$state/assets/$tag"/* "$out/"; fi
         # 置いた後に公開リリースの下書きが差し替わる配布元
-        if [[ -n "${LABEL_FAKE_SWAP_PLACED:-}" && "$tag" == v* && -z "$pat" ]]; then for a in "$out"/*.zip; do printf x >>"$a"; done; fi
+        if [[ "${LABEL_FAKE_SWAP_PLACED:-}" == content && "$tag" == v* && -z "$pat" ]]; then for a in "$out"/*.zip; do printf x >>"$a"; done; fi
+        if [[ "${LABEL_FAKE_SWAP_PLACED:-}" == extra && "$tag" == v* && -z "$pat" ]]; then printf x >"$out/extra.exe"; fi
         # 判定（1 回目）の後に下書きが差し替わる配布元
         if [[ -n "${LABEL_FAKE_SWAP_SECOND_DOWNLOAD:-}" && "$tag" == build-* && "$(grep -c "^release download $tag" "$LABEL_FAKE_CALLS")" -ge 2 ]]; then
           for a in "$out"/*.zip; do printf x >>"$a"; done
@@ -906,6 +907,8 @@ EOF
   }
 
   local c5 c3 c7 c6
+  # 番号の付かない、番号より前の commit（番号の順の場面が使う）
+  git -C "$d" commit -q --allow-empty -m 'before numbers'
   c3=$(mknum 0.2.3); c5=$(mknum 0.2.5); c6=$(mknum 0.2.6); c7=$(mknum 0.2.7)
 
   # 署名していない APK の実物（aapt2 で作る最小の APK。識別子は dev.ashiato.collector）と、使い捨ての正式な鍵
@@ -1125,19 +1128,34 @@ EOF
 
   echo "== Scenario: 公開リリースの下書きに置いてある署名ファイルが通らなければ、公開しない"
   reset_world; mkdraft 0.2.5 "$c5"; mkrelease 0.2.5 "" 0; cp "$state/assets/build-0.2.5/ashiato-server-0.2.5-build-linux-x86_64.tar.gz" "$state/assets/v0.2.5/"
-  local placed_sig; placed_sig="$(label_signature_name 0.2.5)"; printf 'garbage\n' >"$state/assets/v0.2.5/$placed_sig"
+  local placed_sig stranger; placed_sig="$(label_signature_name 0.2.5)"; printf 'garbage\n' >"$state/assets/v0.2.5/$placed_sig"
   jq --arg n "$placed_sig" '.assets += [{name: $n}]' "$state/rel/v0.2.5.json" >"$state/r.new" && mv "$state/r.new" "$state/rel/v0.2.5.json"
   : >"$pushes"; : >"$calls"
   if out=$(run_apply beta 0.2.5); then echo "$out"; return 1; fi
   grep -q '番号 0.2.5 の物として通らない' <<<"$out" || { echo "$out"; return 1; }
   no_remote_writes || return 1
+  # 番号と commit の行は正しく、知らない鍵で署名した物。次に、正しい鍵で別の番号に署名した物
+  stranger="$("$ROOT/tools/release/label-key.sh" test "$work/stranger-key")"
+  for case_name in stranger number; do
+    if [[ "$case_name" == stranger ]]; then f="$stranger"; n=0.2.5; else f="$label_private"; n=0.2.4; fi
+    f="$(cd "$work" && "$ROOT/tools/release/label-key.sh" sign "$f" "$n" "$c5" "$state/assets/build-0.2.5/ashiato-server-0.2.5-build-windows-x86_64.zip" "$state/assets/build-0.2.5/ashiato-collector-windows-0.2.5-build-x86_64.zip")" || return 1
+    mv "$f" "$state/assets/v0.2.5/$placed_sig"
+    : >"$pushes"; : >"$calls"
+    if out=$(run_apply beta 0.2.5); then echo "$case_name: $out"; return 1; fi
+    grep -q '番号 0.2.5 の物として通らない' <<<"$out" || { echo "$case_name: $out"; return 1; }
+    no_remote_writes || return 1
+  done
 
   echo "== Scenario: 置いた後に公開リリースの下書きの中身が変われば、公開しない"
   reset_world; mkdraft 0.2.5 "$c5"; : >"$calls"
-  if out=$(LABEL_FAKE_SWAP_PLACED=1 run_apply beta 0.2.5); then echo "$out"; return 1; fi
-  grep -q '照らした物と違う。公開しない' <<<"$out" || { echo "$out"; return 1; }
-  ! grep -q -- '--draft=false' "$calls" && [[ "$(rel_field 0.2.5 .isDraft)" == true ]] || return 1
-  git -C "$d" push -q origin :refs/tags/v0.2.5; git -C "$d" tag -d v0.2.5 >/dev/null
+  for case_name in content extra; do
+    reset_world; mkdraft 0.2.5 "$c5"; : >"$calls"
+    if out=$(LABEL_FAKE_SWAP_PLACED="$case_name" run_apply beta 0.2.5); then echo "$out"; return 1; fi
+    if [[ "$case_name" == content ]]; then f='照らした物と違う。公開しない'; else f='決めた物と違う。公開しない'; fi
+    grep -q "$f" <<<"$out" || { echo "$out"; return 1; }
+    ! grep -q -- '--draft=false' "$calls" && [[ "$(rel_field 0.2.5 .isDraft)" == true ]] || return 1
+    git -C "$d" push -q origin :refs/tags/v0.2.5; git -C "$d" tag -d v0.2.5 >/dev/null
+  done
 
   echo "== Scenario: 照合番号のファイルが無い・空・形が違う・別の番号なら、署名も公開もしない"
   for case_name in missing empty bad other; do
@@ -1167,12 +1185,14 @@ EOF
   git -C "$d" tag -d build-0.2.8 >/dev/null; git -C "$d" push -q origin :refs/tags/build-0.2.8
 
   echo "== Scenario: 番号の順と main の commit の順が合わない番号にはラベルを付けない"
-  git -C "$d" tag build-9.9.9 "$c3"; git -C "$d" push -q origin refs/tags/build-9.9.9
-  reset_world; mkdraft 9.9.9 "$c3"
+  # 小さい番号の印がどれも同じ commit に無い形にする（0.2.3 の 1 つ前の commit に置く）
+  local before; before=$(git -C "$d" rev-parse "$c3^")
+  git -C "$d" tag build-9.9.9 "$before"; git -C "$d" push -q origin refs/tags/build-9.9.9
+  reset_world; mkdraft 9.9.9 "$before"
   expect_fail '順が合わない' -- plan move beta 9.9.9 || return 1
   no_writes || return 1
   # 間に別の番号の印を置いて、すぐ下の番号とは順が合うようにしても断る
-  git -C "$d" tag build-9.9.8 "$(git -C "$d" rev-parse "$c3^")"; git -C "$d" push -q origin refs/tags/build-9.9.8
+  git -C "$d" tag build-9.9.8 "$(git -C "$d" rev-parse "$before^")"; git -C "$d" push -q origin refs/tags/build-9.9.8
   : >"$pushes"; : >"$calls"
   expect_fail '順が合わない' -- plan move beta 9.9.9 || return 1
   no_writes || return 1
@@ -1470,6 +1490,15 @@ EOF
   reset_world; mkdraft 0.2.9 "$c9"
   if out=$(run_apply beta 0.2.9); then echo "$out"; return 1; fi
   grep -q '形の版が違う' <<<"$out" || { echo "$out"; return 1; }
+  no_remote_writes || return 1
+
+  echo "== 番号の commit の公開鍵の置き場が記号のリンクなら、何も書かずに止まる"
+  printf '1\n' >"$d/tools/release/label-format"; mv "$d/tools/release/label-keys" "$d/tools/release/keys-away"; ln -s keys-away "$d/tools/release/label-keys"
+  git -C "$d" add .; git -C "$d" commit -q -m 'link label keys'; git -C "$d" push -q origin main
+  c9=$(git -C "$d" rev-parse HEAD); git -C "$d" tag build-0.2.10 "$c9"; git -C "$d" push -q origin refs/tags/build-0.2.10
+  reset_world; mkdraft 0.2.10 "$c9"; : >"$pushes"; : >"$calls"
+  if out=$(run_apply beta 0.2.10); then echo "$out"; return 1; fi
+  grep -q '記号のリンク' <<<"$out" || { echo "$out"; return 1; }
   no_remote_writes || return 1
 
   echo "== 判定の台本は、止まっても一時ファイルを残さない"

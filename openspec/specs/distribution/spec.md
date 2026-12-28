@@ -4717,8 +4717,8 @@ THE SYSTEM SHALL 急ぎの直しを、main で直して次の番号へ正式版�
 - **THEN** どちらも 0 でない終了コードで終わり、署名の手順は呼ばれず、配布元へ書く要求は出ない
 
 #### Scenario: main の祖先でも、main に直に並ばない commit の番号にはラベルを付けない
-- **GIVEN** main に merge した枝の途中の commit を指す Git タグ `build-0.2.2` を持つ使い捨ての木
-- **WHEN** ラベル `beta` を番号 `0.2.2` へ動かす判定を走らせる
+- **GIVEN** main に merge した枝の途中の commit を指す Git タグ `build-0.2.8` を持つ使い捨ての木
+- **WHEN** ラベル `beta` を番号 `0.2.8` へ動かす判定を走らせる
 - **THEN** 判定は 0 でない終了コードで終わり、main に直に並ぶ commit でないことが示される
 
 #### Scenario: 下書きに配布物が欠けた番号にはラベルを付けない
