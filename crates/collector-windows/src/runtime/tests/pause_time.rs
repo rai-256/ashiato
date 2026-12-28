@@ -690,6 +690,58 @@ fn pause_history_reads_again_when_an_earlier_pause_turns_out_shorter() {
     }
 }
 
+/// 前の停止の早い再開を知って、読み直しが済む前に起動し直しても、長い停止の間に読み直す。
+// Scenario: 長く止めている間に、前の停止の早めの再開が分かったら、消える前に拾う
+#[test]
+fn pause_history_remembers_the_reread_across_a_restart() {
+    let (cfg, _tmp) = cfg();
+    let server = PauseServer::default();
+    let reference = FixedReference::new(t(0));
+    let visit = |id: i64, sec: i64| {
+        let mut v = read_visit(id, "a");
+        v.at = t(sec);
+        v
+    };
+    let reader = FakeReader::new(vec![visit(1, 0)]);
+    let mut src = FakeSource::new("editor");
+    let start = |src: &FakeSource, at: i64| {
+        let engine = Engine::new(Exclusions::default());
+        let made = runtime(&cfg, engine, &server, &reference).with_history(reader.clone());
+        let mut rt = HistoryRuntime(made);
+        rt.start_at(src, t(at), t(at));
+        rt
+    };
+    let mut rt = start(&src, 100);
+    tick_until_read(&mut rt, &mut src, &reader, 100);
+    *reader.visits.lock().unwrap() = vec![visit(1, 0), visit(2, 7000)];
+    let long = (10_000, 10_000 + 91 * 86_400);
+    let mut run = |rt: &mut HistoryRuntime<'_>, from: i64| {
+        for sec in (from..from + 900).step_by(100) {
+            rt.tick_at(&mut src, t(sec), t(sec));
+            tick_until_history_idle(rt, &mut src, sec);
+        }
+        rt.send_at(t(from + 900));
+        server.stored_visits.borrow().clone()
+    };
+    *server.spans.borrow_mut() = vec![(5000, 9000), long];
+    rt.send_at(t(10_000));
+    assert_eq!(run(&mut rt, 10_000), [1]);
+    *server.spans.borrow_mut() = vec![(5000, 6000), long];
+    *reader.profile.lock().unwrap() = ProfileState::Unreadable;
+    rt.send_at(t(20_000));
+    assert_eq!(run(&mut rt, 20_000), [1]);
+    drop(rt);
+    *reader.profile.lock().unwrap() = ProfileState::Readable;
+    let mut rt = start(&FakeSource::new("editor"), 30_000);
+    assert_eq!(run(&mut rt, 30_000), [1, 2]);
+    drop(rt);
+    // 読めたら忘れる
+    let reads = reader.reads();
+    let mut rt = start(&FakeSource::new("editor"), 40_000);
+    run(&mut rt, 40_000);
+    assert_eq!(reader.reads(), reads);
+}
+
 /// 入らなかった訪問を控えられない間は、未送信から取り除かない。
 #[test]
 fn pause_history_keeps_the_record_until_it_is_noted() {

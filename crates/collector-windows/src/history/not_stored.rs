@@ -31,6 +31,10 @@ struct Stored {
     /// 控えを読めなかったことがあれば、その後に全部を送り直したプロファイル。どの訪問が入らなかったか分からないので、
     /// ここに無いプロファイルは次に読めた時に 1 回だけ全部を送る（S-01 が同じ 1 件に畳む）
     lost: Option<BTreeSet<String>>,
+    /// 止めていない事になって読み直す時間の、いちばん早い時刻。読み切れたら消す。止める時間の答えは先に置き場へ
+    /// 書かれるので、ここに残さないと、読み直す前に起動し直した時に手がかりが無くなる
+    #[serde(default)]
+    owed: Option<DateTime<Utc>>,
 }
 
 /// 取得に渡す写し。
@@ -86,6 +90,22 @@ impl NotStored {
             self.stored.visits.insert(id, Entry { at, asked: false });
         }
         self.save()
+    }
+
+    pub fn owed(&self) -> Option<DateTime<Utc>> {
+        self.stored.owed
+    }
+
+    /// `from` からの読み直しを覚える。書けなくても、このプロセスの間は覚えている。
+    pub fn owe(&mut self, from: DateTime<Utc>) {
+        self.stored.owed = Some(self.stored.owed.map_or(from, |at| at.min(from)));
+        self.save().ok();
+    }
+
+    /// 覚えていた読み直しが済んだ。
+    pub fn settled(&mut self) {
+        self.stored.owed = None;
+        self.save().ok();
     }
 
     /// 積み直した訪問を外す。書けなければ、次の起動の後にもう一度送るだけ（S-01 が同じ 1 件に畳む）。

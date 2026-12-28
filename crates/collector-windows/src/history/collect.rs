@@ -295,9 +295,7 @@ pub struct HistoryCollector {
     not_stored: NotStored,
     /// 止め始めの読みを試した回数と、その停止の始まり
     last_read: Option<(DateTime<Utc>, u32)>,
-    /// 止めていない事になって読み直す時間の、いちばん早い時刻。読み切れたら消す
-    owed: Option<DateTime<Utc>>,
-    /// いまの取得が受け持つ `owed`（取得の間に増えた分と分ける）
+    /// いまの取得が受け持つ読み直し（[`NotStored::owed`]）。取得の間に増えたら空にして、次の取得に回す
     reading: Option<DateTime<Utc>>,
 }
 
@@ -388,10 +386,10 @@ impl HistoryCollector {
             sent_version_unreadable: false,
             pending_vanished: PendingVanished::new(),
             pauses: Vec::new(),
-            reread: false,
+            // 読み直す前に終わっていたら、続きから
+            reread: not_stored.owed().is_some(),
             not_stored,
             last_read: None,
-            owed: None,
             reading: None,
         }
     }
@@ -405,7 +403,8 @@ impl HistoryCollector {
     /// 24 時間の契機を待たずに、`from` からの訪問を拾い直す。
     pub fn request_reread(&mut self, from: DateTime<Utc>) {
         self.reread = true;
-        self.owed = Some(self.owed.map_or(from, |at| at.min(from)));
+        self.not_stored.owe(from);
+        self.reading = None;
         // 長い停止の間に分かった分は、止め始めの読みが済んでいても、もう一度読む
         self.last_read = None;
     }
@@ -426,7 +425,7 @@ impl HistoryCollector {
         let last = self.schedule.last_success().unwrap_or(pause.start_at);
         let unread =
             (last < pause.start_at || self.schedule.last_success().is_none()).then_some(last);
-        let from = unread.into_iter().chain(self.owed).min();
+        let from = unread.into_iter().chain(self.not_stored.owed()).min();
         let wants =
             from.is_some_and(|from| pause.end_at - from >= LONG_PAUSE) && tries < LAST_READ_TRIES;
         self.reread |= wants && tries == 0;
@@ -623,7 +622,7 @@ impl HistoryCollector {
         }
         if self.due(wall) {
             self.reread = false;
-            self.reading = self.owed.take();
+            self.reading = self.not_stored.owed();
             let resting = self.pauses.iter().any(|s| s.contains(wall));
             if let (true, Some((_, tries))) = (resting, &mut self.last_read) {
                 *tries += 1;
@@ -658,12 +657,11 @@ impl HistoryCollector {
         match (&result, read_at) {
             (Ok(_), Some(at)) => {
                 self.schedule.succeeded(at);
-                self.reading = None;
+                if self.reading.take().is_some() {
+                    self.not_stored.settled();
+                }
             }
-            _ => {
-                self.schedule.failed(wall);
-                self.owed = self.owed.into_iter().chain(self.reading.take()).min();
-            }
+            _ => self.schedule.failed(wall),
         }
         self.remember_queued(queued);
         self.report = Some(FetchReport {
