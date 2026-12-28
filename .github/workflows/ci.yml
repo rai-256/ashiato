@@ -481,10 +481,64 @@ jobs:
   # 実機を繋いだときも `./gradlew :app:connectedDebugAndroidTest` で同じものが走る。
   # `-Pashiato.baseUrl` は平文 HTTP を 127.0.0.1（端末の中のテスト用サーバ）へ許すためだけ。
   android-instrumented:
+    name: android-instrumented (${{ matrix.group }})
     needs: changes
     if: needs.changes.outputs.android == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 240
+    # 3 つのエミュレータで同時に走らせる（1 台で順に走らせると 97〜135 分。2026-12-28 の 9 回）。
+    # **計測テストを足したときは、何もしなくても rest に入る**（rest は notClass で「ほかの組の物以外の全部」を指す）。
+    # どの組にも入らない・走らない試験は、次の job（android-tests-ran）が落とす。
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # 未送信を 1.9 GB と 90 日ぶん置く 1 クラス。最も重い（37〜64 分）
+          - group: retention
+            script: |
+              ../tools/android-media-fixtures.sh
+              ./gradlew :app:connectedDebugAndroidTest -Pashiato.baseUrl=http://127.0.0.1:18787 -Pandroid.testInstrumentationRunnerArguments.class=dev.ashiato.collector.RetentionInstrumentedTest
+              ../tools/android-tests-ran.py keep 1
+          # ほかの全部。最後に、走るはずの試験の一覧を runner に数えさせる（-e log true は走らせずに名前だけ出す）
+          - group: rest
+            script: |
+              ../tools/android-media-fixtures.sh
+              ./gradlew :app:connectedDebugAndroidTest -Pashiato.baseUrl=http://127.0.0.1:18787 -Pandroid.testInstrumentationRunnerArguments.notAnnotation=dev.ashiato.collector.NeedsPristinePermissions -Pandroid.testInstrumentationRunnerArguments.notClass=dev.ashiato.collector.RetentionInstrumentedTest,dev.ashiato.collector.St56BackupTest,dev.ashiato.collector.UsageVolumeInstrumentedTest,dev.ashiato.collector.Ch46VolumeInstrumentedTest,dev.ashiato.collector.St58PackageReplacedInstrumentedTest
+              ../tools/android-tests-ran.py keep 1
+              ./gradlew :app:installDebug :app:installDebugAndroidTest
+              adb shell bmgr enable true
+              adb shell bmgr enabled | grep -qx 'Backup Manager currently enabled'
+              adb shell am instrument -w -r -e class dev.ashiato.collector.St56BackupTest#prepareBackup dev.ashiato.collector.test/androidx.test.runner.AndroidJUnitRunner | tr -d '\r' | tee /dev/stderr | tee "$RUNNER_TEMP/android-tests/st56-prepareBackup.txt" | grep '^OK (1 test)' >/dev/null || { echo "error: St56BackupTest のバックアップ準備が通らない" >&2; exit 1; }
+              ../tools/android-backup-roundtrip.sh
+              adb shell am instrument -w -r -e class dev.ashiato.collector.St56BackupTest#verifyRestored dev.ashiato.collector.test/androidx.test.runner.AndroidJUnitRunner | tr -d '\r' | tee /dev/stderr | tee "$RUNNER_TEMP/android-tests/st56-verifyRestored.txt" | grep '^OK (1 test)' >/dev/null || { echo "error: St56BackupTest の復元の確かめが通らない" >&2; exit 1; }
+              adb shell am force-stop dev.ashiato.collector
+              adb shell pm reset-permissions
+              ./gradlew :app:connectedDebugAndroidTest -Pashiato.baseUrl=http://127.0.0.1:18787 -Pandroid.testInstrumentationRunnerArguments.annotation=dev.ashiato.collector.NeedsPristinePermissions -Pandroid.testInstrumentationRunnerArguments.notClass=dev.ashiato.collector.MediaPremisesInstrumentedTest,dev.ashiato.collector.HealthPermissionGrantInstrumentedTest,dev.ashiato.collector.HealthPermissionHistoryDeniedInstrumentedTest,dev.ashiato.collector.HealthPermissionDeniedInstrumentedTest
+              ../tools/android-tests-ran.py keep 2
+              adb shell am force-stop dev.ashiato.collector
+              adb shell pm reset-permissions
+              ./gradlew :app:connectedDebugAndroidTest -Pashiato.baseUrl=http://127.0.0.1:18787 -Pandroid.testInstrumentationRunnerArguments.class=dev.ashiato.collector.MediaPremisesInstrumentedTest
+              ../tools/android-tests-ran.py keep 3
+              adb shell am force-stop dev.ashiato.collector
+              adb shell pm reset-permissions
+              ./gradlew :app:connectedDebugAndroidTest -Pashiato.baseUrl=http://127.0.0.1:18787 -Pandroid.testInstrumentationRunnerArguments.class=dev.ashiato.collector.HealthPermissionGrantInstrumentedTest
+              ../tools/android-tests-ran.py keep 4
+              adb shell am force-stop dev.ashiato.collector
+              adb shell pm reset-permissions
+              ./gradlew :app:connectedDebugAndroidTest -Pashiato.baseUrl=http://127.0.0.1:18787 -Pandroid.testInstrumentationRunnerArguments.class=dev.ashiato.collector.HealthPermissionHistoryDeniedInstrumentedTest
+              ../tools/android-tests-ran.py keep 5
+              adb shell am force-stop dev.ashiato.collector
+              adb shell pm reset-permissions
+              ./gradlew :app:connectedDebugAndroidTest -Pashiato.baseUrl=http://127.0.0.1:18787 -Pandroid.testInstrumentationRunnerArguments.class=dev.ashiato.collector.HealthPermissionDeniedInstrumentedTest
+              ../tools/android-tests-ran.py keep 6
+              bash -o pipefail -c '../tools/android-st58-replace.sh | tee "$RUNNER_TEMP/android-tests/st58.txt"'
+              bash -o pipefail -c 'adb shell am instrument -w -r -e log true dev.ashiato.collector.test/androidx.test.runner.AndroidJUnitRunner | tr -d "\r" >"$RUNNER_TEMP/android-tests/all.txt"'
+          # ST64: 入れ直しの予行（約 37 分。計測テストでない）
+          - group: reinstall
+            script: |
+              bash -o pipefail -c '../tools/android-st64-reinstall.sh | tee "$RUNNER_TEMP/android-tests/st64.txt"'
+              adb shell am force-stop dev.ashiato.collector
+              adb shell pm reset-permissions
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with: { persist-credentials: false }
@@ -501,10 +555,15 @@ jobs:
           sudo udevadm trigger --name-match=kvm
       # ST64: 入れ直しの予行（tools/android-st64-reinstall.sh）が、手元のサーバと同じ job の DB（compose）で last-received を走らせる。
       # 合言葉は job の中で乱数から作る（design D19）。端末の 127.0.0.1:18787 へは台本が adb reverse で BIND を繋ぐ
-      - run: ./tools/ci-db-env.sh
-      - run: docker compose up -d --wait db
-      - run: ./tools/db-roles.sh
-      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
+      - if: matrix.group == 'reinstall'
+        run: ./tools/ci-db-env.sh
+      - if: matrix.group == 'reinstall'
+        run: docker compose up -d --wait db
+      - if: matrix.group == 'reinstall'
+        run: ./tools/db-roles.sh
+      - if: matrix.group == 'reinstall'
+        uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
+      - run: mkdir "$RUNNER_TEMP/android-tests"
       - uses: reactivecircus/android-emulator-runner@c9c93e6ba9c4194322e114c40970d5983d9a07cc # v2.38.0
         env:
           BIND: 127.0.0.1:28787
@@ -529,34 +588,29 @@ jobs:
           # ST11: 本物の Health Connect の権限の画面を押す 3 クラスは**始まりの状態ごとに 1 段**（断る本は 1 段に 1 つまで・断る段は最後。premises P6）。
           # UsageVolumeInstrumentedTest は usage access とイベント生成を準備する tools/usage-volume.sh だけで走らせる。
           # ST09: 写真と動画は**別のアプリが入れたもの**として入れる（位置を伏せるのは他のアプリの項目だけ。tools/android-media-fixtures.sh）
-          script: |
-            ../tools/android-media-fixtures.sh
-            ./gradlew :app:connectedDebugAndroidTest -Pashiato.baseUrl=http://127.0.0.1:18787 -Pandroid.testInstrumentationRunnerArguments.notAnnotation=dev.ashiato.collector.NeedsPristinePermissions -Pandroid.testInstrumentationRunnerArguments.notClass=dev.ashiato.collector.St56BackupTest,dev.ashiato.collector.UsageVolumeInstrumentedTest,dev.ashiato.collector.Ch46VolumeInstrumentedTest,dev.ashiato.collector.St58PackageReplacedInstrumentedTest
-            ./gradlew :app:installDebug :app:installDebugAndroidTest
-            adb shell bmgr enable true
-            adb shell bmgr enabled | grep -qx 'Backup Manager currently enabled'
-            adb shell am instrument -w -r -e class dev.ashiato.collector.St56BackupTest#prepareBackup dev.ashiato.collector.test/androidx.test.runner.AndroidJUnitRunner | tr -d '\r' | tee /dev/stderr | grep '^OK (1 test)' >/dev/null || { echo "error: St56BackupTest のバックアップ準備が通らない" >&2; exit 1; }
-            ../tools/android-backup-roundtrip.sh
-            adb shell am instrument -w -r -e class dev.ashiato.collector.St56BackupTest#verifyRestored dev.ashiato.collector.test/androidx.test.runner.AndroidJUnitRunner | tr -d '\r' | tee /dev/stderr | grep '^OK (1 test)' >/dev/null || { echo "error: St56BackupTest の復元の確かめが通らない" >&2; exit 1; }
-            adb shell am force-stop dev.ashiato.collector
-            adb shell pm reset-permissions
-            ./gradlew :app:connectedDebugAndroidTest -Pashiato.baseUrl=http://127.0.0.1:18787 -Pandroid.testInstrumentationRunnerArguments.annotation=dev.ashiato.collector.NeedsPristinePermissions -Pandroid.testInstrumentationRunnerArguments.notClass=dev.ashiato.collector.MediaPremisesInstrumentedTest,dev.ashiato.collector.HealthPermissionGrantInstrumentedTest,dev.ashiato.collector.HealthPermissionHistoryDeniedInstrumentedTest,dev.ashiato.collector.HealthPermissionDeniedInstrumentedTest
-            adb shell am force-stop dev.ashiato.collector
-            adb shell pm reset-permissions
-            ./gradlew :app:connectedDebugAndroidTest -Pashiato.baseUrl=http://127.0.0.1:18787 -Pandroid.testInstrumentationRunnerArguments.class=dev.ashiato.collector.MediaPremisesInstrumentedTest
-            adb shell am force-stop dev.ashiato.collector
-            adb shell pm reset-permissions
-            ./gradlew :app:connectedDebugAndroidTest -Pashiato.baseUrl=http://127.0.0.1:18787 -Pandroid.testInstrumentationRunnerArguments.class=dev.ashiato.collector.HealthPermissionGrantInstrumentedTest
-            adb shell am force-stop dev.ashiato.collector
-            adb shell pm reset-permissions
-            ./gradlew :app:connectedDebugAndroidTest -Pashiato.baseUrl=http://127.0.0.1:18787 -Pandroid.testInstrumentationRunnerArguments.class=dev.ashiato.collector.HealthPermissionHistoryDeniedInstrumentedTest
-            adb shell am force-stop dev.ashiato.collector
-            adb shell pm reset-permissions
-            ./gradlew :app:connectedDebugAndroidTest -Pashiato.baseUrl=http://127.0.0.1:18787 -Pandroid.testInstrumentationRunnerArguments.class=dev.ashiato.collector.HealthPermissionDeniedInstrumentedTest
-            ../tools/android-st58-replace.sh
-            ../tools/android-st64-reinstall.sh
-            adb shell am force-stop dev.ashiato.collector
-            adb shell pm reset-permissions
+          script: ${{ matrix.script }}
+      # 落ちた段の結果も残す（1 本ごとの時間と、どれが落ちたかを後から読む）
+      - if: failure()
+        run: tools/android-tests-ran.py keep failed
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with: { name: "android-tests-${{ matrix.group }}", path: "${{ runner.temp }}/android-tests", overwrite: true, retention-days: 30 }
+
+  # 分けた組を合わせて、走るはずの計測テストが 1 本残らず走って通ったかを見る。1 本ごとの時間は job の summary に出る。
+  # `!cancelled()` を外さない —— 外すと、上の job が飛ばされたときにこの job も飛ばされ、required は「飛ばした＝通った」と数える
+  android-tests-ran:
+    needs: [changes, android-instrumented]
+    if: ${{ !cancelled() && needs.changes.outputs.android == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with: { persist-credentials: false }
+      - run: tools/android-tests-ran.py --self-test
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with: { pattern: "android-tests-*", path: "${{ runner.temp }}/android-tests" }
+      - run: tools/android-tests-ran.py check "$RUNNER_TEMP/android-tests" | tee -a "$GITHUB_STEP_SUMMARY"
+        shell: bash
 
   smoke:
     needs: changes
@@ -1150,7 +1204,7 @@ jobs:
   # always() が無いと、前の job が落ちたときにこの job も飛ばされ、GitHub は「飛ばした＝通った」と数える
   required:
     if: always()
-    needs: [changes, vulns, rust, collector-windows, build-stamp, collector-windows-runtime, web, e2e, android, android-instrumented, smoke, package-linux, package-windows, owner-migration-windows, install-windows, install-windows-update-apply, package-artifacts, chain]
+    needs: [changes, vulns, rust, collector-windows, build-stamp, collector-windows-runtime, web, e2e, android, android-instrumented, android-tests-ran, smoke, package-linux, package-windows, owner-migration-windows, install-windows, install-windows-update-apply, package-artifacts, chain]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
