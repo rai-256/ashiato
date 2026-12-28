@@ -834,8 +834,8 @@ def check(value):
     assert ignored_count == 1
     assert sum(('--ignored' in block or '--include-ignored' in block) and 'tls_' in block for block in blocks) == 1
     assert sum(len(re.findall(r'(?m)^.*soak-install\.sh\s+(?!-)', block)) for block in blocks) == 1
-    # 塞ぐ手順は、インストールの試験を走らせる 2 つの job に 1 つずつ
-    assert sum('--block-outbound' in block for block in blocks) == 2
+    # 塞ぐ手順は、インストールの試験を走らせる 3 つの job に 1 つずつ
+    assert sum('--block-outbound' in block for block in blocks) == 3
     assert sum('ashiato-update-check-ci-outbound' in block and ('delete rule' in block or 'Remove-NetFirewallRule' in block) for block in blocks) == 0
     for script in ('install-check.sh', 'update-check-install.sh', 'update-apply-install.sh', 'soak-install.sh'):
         assert f'{script} --list' in commands
@@ -849,7 +849,10 @@ def check(value):
     # 塞ぎを外す置く段は install-windows のほかの試験の段の全部より後にだけある
     main = '\n'.join(run_blocks(job(value, 'install-windows')))
     apply = '\n'.join(run_blocks(job(value, 'install-windows-update-apply')))
-    assert main.count('--block-outbound') == 1 and apply.count('--block-outbound') == 1
+    restore = '\n'.join(run_blocks(job(value, 'install-windows-restore')))
+    assert main.count('--block-outbound') == 1 and apply.count('--block-outbound') == 1 and restore.count('--block-outbound') == 1
+    assert restore.index('update-check-install.sh --block-outbound') < restore.index('restore-install.sh package/package-windows-test-new/')
+    assert 'restore-install.sh --list' in restore and 'diff ' in restore and 'soak-install.sh' not in restore
     stages = ('label-guard-install.sh \\', 'install-check.sh package/', 'update-check-install.sh package/', 'backup-install.sh package/')
     for stage in stages:
         assert main.index('update-check-install.sh --block-outbound') < main.index(stage) <= main.rindex(stage) < main.index('soak-install.sh package/')
@@ -872,7 +875,7 @@ all_commands = '\n'.join(all_blocks)
 assert sum(block.count('--ignored') + block.count('--include-ignored') for block in all_blocks) == 1
 assert sum(('--ignored' in block or '--include-ignored' in block) and 'tls_' in block for block in all_blocks) == 1
 assert sum(len(re.findall(r'(?m)^.*soak-install\.sh\s+(?!-)', block)) for block in all_blocks) == 1
-assert sum('--block-outbound' in block for block in all_blocks) == 2
+assert sum('--block-outbound' in block for block in all_blocks) == 3
 assert sum('ashiato-update-check-ci-outbound' in block and ('delete rule' in block or 'Remove-NetFirewallRule' in block) for block in all_blocks) == 0
 assert text.count('soak-install.sh package/') == 1
 def must_fail(old, new, name=None):
@@ -888,8 +891,10 @@ def must_fail(old, new, name=None):
 must_fail('soak-install.sh package/', 'soak-install.sh broken/')
 must_fail('soak-install.sh package/package-windows-release/ashiato-server-', 'soak-install.sh package/package-windows-test-new/ashiato-server-')
 must_fail('ashiato-server-*.zip package/package-windows-test-new/ashiato-collector-windows-', 'ashiato-server-*.zip package/package-windows-release/ashiato-collector-windows-')
-for name in ('install-windows', 'install-windows-update-apply'):
+for name in ('install-windows', 'install-windows-update-apply', 'install-windows-restore'):
     must_fail('update-check-install.sh --block-outbound', 'update-check-install.sh --no-block-outbound', name)
+must_fail('restore-install.sh package/', 'true package/', 'install-windows-restore')
+must_fail('diff ', 'true ', 'install-windows-restore')
 # 更新の適用の試験の突き合わせ・時間の上限・試験そのものを消した写し
 must_fail('test ! -s', 'true', 'install-windows-update-apply')
 must_fail('backup-install.sh --leave-offsite-key', 'true', 'install-windows-update-apply')

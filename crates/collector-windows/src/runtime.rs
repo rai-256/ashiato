@@ -2260,6 +2260,9 @@ mod tests {
         fn show_backup(&self, xml: &str, _: bool) -> anyhow::Result<()> {
             self.push("server-alert", xml)
         }
+        fn update_backup(&self, xml: &str) -> anyhow::Result<()> {
+            self.push("server-alert", xml)
+        }
         fn dismiss_backup(&self) -> anyhow::Result<()> {
             Ok(())
         }
@@ -4446,6 +4449,7 @@ mod tests {
                     kind: "backup_stale".into(),
                     since: t(0),
                     last_success_at: None,
+                    trial_standing: None,
                 },
             ])
         }
@@ -4464,6 +4468,9 @@ mod tests {
             if self.fail {
                 anyhow::bail!("toast unavailable");
             }
+            Ok(())
+        }
+        fn update_backup(&self, _: &str) -> anyhow::Result<()> {
             Ok(())
         }
         fn dismiss_backup(&self) -> anyhow::Result<()> {

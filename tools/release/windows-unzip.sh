@@ -157,7 +157,7 @@ self_test() (
 import pathlib, sys, yaml
 root = pathlib.Path(sys.argv[1])
 targets = {
-    "ci.yml": ("package-windows", "install-windows", "install-windows-update-apply"),
+    "ci.yml": ("package-windows", "install-windows", "install-windows-update-apply", "install-windows-restore"),
     "number.yml": ("build-windows",),
     "nightly.yml": ("package-windows",),
 }

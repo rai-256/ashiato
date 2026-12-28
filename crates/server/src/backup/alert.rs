@@ -40,8 +40,6 @@ pub enum BackupAlertKind {
     OffsiteOff,
     OffsiteOffLong,
     OffsiteNoSource,
-    /// 戻せるかを試す時期（異常ではないが、同じ道で知らせる。#610）。
-    RestoreTrialDue,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

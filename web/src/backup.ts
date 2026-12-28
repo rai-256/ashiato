@@ -52,6 +52,8 @@ export type RestoreTrialStatus = {
   running_since: string | null;
   last_success: { at: string; copy_taken_at: string; records: number } | null;
   last_failure: { at: string; reason: string; needed_bytes: number | null; free_bytes: number | null } | null;
+  /** まだ戻せていない訳。前の版のサーバは返さない。 */
+  standing?: string | null;
 };
 
 export type SaveKind = "local" | "offsite";

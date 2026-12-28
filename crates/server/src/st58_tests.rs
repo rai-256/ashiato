@@ -429,6 +429,22 @@ fn st58_status_backup_pg_dump_failure_leaves_no_dump() {
     assert!(!cfg.dir.join("pre-migrate-failed.dump.part").exists());
 }
 
+// 道具を起動できない時（実行の権限が無い・書き込み中など）も、書きかけの空のファイルを残さない。
+// Scenario: 退避に失敗したら移行を当てない
+#[cfg(unix)]
+#[test]
+fn st58_status_backup_pg_dump_that_cannot_start_leaves_no_dump() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let pg_dump = st58_fake_pg_dump(tmp.path(), "exit 0");
+    std::fs::set_permissions(&pg_dump, std::fs::Permissions::from_mode(0o644)).unwrap();
+    let cfg = st58_backup_config(tmp.path(), pg_dump);
+    let error =
+        backup_before_migrate("postgres://owner@127.0.0.1/db", &cfg, "unstarted").unwrap_err();
+    assert!(format!("{error:#}").contains("起動できない"), "{error:#}");
+    assert_eq!(std::fs::read_dir(&cfg.dir).unwrap().count(), 0);
+}
+
 // Scenario: 退避に失敗したら移行を当てない
 #[cfg(unix)]
 #[test]

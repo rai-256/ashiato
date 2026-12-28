@@ -14,6 +14,13 @@ buildscript {
     configurations.classpath {
         resolutionStrategy.activateDependencyLocking()
     }
+    // Android の Gradle プラグインが連れてくる版に勧告 GHSA-cggx-vw4r-j93f がある（1.85 で直った）。
+    // プラグインが 1.85 以上を連れてくるようになったら消す。app/build.gradle.kts にも同じ下限がある
+    dependencies {
+        constraints {
+            listOf("bcprov", "bcpkix", "bcutil").forEach { classpath("org.bouncycastle:$it-jdk18on:1.87") }
+        }
+    }
 }
 
 dependencyLocking {
