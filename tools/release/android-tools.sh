@@ -19,6 +19,16 @@ android_tool() {
   printf '%s\n' "$found"
 }
 
+# 正式な証明書の SHA-256（照合番号）を、リポジトリに置いたファイル $1 から読む。小文字 16 進 64 桁の 1 行だけを許し、
+# 無い・空・形が違うときは何も出さずに 1 で返る（呼び手は署名も検査も通さない）。環境変数や GitHub の変数では替えられない
+official_cert_sha256() {
+  local value
+  [[ -f "$1" ]] || return 1
+  value="$(cat "$1")" || return 1
+  [[ "$value" =~ ^[0-9a-f]{64}$ ]] || return 1
+  printf '%s\n' "$value"
+}
+
 # `apksigner verify --print-certs` の出力（標準入力）から、最初の署名者の証明書の SHA-256（小文字 64 桁）を取り出す。
 # 出力の署名者名は build-tools の版や SDK 範囲で変わる。署名者名を列挙せず、最初の
 # `certificate SHA-256 digest` 行だけを読む（最初の行が最初の署名者の証明書）。

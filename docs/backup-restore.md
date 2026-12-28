@@ -22,11 +22,13 @@
 
 ### 拠点外の最新の写しを、別の場所へ取り出す
 
-いまの記録には触らず、空のフォルダへ取り出します。別の PC でも、サーバの Windows の zip を開けば同じ道具（`restic\restic.exe` と `pgsql\bin`）が入っています。保管機器の私設網につながっていて、写しがまるごと入る空きが要ります。
+いまの記録には触らず、空のフォルダへ取り出します。**管理者の PowerShell** で行い、使い終わったら取り出したフォルダを消します。別の PC でも、サーバの Windows の zip を開けば同じ道具（`restic\restic.exe` と `pgsql\bin`）が入っています。保管機器の私設網につながっていて、写しがまるごと入る空きが要ります。
 
 ```powershell
 $app = "C:\Program Files\ashiato"          # 別の PC では、zip を開いたフォルダ
 $out = "D:\ashiato-restore"                # 空のフォルダ（いまの状態の置き場の中にしない）
+New-Item -ItemType Directory $out | Out-Null
+icacls $out /inheritance:r /grant:r "*S-1-5-32-544:(OI)(CI)F" "*S-1-5-18:(OI)(CI)F" | Out-Null   # 記録の全部が入るので、先に閉じる
 $env:RESTIC_REST_USERNAME = "ashiato"
 $env:RESTIC_REST_PASSWORD = Read-Host "rest-server のパスワード"
 $repo = "rest:https://保管機器の名前/ashiato/"
@@ -241,7 +243,7 @@ Rename-Item "C:\ProgramData\ashiato\settings\server.json" "server.json.before-re
 
 ## 8. インストーラを走らせ直し、携帯と PC を確かめる
 
-`repair` を走らせなかったときは、同じ版のインストーラを 1 回走らせ直します。本番の様子だけを読む役割（`tools/prod-status.py`）の合言葉も組を取ったときのものに戻っているので、走らせ直して揃えます。`repair` を走らせた場合は揃っています。手順 7 の `repair` とこの走らせ直しは、DB の置き場にインストールした本人の読みを足し直します（インストーラがいつも付ける形です）。
+`repair` を走らせなかったときは、同じ版のインストーラを 1 回走らせ直します。本番の様子だけを読む役割（`tools/prod-status.py`）の合言葉も組を取ったときのものに戻っているので、走らせ直して揃えます。`repair` を走らせた場合は揃っています。
 
 ```powershell
 & "C:\Program Files\ashiato\ashiato-setup.exe" install

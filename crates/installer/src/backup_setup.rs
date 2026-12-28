@@ -147,7 +147,7 @@ pub fn prepare_with(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{commands, db, layout};
+    use crate::{db, layout};
     use serde_json::json;
 
     fn password_of(settings: &serde_json::Value) -> &str {
@@ -384,27 +384,5 @@ mod tests {
         );
         let dev = layout::for_version("0.5.0-dev.20261128");
         assert_eq!(dev.backup_sets_dir, development.backup_sets_dir);
-    }
-
-    // 置き場は状態の置き場の権限を継ぐ（D19）。作る間だけ親に足し、子へは継がせず、終わったら外す
-    #[test]
-    fn st30_setup_sets_directory_acl_adds_only_a_temporary_parent_entry() {
-        let release = layout::Layout::release();
-        let acl = commands::backup_sets_acl_commands(&release, "S-1-5-21-7");
-        let grant = acl.grant.line();
-        // READ_EXECUTE | FILE_ADD_SUBDIRECTORY・GRANT_ACCESS・継がない
-        assert!(grant
-            .contains(r"::Apply('C:\ProgramData\ashiato\backups', 'S-1-5-21-7', 1179821, 1, 0)"));
-        let revoke = acl.revoke.line();
-        assert!(
-            revoke.contains(r"::Apply('C:\ProgramData\ashiato\backups', 'S-1-5-21-7', 0, 4, 0)")
-        );
-        assert_eq!(
-            acl.own.line(),
-            r"takeown /F C:\ProgramData\ashiato\backups\sets /A"
-        );
-        let dev = commands::backup_sets_acl_commands(&layout::Layout::development(), "S-1-5-21-7");
-        assert!(dev.own.line().contains(r"ashiato-dev\backups\sets-dev"));
-        assert!(!dev.grant.line().contains(r"\ProgramData\ashiato\"));
     }
 }

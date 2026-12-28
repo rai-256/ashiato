@@ -1,0 +1,14 @@
+# 配布の台本と CI の設定の変更には、持ち主（本人）の承認を求める。
+# ここに書くだけでは止まらない。main のルールで「Require review from Code Owners」を入れて効く（docs/release.md §3.2）。
+# 製品のコードには広げない。後の行が勝つので、持ち主の無い行は置かない。
+# 抜けは tools/release/check-guards.sh workflows が見る（label.sh の apply が呼ぶ tools/ 直下の台本を、呼び出しから数える）。
+
+# workflow と、このファイル自身
+/.github/ @rai-256
+# 番号の組み立て・署名・検査の台本、PC の公開鍵（label-keys/）、携帯の照合番号（official-cert.sha256）
+/tools/release/ @rai-256
+# ラベルの操作（tools/release/label.sh）が呼ぶ、tools/ 直下の台本
+/tools/check-contract-version.sh @rai-256
+/tools/check-released-migrations.sh @rai-256
+/tools/check-vulns.py @rai-256
+/tools/check-vulns.sh @rai-256

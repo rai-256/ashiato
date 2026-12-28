@@ -9,6 +9,9 @@ pub use filesystem::{
     create_secure_directory_tree, logical_drives, read_directory_security, DriveInfo,
 };
 
+mod tree;
+pub use tree::{close_directory_tree, ClosedTree, Place};
+
 use std::ffi::OsString;
 use std::sync::{Arc, OnceLock};
 use windows_service::service::{ServiceAccess, ServiceControl};

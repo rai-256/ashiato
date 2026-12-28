@@ -4,11 +4,12 @@
 # `crates/collector-windows/src/secret.rs`（review/code.md R32）と、インストーラの窓の口
 # `crates/installer/src/console.rs`（CH14 design D4・D8。deep.md Q5 で窓へ直に `WriteConsoleW` で書くと決めた）と、
 # 拠点外の鍵を資格情報ストアに読み書きする `crates/winsvc/src/credential.rs`（ST31 design D4）と、バックアップの置き場の
-# ドライブの一覧とフォルダの権限を扱う `crates/winsvc/src/filesystem.rs`（CH45 design。`unsafe` は winsvc に閉じ込める）だけ。
+# ドライブの一覧とフォルダの権限を扱う `crates/winsvc/src/filesystem.rs`（CH45 design）と、中身のフォルダを
+# 中のファイルまで閉じる `crates/winsvc/src/tree.rs`（issue #627。`unsafe` は winsvc に閉じ込める）だけ。
 set -euo pipefail
 
 ROOT="${UNSAFE_SCOPE_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
-ALLOWED=(crates/collector-windows/src/secret.rs crates/installer/src/console.rs crates/winsvc/src/credential.rs crates/winsvc/src/filesystem.rs)
+ALLOWED=(crates/collector-windows/src/secret.rs crates/installer/src/console.rs crates/winsvc/src/credential.rs crates/winsvc/src/filesystem.rs crates/winsvc/src/tree.rs)
 
 check() {
     local root="$1" hits toml path excludes=()
