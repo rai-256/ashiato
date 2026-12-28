@@ -20,6 +20,7 @@ restore_scenario_names=(
   '戻した後も、状態の置き場の権限は戻す前の形で、原本と書庫の写しは管理者とサーバだけが開ける'
   '戻した後のサーバは、記録と原本を受け取り、次の組を完全で取る'
   '戻した DB の合言葉が今の設定と違っても、手順の repair で起きる'
+  '入れ替えた後にやめると、戻す前の記録と原本と書庫の写しに帰る'
   '中身のフォルダを管理者とサービスだけに閉じた形でも、手で戻す手順が通り、閉じたままになる'
 )
 restore_doc="$root/docs/backup-restore.md"
@@ -126,7 +127,7 @@ assert_snapshot() { # 取った時点 今 いつ
     [[ -s "$1.$part" ]] || die "$3: 比べる元の $part が空"
     cmp -s "$1.$part" "$2.$part" || die_seen "$3: $part が組を取った時点と違う" "$(diff "$1.$part" "$2.$part" | awk 'NR<=20')"
   done
-  echo "記録: $3: 記録 $(awk '{print $1}' "$2.records") 件・原本 $(wc -l <"$2.media" | tr -d ' ') 件・書庫の写し $(wc -l <"$2.copies" | tr -d ' ') 件が、組を取った時点と一致"
+  echo "記録: $3: 記録 $(awk '{print $1}' "$2.records") 件・原本 $(wc -l <"$2.media" | tr -d ' ') 件・書庫の写し $(wc -l <"$2.copies" | tr -d ' ') 件が、比べる元と一致"
 }
 
 # 画面の「今すぐ」で組を取り、組の名前を SET に置く。$1 = 期待する種類（full|incr|any）
@@ -248,7 +249,7 @@ follow_steps_to_swap() { # 回の名前。手順 1〜5
   local chain script
   chain="$(PYTHON=python bash "$root/tools/backup-restore-files.sh" --chain "$SETS/${CHAIN[-1]}" | tr -d '\r')" || die '依る組を出せない'
   assert_equal "$chain" "$(printf '%s\n' "${CHAIN[@]}")" '手順 1 で出る組の並び'
-  { doc_variables "${CHAIN[@]}"; doc_block 2 powershell 2; doc_block 3 powershell; doc_block 4 powershell; } >"$WORK/doc.txt"
+  { doc_variables "${CHAIN[@]}"; doc_block 2 powershell 2; doc_block 2 powershell 3; doc_block 3 powershell; doc_block 4 powershell; } >"$WORK/doc.txt"
   run_doc_powershell '手順 2〜4' "$WORK/$1-step4.out"
   grep -Fq 'backup successfully verified' "$WORK/$1-step4.out" || die_seen '組み直した DB の確かめの文が無い' "$(tail -n 20 "$WORK/$1-step4.out")"
   script="$(doc_block 5 bash | tr -d '\r' | sed "s#/mnt/c/#C:/#g; s#20261103T170000Z-incr#${CHAIN[-1]}#")"
@@ -332,6 +333,15 @@ check_restore_by_hand() {
   wait_healthz
   follow_steps_to_swap second
   follow_step_start second
+  # 前提: DB は起きていて、今の設定の合言葉だけが断られる
+  local deadline=$((SECONDS + 120))
+  until "$PROGRAM/pgsql/bin/pg_isready.exe" -q -h 127.0.0.1 -p "$DB_PORT"; do
+    [[ "$SECONDS" -lt "$deadline" ]] || die '戻した DB が 120 秒で待ち受けない'
+    sleep 1
+  done
+  ! app_sql 'SELECT 1' >"$WORK/second-auth.out" 2>&1 || die '戻した DB に、今の設定の合言葉で繋げた（repair の試験の前提が無い）'
+  grep -Fq 'password authentication failed' "$WORK/second-auth.out" || grep -Fq 'パスワード認証に失敗' "$WORK/second-auth.out" ||
+    die_seen '繋げない理由が合言葉でない' "$(cat "$WORK/second-auth.out")"
   # repair は画面の合言葉を対話で聞くので、手順 7 の名前の変更だけを取り出して打ち、repair は台本の口で走らせる
   assert_contains "$(doc_block 7 powershell 1)" 'ashiato-setup.exe" repair' '手順 7'
   { doc_variables "${CHAIN[@]}"; doc_block 7 powershell 1 | grep '^Rename-Item'; } >"$WORK/doc.txt"
@@ -354,11 +364,26 @@ check_restore_by_hand() {
   follow_steps_to_swap third
   follow_step_start third
   assert_restored third
+  { doc_variables "${CHAIN[@]}"; doc_block 9 powershell; } >"$WORK/doc.txt"
+  run_doc_powershell '手順 9' "$WORK/third-step9.out"
+  follow_step_start third
+  wait_healthz
+  wait_database
+  snapshot "$WORK/third.back"
+  assert_snapshot "$WORK/third.later" "$WORK/third.back" 'やめて帰った後'
+  lp_assert_shape "$(lp_acl_shape "$STATE")" "$root_before" 'やめて帰った後: 状態の置き場'
+  echo '== Scenario: 入れ替えた後にやめると、戻す前の記録と原本と書庫の写しに帰る'
+  local path
+  for path in "$MEDIA" "$COPIES" "$STATE/db/17"; do remove_restricted "$path.restored"; done
+  follow_steps_to_swap third
+  follow_step_start third
+  assert_restored third
   assert_closed "$STATE/db" "$DB_SERVICE" '閉じた形で戻した後'
   assert_closed "$STATE/backups" ashiato-server '閉じた形で戻した後'
   assert_closed "$MEDIA" ashiato-server '閉じた形で戻した後'
   assert_closed "$COPIES" ashiato-server '閉じた形で戻した後'
   lp_assert_trusted_owner "$STATE/db/17/PG_VERSION" '閉じた形で戻した後'
+  lp_assert_shape "$(lp_acl_shape "$STATE/db/17/PG_VERSION")" "$(closed_shape "$DB_SERVICE" inherits 0)" '閉じた形で戻した後: DB の中のファイル'
   lp_assert_shape "$(lp_acl_shape "$STATE")" "$root_before" '閉じた形で戻した後: 状態の置き場'
   assert_service_works third
   echo '== Scenario: 中身のフォルダを管理者とサービスだけに閉じた形でも、手で戻す手順が通り、閉じたままになる'
@@ -371,7 +396,7 @@ restore_self_test() {
   local section text marked
 
   # 手順書のどの節からも取り出せて、組の名前が替わる
-  for section in 2 3 4 5 6 7 8; do [[ -n "$(doc_block "$section" powershell)" ]] || die "手順 $section の命令を取り出せない"; done
+  for section in 2 3 4 5 6 7 8 9; do [[ -n "$(doc_block "$section" powershell)" ]] || die "手順 $section の命令を取り出せない"; done
   expect_fail doc_block 99 powershell
   expect_fail doc_block 2 bash
   text="$(doc_variables A-full B-incr)"
@@ -381,7 +406,7 @@ restore_self_test() {
   # 外の命令の後にだけ、終了コードの確かめが入る。命令は 1 行に収める（続きの行があると、確かめが途中に入る）
   text="$(printf 'icacls a\nRename-Item a b\n  icacls c\n& "x" y\n' | stop_on_errors | tr -d '\r')"
   assert_equal "$(grep -c 'LASTEXITCODE -ne 0' <<<"$text")" 3 '終了コードの確かめの数'
-  for section in 2 3 4 5 6 8; do
+  for section in 2 3 4 5 6 8 9; do
     ! doc_block "$section" powershell | grep "$(printf '\140')"'[[:space:]]*$' >&2 || die "手順 $section の命令が続きの行を持つ"
   done
 
