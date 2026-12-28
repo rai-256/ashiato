@@ -1001,6 +1001,28 @@ async fn restore_trial_prompts_after_the_key_is_replaced() {
     }
 }
 
+// 前に戻せた保管先へ戻したとき、その 6 か月の期限が、戻した時刻より前でも、知らせを開き直し続けない
+#[tokio::test]
+async fn restore_trial_opens_one_prompt_after_returning_to_an_old_storage() {
+    let trial = Trial::new().await;
+    let user = uuid::Uuid::new_v4();
+    trial.sent_to(HOME, "home", "2026-05-01T03:00:00");
+    let mut record = success("2026-05-01T10:00:00");
+    record.success_target = Some(CopyTarget::new(HOME, "home"));
+    write(&trial.state(), &record).unwrap();
+    trial.sent_to(AWAY, "away", "2026-11-20T03:00:00");
+    trial.sent_to(HOME, "home", "2026-11-29T03:00:00");
+    let app = trial.app(NOW);
+    let first = polled(&app, user).await.unwrap();
+    assert_ne!(first["last_success_at"], Value::Null);
+    for _ in 0..3 {
+        assert_eq!(
+            polled(&app, user).await.unwrap()["alert_id"],
+            first["alert_id"]
+        );
+    }
+}
+
 // Scenario: 同じ保管先と同じ鍵のまま設定を保存し直しても、試す時期と知らせない
 #[tokio::test]
 async fn restore_trial_stays_quiet_when_the_same_storage_is_saved_again() {
