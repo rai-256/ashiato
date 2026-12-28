@@ -190,6 +190,7 @@ tools/release/check-guards.sh owner --repo rai-256/ashiato
 
 - 要求が `date -u -d '…'`（説明文の `ashiato-built-at:` の日時を解せない）: その下書き `build-<番号>` の説明文の行を `ashiato-built-at: <UTC の日時>`（例 `2026-12-04T00:00:00Z`）の形に直す（`gh release edit build-<番号> --notes-file <直した説明文>`）。日時が分からなければ、行を作った日（下書きの作成日）で書く
 - 要求が `gh release view` / `edit` / `delete-asset`: 出力を読む。権限や一時的な応答の失敗なら、次の run で走らせ直される。同じ下書きで落ち続けるなら、その下書きを手で直すか、配布物を `gh release delete-asset build-<番号> <名前> --yes` で消す（下書きとタグ `build-*` は消さない）
+- 「番号の順と main の commit の順が合わない」と出たら、名前の出た小さい方の番号の印 `build-<番号>` が、番号付けの付けた物かを見る（手で付けた印が 1 つでも混ざると、それより前の commit の番号に付けられない）
 
 ## 5. 鍵と Secrets
 

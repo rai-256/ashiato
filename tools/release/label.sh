@@ -406,7 +406,9 @@ retract() {
   verify_labels
 }
 
-# 前の回が置いた署名ファイル $1 が、番号 $2・commit $3 と手元の zip のもので、今の公開鍵 $4・main にある公開鍵・番号の commit にある公開鍵（鍵を替えた後に、前の鍵の番号へ戻すため）のどれかで通るか
+# 前の回が置いた署名ファイル $1 が、番号 $2・commit $3 と手元の zip のもので、今の公開鍵 $4・main にある公開鍵・番号の commit にある公開鍵のどれかで通るか。
+# 番号の commit の鍵も見るのは、新旧 2 つの公開鍵を持つ commit に前の鍵でラベルを付け、後で前の鍵を main から外した時のため
+# （今の鍵を知らない commit は、その前に check_label_key_commit が断る）
 check_placed_signature() {
   local file="$1" number="$2" commit="$3" public="$4" server="$5" collector="$6" key old_dir="$work/commit-keys"
   mkdir -p "$old_dir"
@@ -1233,7 +1235,7 @@ EOF
   : >"$calls"; : >"$pushes"; : >"$stubs"
   out=$(run_apply official 0.2.5) || { echo "$out"; return 1; }
 
-  echo "== 鍵を替えて前の公開鍵を main から外した後も、前の鍵で署名した番号のラベルを動かせる"
+  echo "== 前の公開鍵を main から外した後も、番号の commit にその公開鍵があれば、置いてある署名ファイルは通る"
   mkdir -p "$work/rotated-key"; "$ROOT/tools/release/label-key.sh" test "$work/rotated-key" >/dev/null
   (work="$work/rotated"; ROOT="$d"; mkdir -p "$work"
     mv "$d/tools/release/label-keys/20261212.pub" "$work/away.pub"; trap 'mv "$work/away.pub" "$d/tools/release/label-keys/20261212.pub"' EXIT
