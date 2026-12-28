@@ -380,6 +380,7 @@ check_restore_by_hand() {
   [[ ! -e "$STATE/backups/restored" ]] || die '組を取った後も、戻した印が残っている'
   { doc_variables "${CHAIN[@]}"; doc_block 9 powershell; } >"$WORK/doc.txt"
   run_doc_powershell '手順 9' "$WORK/third-step9.out"
+  [[ -e "$STATE/backups/restored" ]] || die 'やめて帰る手順が、戻した印を置かない'
   follow_step_start third
   wait_healthz
   wait_database
