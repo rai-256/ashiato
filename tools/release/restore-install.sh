@@ -28,6 +28,8 @@ DB_SERVICE=ashiato-db
 MEDIA="$STATE/media"
 COPIES="$STATE/archive-copies"
 
+# Windows の Python に渡す場所（MSYS の道の書き換えを切ってあるので、自分で替える）
+native_path() { if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf '%s' "$1"; fi; }
 # 手順書の「## <番号>. 」の節から、言葉 $2 の枠を全部（$3 があればその番目だけ）出す
 doc_block() { # 節の番号 言葉 [何番目]
   PY -c 'import re, sys
@@ -39,16 +41,14 @@ blocks = re.findall("(?ms)^" + fence + sys.argv[3] + r"\n(.*?)^" + fence + "$", 
 assert blocks, "枠が無い"
 if len(sys.argv) > 4:
     blocks = [blocks[int(sys.argv[4]) - 1]]
-sys.stdout.buffer.write("".join(blocks).encode("utf-8"))' "$restore_doc" "$@"
+sys.stdout.buffer.write("".join(blocks).encode("utf-8"))' "$(native_path "$restore_doc")" "$@"
 }
 # 手順 2 の最初の枠（場所と組）の組の名前を、本物の名前に替える
 doc_variables() { # 組の名前…
-  local list
-  list="$(printf ', "%s"' "$@")"
   doc_block 2 powershell 1 | PY -c 'import re, sys
-text, count = re.subn(r"(?m)^\$chain = .*$", lambda _: "$chain = " + sys.argv[1], sys.stdin.buffer.read().decode("utf-8"))
+text, count = re.subn(r"(?m)^\$chain = .*$", lambda _: "$chain = " + ", ".join(chr(34) + name + chr(34) for name in sys.argv[1:]), sys.stdin.buffer.read().decode("utf-8"))
 assert count == 1, "組の名前の行が 1 つでない"
-sys.stdout.buffer.write(text.encode("utf-8"))' "${list#, }"
+sys.stdout.buffer.write(text.encode("utf-8"))' "$@"
 }
 # 手で打つ人は、エラーが出たら止まる。同じになるよう、外の命令の行の後に終了コードの確かめを足す（BOM 付きで書く）
 stop_on_errors() {
@@ -60,8 +60,8 @@ for line in sys.stdin.buffer.read().decode("utf-8").splitlines():
         out.append("if ($LASTEXITCODE -ne 0) { throw \"rc=$LASTEXITCODE\" }")
 sys.stdout.buffer.write(("\r\n".join(out) + "\r\n").encode("utf-8-sig"))'
 }
-run_doc_powershell() { # 何の 出力のファイル。台本は標準入力
-  stop_on_errors >"$WORK/doc.ps1"
+run_doc_powershell() { # 何の 出力のファイル。打つ命令は $WORK/doc.txt（取り出しが途中で落ちたら、ここまで来ない）
+  stop_on_errors <"$WORK/doc.txt" >"$WORK/doc.ps1"
   powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$(win "$WORK/doc.ps1")" >"$2" 2>&1 </dev/null ||
     { ng_report "手順書の$1が失敗" '' 2 "$2"; exit 1; } # ng-observations: 直前の ng_report が理由と出力を出す
 }
@@ -248,18 +248,20 @@ follow_steps_to_swap() { # 回の名前。手順 1〜5
   local chain script
   chain="$(PYTHON=python bash "$root/tools/backup-restore-files.sh" --chain "$SETS/${CHAIN[-1]}" | tr -d '\r')" || die '依る組を出せない'
   assert_equal "$chain" "$(printf '%s\n' "${CHAIN[@]}")" '手順 1 で出る組の並び'
-  { doc_variables "${CHAIN[@]}"; doc_block 2 powershell 2; doc_block 3 powershell; doc_block 4 powershell; } |
-    run_doc_powershell '手順 2〜4' "$WORK/$1-step4.out"
+  { doc_variables "${CHAIN[@]}"; doc_block 2 powershell 2; doc_block 3 powershell; doc_block 4 powershell; } >"$WORK/doc.txt"
+  run_doc_powershell '手順 2〜4' "$WORK/$1-step4.out"
   grep -Fq 'backup successfully verified' "$WORK/$1-step4.out" || die_seen '組み直した DB の確かめの文が無い' "$(tail -n 20 "$WORK/$1-step4.out")"
   script="$(doc_block 5 bash | tr -d '\r' | sed "s#/mnt/c/#C:/#g; s#20261103T170000Z-incr#${CHAIN[-1]}#")"
   assert_contains "$script" "${CHAIN[-1]}" '手順 5 の台本'
   (cd "$root" && PYTHON=python bash -euc "$script") >"$WORK/$1-step5.out" 2>&1 </dev/null ||
     { ng_report '手順書の手順 5 の台本が失敗' '' 2 "$WORK/$1-step5.out"; exit 1; } # ng-observations: 直前の ng_report が理由と出力を出す
-  { doc_variables "${CHAIN[@]}"; doc_block 5 powershell; } | run_doc_powershell '手順 5' "$WORK/$1-step5b.out"
+  { doc_variables "${CHAIN[@]}"; doc_block 5 powershell; } >"$WORK/doc.txt"
+  run_doc_powershell '手順 5' "$WORK/$1-step5b.out"
   tr -d '\r' <"$WORK/$1-step5b.out" | grep -Fx True >/dev/null || die '戻した印が見えない'
 }
 follow_step_start() { # 回の名前。手順 6
-  { doc_variables "${CHAIN[@]}"; doc_block 6 powershell; } | run_doc_powershell '手順 6' "$WORK/$1-step6.out"
+  { doc_variables "${CHAIN[@]}"; doc_block 6 powershell; } >"$WORK/doc.txt"
+  run_doc_powershell '手順 6' "$WORK/$1-step6.out"
 }
 assert_restored() { # 回の名前
   local path
@@ -316,7 +318,8 @@ check_restore_by_hand() {
   echo '== Scenario: 戻した後も、状態の置き場の権限は戻す前の形で、原本と書庫の写しは管理者とサーバだけが開ける'
 
   assert_service_works first
-  { doc_variables "${CHAIN[@]}"; doc_block 8 powershell; } | run_doc_powershell '手順 8' "$WORK/first-step8.out"
+  { doc_variables "${CHAIN[@]}"; doc_block 8 powershell; } >"$WORK/doc.txt"
+  run_doc_powershell '手順 8' "$WORK/first-step8.out"
   wait_healthz
   lp_assert_status_role '戻して走らせ直した後' "$(lp_current_sid)" "$WORK/first-step8.out"
   echo '== Scenario: 戻した後のサーバは、記録と原本を受け取り、次の組を完全で取る'
@@ -331,7 +334,8 @@ check_restore_by_hand() {
   follow_step_start second
   # repair は画面の合言葉を対話で聞くので、手順 7 の名前の変更だけを取り出して打ち、repair は台本の口で走らせる
   assert_contains "$(doc_block 7 powershell 1)" 'ashiato-setup.exe" repair' '手順 7'
-  { doc_variables "${CHAIN[@]}"; doc_block 7 powershell 1 | grep '^Rename-Item'; } | run_doc_powershell '手順 7' "$WORK/second-step7.out"
+  { doc_variables "${CHAIN[@]}"; doc_block 7 powershell 1 | grep '^Rename-Item'; } >"$WORK/doc.txt"
+  run_doc_powershell '手順 7' "$WORK/second-step7.out"
   must_setup '戻した後の repair' "$out" repair
   assert_restored second
   lp_assert_settings_closed '戻して repair した後'
