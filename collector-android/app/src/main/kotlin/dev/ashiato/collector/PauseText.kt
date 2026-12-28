@@ -46,6 +46,21 @@ object PauseText {
         }
     }
 
+    /**
+     * いま止めている種類と、その終わり（常駐の通知と先頭の画面）。終わりが違えば分ける。
+     * 狭い所で切れても時刻が残るように、種類の名前より先に書く
+     */
+    fun stopped(views: List<PauseView>, nowMs: Long, zone: ZoneId = ZoneId.systemDefault()): List<String> {
+        val active = views.filter { it.active }
+        // 同じ種類を重ねて止めていれば、遅いほうの終わりまで止まる
+        val ends = PauseKind.entries.mapNotNull { kind ->
+            active.filter { kind in it.kinds }.maxOfOrNull { it.span.endUs }?.let { kind to it / US_PER_MS }
+        }
+        return ends.groupBy({ it.second }, { it.first }).toSortedMap().map { (end, kinds) ->
+            "止めている（${moment(end, nowMs, end = true, zone = zone)} まで）: ${names(kinds)}"
+        }
+    }
+
     /** 7 日を超える停止を積む前の確かめ。**終わりの年は、今年でも必ず出す** */
     fun longAsk(kinds: Collection<PauseKind>, startMs: Long, endMs: Long, nowMs: Long): String {
         val left = days(nowMs, endMs)

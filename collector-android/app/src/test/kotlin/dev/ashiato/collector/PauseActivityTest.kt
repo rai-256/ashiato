@@ -42,6 +42,9 @@ class PauseActivityTest {
         told = 0
     }
 
+    @org.junit.After
+    fun tearDown() = Config.clearOverrideForTest()
+
     private fun open() = Robolectric.buildActivity(Screen::class.java).setup().get()
     private fun all(v: View): List<View> {
         val children = (v as? ViewGroup)?.let { g -> (0 until g.childCount).map(g::getChildAt) }.orEmpty()
@@ -106,6 +109,81 @@ class PauseActivityTest {
         // ちょうど 7 日なら聞かない
         assertFalse(PauseText.isLong(0, 7 * 24 * hour))
         assertTrue(PauseText.isLong(0, 7 * 24 * hour + 1))
+    }
+
+    /** 先頭の画面にも、止めている種類と終わりの時刻が出る。再開したら消える。 */
+    @Test
+    fun `先頭の画面に 止めている種類と終わりの時刻が出る`() {
+        val app = RuntimeEnvironment.getApplication()
+        org.robolectric.Shadows.shadowOf(app).grantPermissions(
+            android.Manifest.permission.ACCESS_FINE_LOCATION,
+            android.Manifest.permission.ACCESS_BACKGROUND_LOCATION,
+            android.Manifest.permission.POST_NOTIFICATIONS,
+            *mediaPermissionsToAsk(android.os.Build.VERSION.SDK_INT).toTypedArray(),
+        )
+        val store = PauseStore.of(app)
+        val now = System.currentTimeMillis()
+        val end = now + 3 * hour
+        fun lines(): List<String> {
+            val launch = android.content.Intent(android.content.Intent.ACTION_MAIN)
+            val main = Robolectric.buildActivity(ExemptMainActivity::class.java, launch).create().resume().get()
+            return all(main.window.decorView).filterIsInstance<TextView>().map { it.text.toString() }
+        }
+        Config.overrideForTest(baseUrl = "http://127.0.0.1:1", apiToken = "t", userId = "u")
+        store.start(listOf(PauseKind.LOCATION), null, end)
+        val want = "Ⅱ 止めている（${PauseText.moment(end, now, end = true)} まで）: ${PauseKind.LOCATION.label}"
+        assertTrue("${lines()}", want in lines())
+        store.resume(store.views().single())
+        assertTrue(PauseActivity.TITLE in lines() && lines().none { "止めている" in it })
+    }
+
+    // Scenario: 携帯で 7 日を超えて止めるときは、年と日数を確かめる
+    @Test
+    fun `日時を選んで止める時も 7 日を超えるなら確かめ やめれば何もしない`() {
+        val from = clock.wall + hour
+        fun stop(to: Long): Screen {
+            // 日時を選び終えた画面
+            val picked = android.os.Bundle().apply {
+                putBoolean("range", true)
+                putLong("from", from)
+                putLong("to", to)
+                putStringArrayList("kinds", arrayListOf(PauseKind.LOCATION.wire))
+            }
+            ShadowDialog.reset()
+            return Robolectric.buildActivity(Screen::class.java).setup(picked).get().apply { tap("止める") }
+        }
+        val nextYear = Instant.parse("2027-12-28T04:00:00Z").toEpochMilli()
+        for (yes in listOf(false, true)) {
+            stop(nextYear)
+            val dialog = ShadowDialog.getLatestDialog() as android.app.AlertDialog
+            val asks = all(checkNotNull(dialog.window).decorView).filterIsInstance<TextView>()
+            assertTrue(asks.any { "2027/12/28 " in it.text && "365 日間" in it.text })
+            assertTrue("確かめの前に効いた", shared.views().isEmpty())
+            dialog.getButton(if (yes) BUTTON_POSITIVE else BUTTON_NEGATIVE).performClick()
+            ShadowLooper.idleMainLooper()
+            assertEquals(if (yes) 1 else 0, shared.unsentOps().size)
+        }
+        assertEquals(PauseSpan.of(from, nextYear), shared.views().single().span)
+        // ちょうど 7 日なら聞かずに止める
+        stop(from + 7 * 24 * hour)
+        assertEquals(null, ShadowDialog.getLatestDialog())
+        assertEquals(2, shared.unsentOps().size)
+    }
+
+    @Test
+    fun `止めている種類は 終わりごとに分けて時刻を出す`() {
+        val zone = ZoneId.of("Asia/Tokyo")
+        shared.start(listOf(PauseKind.LOCATION, PauseKind.MEDIA), null, clock.wall + hour)
+        val nextYear = Instant.parse("2027-01-02T15:00:00Z").toEpochMilli()
+        shared.start(listOf(PauseKind.MEDIA, PauseKind.PC_WINDOW), null, nextYear)
+        shared.start(listOf(PauseKind.APP_USAGE), clock.wall + hour, clock.wall + 2 * hour)
+        assertEquals(
+            listOf(
+                "止めている（12/28 13:00 まで）: ${PauseKind.LOCATION.label}",
+                "止めている（2027/1/2 24:00 まで）: ${PauseKind.MEDIA.label}、${PauseKind.PC_WINDOW.label}",
+            ),
+            PauseText.stopped(shared.views(), clock.wall, zone),
+        )
     }
 
     @Test

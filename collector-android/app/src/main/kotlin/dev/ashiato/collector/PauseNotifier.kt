@@ -87,8 +87,10 @@ class PauseNotifier(private val context: Context, private val log: (String) -> U
     companion object {
         const val CHANNEL = "pause"
         const val PREFS = "pause"
-        const val REFUSED_ID = 14
-        const val CLOCK_ID = 15
+
+        // 14〜18 は自宅への保存・空き・サーバの異常の知らせ（同じ番号だと、片方がもう片方を消す）
+        const val REFUSED_ID = 19
+        const val CLOCK_ID = 20
         private const val CLOCK_NOTIFIED_AT = "clock_notified_at"
         private const val SERVER_OLD = "server_old"
         private const val MINUTE_MS = 60_000L

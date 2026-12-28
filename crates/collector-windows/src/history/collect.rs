@@ -12,8 +12,9 @@ use std::sync::Arc;
 use anyhow::Context as _;
 use chrono::{DateTime, Utc};
 
+use crate::contract::IngestRequest;
 use crate::exclusion::Exclusions;
-use crate::history::contract::Visit;
+use crate::history::contract::{Visit, LOGICAL_SOURCE};
 use crate::history::fetch::{
     apply_history_exclusions, apply_vanished, detect_vanished_if_readable, mark_queued,
     mark_sent_version, next_version, select_new_or_changed, still_present, vanished_chunks,
@@ -21,6 +22,7 @@ use crate::history::fetch::{
 };
 use crate::history::ledger::LedgerStore;
 use crate::history::locate::{self, Browser};
+use crate::history::not_stored::NotStored;
 use crate::history::read::{self, ReadHistory};
 use crate::pause::Span;
 
@@ -289,6 +291,8 @@ pub struct HistoryCollector {
     pauses: Vec<Span>,
     /// 止めていた時間が止めていない事になったので、契機を待たずに読み直す
     reread: bool,
+    /// S-01 が止めた時間の物として入れなかった訪問
+    not_stored: NotStored,
 }
 
 impl std::fmt::Debug for HistoryCollector {
@@ -352,6 +356,7 @@ impl HistoryCollector {
             .and_then(|b| serde_json::from_slice::<LastSuccess>(&b).ok())
             .map(|l| l.last_success);
         let last_not_queued = dir.join(NOT_QUEUED_MARK).exists();
+        let not_stored = NotStored::open(&dir);
         Self {
             reader,
             dir,
@@ -368,6 +373,7 @@ impl HistoryCollector {
             pending_vanished: PendingVanished::new(),
             pauses: Vec::new(),
             reread: false,
+            not_stored,
         }
     }
 
@@ -380,6 +386,25 @@ impl HistoryCollector {
     /// 24 時間の契機を待たずに読み直す。
     pub fn request_reread(&mut self) {
         self.reread = true;
+    }
+
+    /// S-01 が入れなかった記録を渡す（未送信から取り除く前）。覚えるのは訪問だけ —— 「消えた」「除外した件数」
+    /// 「表示名」はブラウザから読み直せない。
+    pub fn note_not_stored(&mut self, records: &[&IngestRequest]) -> anyhow::Result<()> {
+        let visits = records
+            .iter()
+            .filter(|r| r.logical_source == LOGICAL_SOURCE && r.payload["kind"] == "visit")
+            .filter_map(|r| {
+                let at = DateTime::parse_from_rfc3339(&r.event_time).ok()?;
+                Some((r.external_id.clone()?, at.with_timezone(&Utc)))
+            })
+            .collect();
+        self.not_stored.add(visits)
+    }
+
+    /// 止めた時間を聞いた後に呼ぶ。入らなかった訪問が止めていない事になっていたら、契機を待たずに読み直す。
+    pub fn heard_pauses(&mut self, spans: &[Span], wall: DateTime<Utc>) {
+        self.reread |= self.not_stored.wants_reread(spans, wall);
     }
 
     fn due(&self, wall: DateTime<Utc>) -> bool {
@@ -504,6 +529,9 @@ impl HistoryCollector {
             } else {
                 queue(&chunk, plan.version)
             };
+            if queued.is_ok() {
+                self.not_stored.queued(chunk.iter().map(|v| &v.external_id));
+            }
             let more = !plan.items.is_empty();
             let Stage::Queueing(plan, health) = std::mem::replace(&mut self.stage, Stage::Idle)
             else {
@@ -546,6 +574,7 @@ impl HistoryCollector {
                 sent_version_unreadable: Cell::new(false),
                 pending_vanished: std::mem::take(&mut self.pending_vanished),
                 pauses: self.pauses.clone(),
+                not_stored: self.not_stored.ids(),
             };
             self.stage = Stage::Reading(HistoryWorker::spawn(move || planner.fetch(wall)));
         }
@@ -642,6 +671,8 @@ struct Planner {
     pending_vanished: PendingVanished,
     /// 本人が止めた時間
     pauses: Vec<Span>,
+    /// S-01 が入れなかった訪問
+    not_stored: BTreeSet<String>,
 }
 
 impl Planner {
@@ -875,7 +906,13 @@ impl Planner {
             .join(browser.name())
             .join(format!("{directory}.ledger"));
         if !stores.contains_key(&path) {
-            let store = LedgerStore::open(path.clone())?;
+            let mut store = LedgerStore::open(path.clone())?;
+            // S-01 が入れなかった訪問は、送っていないのと同じ（止めた時間の中なら積まず、外なら新しい訪問として積み、
+            // 履歴から消えていても「消えた」にしない）。除外した訪問は送る物でないので、そのまま
+            store
+                .ledger_mut()
+                .visits
+                .retain(|id, saved| saved.excluded || !self.not_stored.contains(id));
             if store.quarantined() {
                 self.quarantined.set(self.quarantined.get() + 1);
             }

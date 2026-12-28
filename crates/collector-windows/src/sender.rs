@@ -156,7 +156,7 @@ pub struct SendOutcome {
 
 /// 1 件ごとの結果（送った順に並ぶ。**位置で対応づける**）。
 ///
-/// `id` は断られたとき null のことがあるので、**対応づけに使わない**。
+/// `id` は断られたときも null になるので、**対応づけに使わない**。
 #[derive(Debug, Clone, serde::Deserialize)]
 pub struct ItemResult {
     /// 受理された（＝未送信から取り除いてよい）
@@ -164,6 +164,14 @@ pub struct ItemResult {
     /// 断った理由の種別
     #[serde(default)]
     pub error: Option<String>,
+    /// S-01 が振った識別子。**受理なのに null なのは、止めた時間の物なので入れなかった時だけ**（issue #612）。
+    /// 欄そのものが無い答えは、入ったものとして読む
+    #[serde(default = "has_id")]
+    pub id: Option<serde::de::IgnoredAny>,
+}
+
+fn has_id() -> Option<serde::de::IgnoredAny> {
+    Some(serde::de::IgnoredAny)
 }
 
 /// 送った件数と受け付けられた件数。
@@ -295,6 +303,19 @@ impl Sender {
         transport: &dyn Transport,
         accepted_version: Option<u32>,
         log: &mut dyn FnMut(String),
+    ) -> anyhow::Result<Flushed> {
+        self.flush_noting(outbox, transport, accepted_version, log, &mut |_| Ok(()))
+    }
+
+    /// [`Self::flush`] と同じに送り、**S-01 が入れなかった行**（止めた時間の物。受理で `id` が null）を、
+    /// 未送信から取り除く前に `not_stored` へ渡す。控えられなければ取り除かない（次の契機でもう一度送る）。
+    pub fn flush_noting<T: Outboxable>(
+        &mut self,
+        outbox: &mut Outbox<T>,
+        transport: &dyn Transport,
+        accepted_version: Option<u32>,
+        log: &mut dyn FnMut(String),
+        not_stored: &mut dyn FnMut(Vec<&T>) -> anyhow::Result<()>,
     ) -> anyhow::Result<Flushed> {
         self.last = SendOutcome::default();
         let pending: Vec<T> = outbox.snapshot().to_vec();
@@ -574,6 +595,14 @@ impl Sender {
             }
         }
         let accepted = remove.len();
+        not_stored(
+            batch
+                .iter()
+                .zip(&results)
+                .filter(|(_, res)| res.accepted && res.id.is_none())
+                .map(|(item, _)| *item)
+                .collect(),
+        )?;
         outbox.remove(&remove)?;
         // 取り除いた分は覚えておく必要が無い（覚えたままにすると単調に増える。R30）
         let still: std::collections::HashSet<uuid::Uuid> =

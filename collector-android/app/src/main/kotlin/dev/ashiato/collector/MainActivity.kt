@@ -578,9 +578,8 @@ open class MainActivity : Activity() {
         }
         if (notice != null) column.addView(TextView(this).apply { text = notice.line })
         if (setupRow) {
-            val stopped = PauseStore.of(this).views().filter { it.active }.flatMap { it.kinds }.distinct()
-            if (stopped.isNotEmpty()) {
-                column.addView(TextView(this).apply { text = "Ⅱ 止めている: ${PauseText.names(stopped)}" })
+            for (line in PauseText.stopped(PauseStore.of(this).views(), System.currentTimeMillis())) {
+                column.addView(TextView(this).apply { text = "Ⅱ $line" })
             }
             column.addView(
                 Button(this).apply {

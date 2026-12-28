@@ -160,6 +160,16 @@ class PauseStore(
     @Synchronized
     fun isPaused(kind: PauseKind): Boolean = views().any { it.active && kind in it.kinds }
 
+    /** いま休んでいる停止の始まり（端末の壁時計）。休んでいなければ null。 */
+    @Synchronized
+    fun pausedSince(kind: PauseKind): java.time.Instant? {
+        val starts = views().filter { it.active && kind in it.kinds }.map { it.span.startUs }
+        return starts.minOrNull()?.let { start ->
+            // 続けて止めていれば、その始まり
+            microsToInstant(spans(kind).firstOrNull { start in it }?.startUs?.let { minOf(it, start) } ?: start)
+        }
+    }
+
     /** いまより後の、止める・再開する境目のいちばん早い時刻（端末の壁時計。ミリ秒）。無ければ null */
     @Synchronized
     fun nextEdgeMs(): Long? {

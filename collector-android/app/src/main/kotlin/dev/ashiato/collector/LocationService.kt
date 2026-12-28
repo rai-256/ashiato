@@ -411,11 +411,11 @@ open class LocationService : Service() {
      * 呼び損ねても、位置は取得の刻み（60 秒）が、ほかの種類は次の契機が、同じ控えを見て止まり・再開する。
      */
     private fun applyPauses() {
-        val before = sources.map { it.stopped }
         // メディアの 4 本は読み手が 1 本なので、読み直しは 1 回
         if (sources.map(::applyPause).any { it }) mediaCapture.scanNow()
         pauseEdge.schedule(pauses.nextEdgeMs())
-        if (sources.map { it.stopped } != before) {
+        // 種類が変わった時だけでなく、終わりが延びた時も出し直す
+        if (pauseLine() != shownPauses) {
             synchronized(ongoingNotificationLock) {
                 getSystemService(NotificationManager::class.java)
                     .notify(NOTIFICATION_ID, notification(shownText ?: ongoingText()))
@@ -428,10 +428,11 @@ open class LocationService : Service() {
         val kind = PauseKind.ofSource(running.cadence.logicalSource) ?: return false
         val stopped = pauses.isPaused(kind)
         val ended = running.stopped && !stopped
+        val began = stopped && !running.stopped
         running.stopped = stopped
         val again = ended || (!stopped && rereadPending(running.cadence))
         if (kind == PauseKind.LOCATION && (stopped || ended)) collect(running)
-        if (kind == PauseKind.APP_USAGE && again) runCollection { collect(running) }
+        if (kind == PauseKind.APP_USAGE && (again || began)) runCollection { collect(running) }
         return kind == PauseKind.MEDIA && again
     }
 
@@ -1354,16 +1355,25 @@ open class LocationService : Service() {
         // さかのぼって読む種類は、読む前に止める時間を聞く（位置はその場の 1 点だけなので、残してある答えで足りる）
         if (PauseKind.ofSource(running.cadence.logicalSource) == PauseKind.APP_USAGE) pauseSync.refresh()
         // 止める（登録を外す）のと始めるのを、別の糸で入れ違えない
-        synchronized(running) { if (isStopped(running)) rest(running) else read(running) }
+        synchronized(running) {
+            val since = PauseKind.ofSource(running.cadence.logicalSource)?.let(pauses::pausedSince)
+            if (since != null) rest(running, since) else read(running)
+        }
     }
 
     private fun isStopped(running: Running): Boolean =
         PauseKind.ofSource(running.cadence.logicalSource)?.let(pauses::isPaused) == true
 
     /** 本人が止めている。**読み取りを休み、試行にも数えない**（issue #612）。生存信号は別の刻みで出続ける。 */
-    private fun rest(running: Running) {
+    private fun rest(running: Running, since: Instant) {
         running.source.stop()
         running.selfDriven = false
+        // 止め始めより前の取り残しだけは読み切る（再開してからでは、取得元が消していることがある）
+        if (!capabilityOf(running).capturable) return
+        runCatching { running.source.finishBefore(since, Instant.now()) }.onFailure {
+            val error = it.javaClass.simpleName
+            Log.w(TAG, Telemetry.line("collect_crashed", source = running.source.logicalSource, error = error))
+        }
     }
 
     private fun read(running: Running) {
@@ -1689,6 +1699,10 @@ open class LocationService : Service() {
     @Volatile
     private var shownText: String? = null
 
+    /** 常駐の通知に出している、止めている種類と終わり */
+    @Volatile
+    private var shownPauses: String = ""
+
     /** 健康データの権限の読み口。**試験が差し替える**。 */
     protected open fun healthPermissions(): HealthPermissions = ClientHealthPermissions()
 
@@ -1796,6 +1810,12 @@ open class LocationService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    /** 携帯の種類のうち、いま止めている物とその終わり。無ければ空 */
+    private fun pauseLine(): String {
+        val views = pauses.views().map { v -> v.copy(kinds = v.kinds.filterNot { it.onPc }) }
+        return PauseText.stopped(views, System.currentTimeMillis()).joinToString(" / ")
+    }
+
     /** 常駐の通知。**本文だけを差し替える**（未送信の日数。ST04 / 深掘り Q5）。常時出ている通知は増やさない */
     private fun notification(text: String): Notification {
         shownText = text
@@ -1815,9 +1835,10 @@ open class LocationService : Service() {
             // （design D6（仮））—— 自動で送るのは初回の 1 度だけなので、
             // 後から許す気になった本人がたどり着ける道がここにしか無い
             .setContentIntent(usageAccessPendingIntent())
-        // 止めている種類を添える（「集めています」だけだと、止まったかが分からない）
-        val stopped = PauseKind.entries.filter { !it.onPc && pauses.isPaused(it) }
-        if (stopped.isNotEmpty()) builder.setSubText("止めている: ${stopped.joinToString("、") { it.label }}")
+        // 止めている種類と終わりを添える（「集めています」だけだと、止まったかが分からない）
+        val line = pauseLine()
+        shownPauses = line
+        if (line.isNotEmpty()) builder.setSubText(line)
         // Health Connect が使えるときだけ、権限の画面への操作を足す（design D8（仮））。許されているかには依らない
         if (healthAvailable) {
             builder.addAction(

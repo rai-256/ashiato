@@ -18,6 +18,10 @@ struct PauseServer {
     paths: RefCell<Vec<String>>,
     /// `GET /contract` が名乗る系統
     channel: Cell<Option<&'static str>>,
+    /// `GET /pauses` にだけ「何も止めていない」と答える（取り込みの側と食い違う）
+    hides: Cell<bool>,
+    /// 実際に入れた履歴の訪問の番号。**止めた時間の訪問は、本物と同じに `accepted: true, id: null` と答えて入れない**
+    stored_visits: RefCell<Vec<i64>>,
 }
 
 impl Transport for PauseServer {
@@ -45,6 +49,7 @@ impl Transport for PauseServer {
             .spans
             .borrow()
             .iter()
+            .filter(|_| !self.hides.get())
             .map(|(s, e)| serde_json::json!({"start_at": t(*s), "end_at": t(*e)}))
             .collect();
         Ok(Reply {
@@ -60,7 +65,24 @@ impl Transport for PauseServer {
     fn post(&self, path: &str, body: &str, version: u32) -> anyhow::Result<Reply> {
         anyhow::ensure!(!self.down.get(), "到達できない");
         self.paths.borrow_mut().push(path.into());
-        self.inner.post(path, body, version)
+        let mut reply = self.inner.post(path, body, version)?;
+        if path == "/ingest" {
+            let records: Vec<serde_json::Value> = serde_json::from_str(body)?;
+            let mut results: Vec<serde_json::Value> = serde_json::from_str(&reply.body)?;
+            for (record, result) in records.iter().zip(&mut results) {
+                if record["payload"]["kind"] != "visit" {
+                    continue;
+                }
+                if inside(&self.spans.borrow(), secs(&record["event_time"])) {
+                    result["id"] = serde_json::Value::Null;
+                } else {
+                    let id = record["payload"]["visit_id"].as_i64().unwrap();
+                    self.stored_visits.borrow_mut().push(id);
+                }
+            }
+            reply.body = serde_json::to_string(&results)?;
+        }
+        Ok(reply)
     }
 }
 
@@ -424,6 +446,97 @@ fn pause_history_skips_and_rereads_after_early_resume() {
     rt.send();
     assert_eq!(ids(&server), vec![1, 3, 4, 5]);
     assert_eq!(reader.reads(), 2, "読み直しは 1 回だけ");
+}
+
+/// 圏外の PC が停止を知らずに読んだ訪問は、つながった時にサーバが入れない。もっと早く再開していたと後から分かったら、
+/// その分を送り直す。PC が長いほうの停止を一度も聞いていない場合（`heard` = 偽）も、間に起動し直した場合も同じ。
+// Scenario: 停止を知らずに送って入らなかった訪問は、早めの再開が分かったら送り直される
+#[test]
+fn pause_history_not_stored_is_sent_again_after_early_resume() {
+    for (heard, restart) in [(true, false), (true, true), (false, false), (false, true)] {
+        let (cfg, _tmp) = cfg();
+        let server = PauseServer::default();
+        server.down.set(true);
+        *server.spans.borrow_mut() = vec![(1000, 5000)];
+        let reference = FixedReference::new(t(0));
+        let visits = [(1, 999), (2, 1500), (3, 3000), (4, 6000)].map(|(id, sec)| {
+            let mut v = read_visit(id, "a");
+            v.at = t(sec);
+            v
+        });
+        let reader = FakeReader::new(visits.to_vec());
+        let start = || {
+            let engine = Engine::new(Exclusions::default());
+            HistoryRuntime(runtime(&cfg, engine, &server, &reference).with_history(reader.clone()))
+        };
+        let mut src = FakeSource::new("editor");
+        let mut rt = start();
+        rt.start_at(&src, t(7000), t(7000));
+        tick_until_read(&mut rt, &mut src, &reader, 7000);
+
+        // つながった。サーバはまだ 5000 まで止めていたと思っている
+        server.down.set(false);
+        server.old.set(!heard);
+        rt.send_at(t(9000));
+        assert_eq!(*server.stored_visits.borrow(), vec![1, 4]);
+        assert!(
+            history_records(&server.inner).len() == 4
+                && rt
+                    .events
+                    .snapshot()
+                    .iter()
+                    .all(|r| { r.logical_source != "c02-browser-history" })
+        );
+        if restart {
+            drop(rt);
+            rt = start();
+            rt.start_at(&src, t(9001), t(9001));
+        }
+
+        // 本当は 2500 に再開していた
+        server.old.set(false);
+        *server.spans.borrow_mut() = vec![(1000, 2500)];
+        rt.send_at(t(9100));
+        tick_until_read_again(&mut rt, &mut src, &reader, 9100);
+        rt.send();
+        assert_eq!(
+            *server.stored_visits.borrow(),
+            vec![1, 4, 3],
+            "heard={heard} restart={restart}"
+        );
+        // 止めた時間の訪問は、読み直しても積まない。「消えた」にもしない
+        assert_eq!(history_records(&server.inner).len(), 5);
+        rt.send_at(t(20_000));
+        run(&mut rt, &mut src, 20_000, 21_000, 100);
+        assert_eq!(reader.reads(), 2, "読み直しは 1 回だけ");
+    }
+}
+
+/// サーバの答えどうしが食い違ったままでも、読み直しを送る契機ごとに繰り返さない。
+#[test]
+fn pause_history_not_stored_rereads_at_most_hourly() {
+    let (cfg, _tmp) = cfg();
+    let server = PauseServer::default();
+    *server.spans.borrow_mut() = vec![(1000, 5000)];
+    server.hides.set(true);
+    let reference = FixedReference::new(t(0));
+    let mut v = read_visit(1, "a");
+    v.at = t(3000);
+    let reader = FakeReader::new(vec![v]);
+    let engine = Engine::new(Exclusions::default());
+    let mut rt =
+        HistoryRuntime(runtime(&cfg, engine, &server, &reference).with_history(reader.clone()));
+    let mut src = FakeSource::new("editor");
+    rt.start_at(&src, t(7000), t(7000));
+    tick_until_read(&mut rt, &mut src, &reader, 7000);
+    for sec in (9000..9000 + 7200).step_by(100) {
+        rt.tick_at(&mut src, t(sec), t(sec));
+        rt.send_at(t(sec));
+        tick_until_history_idle(&mut rt, &mut src, sec);
+    }
+    let reads = reader.reads();
+    assert!((2..=4).contains(&reads), "2 時間に {reads} 回");
+    assert!(server.stored_visits.borrow().is_empty());
 }
 
 /// 止めている間に落ちて起動し直した PC は、止めた時間に収まる「電源が切れていた」を積まない。停止をはみ出す分は積む。

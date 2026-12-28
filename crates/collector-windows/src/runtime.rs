@@ -854,10 +854,11 @@ impl<'a> Runtime<'a> {
                         Some(telemetry::error_kind(&e)),
                     ));
                 }
-                if applied.browser_reopened {
-                    if let Some(history) = self.history.as_mut() {
+                if let Some(history) = self.history.as_mut() {
+                    if applied.browser_reopened {
                         history.request_reread();
                     }
+                    history.heard_pauses(self.pauses.spans(pause::BROWSER), now);
                 }
                 if let Some(Err(e)) = self
                     .pause_clock
@@ -1453,9 +1454,17 @@ impl<'a> Runtime<'a> {
                 None
             }
         };
-        let sent = self
-            .ingest
-            .flush(&mut self.events, self.transport, accepted, &mut log);
+        let history = &mut self.history;
+        let sent = self.ingest.flush_noting(
+            &mut self.events,
+            self.transport,
+            accepted,
+            &mut log,
+            &mut |records| match history {
+                Some(history) => history.note_not_stored(&records),
+                None => Ok(()),
+            },
+        );
         if let Err(e) = sent {
             log(telemetry::line(
                 "send_failed",
@@ -1885,7 +1894,8 @@ mod tests {
                 .unwrap_or(0);
             let items: Vec<serde_json::Value> = (0..n)
                 .map(|_| {
-                    serde_json::json!({"id": null, "duplicate": false,
+                    // id が null なのは、止めた時間の物だけ（issue #612）
+                    serde_json::json!({"id": uuid::Uuid::new_v4(), "duplicate": false,
                                             "accepted": true, "error": null})
                 })
                 .collect();

@@ -101,6 +101,27 @@ class PauseReadersTest {
         assertNull("読み直しは 1 度", m.pauses.rereadFrom(PauseReread.MEDIA))
     }
 
+    /** 開けない写真が 1 枚あっても、全部読みを契機ごとに繰り返さない。開けるようになれば、毎日の突き合わせで拾う。 */
+    @Test
+    fun `開けない写真が残っても 読み直しは 1 度で終わり 後で拾う`() {
+        val m = Media(tmp.newFolder())
+        val start = m.clock.wallMs()
+        m.answer(PauseSpan.of(start, start + 3 * hour))
+        m.photo(1, "in the pause, readable")
+        m.photo(2, "in the pause, stuck")
+        m.hours(4)
+        m.h.scan()
+        m.answer(PauseSpan.of(start - 2 * hour, start - hour))
+        m.h.env.files.unreadableIds += 2L
+        m.h.scan()
+        assertEquals(listOf(m.h.shaOf(1)), m.shas())
+        assertNull("全部読みを繰り返す", m.pauses.rereadFrom(PauseReread.MEDIA))
+        m.h.env.files.unreadableIds.clear()
+        m.hours(25)
+        m.h.scan()
+        assertEquals(listOf(1L, 2L).map(m.h::shaOf), m.shas())
+    }
+
     // Scenario: 止めた時間の画像と同じ中身を保存し直したら、原本も届く
     @Test
     fun `止めた時間の画像を保存し直したら 新しい記録と原本が送られる`() {
@@ -238,6 +259,53 @@ class PauseReadersTest {
     }
 
     private fun at(ms: Long) = Instant.ofEpochMilli(ms).toString()
+
+    /** イベントを約 10 日で消す取得元。 */
+    private class Forgetting(private val clock: () -> Instant, private val events: List<UsageEventSnapshot>) :
+        UsageSource by FakeUsageSource() {
+        val ends = mutableListOf<Instant>()
+        override fun events(window: CollectionWindow): EventsResult {
+            ends += window.end
+            val floor = clock().minusSeconds(10L * 24 * 3600)
+            return EventsResult.Events(
+                events.filter { it.at >= maxOf(floor, window.begin) && it.at < minOf(window.end, clock()) },
+            )
+        }
+    }
+
+    // Scenario: 10 日を超えて止めても、止める直前のアプリ利用が残る
+    @Test
+    fun `10 日を超えて止めても 止め始めまでのアプリ利用が残り 止めた時間は読まない`() {
+        val t0 = Instant.parse("2026-05-20T09:00:00Z").toEpochMilli()
+        val min = 60_000L
+        // 前の読み取り 0 分・止め始め 20 分・気づくのが遅れた分 [late]・再開は [days] 日後
+        for ((late, days) in listOf(0L to 12, 5 * min to 12, 3 * hour to 12, 3 * hour to 2)) {
+            val start = t0 + 20 * min
+            val end = start + days * 24 * hour
+            val used = listOf(t0 + 10 * min, start - 1, start, start + 2 * min, end - 1, end)
+            val events = used.map { usageEvent(at(it)) }
+            lateinit var env: UsageTestEnv
+            val source = Forgetting({ env.now }, events)
+            env = UsageTestEnv(tmp.newFolder(), source)
+            env.collect()
+            env.pauses.start(listOf(PauseKind.APP_USAGE), start, end)
+            env.advance(20 * min + late)
+            repeat(3) {
+                env.adapter().finishBefore(checkNotNull(env.pauses.pausedSince(PauseKind.APP_USAGE)), env.now)
+                env.restart()
+            }
+            assertEquals("止めた時間を読んだ・繰り返した", listOf(t0, start).map(Instant::ofEpochMilli), source.ends)
+            env.advance(end + min - (start + late))
+            assertNull(env.pauses.pausedSince(PauseKind.APP_USAGE))
+            env.collect()
+            assertEquals(
+                "late=$late days=$days",
+                listOf(t0 + 10 * min, start - 1, end).map(::at),
+                // 重ね幅の分は 2 度積まれ、S-01 が 1 件に畳む
+                env.records().map { it.eventTime }.distinct(),
+            )
+        }
+    }
 
     // Scenario: 早めに再開したのを後で知ったら、その間の写真とアプリ利用を拾う
     @Test

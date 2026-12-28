@@ -137,7 +137,9 @@ class MediaScanner(
         if (pass.largeVideos > 0) runCatching { onLargeVideoQueued() }
         val complete = !pass.held && pass.unreadable.isEmpty()
         if (!pass.held) pauses?.stored(pass.again)
-        if (complete && pass.full && pass.reread != null) pauses?.rereadDone(PauseReread.MEDIA, pass.reread)
+        // 開けない写真があっても、読み直しは終わりにする（終わりにしないと、契機ごとに全部の行を読み続ける）。
+        // 開けなかった分は台帳に「飛ばした」まま残り、毎日の全部の突き合わせで試し直す
+        if (!pass.held && pass.full && pass.reread != null) pauses?.rereadDone(PauseReread.MEDIA, pass.reread)
         return if (!complete) {
             MediaScanResult.Held(pass.enqueued)
         } else {

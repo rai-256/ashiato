@@ -184,6 +184,94 @@ class PauseServiceTest {
         assertEquals("位置は止まったまま", 0, s.source.starts)
     }
 
+    /**
+     * 止め始めに、前の読み取りから止め始めの時刻までの分を読み切る。取得元は約 10 日で消すので、
+     * それより長く止めると、再開してからでは取れない。
+     */
+    // Scenario: 10 日を超えて止めても、止める直前のアプリ利用が残る
+    @Test
+    fun `アプリ利用は 止め始めの時刻までを読み切ってから休む`() {
+        for (lateReadable in listOf(false, true)) {
+            RuntimeEnvironment.getApplication().filesDir.deleteRecursively()
+            setUp()
+            val at = Instant.ofEpochMilli(System.currentTimeMillis() - 60_000)
+            // 起動した時の読み取りは、取得元がまだ読めない（前の読み取りから間が空いた形を作る）
+            val usage = FakeUsageSource(listOf(usageEvent(at.toString())), unreadable = "locked")
+            val c = Robolectric.buildService(Service::class.java, Intent())
+            val s = c.get().apply { this.usage = usage }
+            c.create().startCommand(0, 1)
+            fun kept() = s.outboxForTest.snapshot().count { it.logicalSource == APP_USAGE_LOGICAL_SOURCE }
+            assertEquals(0, kept())
+            if (!lateReadable) usage.unreadable = null
+            val pressed = clock.wall
+            shared.start(listOf(PauseKind.APP_USAGE), null, clock.wall + 11 * 24 * hour)
+            assertEquals("止め始めに、次の契機を待たずに読む", if (lateReadable) 0 else 1, kept())
+            // 止め始めに読めなければ、次の契機でもう一度試す
+            usage.unreadable = null
+            fun tick() = s.sourceSchedulers.getValue(APP_USAGE_LOGICAL_SOURCE).fire()
+            tick()
+            assertEquals("lateReadable=$lateReadable", 1, kept())
+            assertTrue("止めた時間を読んだ", usage.eventQueries.last().end <= Instant.ofEpochMilli(pressed))
+            // 読み切ったら、もう読まない
+            val reads = usage.eventQueries.size
+            tick()
+            assertEquals(reads, usage.eventQueries.size)
+        }
+    }
+
+    /** 止める操作の知らせは、ほかの知らせを上書きしない・消さない。 */
+    @Test
+    fun `止める操作の知らせの番号は ほかの知らせと重ならない`() {
+        val others = listOf(
+            LocationService.NOTIFICATION_ID,
+            UndeliveredNotifier.NOTIFICATION_ID,
+            StorageNotifier.STORAGE_NOTIFICATION_ID,
+            StorageNotifier.UNSAVED_VIDEO_NOTIFICATION_ID,
+            SpaceNotifier.NEAR_NOTIFICATION_ID,
+            SpaceNotifier.DROPPED_NOTIFICATION_ID,
+            ServerAlertNotifier.NOTIFICATION_ID,
+        )
+        assertTrue(listOf(PauseNotifier.REFUSED_ID, PauseNotifier.CLOCK_ID).none { it in others })
+    }
+
+    /** 常駐の通知に、止めている種類と終わりの時刻が出る。延ばしたら時刻も変わり、再開したら消える。PC の種類は出さない。 */
+    @Test
+    fun `通知に 止めている種類と終わりの時刻が出る`() {
+        val s = start()
+        val manager = s.getSystemService(android.app.NotificationManager::class.java)
+        fun line() = shadowOf(manager).getNotification(LocationService.NOTIFICATION_ID)
+            ?.extras?.getCharSequence(android.app.Notification.EXTRA_SUB_TEXT)?.toString()
+        fun until(ms: Long) = PauseText.moment(ms, clock.wall, end = true)
+        shared.start(listOf(PauseKind.LOCATION, PauseKind.PC_WINDOW), null, clock.wall + hour)
+        assertEquals("止めている（${until(clock.wall + hour)} まで）: ${PauseKind.LOCATION.label}", line())
+        shared.extend(shared.views().single(), clock.wall + 3 * hour)
+        assertEquals("止めている（${until(clock.wall + 3 * hour)} まで）: ${PauseKind.LOCATION.label}", line())
+        shared.resume(shared.views().single())
+        assertEquals(null, line())
+    }
+
+    /** 送れていない操作が指す種類の記録は、組み立てた送り手でも送らない（取り決めの 4）。ほかの種類は送る。 */
+    // Scenario: 届いていない停止の操作は、その種類の記録だけを待たせる
+    @Test
+    fun `操作を送れない間は その種類の記録だけを待たせる`() {
+        val s = start()
+        s.source.deliver(Instant.now())
+        s.outboxForTest.add(s.outboxForTest.snapshot().first().copy(id = "other", logicalSource = MEDIA_PHOTO_SOURCE))
+        val ok = s.reply
+        s.reply = { path, n -> if (path == "/pauses") Outcome.Unreachable("test") else ok(path, n) }
+        shared.start(listOf(PauseKind.LOCATION), null, clock.wall + hour)
+        shared.resume(shared.views().single())
+        s.posted.clear()
+        s.scheduler.fire()
+        fun sources() = s.posted.filter { it.first == "/ingest" }.flatMap { (_, body) ->
+            (ingestJson.parseToJsonElement(body) as kotlinx.serialization.json.JsonArray)
+                .map { (it as kotlinx.serialization.json.JsonObject).getValue("logical_source").toString().trim('"') }
+        }
+        assertTrue(sources().contains(MEDIA_PHOTO_SOURCE))
+        assertFalse("操作より先に送った", sources().contains(LOGICAL_SOURCE))
+        assertEquals(2, shared.unsentOps().size)
+    }
+
     /** 系統の違うサーバ（開発用など）の停止には従わない。合っていると分かれば、次の契機から聞く。 */
     @Test
     fun `系統の違うサーバには止める時間を聞かず 直れば聞く`() {

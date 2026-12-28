@@ -128,6 +128,12 @@ interface CollectionSource {
 
     /** 取得を止める。**契機を自分で配るソースだけ**が実際に何かをする。 */
     fun stop() {}
+
+    /**
+     * 本人が [since] から止めている（issue #612）。取得元が古い分を消すソースは、[since] **より前**の取り残しを読み切る。
+     * 休んでいる間の契機ごとに呼ぶので、読み切った後は何もしない。[since] から後は読まない。
+     */
+    fun finishBefore(since: Instant, now: Instant) {}
 }
 
 /**
