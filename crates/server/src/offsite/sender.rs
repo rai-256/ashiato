@@ -466,6 +466,8 @@ impl Sender {
                 completed_parts: 0,
             });
         });
+        // 起動のときに結び付けられていなければ、控えを書き換える前にもう一度試す
+        super::trial::adopt(&self.config.state_dir);
         let receipt = super::target::read_receipt(&self.config.state_dir)?;
         let observed = match restic.repository_id() {
             Ok(id) => Some(id),
@@ -482,8 +484,10 @@ impl Sender {
                 }
             }
         };
-        match super::target::repository_action(receipt.as_ref(), repository, observed.as_deref()) {
-            super::target::RepositoryAction::Create => {
+        let action =
+            super::target::repository_action(receipt.as_ref(), repository, observed.as_deref());
+        let repository_id = match (action, observed) {
+            (super::target::RepositoryAction::Create, observed) => {
                 let id = if let Some(id) = observed {
                     id
                 } else {
@@ -491,11 +495,17 @@ impl Sender {
                     restic.repository_id()?
                 };
                 super::target::record_repository(&self.config.state_dir, repository, Some(&id))?;
+                id
             }
-            super::target::RepositoryAction::Use => {}
-            super::target::RepositoryAction::Missing => anyhow::bail!("repo_missing"),
-            super::target::RepositoryAction::Mismatch => anyhow::bail!("repo_mismatch"),
-        }
+            (super::target::RepositoryAction::Use, Some(id)) => id,
+            (super::target::RepositoryAction::Mismatch, _) => anyhow::bail!("repo_mismatch"),
+            (
+                super::target::RepositoryAction::Missing | super::target::RepositoryAction::Use,
+                _,
+            ) => {
+                anyhow::bail!("repo_missing")
+            }
+        };
         let before = restic.snapshots()?;
         // 前の回が全体まで送り終えてから後の段（区切りの外し・確かめ・保持・状態）で落ちたなら、区切りと全体を
         // 送り直さない（組を解き直さず、`full` を重ねない）。外しと確かめと保持と状態だけをやり直す（review R116）
@@ -648,11 +658,14 @@ impl Sender {
         let repository_bytes = restic.stats_bytes()?;
         self.persist_status(|record| {
             record.status = "ok".to_owned();
-            record.last_sent = Some(OffsiteSent {
-                name: set.name.as_str().to_owned(),
-                started_at: set.manifest.taken_at,
-                finished_at: Utc::now(),
-            });
+            record.record_sent(
+                OffsiteSent {
+                    name: set.name.as_str().to_owned(),
+                    started_at: set.manifest.taken_at,
+                    finished_at: Utc::now(),
+                },
+                status::CopyTarget::new(repository, &repository_id),
+            );
             record.sending = None;
             record.snapshots = snapshots
                 .iter()
@@ -2306,6 +2319,7 @@ mod tests {
     fn st31_send_cleanup_removes_parts_for_the_completed_set() {
         let snapshots = vec![
             super::super::restic::ResticJson {
+                paths: None,
                 message_type: None,
                 id: Some("current-part".into()),
                 snapshots: None,
@@ -2313,6 +2327,7 @@ mod tests {
                 time: None,
             },
             super::super::restic::ResticJson {
+                paths: None,
                 message_type: None,
                 id: Some("old-part".into()),
                 snapshots: None,

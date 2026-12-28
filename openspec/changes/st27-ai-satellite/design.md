@@ -202,6 +202,7 @@
 - 理由: この依存は配る携帯アプリに入らない（単体試験・Kotlin の道具・組み立ての classpath だけ）ので、アプリの利用者への影響は無い。別の change に分けると、ST27 の Task 11 の脆弱性検査が失敗したまま残る
 - 選ばなかった側: 期限つきの例外にする（修正版に上げられるのに、既知の脆弱性を期限まで残す）
 - 確かめたこと（2026-12-23。使い捨ての複製で試した。base は b21e8fa56）: 1.85 でロックの解決・`:app:assembleDebug`・`:app:testDebugUnitTest` が rc=0。変わったロックの行は `org.bouncycastle` だけで、`releaseRuntimeClasspath` の行は変わらない。勧告が出なくなった例外 7 行を外すと `tools/check-vulns.sh` が rc=0 で、新しい例外は要らなかった。`:app:assembleRelease` と計測テストは試していない
+- main の取り込みでの変更（2026-12-28）: 同じ勧告を、main が先に下限の指定（`constraints` で 1.87）で直していた（#644）。二重に指定すると 1.85 へ下げてしまうので、ST27 の `eachDependency` の指定を外し、main の指定とロックファイルにそろえた。例外の表も main と同じで、増えた行は無い。このため tasks 13.1 の「1.85 だけ」を見る検証は、取り込みの前の木の証跡として残る
 
 ## Risks / Trade-offs
 

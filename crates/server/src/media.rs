@@ -43,6 +43,8 @@ const FREE_REUSE_SECS: i64 = 60;
 /// 置き場の設定の名前。
 pub const DIR_SETTING: &str = "ASHIATO_MEDIA_DIR";
 const INCOMING: &str = ".incoming";
+/// 1 つの原本の名前の候補の数（[`layout`]。先に空いている名前へ置く）。
+pub(crate) const NAMES: usize = 3;
 /// 作るフォルダとファイルの権限（Unix）。原本は撮影位置と時刻を持つので、持ち主だけが読める
 /// （書き出しの `ensure_dir` / `create_private_file` と同じ。既にあるものの権限は変えない。review/code.md R19）。
 #[cfg(unix)]
@@ -475,7 +477,7 @@ fn layout(
     tz_offset_min: i32,
     display_name: &str,
     sha256: &str,
-) -> (PathBuf, [String; 3]) {
+) -> (PathBuf, [String; NAMES]) {
     let offset =
         FixedOffset::east_opt(tz_offset_min.saturating_mul(60)).unwrap_or_else(|| Utc.fix());
     let local = event_time.with_timezone(&offset);
@@ -681,6 +683,10 @@ async fn put_inner(
         .map_err(Failure::Contract)?;
     let sha256 = parse_sha(sha_param)?;
     let user_id = q.user_id.ok_or(Failure::Malformed)?;
+    // 止めていた時間の原本は、本文を読まずに終える（issue #612）。何も書かない
+    if skipped(app, user_id, &sha256).await? {
+        return Ok(StatusCode::OK);
+    }
     let limit = app.media.body_limit;
     let declared = headers
         .get(header::CONTENT_LENGTH)
@@ -747,7 +753,9 @@ async fn put_inner(
         return Err(Failure::HashMismatch);
     }
 
-    let record = find_record(app, user_id, &sha256).await?;
+    let record = find_record(&app.pool, user_id, &sha256)
+        .await
+        .map_err(|e| Failure::Internal(internal_at("media.record", e)))?;
     let Some(record) = record else {
         return Err(Failure::RecordMissing);
     };
@@ -784,6 +792,14 @@ async fn put_inner(
     Ok(StatusCode::CREATED)
 }
 
+/// 本人が収集を止めていた時間の写真・動画なので、記録を入れなかった原本か。端末には「受け取り済み」と同じ答えを返す ——
+/// 断ると、配ってある収集アプリが 7 日の間送り続けた後に「欠け」と報告する。
+async fn skipped(app: &App, user_id: uuid::Uuid, sha256: &str) -> Result<bool, Failure> {
+    crate::pause::original_was_skipped(&app.pool, user_id, sha256)
+        .await
+        .map_err(|e| Failure::Internal(internal_at("media.paused", e)))
+}
+
 #[derive(Debug)]
 struct RecordRow {
     logical_source: String,
@@ -794,10 +810,10 @@ struct RecordRow {
 
 /// その利用者の生きている画像の記録のうち、内容ハッシュが合う最も古い受理のもの。
 async fn find_record(
-    app: &App,
+    pool: &sqlx::PgPool,
     user_id: uuid::Uuid,
     sha256: &str,
-) -> Result<Option<RecordRow>, Failure> {
+) -> Result<Option<RecordRow>, sqlx::Error> {
     let row: Option<(String, DateTime<Utc>, i32, Option<String>)> = sqlx::query_as(
         "SELECT logical_source, event_time, tz_offset_min, payload->>'display_name'
            FROM core.event
@@ -808,9 +824,8 @@ async fn find_record(
     .bind(user_id)
     .bind(sha256)
     .bind(&ORIGINAL_SOURCES[..])
-    .fetch_optional(&app.pool)
-    .await
-    .map_err(|e| Failure::Internal(internal_at("media.record", e)))?;
+    .fetch_optional(pool)
+    .await?;
     Ok(row.map(
         |(logical_source, event_time, tz_offset_min, name)| RecordRow {
             logical_source,
@@ -845,6 +860,26 @@ async fn on_disk(
     sha256: &str,
     size: i64,
 ) -> Result<bool, Failure> {
+    let paths = original_paths(&app.pool, user_id, sha256)
+        .await
+        .map_err(|e| Failure::Internal(internal_at("media.versions", e)))?;
+    for path in paths {
+        if let Ok(meta) = tokio::fs::metadata(root.join(path)).await {
+            if meta.is_file() && i64::try_from(meta.len()).is_ok_and(|n| n == size) {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
+/// 原本を置いたはずの場所（置き場からの相対）の候補。記録の今の版と前の版の全部から、
+/// 版ごとに [`NAMES`] 個ずつ組む（[`on_disk`]）。
+pub(crate) async fn original_paths(
+    pool: &sqlx::PgPool,
+    user_id: uuid::Uuid,
+    sha256: &str,
+) -> Result<Vec<PathBuf>, sqlx::Error> {
     let versions: Vec<(DateTime<Utc>, i32, Option<String>)> = sqlx::query_as(
         "SELECT e.event_time, e.tz_offset_min, e.payload->>'display_name'
            FROM core.event e
@@ -859,20 +894,37 @@ async fn on_disk(
     .bind(user_id)
     .bind(sha256)
     .bind(&ORIGINAL_SOURCES[..])
-    .fetch_all(&app.pool)
+    .fetch_all(pool)
+    .await?;
+    Ok(versions
+        .into_iter()
+        .flat_map(|(event_time, tz_offset_min, name)| {
+            let (folder, names) =
+                layout(event_time, tz_offset_min, &name.unwrap_or_default(), sha256);
+            names.map(|name| folder.join(name))
+        })
+        .collect())
+}
+
+/// 原本を指す記録の、ソースと時刻と、収集の停止で隠してあるか（原本の確かめの一覧に出す）。生きている記録があればそちら。
+pub(crate) async fn original_record(
+    pool: &sqlx::PgPool,
+    user_id: uuid::Uuid,
+    sha256: &str,
+) -> Result<Option<(String, DateTime<Utc>, bool)>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT logical_source, event_time, deleted_at IS NOT NULL
+           FROM core.event
+          WHERE user_id = $1 AND external_id = $2 AND (deleted_at IS NULL OR deleted_by = $4)
+            AND logical_source = ANY($3) AND payload->>'sha256' = $2
+          ORDER BY deleted_at IS NOT NULL, ingest_time, id LIMIT 1",
+    )
+    .bind(user_id)
+    .bind(sha256)
+    .bind(&ORIGINAL_SOURCES[..])
+    .bind(crate::pause::HIDDEN_BY)
+    .fetch_optional(pool)
     .await
-    .map_err(|e| Failure::Internal(internal_at("media.versions", e)))?;
-    for (event_time, tz_offset_min, name) in versions {
-        let (folder, names) = layout(event_time, tz_offset_min, &name.unwrap_or_default(), sha256);
-        for name in names {
-            if let Ok(meta) = tokio::fs::metadata(root.join(&folder).join(name)).await {
-                if meta.is_file() && i64::try_from(meta.len()).is_ok_and(|n| n == size) {
-                    return Ok(true);
-                }
-            }
-        }
-    }
-    Ok(false)
 }
 
 /// 問い合わせの答え: 受け取りの行があり、置いたファイルも残っているか。
@@ -889,7 +941,10 @@ async fn received_and_on_disk(
     let Some(root) = app.media.dir() else {
         return Ok(false);
     };
-    match find_record(app, user_id, sha256).await? {
+    match find_record(&app.pool, user_id, sha256)
+        .await
+        .map_err(|e| Failure::Internal(internal_at("media.record", e)))?
+    {
         Some(_) => on_disk(app, root, user_id, sha256, size).await,
         None => Ok(true),
     }
@@ -966,7 +1021,7 @@ async fn sync_dir(_dir: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-async fn file_sha256(path: &Path) -> std::io::Result<String> {
+pub(crate) async fn file_sha256(path: &Path) -> std::io::Result<String> {
     use tokio::io::AsyncReadExt as _;
     let mut file = tokio::fs::File::open(path).await?;
     let mut hasher = Sha256::new();
@@ -998,7 +1053,9 @@ pub async fn head_original(
             .map_err(Failure::Contract)?;
         let sha256 = parse_sha(&sha256)?;
         let user_id = q.user_id.ok_or(Failure::Malformed)?;
-        if received_and_on_disk(&app, user_id, &sha256).await? {
+        if skipped(&app, user_id, &sha256).await?
+            || received_and_on_disk(&app, user_id, &sha256).await?
+        {
             return Ok(true);
         }
         // まだ受け取っていない原本の問い合わせは、空きから示された大きさを引いた残りが下限を割っていれば断る

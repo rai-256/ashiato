@@ -8,7 +8,7 @@
 #![allow(clippy::unwrap_used)]
 
 use crate::outage::{judge, Outage, SourceInput, NON_OBSERVATION_ALERT};
-use crate::outage_store::inputs;
+use crate::outage_store::{inputs, inputs_sql};
 use crate::testdb;
 use chrono::{DateTime, Duration, Utc};
 use serde_json::json;
@@ -76,7 +76,7 @@ async fn input_of(
     name: &str,
     started: Option<&str>,
 ) -> SourceInput {
-    let mut s = inputs(pool, user, now)
+    let mut s = inputs(&mut pool.acquire().await.unwrap(), user, now)
         .await
         .unwrap()
         .into_iter()
@@ -421,7 +421,7 @@ async fn st14_inputs_device_stop_covering_now_and_last_stop_end() {
     assert!(s.stopped_now);
     assert!(judge(&[s], now).is_empty());
     // 停止が 2 時間前に終わった
-    // Scenario: 停止が終わった時刻から数え直す
+    // 種類を選んで止める前の形の停止（`note` の無い行）は、終わった時刻から数え直す
     let name2 = location(&pool).await;
     put_collected(&pool, u, &name2, &rfc(now, Duration::days(3)), json!({})).await;
     testdb::put_span(
@@ -741,4 +741,47 @@ async fn st14_inputs_archive_grid_shows_unused_product_as_outage() {
         .unwrap()
         .days;
     assert_eq!(cells[0].state, DayState::Outage);
+}
+
+// 記録の無いソースのたびに、全部の記録を読まない（issue 622）
+#[tokio::test]
+async fn outage_inputs_do_not_read_every_record() {
+    const RECORDS: i32 = 20_000;
+    let db = testdb::isolated().await;
+    let pool = db.pool().await;
+    let (u, now) = (testdb::user(), Utc::now());
+    sqlx::query(
+        "INSERT INTO core.event
+           (id, user_id, logical_source, device_id, origin, event_time, ingest_time,
+            tz_offset_min, tz_id, schema_version, content_hash, raw, payload)
+         SELECT gen_random_uuid(), $1, $2, 'test', 'collected',
+                $3 - i * interval '10 seconds', $3 - i * interval '10 seconds',
+                540, 'Asia/Tokyo', 1, i::text, '{}', '{\"kind\": \"foreground\"}'
+           FROM generate_series(1, $4) i",
+    )
+    .bind(u)
+    .bind(WINDOW)
+    .bind(now)
+    .bind(RECORDS)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query("ANALYZE").execute(&pool).await.unwrap();
+    let plan: serde_json::Value = sqlx::query_scalar(&format!(
+        "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) {}",
+        inputs_sql()
+    ))
+    .bind(u)
+    .bind(now)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    // 行の数はソースごとの平均に丸められて 0 になるので、読んだページの合計で見る
+    let blocks = |key: &str| plan[0]["Plan"][key].as_u64().unwrap();
+    let read = blocks("Shared Hit Blocks") + blocks("Shared Read Blocks");
+    eprintln!("記録 {RECORDS} 件で読んだページ: {read}");
+    assert!(
+        read < 1_500,
+        "記録 {RECORDS} 件で {read} ページ読んだ（記録の数に比例して読んでいる）"
+    );
 }

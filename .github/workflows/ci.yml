@@ -99,9 +99,10 @@ jobs:
             echo "satellite=false" >> "$GITHUB_OUTPUT"
           fi
           has '^(collector-android/|tools/android|tools/check-gradle-locks\.sh$)|^\.github/' && echo "android=true" >> "$GITHUB_OUTPUT" || echo "android=false" >> "$GITHUB_OUTPUT"
+          # 手で戻す手順書と台本は、書いてある命令のまま install-windows-restore が打つ
           # 移行と画面もサーバの zip に入る（build.rs が migrations を埋め込み、画面を同梱する）ので、Windows の通しを走らせる（review R46）。
           # crates/ 全体を対象にするため、AI の衛星（crates/ai-satellite/**）と資格情報マネージャ（crates/winsvc/**）も含む
-          has '^(crates/|Cargo\.)|^\.github/|^tools/release/|^tools/db-roles\.|^migrations/|^web/|^docs/satellite-api/versions\.json$' && echo "windows=true" >> "$GITHUB_OUTPUT" || echo "windows=false" >> "$GITHUB_OUTPUT"
+          has '^(crates/|Cargo\.)|^\.github/|^tools/release/|^tools/db-roles\.|^migrations/|^web/|^docs/satellite-api/versions\.json$|^docs/backup-restore\.md$|^tools/backup-restore-files\.sh$' && echo "windows=true" >> "$GITHUB_OUTPUT" || echo "windows=false" >> "$GITHUB_OUTPUT"
           # 組み立ての印の作り方（ST49 / design D5・D6）。触ったときだけ本物の組み立てで印を見る（review/code.md R23）
           has '^(crates/build-stamp/|crates/server/build\.rs|crates/collector-windows/build\.rs|collector-android/app/build\.gradle\.kts|web/build-stamp\.ts|web/vite\.config\.ts|tools/release/|tools/check-build-stamp\.sh|Cargo\.)|^\.github/' && echo "stamp=true" >> "$GITHUB_OUTPUT" || echo "stamp=false" >> "$GITHUB_OUTPUT"
           echo "--- 判定 ---"; cat "$GITHUB_OUTPUT"
@@ -231,6 +232,7 @@ jobs:
       - run: ./tools/release/update-apply-install.sh --self-test
       # ST30: Windows のバックアップの実地の確かめ（backup-install.sh）の論理。実地は install-windows
       - run: ./tools/release/backup-install.sh --self-test
+      - run: ./tools/release/restore-install.sh --self-test
       - run: ./tools/release/soak-install.sh --self-test
       - run: ./tools/check-boundaries.sh
       - run: ./tools/check-openapi.sh
@@ -961,17 +963,6 @@ jobs:
           comm -23 "$RUNNER_TEMP/update-scenarios.expected" "$RUNNER_TEMP/update-scenarios.actual" |
             tee "$RUNNER_TEMP/update-scenarios.missing"
           test ! -s "$RUNNER_TEMP/update-scenarios.missing"
-      - shell: bash
-        run: |
-          tools/release/update-apply-install.sh \
-            package/package-windows-test-old/ashiato-server-*.zip package/package-windows-test-new/ashiato-server-*.zip \
-            package/package-windows-test-dev-old/ashiato-server-*.zip package/package-windows-test-dev-new/ashiato-server-*.zip \
-            package/package-windows-test-compat-old/ashiato-server-*.zip package/package-windows-test-compat-new/ashiato-server-*.zip |
-            tee "$RUNNER_TEMP/update-apply-install.log"
-          tools/release/update-apply-install.sh --list | sort -u > "$RUNNER_TEMP/update-apply-scenarios.expected"
-          tr -d '\r' < "$RUNNER_TEMP/update-apply-install.log" | sed -n 's/^== Scenario: //p' | sort -u > "$RUNNER_TEMP/update-apply-scenarios.actual"
-          comm -23 "$RUNNER_TEMP/update-apply-scenarios.expected" "$RUNNER_TEMP/update-apply-scenarios.actual" | tee "$RUNNER_TEMP/update-apply-scenarios.missing"
-          test ! -s "$RUNNER_TEMP/update-apply-scenarios.missing"
       # ST30: 要約の設定・写しの役割・サービスのサーバが取る組・置き場の選び直し（VHD のドライブ）を、
       # 配る zip と試験の zip で見る。出た印は --list と一致させる
       - name: 毎日のバックアップに要る整えと組の確かめ
@@ -1015,6 +1006,67 @@ jobs:
         shell: bash
         env: { PYTHONIOENCODING: utf-8 }
         run: python harness2/scripts/check_scenarios.py . st55-server-installer
+
+  # 更新の適用と戻しの試験（36 の場面）。install-windows の半分を占めるので、別の runner で同時に走らせる。
+  # 場面ごとに PC を空へ戻してから始めるので（台本の reset_machine）、前の段の残りは要らない。
+  # 前の段から受け継いでいた 3 つ（外向きの塞ぎ・地域の設定 ja-JP・拠点外の鍵）は、ここでも置く。
+  # どちらの job に置くかと段の順は tools/release/soak-install.sh --self-test が見る
+  install-windows-update-apply:
+    timeout-minutes: 90
+    needs: [changes, package-windows]
+    if: needs.changes.outputs.windows == 'true'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with: { persist-credentials: false }
+      - run: tools/release/windows-unzip.sh
+        shell: bash
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with: { pattern: package-windows-*, path: package }
+      - run: tools/release/update-check-install.sh --block-outbound
+        shell: bash
+      - run: powershell.exe -NoProfile -NonInteractive -Command 'Set-Culture ja-JP'
+        shell: bash
+      # 分ける前は、install-check.sh が残した拠点外の鍵を持つ PC で更新と戻しの全部の場面が走っていた。同じ形にしてから始める
+      - run: tools/release/backup-install.sh --leave-offsite-key package/package-windows-test-new/ashiato-server-*.zip
+        shell: bash
+      - shell: bash
+        run: |
+          tools/release/update-apply-install.sh \
+            package/package-windows-test-old/ashiato-server-*.zip package/package-windows-test-new/ashiato-server-*.zip \
+            package/package-windows-test-dev-old/ashiato-server-*.zip package/package-windows-test-dev-new/ashiato-server-*.zip \
+            package/package-windows-test-compat-old/ashiato-server-*.zip package/package-windows-test-compat-new/ashiato-server-*.zip |
+            tee "$RUNNER_TEMP/update-apply-install.log"
+          tools/release/update-apply-install.sh --list | sort -u > "$RUNNER_TEMP/update-apply-scenarios.expected"
+          tr -d '\r' < "$RUNNER_TEMP/update-apply-install.log" | sed -n 's/^== Scenario: //p' | sort -u > "$RUNNER_TEMP/update-apply-scenarios.actual"
+          comm -23 "$RUNNER_TEMP/update-apply-scenarios.expected" "$RUNNER_TEMP/update-apply-scenarios.actual" | tee "$RUNNER_TEMP/update-apply-scenarios.missing"
+          test ! -s "$RUNNER_TEMP/update-apply-scenarios.missing"
+      # 場面ごとに状態の置き場を消しても鍵が残っていたこと（key.json は、サーバが起きるたびに資格情報ストアの鍵から書く）
+      - run: test -s C:/ProgramData/ashiato/offsite/key.json
+        shell: bash
+
+  # 手で戻す手順（docs/backup-restore.md）を、書いてある命令のまま Windows で最初から最後まで通す（issue #627）。
+  # PC を空へ戻してから始めるので、ほかの試験の段と別の runner で同時に走らせる
+  install-windows-restore:
+    timeout-minutes: 60
+    needs: [changes, package-windows]
+    if: needs.changes.outputs.windows == 'true'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with: { persist-credentials: false }
+      - run: tools/release/windows-unzip.sh
+        shell: bash
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with: { pattern: package-windows-*, path: package }
+      - run: tools/release/update-check-install.sh --block-outbound
+        shell: bash
+      - shell: bash
+        run: |
+          tools/release/restore-install.sh package/package-windows-test-new/ashiato-server-*.zip | tee "$RUNNER_TEMP/restore-install.log"
+          tools/release/restore-install.sh --list | sort -u > "$RUNNER_TEMP/restore-scenarios.expected"
+          tr -d '\r' < "$RUNNER_TEMP/restore-install.log" | sed -n 's/^== Scenario: //p' | sort -u > "$RUNNER_TEMP/restore-scenarios.actual"
+          diff "$RUNNER_TEMP/restore-scenarios.expected" "$RUNNER_TEMP/restore-scenarios.actual"
 
   package-artifacts:
     needs: [changes, package-linux, package-windows]
@@ -1097,6 +1149,7 @@ jobs:
       - run: ./tools/release/package.sh --self-test
       # ST64: 試験の zip の署名ファイルを展開した置き場へ写す部品と、それを呼ぶ台本の揃い（review/code.md R19）
       - run: bash ./tools/release/test-label-env.sh --self-test
+      - run: ./tools/release/least-privilege-check.sh --self-test
       # ST55: install-windows の確かめの部品と、--list の全部が実地の確かめに印を持つこと（D24。Windows の実地は install-windows）
       - run: ./tools/release/install-check.sh --self-test
       - run: ./tools/release/update-check-install.sh --self-test
@@ -1135,7 +1188,7 @@ jobs:
   # always() が無いと、前の job が落ちたときにこの job も飛ばされ、GitHub は「飛ばした＝通った」と数える
   required:
     if: always()
-    needs: [changes, vulns, rust, collector-windows, build-stamp, collector-windows-runtime, web, e2e, android, android-instrumented, smoke, package-linux, package-windows, owner-migration-windows, install-windows, package-artifacts, chain]
+    needs: [changes, vulns, rust, collector-windows, build-stamp, collector-windows-runtime, web, e2e, android, android-instrumented, smoke, package-linux, package-windows, owner-migration-windows, install-windows, install-windows-update-apply, install-windows-restore, package-artifacts, chain]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

@@ -13,10 +13,12 @@ plugins {
 buildscript {
     configurations.classpath {
         resolutionStrategy.activateDependencyLocking()
-        resolutionStrategy.eachDependency {
-            // 既知の脆弱性 GHSA-cggx-vw4r-j93f の修正版にそろえる（推移的な依存。ST27 design D18）。
-            // 道具が自分で 1.85 以上を引くようになったら外せる（外してロックを書き直し、tools/check-vulns.sh が通ること）
-            if (requested.group == "org.bouncycastle") useVersion("1.85")
+    }
+    // Android の Gradle プラグインが連れてくる版に勧告 GHSA-cggx-vw4r-j93f がある（1.85 で直った）。
+    // プラグインが 1.85 以上を連れてくるようになったら消す。app/build.gradle.kts にも同じ下限がある
+    dependencies {
+        constraints {
+            listOf("bcprov", "bcpkix", "bcutil").forEach { classpath("org.bouncycastle:$it-jdk18on:1.87") }
         }
     }
 }

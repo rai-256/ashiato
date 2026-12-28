@@ -241,6 +241,49 @@ async fn count_reread_failure(
     }
 }
 
+/// 書庫が置き場（専用・ダウンロード）に在るか。
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Place {
+    /// 在って読める（か、読み手が 1 時間の待ちの後に読む）。
+    Readable,
+    /// 在るはずだが読めない（フォルダごと読めない・中身が傷んだときも）。
+    Unreadable,
+    Absent,
+}
+
+/// 直前の走査の一覧（`archive_sighting`）から、書庫が置き場に在って読めるかを見る。
+///
+/// **開けるだけでは読めると決めない**（#575）。一覧の取れないフォルダの書庫は読み手へ送られず、中身の
+/// 傷んだ書庫は読めない。どちらも写しを使わないと、写しにある分まで入らない。中身を読むのは版が上がって
+/// まだ読み直していない書庫だけで、読み手が待ちに入っている間は読まない。
+async fn place_of(
+    pool: &sqlx::PgPool,
+    user_id: uuid::Uuid,
+    sha256: &str,
+) -> Result<Place, sqlx::Error> {
+    let seen: Vec<(String, bool)> = sqlx::query_as(
+        "SELECT path, COALESCE(retry_after > now(), false)
+           FROM core.archive_sighting WHERE user_id = $1 AND sha256 = $2",
+    )
+    .bind(user_id)
+    .bind(sha256)
+    .fetch_all(pool)
+    .await?;
+    let readable = |(path, waiting): &(String, bool)| {
+        let path = std::path::Path::new(path);
+        path.parent()
+            .is_some_and(|dir| std::fs::read_dir(dir).is_ok())
+            && (*waiting || super::scan::hash_file(path).is_ok_and(|found| found == sha256))
+    };
+    Ok(if seen.is_empty() {
+        Place::Absent
+    } else if seen.iter().any(readable) {
+        Place::Readable
+    } else {
+        Place::Unreadable
+    })
+}
+
 /// 読み直しが 1 時間に 1 回へ落ちている書庫か（`record_reread_failure` が 3 回続けて数えた後）。
 async fn reread_throttled(
     pool: &sqlx::PgPool,
@@ -413,6 +456,7 @@ pub async fn record_ledger_sources(
         inserted: i32,
         duplicate: i32,
         deleted: i32,
+        paused: i32,
         rejected: i32,
         max_event_at: Option<chrono::DateTime<chrono::Utc>>,
     }
@@ -426,6 +470,11 @@ pub async fn record_ledger_sources(
             crate::StoreOutcome::Inserted(_) => counts.inserted += 1,
             crate::StoreOutcome::Duplicate(_) => counts.duplicate += 1,
             crate::StoreOutcome::DuplicateOfDeleted(_) => counts.deleted += 1,
+            // 止めていた時間の項目は入っていないので、最終日を進めない（issue #612）
+            crate::StoreOutcome::Paused => {
+                counts.paused += 1;
+                continue;
+            }
             // **弾かれた記録は最終日を進めない**（review I4）。spec は最終日を
             // 「**入った記録のうち**いちばん新しい出来事の日」と定めている。
             // 入らなかった件数は台帳の読めなかった件数として数える。
@@ -448,8 +497,8 @@ pub async fn record_ledger_sources(
         // 記録そのものは格納済み。台帳の件数が 1 回目のぶんだけになることはログに種別で残す。
         let inserted = sqlx::query(
             "INSERT INTO core.archive_ledger_source
-               (ledger_id, logical_source, inserted_count, duplicate_count, deleted_count, unreadable_count, max_event_at)
-             VALUES ($1, $2, $3, $4, $5, $6, $7)
+               (ledger_id, logical_source, inserted_count, duplicate_count, deleted_count, unreadable_count, max_event_at, paused_count)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
              ON CONFLICT (ledger_id, logical_source) DO NOTHING",
         )
         .bind(ledger_id)
@@ -459,6 +508,7 @@ pub async fn record_ledger_sources(
         .bind(counts.deleted)
         .bind(counts.rejected)
         .bind(counts.max_event_at)
+        .bind(counts.paused)
         .execute(&mut *conn)
         .await?;
         if inserted.rows_affected() == 0 {
@@ -1134,7 +1184,8 @@ pub async fn ensure_myactivity_source(
     logical_source: &str,
     product: &str,
 ) -> Result<(), sqlx::Error> {
-    sqlx::query(
+    let mut tx = pool.begin().await?;
+    let added = sqlx::query(
         "INSERT INTO core.source
            (logical_source, display_name, expected_gap_sec, external_id_kind, alert_after_days, kind_id)
          VALUES ($1, $2, 5184000, 'none', $3,
@@ -1146,9 +1197,14 @@ pub async fn ensure_myactivity_source(
     .bind(format!("マイアクティビティ: {product}"))
     .bind(super::ARCHIVE_ALERT_AFTER_DAYS)
     .bind(SEARCH_WATCH_PRODUCTS.contains(&product))
-    .execute(pool)
-    .await?;
-    Ok(())
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+    if added > 0 {
+        // 足した製品が止めている種類に入るなら、項目を入れる前に止めた時間を写す（issue #612）
+        crate::pause::resync_all(&mut tx).await?;
+    }
+    tx.commit().await
 }
 
 /// 専用置き場の書庫だけを、台帳の追記後に本人の「取り込み済み」へ移す。
@@ -1204,13 +1260,59 @@ pub fn copy_known_file_reporting(
     use sha2::Digest as _;
     let hash = format!("{:x}", sha2::Sha256::digest(bytes));
     let target = copy_dir.join(&hash[..2]).join(&hash);
-    if target.exists() {
+    // 大きさが違うのは、書いている途中で止まって残った欠けた写し。使い回すと、印を置いても
+    // 読めないまま確認待ちに残り続ける（#575）。
+    if std::fs::metadata(&target).is_ok_and(|found| found.len() == bytes.len() as u64) {
         return Ok((target, false));
     }
     let parent = target.parent().expect("写しの親");
     std::fs::create_dir_all(parent)?;
-    std::fs::write(&target, bytes)?;
+    // 別名に書き切ってから正式な名前にする。名前は決まった形なので、止まって残っても次の回が上書きする。
+    let partial = incoming(&target, "part").expect("写しの置き場");
+    std::fs::create_dir_all(partial.parent().expect("書きかけの親"))?;
+    let written = std::fs::File::create(&partial).and_then(|mut out| {
+        std::io::Write::write_all(&mut out, bytes)?;
+        out.sync_all()
+    });
+    if let Err(error) = written.and_then(|()| std::fs::rename(&partial, &target)) {
+        let _ = std::fs::remove_file(&partial);
+        return Err(error);
+    }
     Ok((target, true))
+}
+
+/// 書きかけの写しと、確認待ちのために作った写しの目印（空のファイル）を置く場所: 写しの置き場の
+/// 直下の `.incoming`。バックアップはここを写さない（`backup::files`）。
+/// 写しの場所は `<置き場>/<先頭 2 文字>/<ハッシュ>` なので、2 つ上が置き場。
+fn incoming(stored_path: &std::path::Path, extension: &str) -> Option<std::path::PathBuf> {
+    let root = stored_path.parent()?.parent()?;
+    let name = std::path::Path::new(stored_path.file_name()?).with_extension(extension);
+    Some(root.join(".incoming").join(name))
+}
+
+/// 確認待ちのファイルの写しを作る。返す真偽は「残さない設定で、確認待ちのために作った写しか」
+/// （読み直しの後に消す。前から在った写しは残す）。
+///
+/// 残さない設定では、**写しを作る前に目印を置く**。写しを作った後に止まっても、次の回が
+/// 「前から在った写し」と取り違えない（取り違えると、本人が残さないと決めた写しが残り続ける。#575）。
+pub fn copy_pending_file(
+    copy_dir: &std::path::Path,
+    bytes: &[u8],
+    keep_copies: bool,
+) -> std::io::Result<(std::path::PathBuf, bool)> {
+    use sha2::Digest as _;
+    if keep_copies {
+        return Ok((copy_known_file(copy_dir, bytes)?, false));
+    }
+    let hash = format!("{:x}", sha2::Sha256::digest(bytes));
+    let target = copy_dir.join(&hash[..2]).join(&hash);
+    let marker = incoming(&target, "pending").expect("写しの置き場");
+    if !target.try_exists()? {
+        std::fs::create_dir_all(marker.parent().expect("目印の親"))?;
+        std::fs::write(&marker, b"")?;
+    }
+    let (stored, _) = copy_known_file_reporting(copy_dir, bytes)?;
+    Ok((stored, marker.try_exists()?))
 }
 
 /// 写しを残す設定のときだけ内容ハッシュの写しを作る。
@@ -1498,7 +1600,7 @@ pub async fn record_pending_shape(
 
 /// `record_pending_shape` の、写しの中身のハッシュと「確認待ちのために写しを作ったか」も積む版。
 pub async fn record_pending_file(
-    pool: &sqlx::PgPool,
+    executor: impl sqlx::PgExecutor<'_>,
     user_id: uuid::Uuid,
     archive_sha256: &str,
     inner_path: &str,
@@ -1524,8 +1626,39 @@ pub async fn record_pending_file(
     .bind(shape)
     .bind(file_sha256)
     .bind(made_copy)
-    .execute(pool)
+    .execute(executor)
     .await?;
+    Ok(())
+}
+
+/// 読みの途中で見つけた、形の確認待ちのファイル。**残りの格納が全部済んでから**、台帳の行と
+/// 同じトランザクションで待ち行列へ積む（#575）。先に積むと、残りの格納が落ちたときに
+/// 確認待ちの行か、印を置いた後の `read` の行がその書庫を既読にし、残りの記録が二度と入らない。
+struct PendingFile {
+    inner_path: String,
+    shape: serde_json::Value,
+    file_sha256: Option<String>,
+    made_copy: bool,
+}
+
+async fn record_pending_files(
+    conn: &mut sqlx::PgConnection,
+    user_id: uuid::Uuid,
+    archive_sha256: &str,
+    pending: &[PendingFile],
+) -> Result<(), sqlx::Error> {
+    for file in pending {
+        record_pending_file(
+            &mut *conn,
+            user_id,
+            archive_sha256,
+            &file.inner_path,
+            &file.shape,
+            file.file_sha256.as_deref(),
+            file.made_copy,
+        )
+        .await?;
+    }
     Ok(())
 }
 
@@ -1637,7 +1770,7 @@ pub async fn record_pending_ledger(
 /// `record_pending_ledger` の、書庫の作られた時刻と置き場の種類も残す版。
 /// 印を置いた後の読み直しが、ここから `read` の行へ引き継ぐ（final review R58）。
 pub async fn record_pending_ledger_at(
-    pool: &sqlx::PgPool,
+    executor: impl sqlx::PgExecutor<'_>,
     user_id: uuid::Uuid,
     sha256: String,
     file_name: Option<String>,
@@ -1655,7 +1788,7 @@ pub async fn record_pending_ledger_at(
     .bind(file_name)
     .bind(created_at)
     .bind(inbox_kind)
-    .execute(pool)
+    .execute(executor)
     .await?;
     Ok(())
 }
@@ -1731,6 +1864,13 @@ async fn ledger_meta(
 /// 返すのは格納まで終えたファイルの書庫の中のパス。**格納の途中で落ちたら Err**
 /// （台帳を書かないので、次の走査で同じファイルから読み直す。格納は内容の鍵で冪等）。
 /// `require_confirmed` のときは、形の印が無いファイルを読まない（D16）。
+///
+/// `place_unreadable` は、書庫が置き場に在るはずなのに開けないこと。写しは一部しか無いことがあるので、
+/// 写しにある分を格納し、確認待ちを一覧に出したうえで、台帳は書かずに落とす（書くと、残りのファイルを
+/// 読まないまま既読になる。#575）。
+///
+/// どの段で落ちても書庫ごとに数える（R82。design D22-a）。数えないと、落ち続ける書庫を走査のたびに
+/// 読み直し、台帳にも画面にも何も出ない。
 async fn reread_archive(
     pool: &sqlx::PgPool,
     user_id: uuid::Uuid,
@@ -1738,20 +1878,57 @@ async fn reread_archive(
     files: &[(String, String)],
     meta: &LedgerMeta,
     require_confirmed: bool,
+    place_unreadable: bool,
 ) -> anyhow::Result<Vec<String>> {
+    let read = reread_copies(
+        pool,
+        user_id,
+        archive_sha256,
+        files,
+        meta,
+        require_confirmed,
+        place_unreadable,
+    )
+    .await;
+    if read.is_err() {
+        count_reread_failure(pool, user_id, archive_sha256, meta).await;
+    }
+    read
+}
+
+async fn reread_copies(
+    pool: &sqlx::PgPool,
+    user_id: uuid::Uuid,
+    archive_sha256: &str,
+    files: &[(String, String)],
+    meta: &LedgerMeta,
+    require_confirmed: bool,
+    place_unreadable: bool,
+) -> anyhow::Result<Vec<String>> {
+    let mut copy_error: Option<std::io::Error> = None;
     let sink = crate::PgSink::new(pool.clone());
     let mut stored_requests = Vec::new();
     let mut stored_outcomes = Vec::new();
     let mut unreadable = Vec::new();
     let mut done = Vec::new();
-    // 確認待ちの台帳の行は輪の中で書かず、成功の経路の末尾で書く（code-verify R17）。輪の中で書くと、
-    // 後ろのファイルの格納が落ちたときにその行が `reparse_older_versions` の `NOT EXISTS` に当たり、
-    // 書庫が次の周の読み直しから外れていた。
-    let mut pending = false;
+    // 確認待ちの一覧と台帳の行は輪の中で書かず、成功の経路の末尾で書く（code-verify R17 / #575）。
+    // 輪の中で書くと、後ろのファイルの格納が落ちたときに台帳の行が `reparse_older_versions` の
+    // `NOT EXISTS` に当たり、書庫が次の周の読み直しから外れていた。
+    let mut pending: Vec<PendingFile> = Vec::new();
     for (inner_path, stored_path) in files {
-        let Ok(bytes) = std::fs::read(stored_path) else {
-            tracing::warn!(kind = "archive_reparse_copy", "書庫の写しを読めない");
-            continue;
+        let bytes = match std::fs::read(stored_path) {
+            Ok(bytes) => bytes,
+            // 写しが消えている。待っても戻らないので、残りを読む。
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                tracing::warn!(kind = "archive_reparse_copy", "書庫の写しを読めない");
+                continue;
+            }
+            // 在るのに読めない（ロック・権限・置き場の瞬断）。読めるほかのファイルは格納まで進め、
+            // 最後に台帳を書かずに落とす。読み終えたと書くと、読めるようになっても二度と読まない（#575）。
+            Err(error) => {
+                copy_error = Some(error);
+                continue;
+            }
         };
         let file = super::open::ArchiveFile {
             path: inner_path.clone(),
@@ -1776,17 +1953,12 @@ async fn reread_archive(
                 let file_sha256 = std::path::Path::new(stored_path)
                     .file_name()
                     .and_then(|name| name.to_str());
-                record_pending_file(
-                    pool,
-                    user_id,
-                    archive_sha256,
-                    inner_path,
-                    &shape,
-                    file_sha256,
-                    false,
-                )
-                .await?;
-                pending = true;
+                pending.push(PendingFile {
+                    inner_path: inner_path.clone(),
+                    shape,
+                    file_sha256: file_sha256.map(str::to_owned),
+                    made_copy: false,
+                });
                 continue;
             }
         }
@@ -1817,41 +1989,45 @@ async fn reread_archive(
                 .await?;
             }
         }
-        // 格納の失敗も印付けの失敗と同じく書庫ごとに数える（R82。design D22-a「数えるなら両方まとめて」）。
-        let outcomes = match store_requests(&sink, read.requests.clone()).await {
-            Ok(outcomes) => outcomes,
-            Err(error) => {
-                count_reread_failure(pool, user_id, archive_sha256, meta).await;
-                return Err(error);
-            }
-        };
+        let outcomes = store_requests(&sink, read.requests.clone()).await?;
         unreadable.extend(read.unreadable);
         stored_requests.extend(read.requests);
         stored_outcomes.extend(outcomes);
         done.push(inner_path.clone());
     }
-    if done.is_empty() {
-        if pending {
-            record_pending_ledger_meta(pool, user_id, archive_sha256, meta).await?;
-        }
-        return Ok(done);
-    }
     // **`read` の台帳の行より先に印を付ける**（final review 第 2 回 R72）。落ちたら Err で返し、いまの版の
     // `read` の行を書かないので、版の読み直しは次の周の対象に残り、確認待ちは確認待ちの行が残る。
     // どちらも次に写しから読み直して（格納は内容の鍵で増えない）印を付け直す。
-    // **落ち続けるときは書庫ごとに数える**（final review 第 3 回 R82。design D22-a）。確認待ちの読み直しは
-    // 最初の Takeout のマイアクティビティが入る主経路で、数えなかったときは走査のたびに写しを全件
-    // 読み直し、台帳にも画面にも何も出なかった。
-    if let Err(error) = crate::stay_store::mark_archive_arrivals(
-        pool,
-        user_id,
-        &stored_requests,
-        &stored_rows(&stored_outcomes),
-    )
-    .await
-    {
-        count_reread_failure(pool, user_id, archive_sha256, meta).await;
-        return Err(error.into());
+    // 台帳を書かずに抜けるときも、格納した分の印は先に付ける。
+    if !stored_requests.is_empty() {
+        crate::stay_store::mark_archive_arrivals(
+            pool,
+            user_id,
+            &stored_requests,
+            &stored_rows(&stored_outcomes),
+        )
+        .await?;
+    }
+    let held = match copy_error {
+        Some(error) => Some(anyhow::Error::new(error).context("書庫の写しを読めない")),
+        None if place_unreadable => Some(anyhow::anyhow!("置き場に在るはずの書庫を開けない")),
+        None => None,
+    };
+    if let Some(error) = held {
+        // 確認待ちは一覧にだけ出す（本人が印を置ける）。台帳の行は書かない。
+        let mut tx = pool.begin().await?;
+        record_pending_files(&mut tx, user_id, archive_sha256, &pending).await?;
+        tx.commit().await?;
+        return Err(error);
+    }
+    if done.is_empty() {
+        if !pending.is_empty() {
+            let mut tx = pool.begin().await?;
+            record_pending_files(&mut tx, user_id, archive_sha256, &pending).await?;
+            record_pending_ledger_meta(&mut *tx, user_id, archive_sha256, meta).await?;
+            tx.commit().await?;
+        }
+        return Ok(done);
     }
     // **台帳の行は増やさない側に倒す**（`ON CONFLICT DO NOTHING`。design D18）。混在した書庫は
     // 1 回目の読みで既に `read` の行を持っている。名前・作られた時刻・置き場の種類は
@@ -1889,10 +2065,11 @@ async fn reread_archive(
         }
     };
     record_ledger_sources(&mut tx, ledger_id, &stored_requests, &stored_outcomes).await?;
-    tx.commit().await?;
-    if pending {
-        record_pending_ledger_meta(pool, user_id, archive_sha256, meta).await?;
+    if !pending.is_empty() {
+        record_pending_files(&mut tx, user_id, archive_sha256, &pending).await?;
+        record_pending_ledger_meta(&mut *tx, user_id, archive_sha256, meta).await?;
     }
+    tx.commit().await?;
     sqlx::query("DELETE FROM core.archive_reread_failure WHERE user_id = $1 AND sha256 = $2")
         .bind(user_id)
         .bind(archive_sha256)
@@ -1902,13 +2079,13 @@ async fn reread_archive(
 }
 
 async fn record_pending_ledger_meta(
-    pool: &sqlx::PgPool,
+    executor: impl sqlx::PgExecutor<'_>,
     user_id: uuid::Uuid,
     archive_sha256: &str,
     meta: &LedgerMeta,
 ) -> Result<(), sqlx::Error> {
     record_pending_ledger_at(
-        pool,
+        executor,
         user_id,
         archive_sha256.to_owned(),
         meta.file_name.clone(),
@@ -1933,11 +2110,23 @@ pub async fn ingest_confirmed_pending(
     user_id: uuid::Uuid,
     keep_copies: bool,
 ) -> anyhow::Result<usize> {
+    ingest_confirmed_pending_except(pool, user_id, keep_copies, &Default::default()).await
+}
+
+/// `ingest_confirmed_pending` の、`unfinished` の書庫を飛ばす版（理由は `Reparsed::unfinished`）。
+pub async fn ingest_confirmed_pending_except(
+    pool: &sqlx::PgPool,
+    user_id: uuid::Uuid,
+    keep_copies: bool,
+    unfinished: &std::collections::BTreeSet<String>,
+) -> anyhow::Result<usize> {
     let rows = confirmed_pending_copies(pool, user_id).await?;
     let mut by_archive: std::collections::BTreeMap<String, Vec<PendingCopy>> =
         std::collections::BTreeMap::new();
     for row in rows {
-        by_archive.entry(row.0.clone()).or_default().push(row);
+        if !unfinished.contains(&row.0) {
+            by_archive.entry(row.0.clone()).or_default().push(row);
+        }
     }
     let mut ingested = 0;
     for (archive_sha256, copies) in by_archive {
@@ -1952,7 +2141,8 @@ pub async fn ingest_confirmed_pending(
             }
             // 版は問わない: 取り直しが済む前は v2 の行が無く、既定値で `read` を固定してしまう。
             let meta = ledger_meta(pool, user_id, &archive_sha256, None, "pending_shape").await?;
-            let done = reread_archive(pool, user_id, &archive_sha256, &files, &meta, true).await?;
+            let done =
+                reread_archive(pool, user_id, &archive_sha256, &files, &meta, true, false).await?;
             for inner_path in &done {
                 remove_pending_shape(pool, user_id, &archive_sha256, inner_path).await?;
             }
@@ -1983,11 +2173,17 @@ pub async fn ingest_confirmed_pending(
             .bind(file_sha256)
             .fetch_one(pool)
             .await?;
-            if !still_used && std::fs::remove_file(stored_path).is_err() {
+            if still_used {
+                continue;
+            }
+            // 目印は写しを消せた後に消す（先に消すと、写しだけが残ったときに見分けられない）。
+            if std::fs::remove_file(stored_path).is_err() {
                 tracing::warn!(
                     kind = "archive_pending_copy_remove",
                     "確認待ちの写しを消せない"
                 );
+            } else if let Some(marker) = incoming(std::path::Path::new(stored_path), "pending") {
+                let _ = std::fs::remove_file(marker);
             }
         }
     }
@@ -2004,6 +2200,15 @@ pub async fn refresh_pending_shapes(
     pool: &sqlx::PgPool,
     user_id: uuid::Uuid,
 ) -> anyhow::Result<usize> {
+    refresh_pending_shapes_except(pool, user_id, &Default::default()).await
+}
+
+/// `refresh_pending_shapes` の、`unfinished` の書庫を飛ばす版（理由は `Reparsed::unfinished`）。
+pub async fn refresh_pending_shapes_except(
+    pool: &sqlx::PgPool,
+    user_id: uuid::Uuid,
+    unfinished: &std::collections::BTreeSet<String>,
+) -> anyhow::Result<usize> {
     let archives: Vec<String> = sqlx::query_scalar(
         "SELECT DISTINCT p.sha256 FROM core.archive_pending_shape p
           WHERE p.user_id = $1
@@ -2018,6 +2223,9 @@ pub async fn refresh_pending_shapes(
     .await?;
     let mut refreshed = 0;
     for archive_sha256 in archives {
+        if unfinished.contains(&archive_sha256) {
+            continue;
+        }
         let rows: Vec<(String, String)> = sqlx::query_as(
             "SELECT p.inner_path, f.stored_path
                FROM core.archive_pending_shape p
@@ -2087,6 +2295,17 @@ pub async fn refresh_pending_shapes(
     Ok(refreshed)
 }
 
+/// `reparse_older_versions` の結果。
+#[derive(Debug, Default)]
+pub struct Reparsed {
+    /// 読み直し終えた書庫の数。
+    pub reread: usize,
+    /// 読み直しが途中で落ちた・落ち続けて 1 時間待っている・置き場から読むのを待っている書庫。**この周の残りの読み直しは
+    /// この書庫に触らない**（#575）。確認待ちの取り直しと印のある確認待ちの読み直しは、確認待ちの
+    /// ファイルだけを見ていまの版の行を書くので、触ると残りのファイルを読まないまま既読になる。
+    pub unfinished: std::collections::BTreeSet<String>,
+}
+
 /// 解析器の版が上がったとき、前の版で読んだ書庫を**写しから**読み直す（D8。final review R53）。
 ///
 /// 専用のフォルダの書庫は「取り込み済み」へ移って走査されないので、写しが唯一の道。
@@ -2095,7 +2314,7 @@ pub async fn refresh_pending_shapes(
 pub async fn reparse_older_versions(
     pool: &sqlx::PgPool,
     user_id: uuid::Uuid,
-) -> anyhow::Result<usize> {
+) -> anyhow::Result<Reparsed> {
     let archives: Vec<String> = sqlx::query_scalar(&format!(
         "SELECT DISTINCT l.sha256 FROM core.archive_ledger l
           WHERE l.user_id = $1 AND l.outcome = 'read' AND l.parser_version <> $2
@@ -2109,16 +2328,22 @@ pub async fn reparse_older_versions(
     .bind(super::PARSER_VERSION)
     .fetch_all(pool)
     .await?;
-    let mut reread = 0;
+    let mut reparsed = Reparsed::default();
     let mut without_copies = 0;
     // 写しはあるのに格納まで進んだファイルが 1 つも無かった書庫（全部が確認待ちに回った・写しを読めない・
     // 見分けられない）。「写しが無い」と混ぜて数えると、確認待ちに積んだ書庫が写しの欠けに見える。
     let mut nothing_stored = 0;
     for archive_sha256 in archives {
         // 印付けが 3 回続けて落ちた書庫は 1 時間に 1 回へ落とす（R82。design D22-a）。
-        if reread_throttled(pool, user_id, &archive_sha256).await? {
+        // **置き場に残っている書庫は、置き場から読む**（#575）。走査がいまの版で「読む」へ回す。
+        // 写しは一部しか無いことがある（残さない設定・途中で落ちた読み・同じ中身を別の書庫が先に写した）。
+        // 前の版が取れなかったファイルの写しが無くても台帳からは分からないので、写しでは読み終えない。
+        let place = place_of(pool, user_id, &archive_sha256).await?;
+        if place == Place::Readable || reread_throttled(pool, user_id, &archive_sha256).await? {
+            reparsed.unfinished.insert(archive_sha256);
             continue;
         }
+        let place_unreadable = place == Place::Unreadable;
         let files: Vec<(String, String)> = sqlx::query_as(
             "SELECT inner_path, stored_path FROM core.archive_file
               WHERE user_id = $1 AND archive_sha256 = $2 ORDER BY inner_path",
@@ -2129,22 +2354,36 @@ pub async fn reparse_older_versions(
         .await?;
         let files: Vec<(String, String)> = files
             .into_iter()
-            .filter(|(_, stored)| std::path::Path::new(stored).exists())
+            // 在るかを確かめられない（フォルダの権限など）写しは、読む側で落として次の走査でやり直す。
+            .filter(|(_, stored)| !matches!(std::path::Path::new(stored).try_exists(), Ok(false)))
             .collect();
         if files.is_empty() {
             without_copies += 1;
+            if place_unreadable {
+                reparsed.unfinished.insert(archive_sha256);
+            }
             continue;
         }
         let read = async {
             let meta = ledger_meta(pool, user_id, &archive_sha256, None, "read").await?;
-            reread_archive(pool, user_id, &archive_sha256, &files, &meta, true).await
+            reread_archive(
+                pool,
+                user_id,
+                &archive_sha256,
+                &files,
+                &meta,
+                true,
+                place_unreadable,
+            )
+            .await
         }
         .await;
         match read {
-            Ok(done) if !done.is_empty() => reread += 1,
+            Ok(done) if !done.is_empty() => reparsed.reread += 1,
             Ok(_) => nothing_stored += 1,
             Err(error) => {
                 tracing::warn!(kind = "archive_reparse_version", error = %error, "前の版で読んだ書庫を読み直せない");
+                reparsed.unfinished.insert(archive_sha256);
             }
         }
     }
@@ -2162,7 +2401,7 @@ pub async fn reparse_older_versions(
             "前の版の書庫の写しを読み直したが、格納まで進んだファイルが無い（確認待ちに回った・写しを読めない）"
         );
     }
-    Ok(reread)
+    Ok(reparsed)
 }
 
 /// 解析前に、書庫を開いて既知・未読・読めない中身を数える結果。
@@ -2297,21 +2536,36 @@ pub fn spawn_inspecting(
             // `tools/archive-shape.sh --confirm` を叩いた後に効く唯一の経路。
             // **解析器の版が上がっていれば、前の版で読んだ書庫を写しから読み直す**（D8）。
             // 本番から呼ばれていなかったので、版を上げても専用のフォルダの書庫は
-            // 二度と読まれなかった（final review R53）。走査より先に回すので、
+            // 二度と読まれなかった（final review R53）。候補を送るより先に回すので、
             // 同じ書庫を走査が「読む」へ回しても読み手が既読として捨てる。
-            if let Err(error) = reparse_older_versions(&scan_pool, user_id).await {
-                tracing::warn!(kind = "archive_reparse_version", error = %error, "前の版で読んだ書庫を読み直せない");
+            // **置き場を先に見る**（#575）。止まっている間に置かれた書庫も、写しだけで読み終えないため。
+            // 見つけた候補を読み手へ送るのは、写しからの読み直しの後。
+            let scanned = super::scan::scan_once(&scan_pool, &config, user_id).await;
+            match reparse_older_versions(&scan_pool, user_id).await {
+                Ok(Reparsed { unfinished, .. }) => {
+                    // 確認待ちの形の取り直しは、印のある確認待ちを読む前に回す（ST47 / D9 の 2）。
+                    if let Err(error) =
+                        refresh_pending_shapes_except(&scan_pool, user_id, &unfinished).await
+                    {
+                        tracing::warn!(kind = "archive_reparse", error = %error, "確認待ちの形を取り直せない");
+                    }
+                    if let Err(error) = ingest_confirmed_pending_except(
+                        &scan_pool,
+                        user_id,
+                        config.keep_copies,
+                        &unfinished,
+                    )
+                    .await
+                    {
+                        tracing::warn!(kind = "archive_reparse", error = %error, "確認待ちの書庫を読み直せない");
+                    }
+                }
+                // どの書庫が途中かが分からないので、確認待ちにも触らず次の周でやり直す（#575）。
+                Err(error) => {
+                    tracing::warn!(kind = "archive_reparse_version", error = %error, "前の版で読んだ書庫を読み直せない");
+                }
             }
-            // 確認待ちの形の取り直しは、印のある確認待ちを読む前に回す（ST47 / D9 の 2）。
-            if let Err(error) = refresh_pending_shapes(&scan_pool, user_id).await {
-                tracing::warn!(kind = "archive_reparse", error = %error, "確認待ちの形を取り直せない");
-            }
-            if let Err(error) =
-                ingest_confirmed_pending(&scan_pool, user_id, config.keep_copies).await
-            {
-                tracing::warn!(kind = "archive_reparse", error = %error, "確認待ちの書庫を読み直せない");
-            }
-            match super::scan::scan_once(&scan_pool, &config, user_id).await {
+            match scanned {
                 Ok((candidates, unreadable)) => {
                     // **読めない置き場は成功に数えず、読めた置き場の候補は読み手へ送る**
                     // （D8 / R34）。片方が読めない日に、もう片方の書庫まで止めない。
@@ -2448,7 +2702,7 @@ pub fn spawn_inspecting(
                     let mut stored_requests = Vec::new();
                     let mut stored_outcomes = Vec::new();
                     let mut unreadable_locations = Vec::new();
-                    let mut has_pending_shape = false;
+                    let mut waiting: Vec<(usize, serde_json::Value)> = Vec::new();
                     for known in classified.known {
                         let file = &files[known.index];
                         if requires_shape_confirmation(known.kind) {
@@ -2469,72 +2723,8 @@ pub fn spawn_inspecting(
                                     }
                                 }
                                 Ok(false) => {
-                                    // **写し・目録・待ち行列のどれかを残せなければ、確認待ちの台帳を
-                                    // 書かずに抜ける**（final review R51）。黙って捨てていたときは、
-                                    // 写しの無い確認待ちが残り、印を置いても読み直せなかった。
-                                    // 台帳を書かなければ次の走査で同じ書庫を最初から読み直す。
-                                    let Ok((stored_path, created)) = copy_known_file_reporting(
-                                        &read_config.copy_dir,
-                                        &file.bytes,
-                                    ) else {
-                                        tracing::warn!(
-                                            kind = "archive_copy",
-                                            "確認待ちの写しを残せない"
-                                        );
-                                        return;
-                                    };
-                                    let Some(file_sha256) =
-                                        stored_path.file_name().and_then(|name| name.to_str())
-                                    else {
-                                        return;
-                                    };
-                                    if record_copy(
-                                        &pool,
-                                        user_id,
-                                        file_sha256.to_owned(),
-                                        &file.path,
-                                        &stored_path,
-                                        &sha256,
-                                    )
-                                    .await
-                                    .is_err()
-                                        || record_pending_file(
-                                            &pool,
-                                            user_id,
-                                            &sha256,
-                                            &file.path,
-                                            &shape,
-                                            Some(file_sha256),
-                                            // 残さない設定で、確認待ちのために作った写しだけが
-                                            // 読み直しの後に消える（既に在った写しは残す）。
-                                            created && !read_config.keep_copies,
-                                        )
-                                        .await
-                                        .is_err()
-                                    {
-                                        tracing::warn!(
-                                            kind = "archive_pending_shape",
-                                            "確認待ちを残せない"
-                                        );
-                                        return;
-                                    }
-                                    if record_pending_ledger_at(
-                                        &pool,
-                                        user_id,
-                                        sha256.clone(),
-                                        file_name_of(&candidate.path),
-                                        Some(archive_created_at(
-                                            &candidate.path,
-                                            chrono::Utc::now(),
-                                        )),
-                                        inbox_kind,
-                                    )
-                                    .await
-                                    .is_err()
-                                    {
-                                        return;
-                                    }
-                                    has_pending_shape = true;
+                                    // 写し・目録・待ち行列・台帳は、残りの格納が全部済んでから残す（#575）。
+                                    waiting.push((known.index, shape));
                                     continue;
                                 }
                                 Err(_) => return,
@@ -2563,6 +2753,13 @@ pub fn spawn_inspecting(
                                     .await
                                     .is_err()
                                     {
+                                        let _ = record_store_failure(
+                                            &pool,
+                                            user_id,
+                                            &candidate.path,
+                                            sha256.clone(),
+                                        )
+                                        .await;
                                         tracing::warn!(
                                             kind = "archive_copy_catalog",
                                             "書庫写しの目録を残せない"
@@ -2571,6 +2768,13 @@ pub fn spawn_inspecting(
                                     }
                                 }
                             } else {
+                                let _ = record_store_failure(
+                                    &pool,
+                                    user_id,
+                                    &candidate.path,
+                                    sha256.clone(),
+                                )
+                                .await;
                                 tracing::warn!(kind = "archive_copy", "書庫の写しを残せない");
                                 return;
                             }
@@ -2605,6 +2809,13 @@ pub fn spawn_inspecting(
                                 .await
                                 .is_err()
                             {
+                                let _ = record_store_failure(
+                                    &pool,
+                                    user_id,
+                                    &candidate.path,
+                                    sha256.clone(),
+                                )
+                                .await;
                                 tracing::warn!(
                                     kind = "archive_register_source",
                                     "製品ソースを登録できない"
@@ -2668,16 +2879,8 @@ pub fn spawn_inspecting(
                             }
                         }
                     }
-                    if has_pending_shape && stored_requests.is_empty() {
-                        // 確認待ちだけの書庫。台帳（`pending_shape`）と写しは残したので、
-                        // 専用のフォルダの書庫は「取り込み済み」へ移す（D9）。置いたままにすると
-                        // 走査のたびに積まれ、書庫全体を展開し直していた（final review R52）。
-                        if !candidate.from_downloads && move_to_processed(&candidate.path).is_err()
-                        {
-                            tracing::warn!(kind = "archive_move", "書庫を取り込み済みへ移せない");
-                        }
-                        return;
-                    }
+                    // 確認待ちだけの書庫は `read` の行を持たない（印を置いた後の読み直しが足す）。
+                    let pending_only = !waiting.is_empty() && stored_requests.is_empty();
                     // **`read` の台帳の行より先に印を付ける**（final review 第 2 回 R72）。格納は commit 済みで
                     // 印付けは冪等。落ちたら台帳を書かずに書庫を置き場に残すので、次の走査が既読と見なさずに
                     // 読み直し（格納は内容の鍵で増えない）、印を付け直す。`read` の行を先に書いていたときは、
@@ -2704,7 +2907,69 @@ pub fn spawn_inspecting(
                         );
                         return;
                     }
+                    // **確認待ちの写しは、残りの格納が済んだここで作る**（#575）。写し・目録のどれかを
+                    // 残せなければ、台帳を書かずに抜ける（final review R51）—— 書庫は置き場に残り、
+                    // 次の走査で最初から読み直す。写しの無い確認待ちを残すと、印を置いても読み直せない。
+                    let mut pending = Vec::with_capacity(waiting.len());
+                    for (index, shape) in waiting {
+                        let file = &files[index];
+                        let Ok((stored_path, made_copy)) = copy_pending_file(
+                            &read_config.copy_dir,
+                            &file.bytes,
+                            read_config.keep_copies,
+                        ) else {
+                            let _ = record_store_failure(
+                                &pool,
+                                user_id,
+                                &candidate.path,
+                                sha256.clone(),
+                            )
+                            .await;
+                            tracing::warn!(kind = "archive_copy", "確認待ちの写しを残せない");
+                            return;
+                        };
+                        let Some(file_sha256) = stored_path
+                            .file_name()
+                            .and_then(|name| name.to_str())
+                            .map(str::to_owned)
+                        else {
+                            return;
+                        };
+                        if record_copy(
+                            &pool,
+                            user_id,
+                            file_sha256.clone(),
+                            &file.path,
+                            &stored_path,
+                            &sha256,
+                        )
+                        .await
+                        .is_err()
+                        {
+                            let _ = record_store_failure(
+                                &pool,
+                                user_id,
+                                &candidate.path,
+                                sha256.clone(),
+                            )
+                            .await;
+                            tracing::warn!(
+                                kind = "archive_copy_catalog",
+                                "書庫写しの目録を残せない"
+                            );
+                            return;
+                        }
+                        pending.push(PendingFile {
+                            inner_path: file.path.clone(),
+                            shape,
+                            file_sha256: Some(file_sha256),
+                            // 残さない設定で、確認待ちのために作った写しだけが
+                            // 読み直しの後に消える（既に在った写しは残す）。
+                            made_copy,
+                        });
+                    }
                     // **台帳の `read` の行と論理ソースごとの行は 1 トランザクション**（design D7）。
+                    // 確認待ちの一覧と台帳の行も同じトランザクションに入れる（#575）。
                     // 論理ソースごとの行を書けなかったときは `read` の行も残さず、書庫を置き場に残す。
                     // 次の走査が読み直し（記録は内容の鍵で増えない）、最終日は論理ソースごとの行から出る。
                     // 記録の格納（`store_requests`）はこの外のまま —— 1 件 1 トランザクションの関門に触らない。
@@ -2713,27 +2978,60 @@ pub fn spawn_inspecting(
                     // 台帳の行の失敗と同じ `archive_ledger` で出していたときは、ログで原因を分けられなかった。
                     let ledger: Result<(), (&'static str, sqlx::Error)> = async {
                         let mut tx = pool.begin().await.map_err(|error| ("archive_ledger", error))?;
-                        let ledger_id: i64 = sqlx::query_scalar(
-                            "INSERT INTO core.archive_ledger
-                               (user_id, sha256, parser_version, outcome, created_at, inbox_kind, unreadable_count, unreadable_at, skipped_file_count, file_name)
-                             VALUES ($1, $2, $3, 'read', $4, $5, $6, $7, $8, $9)
-                             RETURNING id",
-                        )
-                        .bind(user_id)
-                        .bind(sha256_for_ledger)
-                        .bind(super::PARSER_VERSION)
-                        .bind(archive_created_at(&candidate.path, chrono::Utc::now()))
-                        .bind(inbox_kind)
-                        .bind(i32::try_from(result.unreadable + unreadable_locations.len()).unwrap_or(i32::MAX))
-                        .bind(unreadable_summary(&unreadable_locations))
-                        .bind(i32::try_from(result.skipped).unwrap_or(i32::MAX))
-                        .bind(file_name_of(&candidate.path))
-                        .fetch_one(&mut *tx)
-                        .await
-                        .map_err(|error| ("archive_ledger", error))?;
-                        record_ledger_sources(&mut tx, ledger_id, &stored_requests, &stored_outcomes)
+                        if !pending.is_empty() {
+                            record_pending_files(&mut tx, user_id, &sha256_for_ledger, &pending)
+                                .await
+                                .map_err(|error| ("archive_pending_shape", error))?;
+                            record_pending_ledger_at(
+                                &mut *tx,
+                                user_id,
+                                sha256_for_ledger.clone(),
+                                file_name_of(&candidate.path),
+                                Some(archive_created_at(&candidate.path, chrono::Utc::now())),
+                                inbox_kind,
+                            )
                             .await
-                            .map_err(|error| ("archive_ledger_source", error))?;
+                            .map_err(|error| ("archive_ledger", error))?;
+                        }
+                        if !pending_only {
+                            // 版の読み直し（`reparse_older_versions`）が先に同じ書庫の行を書いていれば、その行へ足す。
+                            // 衝突で落とすと、同じトランザクションの確認待ちの一覧まで取り消される（#575）。
+                            let inserted: Option<i64> = sqlx::query_scalar(
+                                "INSERT INTO core.archive_ledger
+                                   (user_id, sha256, parser_version, outcome, created_at, inbox_kind, unreadable_count, unreadable_at, skipped_file_count, file_name)
+                                 VALUES ($1, $2, $3, 'read', $4, $5, $6, $7, $8, $9)
+                                 ON CONFLICT DO NOTHING RETURNING id",
+                            )
+                            .bind(user_id)
+                            .bind(&sha256_for_ledger)
+                            .bind(super::PARSER_VERSION)
+                            .bind(archive_created_at(&candidate.path, chrono::Utc::now()))
+                            .bind(inbox_kind)
+                            .bind(i32::try_from(result.unreadable + unreadable_locations.len()).unwrap_or(i32::MAX))
+                            .bind(unreadable_summary(&unreadable_locations))
+                            .bind(i32::try_from(result.skipped).unwrap_or(i32::MAX))
+                            .bind(file_name_of(&candidate.path))
+                            .fetch_optional(&mut *tx)
+                            .await
+                            .map_err(|error| ("archive_ledger", error))?;
+                            let ledger_id = match inserted {
+                                Some(id) => id,
+                                None => sqlx::query_scalar(
+                                    "SELECT id FROM core.archive_ledger
+                                      WHERE user_id = $1 AND sha256 = $2 AND parser_version = $3
+                                        AND outcome = 'read'",
+                                )
+                                .bind(user_id)
+                                .bind(&sha256_for_ledger)
+                                .bind(super::PARSER_VERSION)
+                                .fetch_one(&mut *tx)
+                                .await
+                                .map_err(|error| ("archive_ledger", error))?,
+                            };
+                            record_ledger_sources(&mut tx, ledger_id, &stored_requests, &stored_outcomes)
+                                .await
+                                .map_err(|error| ("archive_ledger_source", error))?;
+                        }
                         // 読み終えたら、この場所の失敗の回数と 1 時間の待ちを戻す（design D8 / M7）。
                         // 戻さないと、読めた書庫の後の中断が前の中断の続きとして数えられる。
                         sqlx::query(
@@ -2743,6 +3041,15 @@ pub fn spawn_inspecting(
                         )
                         .bind(user_id)
                         .bind(candidate.path.to_string_lossy().as_ref())
+                        .execute(&mut *tx)
+                        .await
+                        .map_err(|error| ("archive_sighting_reset", error))?;
+                        // 写しからの読み直しで数えた失敗も戻す（置き場が戻って読み終えたとき）。
+                        sqlx::query(
+                            "DELETE FROM core.archive_reread_failure WHERE user_id = $1 AND sha256 = $2",
+                        )
+                        .bind(user_id)
+                        .bind(&sha256_for_ledger)
                         .execute(&mut *tx)
                         .await
                         .map_err(|error| ("archive_sighting_reset", error))?;
@@ -2768,6 +3075,15 @@ pub fn spawn_inspecting(
                             );
                         }
                         Err((kind, error)) => {
+                            // 台帳の失敗も数える。数えないと、走査のたびに書庫を丸ごと読み直し続け、
+                            // 画面にも何も出ない（#575）。
+                            let _ = record_store_failure(
+                                &pool,
+                                user_id,
+                                &candidate.path,
+                                sha256.clone(),
+                            )
+                            .await;
                             tracing::warn!(kind, error = %error, "書庫の台帳を残せない")
                         }
                     }

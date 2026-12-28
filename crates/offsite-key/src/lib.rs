@@ -5,8 +5,15 @@ use sha2::{Digest as _, Sha256};
 
 const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Eq, PartialEq)]
 pub struct OffsiteKey(String);
+
+/// 鍵の字は出さない（`{:?}` で組み立てたログや誤りの文に混ざらない）。
+impl std::fmt::Debug for OffsiteKey {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("OffsiteKey(..)")
+    }
+}
 
 impl OffsiteKey {
     /// OS の暗号論的乱数から 160 ビットの鍵を作る。

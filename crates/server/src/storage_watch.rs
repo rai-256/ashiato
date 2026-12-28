@@ -125,6 +125,11 @@ pub fn read_history(file: &Path) -> History {
 
 /// 空きの記録を書く。一時の名前に書いてから入れ替える（バックアップの状態と同じ）。
 pub fn write_history(file: &Path, history: &History) -> io::Result<()> {
+    write_json(file, history)
+}
+
+/// 状態の置き場の小さいファイルを、持ち主だけが読める形で入れ替える。
+pub(crate) fn write_json(file: &Path, value: &impl Serialize) -> io::Result<()> {
     if let Some(dir) = file.parent() {
         fs::create_dir_all(dir)?;
     }
@@ -137,7 +142,7 @@ pub fn write_history(file: &Path, history: &History) -> io::Result<()> {
         options.mode(0o600);
     }
     let mut target = options.open(&next)?;
-    target.write_all(&serde_json::to_vec(history).map_err(io::Error::from)?)?;
+    target.write_all(&serde_json::to_vec(value).map_err(io::Error::from)?)?;
     target.sync_all()?;
     drop(target);
     fs::rename(next, file)
@@ -791,7 +796,14 @@ async fn too_large_videos(
                   WHERE m.user_id = $1 AND m.reason = 'too_large'
                     AND m.logical_source = 'c01-video'
                     AND NOT EXISTS (SELECT 1 FROM core.media_original o
-                                     WHERE o.user_id = m.user_id AND o.sha256 = m.sha256)) m
+                                     WHERE o.user_id = m.user_id AND o.sha256 = m.sha256)
+                    -- 欠けの報告が、止めた時間の記録より先に届いた分（issue #612）
+                    AND NOT EXISTS (SELECT 1 FROM core.pause_skipped_original p
+                                     WHERE p.user_id = m.user_id AND p.sha256 = m.sha256
+                                       AND NOT EXISTS (SELECT 1 FROM core.event x
+                                                        WHERE x.user_id = p.user_id AND x.external_id = p.sha256
+                                                          AND x.logical_source = 'c01-video'
+                                                          AND x.deleted_at IS NULL))) m
            LEFT JOIN LATERAL (
                 SELECT x.event_time, x.payload FROM core.event x
                  WHERE x.user_id = $1 AND x.deleted_at IS NULL AND x.payload->>'kind' = 'media'

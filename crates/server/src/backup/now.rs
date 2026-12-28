@@ -27,11 +27,11 @@ impl NowGate {
     }
 }
 
-fn error(status: StatusCode, reason: &'static str) -> Response {
+pub(crate) fn error(status: StatusCode, reason: &'static str) -> Response {
     (status, Json(json!({"error": reason}))).into_response()
 }
 
-fn accepts_json_content_type(headers: &HeaderMap) -> bool {
+pub(crate) fn accepts_json_content_type(headers: &HeaderMap) -> bool {
     headers
         .get(axum::http::header::CONTENT_TYPE)
         .and_then(|value| value.to_str().ok())
@@ -101,7 +101,9 @@ async fn begin(
         .map_err(|_| error(StatusCode::CONFLICT, "not_configured"))?;
     let sending = crate::offsite::status::read(&config.offsite.state_dir)
         .sending
-        .is_some();
+        .is_some()
+        // 戻せるかの試しは送り手を持ち続けるので、送りはその後になる
+        || app.restore_trial.running_since().is_some();
     if let Some(reason) = switch_error(
         &controls,
         offsite,

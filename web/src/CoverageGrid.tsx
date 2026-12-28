@@ -7,8 +7,10 @@ import {
   foldIntoWeeks,
   gapNotes,
   hasDropMark,
+  hasStopMark,
   isRetired,
   STATE_NAME,
+  stopNotes,
   visibleWeeks,
   type SourceCoverage,
   type Week,
@@ -199,6 +201,25 @@ function WeekRow({
             boxShadow: cell !== null && bandOf(cell.state) === "other" ? `inset 0 0 0 1px ${tone(c.muted)}` : "none",
           }}
         >
+          {cell !== null && hasStopMark(cell) && (
+            // **意図的に止めた日の印**（issue #612）。「途絶」と段の色が同じなので、形で分ける。縦棒 2 本を図形で描く
+            // （文字だと字体で太さが変わる）。意味は週の詳細の文字が担うので、支援技術には出さない
+            <span
+              data-stop-mark="true"
+              aria-hidden="true"
+              style={{
+                position: "absolute",
+                left: "50%",
+                top: "50%",
+                width: 3,
+                height: 10,
+                transform: "translate(-50%, -50%)",
+                borderStyle: "solid",
+                borderWidth: "0 3px",
+                borderColor: tone(dropMarkTone(bandOf(cell.state), scheme)),
+              }}
+            />
+          )}
           {cell !== null && hasDropMark(cell) && (
             // **一部を破棄した日の印**（ST04 / 深掘り Q3）。色ではなく**形**で持たせる ——
             // 右下を三角に欠く。意味は週の詳細の文字が担うので、支援技術には出さない
@@ -248,6 +269,9 @@ function WeekDetail({ week, c }: { week: Week; c: SchemeColors }): React.ReactEl
             <dt style={{ color: tone(c.muted), minWidth: "6.5em" }}>{cell.day}</dt>
             <dd style={{ margin: 0 }} data-state={cell.state}>
               {STATE_NAME[cell.state]}
+              {stopNotes(cell).map((note, i) => (
+                <span key={`${i}-${note}`} data-stop-note="true">{` ${note}`}</span>
+              ))}
               {/* **期間と件数はここだけに書く**（ST04 / 深掘り Q3）。一覧は作らない */}
               {dropNotes(cell).map((note, i) => (
                 <span key={`${i}-${note}`} data-drop-note="true">{` ${note}`}</span>

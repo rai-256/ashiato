@@ -60,10 +60,6 @@ id = "GHSA-57rv-r2g8-2cj3"
 ignoreUntil = "2027-02-06"
 reason = "届かない: 携帯の組み立ての道具と計測テストの実行基盤の試験専用"
 [[IgnoredVulns]]
-id = "GHSA-5gmw-xhrv-c9v3"
-ignoreUntil = "2027-02-06"
-reason = "届かない: 画面の開発用依存（試験と組み立て）専用"
-[[IgnoredVulns]]
 id = "GHSA-5mg8-w23w-74h3"
 ignoreUntil = "2027-02-06"
 reason = "上げる予定: 推移的依存の修正版待ち"
@@ -84,17 +80,9 @@ id = "GHSA-7g45-4rm6-3mm3"
 ignoreUntil = "2027-02-06"
 reason = "上げる予定: 推移的依存の修正版待ち"
 [[IgnoredVulns]]
-id = "GHSA-82fw-gwwq-j7x9"
-ignoreUntil = "2027-02-06"
-reason = "届かない: 画面の開発用依存（試験と組み立て）専用"
-[[IgnoredVulns]]
 id = "GHSA-84h7-rjj3-6jx4"
 ignoreUntil = "2027-02-06"
 reason = "届かない: 携帯の組み立ての道具と計測テストの実行基盤の試験専用"
-[[IgnoredVulns]]
-id = "GHSA-85c8-ppgw-ccpr"
-ignoreUntil = "2027-02-06"
-reason = "届かない: 画面の開発用依存（試験と組み立て）専用"
 [[IgnoredVulns]]
 id = "GHSA-8c42-7qj2-3j46"
 ignoreUntil = "2027-02-06"
@@ -168,10 +156,6 @@ id = "GHSA-q4f6-jm68-57ww"
 ignoreUntil = "2027-02-06"
 reason = "届かない: 携帯の組み立ての道具と計測テストの実行基盤の試験専用"
 [[IgnoredVulns]]
-id = "GHSA-qxg6-89mg-rqv8"
-ignoreUntil = "2027-02-06"
-reason = "届かない: 画面の開発用依存（試験と組み立て）専用"
-[[IgnoredVulns]]
 id = "GHSA-r937-wjx7-w2jp"
 ignoreUntil = "2027-02-06"
 reason = "届かない: 携帯の組み立ての道具専用"
@@ -202,7 +186,7 @@ reason = "届かない: 携帯の組み立ての道具と計測テストの実�
 [[IgnoredVulns]]
 id = "RUSTSEC-2023-0071"
 ignoreUntil = "2027-02-06"
-reason = "上げる予定: 修正版公開後に互換範囲内へ更新"
+reason = "届かない: ロックに載るだけで組まれない（DB の接続の部品の MySQL 用の枝で、使うのは PostgreSQL だけ）。直った版は部品の 0.9 系が要る"
 [[IgnoredVulns]]
 id = "GHSA-5jpm-x58v-624v"
 ignoreUntil = "2027-02-06"

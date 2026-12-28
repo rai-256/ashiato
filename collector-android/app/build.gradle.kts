@@ -19,14 +19,6 @@ dependencyLocking {
     lockMode.set(LockMode.STRICT)
 }
 
-configurations.configureEach {
-    resolutionStrategy.eachDependency {
-        // 既知の脆弱性 GHSA-cggx-vw4r-j93f の修正版にそろえる（推移的な依存。ST27 design D18）。
-        // 道具が自分で 1.85 以上を引くようになったら外せる（外してロックを書き直し、tools/check-vulns.sh が通ること）
-        if (requested.group == "org.bouncycastle") useVersion("1.85")
-    }
-}
-
 // 資格情報は gradle の property が先で、無ければ追跡されない collector-android/local.properties から読む
 // （tools/record-env.sh が書く。追跡される gradle.properties には書かない）。
 val localProps = Properties().apply {
@@ -497,6 +489,14 @@ configurations.matching { it.name == "detekt" }.configureEach {
 
 dependencies {
     detektPlugins("io.gitlab.arturbosch.detekt:detekt-formatting:1.23.8")
+    // 勧告 GHSA-cggx-vw4r-j93f（1.85 で直った）の下限。Robolectric（単体試験）と Kotlin のプラグインが古い版を連れてくる。
+    // どちらも配る物には入らない。両方が 1.85 以上を連れてくるようになったら消す（../build.gradle.kts にも同じ下限がある）
+    constraints {
+        testImplementation("org.bouncycastle:bcprov-jdk18on:1.87")
+        listOf("bcprov", "bcpkix", "bcutil", "bcpg").forEach {
+            "kotlinBouncyCastleConfiguration"("org.bouncycastle:$it-jdk18on:1.87")
+        }
+    }
     implementation("androidx.core:core-ktx:1.17.0")
     // 健康データの権限の読み口と求める口（ST11 design D3）。読み取り（ReadRecordsRequest）は呼ばない
     implementation("androidx.health.connect:connect-client:1.1.0")

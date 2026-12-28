@@ -1,4 +1,4 @@
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, SubsecRound as _, Utc};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::Path;
@@ -64,11 +64,44 @@ pub struct OffsitePruneSkipped {
     pub reason: String,
 }
 
+/// 写しを置いた保管庫。URL と、保管庫が作られたときに restic が乱数で付けた id で見分ける。
+/// 鍵を替えると必ず新しい保管庫になる（`offsite-key new --replace`）ので、鍵から作った値を持たなくても替わった事が分かる。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CopyTarget {
+    pub url: String,
+    pub id: String,
+}
+
+impl CopyTarget {
+    pub fn new(url: &str, id: &str) -> Self {
+        Self {
+            url: url.trim_end_matches('/').to_owned(),
+            id: id.to_owned(),
+        }
+    }
+
+    pub fn has_url(&self, url: &str) -> bool {
+        self.url == url.trim_end_matches('/')
+    }
+}
+
+/// 最後に送れた写しの保管庫。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SentTarget {
+    #[serde(flatten)]
+    pub copy: CopyTarget,
+    /// ほかの保管庫から替えて、ここへ初めて送れた時刻。最初の保管庫なら空。
+    #[serde(default)]
+    pub replaced_at: Option<DateTime<Utc>>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct OffsiteStatusRecord {
     pub status: String,
     pub last_sent: Option<OffsiteSent>,
+    /// `last_sent` を送った保管庫。これを持たない版が書いた記録では空（`trial::adopt` が起動のときに埋める）。
+    pub sent_target: Option<SentTarget>,
     pub sending: Option<OffsiteSending>,
     pub last_failure: Option<OffsiteFailure>,
     pub snapshots: u64,
@@ -84,6 +117,19 @@ pub struct OffsiteStatusRecord {
 }
 
 impl OffsiteStatusRecord {
+    /// 送れた事を残す。前に送れた保管庫と違えば、替わった時刻も残す。
+    pub fn record_sent(&mut self, sent: OffsiteSent, copy: CopyTarget) {
+        if self.sent_target.as_ref().map(|target| &target.copy) != Some(&copy) {
+            // 知らせの台帳（DB）の時刻はマイクロ秒までなので、比べて揃うように粗くしておく
+            let replaced_at = self
+                .last_sent
+                .is_some()
+                .then(|| sent.finished_at.trunc_subsecs(3));
+            self.sent_target = Some(SentTarget { copy, replaced_at });
+        }
+        self.last_sent = Some(sent);
+    }
+
     pub fn monthly_cost_yen(&self, yen_per_gb_month: u64) -> u64 {
         let gib = self.repository_bytes.saturating_add((1 << 30) - 1) / (1 << 30);
         gib.saturating_mul(yen_per_gb_month)

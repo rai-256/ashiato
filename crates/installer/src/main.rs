@@ -4,7 +4,7 @@ use ashiato_setup::commands::{self, SetupCommand};
 use ashiato_setup::update_plan::{self, VersionAction};
 use ashiato_setup::{
     backup_dir, backup_setup, console, db, install_guard, label_keys, layout, offsite, secrets,
-    state,
+    state, status_role,
 };
 use sha2::{Digest as _, Sha256};
 use std::fs;
@@ -654,6 +654,7 @@ impl Drop for TemporaryPostmaster<'_> {
 
 /// 一時の DB の接続規則（`hba_file`・`ident_file`）とログ。途中で落ちても残さない（Drop）。
 struct TemporaryRules {
+    directory: PathBuf,
     hba: PathBuf,
     ident: PathBuf,
     log: PathBuf,
@@ -662,31 +663,53 @@ struct TemporaryRules {
 
 impl TemporaryRules {
     fn paths(layout: &layout::Layout) -> Self {
-        let settings = PathBuf::from(layout.state_dir).join("settings");
+        let directory = commands::temporary_database_directory(layout);
         Self {
-            hba: settings.join("repair.pg_hba.conf"),
-            ident: settings.join("repair.pg_ident.conf"),
-            log: settings.join("repair-db.log"),
+            hba: directory.join("repair.pg_hba.conf"),
+            ident: directory.join("repair.pg_ident.conf"),
+            log: directory.join("repair-db.log"),
+            directory,
             active: false,
         }
     }
 
-    fn write(layout: &layout::Layout, ident_bytes: &[u8]) -> Result<Self, String> {
-        let mut rules = Self::paths(layout);
-        let _ = fs::remove_file(&rules.hba);
-        let _ = fs::remove_file(&rules.ident);
-        // 前の回の残り（リンクを含む）を消してから pg_ctl に作らせる。消せなければ止まる
-        match fs::remove_file(&rules.log) {
-            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
-                return Err(format!("一時の DB のログを消せない: {error}"));
-            }
-            _ => {}
+    /// 前の版は、同じ名前のファイルを設定のフォルダに直に置いた。途中で止まった跡があれば消す。
+    fn remove_older_files(layout: &layout::Layout) {
+        let settings = PathBuf::from(layout.state_dir).join("settings");
+        for name in [
+            "repair.pg_hba.conf",
+            "repair.pg_ident.conf",
+            "repair-db.log",
+        ] {
+            let _ = fs::remove_file(settings.join(name));
         }
+    }
+
+    fn write(
+        layout: &layout::Layout,
+        invoking: &str,
+        ident_bytes: &[u8],
+        trace: bool,
+    ) -> Result<Self, String> {
+        let mut rules = Self::paths(layout);
+        Self::remove_older_files(layout);
+        // 前の回の残り（リンクを含む）はフォルダごと消してから作る。消せなければ、作る命令が「ある」で止まる
+        discard_directory(&rules.directory);
+        run(
+            &commands::temporary_database_directory_command(layout, invoking),
+            trace,
+        )?;
         rules.active = true;
-        fs::write(&rules.hba, commands::repair_hba_contents())
+        write_admin_owned(&rules.hba, commands::repair_hba_contents().as_bytes())
             .map_err(|error| format!("一時の接続規則を書けない: {error}"))?;
-        fs::write(&rules.ident, ident_bytes)
+        write_admin_owned(&rules.ident, ident_bytes)
             .map_err(|error| format!("一時の利用者規則を書けない: {error}"))?;
+        fs::write(&rules.log, b"")
+            .map_err(|error| format!("一時の DB のログを作れない: {error}"))?;
+        run(
+            &commands::temporary_database_log_grant_command(&rules.log, invoking),
+            trace,
+        )?;
         Ok(rules)
     }
 
@@ -718,7 +741,15 @@ impl TemporaryRules {
         fs::remove_file(&self.hba).map_err(|error| format!("一時の接続規則を消せない: {error}"))?;
         fs::remove_file(&self.ident)
             .map_err(|error| format!("一時の利用者規則を消せない: {error}"))?;
-        let _ = fs::remove_file(&self.log);
+        // 規則は上で消した。止めた直後の DB がログを掴んでいることがあるので、少し待ってやり直す
+        // （残っても秘密は無く、次に使う前に消す）
+        for _ in 0..20 {
+            discard_directory(&self.directory);
+            if !present(&self.directory) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(250));
+        }
         self.active = false;
         Ok(())
     }
@@ -727,9 +758,7 @@ impl TemporaryRules {
 impl Drop for TemporaryRules {
     fn drop(&mut self) {
         if self.active {
-            for path in [&self.hba, &self.ident, &self.log] {
-                let _ = fs::remove_file(path);
-            }
+            discard_directory(&self.directory);
         }
     }
 }
@@ -738,10 +767,14 @@ impl Drop for TemporaryRules {
 /// 残したままだと、更新の戻しが DB のサービスを起こせない。
 fn discard_stale_temporary_database(layout: &layout::Layout, trace: bool) -> Result<(), String> {
     let mut rules = TemporaryRules::paths(layout);
-    if !present(&rules.hba) {
+    let older = PathBuf::from(layout.state_dir)
+        .join("settings")
+        .join("repair.pg_hba.conf");
+    if !present(&rules.directory) && !present(&older) {
         return Ok(());
     }
     run_all(&commands::repair_cleanup_commands(layout), trace)?;
+    TemporaryRules::remove_older_files(layout);
     rules.active = true;
     Ok(())
 }
@@ -872,13 +905,17 @@ fn run_backup_database_steps(
     use backup_setup::Step;
     let settings_path = commands::settings_path(layout);
     let mut password = String::new();
+    let mut status_password = String::new();
     // 途中で落ちたときは宣言の逆の順に片付く（一時の DB を止める → 一時の規則を消す → 一時の書きを外す）
     let mut database_write = None;
     let mut rules: Option<TemporaryRules> = None;
     let mut postmaster: Option<TemporaryPostmaster> = None;
     for step in backup_setup::steps() {
         match step {
-            Step::SavePassword => password = save_backup_password(&settings_path)?,
+            Step::SavePassword => {
+                password = save_backup_password(&settings_path)?;
+                status_password = save_status_password(layout, owner, trace)?;
+            }
             Step::StopServices => {
                 run(
                     &commands::stop_service_and_wait_command(layout.server_service),
@@ -895,7 +932,7 @@ fn run_backup_database_steps(
             }
             Step::AppendDatabaseSettings => append_backup_settings(layout, trace)?,
             Step::WriteTemporaryRules => {
-                rules = Some(TemporaryRules::write(layout, ident_bytes)?);
+                rules = Some(TemporaryRules::write(layout, invoking, ident_bytes, trace)?);
             }
             Step::StartTemporaryDatabase => {
                 let rules = rules.as_ref().ok_or("一時の接続規則が無い")?;
@@ -904,6 +941,7 @@ fn run_backup_database_steps(
             Step::ApplyRole => {
                 let port = postmaster.as_ref().ok_or("一時の DB が起きていない")?.port;
                 apply_backup_role(layout, &password, port, trace)?;
+                apply_status_role(layout, &status_password, port, trace)?;
                 test_stop_after_backup_role(&settings_path)?;
             }
             Step::StopTemporaryDatabase => {
@@ -940,7 +978,70 @@ fn apply_backup_role(
     trace: bool,
 ) -> Result<(), String> {
     let command = backup_setup::role_command(layout, port);
-    let mut child = backup_setup::with_role_password_env(&command, password)
+    pipe_role_sql(
+        &command,
+        backup_setup::with_role_password_env(&command, password),
+        backup_setup::role_sql(),
+        "写しを取る役割を作れない",
+        trace,
+    )
+}
+
+/// 同じ入り方で、本番の様子だけを読む役割の SQL を流す（issue #620）。
+fn apply_status_role(
+    layout: &layout::Layout,
+    password: &str,
+    port: u16,
+    trace: bool,
+) -> Result<(), String> {
+    let command = status_role::role_command(layout, port);
+    let mut process = Command::new(&command.program);
+    process
+        .args(&command.args)
+        .env(status_role::PASSWORD_ENV, password)
+        .env_remove("PGPASSFILE");
+    pipe_role_sql(
+        &command,
+        process,
+        status_role::role_sql(),
+        "様子を読む役割を作れない",
+        trace,
+    )
+}
+
+/// 本番の様子だけを読む役割の合言葉を新しく作り、本人が読めるフォルダに書いて返す。ほかに使う者がいないので、
+/// 役割を整える回ごとに作り直す（書いた後・役割に当てる前に落ちた回も、走らせ直しで揃う）。
+fn save_status_password(
+    layout: &layout::Layout,
+    owner: &str,
+    trace: bool,
+) -> Result<String, String> {
+    let owner = if backup_dir::is_sid(owner) {
+        owner.to_owned()
+    } else {
+        owner_from_state_acl(layout)?
+    };
+    let exists = present(&status_role::directory(layout));
+    run(
+        &status_role::directory_command(layout, &owner, exists),
+        trace,
+    )?;
+    let password = secrets::new_role_password();
+    write_settings(
+        &status_role::settings_path(layout),
+        &status_role::settings_json(layout, &password),
+    )?;
+    Ok(password)
+}
+
+fn pipe_role_sql(
+    command: &SetupCommand,
+    mut process: Command,
+    sql: &str,
+    failure: &str,
+    trace: bool,
+) -> Result<(), String> {
+    let mut child = process
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
@@ -950,16 +1051,13 @@ fn apply_backup_role(
         .stdin
         .take()
         .ok_or_else(|| "psql の入力を開けない".to_owned())?
-        .write_all(backup_setup::role_sql().as_bytes())
+        .write_all(sql.as_bytes())
         .map_err(|error| format!("DB 役割 SQL を渡せない: {error}"))?;
     let output = child
         .wait_with_output()
         .map_err(|error| format!("psql が終わらない: {error}"))?;
     if !output.status.success() {
-        return Err(format!(
-            "写しを取る役割を作れない: {}",
-            output_tail(&output)
-        ));
+        return Err(format!("{failure}: {}", output_tail(&output)));
     }
     if trace {
         terminal_line(&format!("result=ok {} <stdin>", command.line()), false);
@@ -996,11 +1094,7 @@ impl PwFile {
             &commands::staging_reader_grant_command(&pwfile.directory, invoking_sid),
             trace,
         )?;
-        fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&pwfile.file)
-            .and_then(|mut file| file.write_all(password.as_bytes()))
+        write_admin_owned(&pwfile.file, password.as_bytes())
             .map_err(|error| format!("DB の一時の合言葉を書けない: {error}"))?;
         Ok(pwfile)
     }
@@ -1056,7 +1150,7 @@ fn ensure_real_directory(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// 一時の書きを足す前に設定を読めるか試す（本人なら読める。別の管理者なら読めないので None）。
+/// 一時の書きを足す前に設定を読めるか試す（読めなければ None。前の版の形では、本人でない管理者は読めない）。
 /// 段の判定の手がかりだけに使い、読めなくても止めない。
 fn read_settings_unprivileged(path: &Path) -> Option<serde_json::Value> {
     serde_json::from_slice(&fs::read(path).ok()?).ok()
@@ -1067,11 +1161,39 @@ fn read_settings(path: &Path) -> Result<serde_json::Value, String> {
         .map_err(|error| format!("設定を読めない: {error}"))
 }
 
+/// 新しいファイルを、最初から Administrators を持ち主にして作り、中身を書く。作った利用者が持ち主だと、
+/// 権限の項目が無くても、普段の権限でそのファイルの権限を書き換えて読める（issue #620。CI run 52132192735 で実測）。
+fn write_admin_owned(path: &Path, contents: &[u8]) -> Result<(), String> {
+    match fs::remove_file(path) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+            return Err(format!("前の書きかけを消せない: {error}"));
+        }
+        _ => {}
+    }
+    if cfg!(windows) {
+        run(&commands::create_admin_owned_file_command(path), false)?;
+    } else {
+        fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(path)
+            .map_err(|error| format!("ファイルを作れない: {error}"))?;
+    }
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .truncate(true)
+        .open(path)
+        .map_err(|error| format!("作ったファイルを開けない: {error}"))?;
+    file.write_all(contents)
+        .and_then(|()| file.sync_all())
+        .map_err(|error| format!("ファイルに書けない: {error}"))
+}
+
 fn write_settings(path: &Path, settings: &serde_json::Value) -> Result<(), String> {
     let temporary = path.with_extension("json.writing");
-    fs::write(
+    write_admin_owned(
         &temporary,
-        serde_json::to_vec_pretty(settings).map_err(|error| error.to_string())?,
+        &serde_json::to_vec_pretty(settings).map_err(|error| error.to_string())?,
     )
     .map_err(|error| format!("設定を書けない: {error}"))?;
     fs::rename(&temporary, path).map_err(|error| format!("設定を置けない: {error}"))
@@ -1084,7 +1206,7 @@ const OWNER_STAGING_PREFIX: &str = ".owner-staging-";
 const INITDB_STAGING_PREFIX: &str = ".initdb-staging-";
 
 /// 設定の置き場の下に、管理者と SYSTEM だけが開ける新しいフォルダを作って返す。前の回の同じ頭の置き場は先に消す。
-/// 設定の置き場はサーバのアカウントと本人が受け継ぐので、秘密をそこに直に作ると読まれる。新しいフォルダを
+/// 設定の置き場はサーバのアカウントが受け継ぐので、秘密をそこに直に作ると読まれる。新しいフォルダを
 /// 作って継承を切り、空であることを確かめてから使う（中のファイルは作られたときから絞った形を受け継ぐ。
 /// design D4。deep.md Q11・review R48・R76）。
 fn admin_only_staging_dir(
@@ -1093,23 +1215,17 @@ fn admin_only_staging_dir(
     label: &str,
     trace: bool,
 ) -> Result<PathBuf, String> {
-    if let Ok(entries) = fs::read_dir(settings_dir) {
-        for entry in entries.flatten() {
-            if entry.file_name().to_string_lossy().starts_with(prefix) {
-                discard_directory(&entry.path());
-            }
-        }
-    }
+    discard_staging_dirs(settings_dir, prefix);
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_nanos());
     let directory = settings_dir.join(format!("{prefix}{}-{stamp}", std::process::id()));
-    fs::create_dir(&directory).map_err(|error| format!("{label}の置き場を作れない: {error}"))?;
+    run(
+        &commands::create_admin_only_directory_command(&directory),
+        trace,
+    )
+    .map_err(|error| format!("{label}の置き場を作れない: {error}"))?;
     let prepared = (|| {
-        run(
-            &commands::admin_only_directory_acl_command(&directory),
-            trace,
-        )?;
         ensure_real_directory(&directory)?;
         let empty = fs::read_dir(&directory)
             .map_err(|error| format!("{label}の置き場を読めない: {error}"))?
@@ -1143,16 +1259,10 @@ fn stage_owner_settings(
         trace,
     )?;
     let staged = directory.join("owner.json");
-    let written = (|| {
-        let mut file = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&staged)
-            .map_err(|error| format!("所有者の設定を作れない: {error}"))?;
-        file.write_all(&serde_json::to_vec_pretty(settings).map_err(|error| error.to_string())?)
-            .and_then(|()| file.sync_all())
-            .map_err(|error| format!("所有者の設定を書けない: {error}"))
-    })();
+    let written = serde_json::to_vec_pretty(settings)
+        .map_err(|error| error.to_string())
+        .and_then(|contents| write_admin_owned(&staged, &contents))
+        .map_err(|error| format!("所有者の設定を書けない: {error}"));
     if let Err(error) = written {
         discard_directory(&directory);
         return Err(error);
@@ -1164,12 +1274,23 @@ fn stage_owner_settings(
 fn place_owner_settings(staged: &Path, target: &Path, trace: bool) -> Result<(), String> {
     fs::rename(staged, target).map_err(|error| format!("所有者の設定を置けない: {error}"))?;
     run(&commands::owner_settings_acl_command(target), trace)?;
-    run(&commands::owner_settings_owner_command(target), trace)?;
+    run(&commands::administrators_owner_command(target), trace)?;
     if let Some(directory) = staged.parent() {
         fs::remove_dir(directory)
             .map_err(|error| format!("所有者の設定の書きかけの置き場を消せない: {error}"))?;
     }
     Ok(())
+}
+
+/// 前の回が途中で止まって残した、同じ頭の書きかけの置き場を消す。
+fn discard_staging_dirs(settings_dir: &Path, prefix: &str) {
+    if let Ok(entries) = fs::read_dir(settings_dir) {
+        for entry in entries.flatten() {
+            if entry.file_name().to_string_lossy().starts_with(prefix) {
+                discard_directory(&entry.path());
+            }
+        }
+    }
 }
 
 /// 作ったフォルダを消す。リンクに替わっていれば、行き先でなくリンクだけを消す（失敗しても止めない）。
@@ -1317,24 +1438,38 @@ fn run_psql(
     layout: &layout::Layout,
     generated: &secrets::InstallSecrets,
     backup_password: &str,
+    status_password: &str,
     port: u16,
     trace: bool,
 ) -> Result<(), String> {
     // DB の管理者の合言葉は、入るときの値（initdb の値）と別の新しい乱数に置き直し、どこにも控えない。
     // initdb の値が漏れても、役割を作った後は使えない（以後の管理は repair の一時の sspi で行う。review R76）
     let admin_after = secrets::new_admin_password();
-    for (database, script) in [
-        ("postgres", commands::create_database_sql().as_bytes()),
+    let admin_before = &generated.admin_password;
+    for (database, admin_password, script) in [
+        (
+            "postgres",
+            admin_before,
+            commands::create_database_sql().as_bytes(),
+        ),
         // 写しを取る役割。管理者の合言葉を置き直す前に流す（ST30 D25（仮））
-        ("postgres", backup_setup::role_sql().as_bytes()),
+        (
+            "postgres",
+            admin_before,
+            backup_setup::role_sql().as_bytes(),
+        ),
         (
             "ashiato",
+            admin_before,
             include_bytes!("../../../tools/db-roles.sql").as_slice(),
         ),
+        // サーバの役割の権限にも触れるので、上の後に流す。管理者の合言葉は、もう置き直した値
+        ("ashiato", &admin_after, status_role::role_sql().as_bytes()),
     ] {
         let command = commands::psql_command(layout, "127.0.0.1", port, database);
         let mut child = backup_setup::with_role_password_env(&command, backup_password)
-            .env("PGPASSWORD", &generated.admin_password)
+            .env("PGPASSWORD", admin_password)
+            .env(status_role::PASSWORD_ENV, status_password)
             .env("ADMIN_PW", &admin_after)
             .env("OWNER_PW", &generated.owner_password)
             .env("APP_PW", &generated.app_password)
@@ -2951,8 +3086,9 @@ fn install(
     )
     .to_owned();
 
-    // 前の版が設定の置き場に直に残した一時の合言葉のファイルを消す（中身は使わない）。
-    // 今の版の置き場（`.initdb-staging-*`）は `PwFile::write` が作る前に消す
+    // 前の回が残した一時の合言葉を消す（中身は使わない）。`initdb` をやり直さない走行でも、
+    // 途中で止まって残った置き場（利用者が読める）を片付ける
+    discard_staging_dirs(&settings_dir, INITDB_STAGING_PREFIX);
     db::remove_pwfile(&settings_dir.join(".initdb.pwfile"))
         .map_err(|error| format!("DB の一時の合言葉を消せない: {error}"))?;
 
@@ -3099,7 +3235,15 @@ fn install(
     // (7) 役割
     if init_database {
         let backup_password = save_backup_password(&settings_path)?;
-        run_psql(layout, &generated, &backup_password, layout.db_port, trace)?;
+        let status_password = save_status_password(layout, &owner, trace)?;
+        run_psql(
+            layout,
+            &generated,
+            &backup_password,
+            &status_password,
+            layout.db_port,
+            trace,
+        )?;
         fs::write(&roles_marker, b"ok")
             .map_err(|error| format!("役割の完了記録を書けない: {error}"))?;
         db::remove_pwfile(&initdb_marker)
@@ -3135,18 +3279,21 @@ fn install(
     // (11) 画面の合言葉（照らすための値が無ければ）。サーバは照らすための値が無いと起動しないので、
     // (10) より前に決める
     let settings = read_settings(&settings_path)?;
+    // 打たれるのを待つ間は、一時の書きを残さない（窓を閉じられると外す段が走らず、上がった利用者の書きが残る。#620）
+    temporary.finish(trace)?;
     if settings["WEB_PASSWORD_VERIFIER"]
         .as_str()
         .unwrap_or_default()
         .is_empty()
     {
         let verifier = read_web_passwords(&generated.api_token, &generated.web_session_key)?;
-        write_settings(
-            &settings_path,
-            &secrets::replace_web_password_verifier(&settings, &verifier),
-        )?;
+        with_temporary_write(layout, &identity.invoking, trace, || {
+            write_settings(
+                &settings_path,
+                &secrets::replace_web_password_verifier(&settings, &verifier),
+            )
+        })?;
     }
-    temporary.finish(trace)?;
 
     // (10) サーバの開始（起こし直し）
     run(
@@ -3694,21 +3841,26 @@ fn select_backup_dir(
 
 fn password(layout: &layout::Layout, trace: bool) -> Result<(), String> {
     let settings_path = commands::settings_path(layout);
-    let temporary = TemporaryWrite::grant(layout, &current_user_sid()?, trace)?;
-    let settings = read_settings(&settings_path)?;
+    let invoking = current_user_sid()?;
+    let settings =
+        with_temporary_write(layout, &invoking, trace, || read_settings(&settings_path))?;
+    // 打たれるのを待つ間は、一時の書きを残さない（窓を閉じられると外す段が走らない。#620）
     let verifier = read_web_passwords(
         settings["API_TOKEN"].as_str().unwrap_or_default(),
         settings["WEB_SESSION_KEY"].as_str().unwrap_or_default(),
     )?;
-    run(
-        &commands::stop_service_and_wait_command(layout.server_service),
-        trace,
-    )?;
-    write_settings(
-        &settings_path,
-        &secrets::replace_web_password_verifier(&settings, &verifier),
-    )?;
-    temporary.finish(trace)?;
+    with_temporary_write(layout, &invoking, trace, || {
+        run(
+            &commands::stop_service_and_wait_command(layout.server_service),
+            trace,
+        )?;
+        // 待つ間にサーバが書き直していれば、その値を残す
+        let settings = read_settings(&settings_path)?;
+        write_settings(
+            &settings_path,
+            &secrets::replace_web_password_verifier(&settings, &verifier),
+        )
+    })?;
     ensure_running(layout.server_service, trace)?;
     if !wait_for_port(layout.server_port, Duration::from_secs(180)) {
         return Err("決め直した後にサーバが起きない".into());
@@ -3796,9 +3948,9 @@ fn repair_rewrite(
     let new_settings = backup_setup::with_role_password(&new_settings).unwrap_or(new_settings);
     let backup_password =
         backup_setup::role_password(&new_settings).ok_or("写しを取る役割の合言葉を作れない")?;
-    fs::write(
+    write_admin_owned(
         &repair_settings,
-        serde_json::to_vec_pretty(&new_settings).map_err(|error| error.to_string())?,
+        &serde_json::to_vec_pretty(&new_settings).map_err(|error| error.to_string())?,
     )
     .map_err(|error| format!("repair の設定を書けない: {error}"))?;
     let repair_owner_settings = stage_owner_settings(
@@ -3806,13 +3958,15 @@ fn repair_rewrite(
         &generated.owner_settings_json(layout),
         trace,
     )?;
-    let rules = TemporaryRules::write(layout, &ident_bytes)?;
+    let rules = TemporaryRules::write(layout, &invoking, &ident_bytes, trace)?;
     // ここから先で落ちても、一時の DB（上がった利用者を信じる接続規則で動く）を残さない（review R52）
     let temporary_postmaster = rules.start(layout, trace)?;
+    let status_password = save_status_password(layout, &owner, trace)?;
     run_psql(
         layout,
         &generated,
         backup_password,
+        &status_password,
         temporary_postmaster.port,
         trace,
     )?;
@@ -3999,15 +4153,14 @@ fn offsite_key_command(layout: &layout::Layout, refs: &[&str], trace: bool) -> R
         }
     }
     let handoff = offsite::handoff_path(layout);
-    // 設定の置き場はサービスの書きと本人の読みだけなので、引き継ぎと設定を書く間だけ一時の書きを足す
-    // （`password` と同じ D21。無いと上がった管理者でも引き継ぎを作れなかった。CI run 50259996761）
+    // 前の版の形では、上がった管理者でも引き継ぎを作れなかった（CI run 50259996761）。書く前に今の形へ替える（D21）
     let temporary = TemporaryWrite::grant(layout, &current_user_sid()?, trace)?;
     if let Some(parent) = handoff.parent() {
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
     let staged_handoff = handoff.with_extension("handoff.tmp");
     let _ = fs::remove_file(&staged_handoff);
-    fs::write(&staged_handoff, b"").map_err(|e| format!("鍵の引き継ぎを作れない: {e}"))?;
+    write_admin_owned(&staged_handoff, b"").map_err(|e| format!("鍵の引き継ぎを作れない: {e}"))?;
     run(
         &offsite::handoff_acl_command(layout, &staged_handoff),
         trace,

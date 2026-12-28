@@ -1346,6 +1346,7 @@ mod tests {
     #[test]
     fn st31_retention_renumbered_old_snapshots_are_not_a_return() {
         let snapshot = |seq: u64, date: &str| ResticJson {
+            paths: None,
             message_type: Some("snapshot".to_owned()),
             id: Some(format!("id-{seq}-{date}")),
             snapshots: None,
@@ -1376,6 +1377,7 @@ mod tests {
         let set = "return-inference";
         let snapshots = vec![
             ResticJson {
+                paths: None,
                 message_type: Some("snapshot".to_owned()),
                 id: Some("future".to_owned()),
                 snapshots: None,
@@ -1387,6 +1389,7 @@ mod tests {
                 time: Some(at("2027-01-01")),
             },
             ResticJson {
+                paths: None,
                 message_type: Some("snapshot".to_owned()),
                 id: Some("current".to_owned()),
                 snapshots: None,

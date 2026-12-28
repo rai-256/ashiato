@@ -46,25 +46,15 @@ type Row = (
     Option<DateTime<Utc>>,
 );
 
-/// 登録簿の全ソースの材料を引く（端末・書庫・取り込み器。種類は `SourceKind::of`）。
+/// `inputs` の問い合わせ（`$1` = 利用者、`$2` = いま）。試験が `EXPLAIN` を取るので、本体と同じ文字列を 1 か所で持つ。
 ///
-/// - 最後の記録: 出来事の時刻の新しい順に後ろから読み、観測ではない種類を飛ばす。
-///   **未来の時刻**（`event_time > now`）の記録は受け取った時刻（`ingest_time`）で数える
-/// - 生存信号: 取得できる状態のものだけ。未来の `emitted_at` は `received_at`
-/// - 最も古い未送信（CH35 / D4（仮））: ソースごとに発信時刻が最も新しい生存信号（取得できる状態かを問わない。
-///   未来の `emitted_at` は `received_at` で並べる）の `unsent_oldest_enqueued_at`。発信時刻より後なら発信時刻で切る
-/// - 収集開始日: 引き継ぎの鎖の根から継ぐ（鎖は `UNION` で重複を落として、輪になっても止まる）
-/// - 引き継いだソースは、行ができた時刻を最後に生きていた時刻の下限にする
-/// - 書庫（日数を持つソース）: 読み終えた台帳で、そのソースを運んだ最後の書庫の作られた時刻（無ければ置き場で見つけた時刻）。
-///   台帳が 1 件も無ければ記録の届いた最後の時刻。形の確認待ち・項目が 0 件の書庫は台帳の側で数えない
-pub async fn inputs<'e>(
-    db: impl sqlx::PgExecutor<'e>,
-    user: uuid::Uuid,
-    now: DateTime<Utc>,
-) -> Result<Vec<SourceInput>, sqlx::Error> {
+/// `has_collected` を `EXISTS` に書き換えない（issue 622。結果は同じ）。計画は `EXISTS` を「すぐ見つかる」と見て表を頭から読むので、
+/// 記録の無いソースのたびに全部の記録を読む。`ORDER BY … LIMIT 1` なら（利用者・ソース・届いた時刻）の索引で引く。
+pub(crate) fn inputs_sql() -> String {
     let non_obs = non_observation_sql();
     let last_archive = LAST_ARCHIVE_AT_SQL;
-    let sql = format!(
+    let pause_note = crate::pause::SPAN_NOTE;
+    format!(
         "WITH RECURSIVE anc(name, cur) AS (
              SELECT logical_source, logical_source FROM core.source
              UNION
@@ -76,9 +66,10 @@ pub async fn inputs<'e>(
                FROM anc a JOIN core.source s ON s.logical_source = a.cur
               GROUP BY a.name)
          SELECT s.logical_source, s.display_name, s.expected_gap_sec, s.alert_after_days, s.outage_target,
-                EXISTS (SELECT 1 FROM core.event e
-                         WHERE e.user_id = $1 AND e.logical_source = s.logical_source
-                           AND e.origin = 'collected') AS has_collected,
+                coalesce((SELECT true FROM core.event e
+                           WHERE e.user_id = $1 AND e.logical_source = s.logical_source
+                             AND e.origin = 'collected'
+                           ORDER BY e.ingest_time DESC LIMIT 1), false) AS has_collected,
                 EXISTS (SELECT 1 FROM core.event e
                          WHERE e.user_id = $1 AND e.logical_source = s.logical_source
                            AND e.origin <> 'collected') AS has_non_collected,
@@ -87,10 +78,12 @@ pub async fn inputs<'e>(
                 EXISTS (SELECT 1 FROM core.coverage_span c
                          WHERE c.user_id = $1 AND c.logical_source = s.logical_source
                            AND c.kind = 'stopped' AND c.started_at <= $2
+                           AND c.note IS DISTINCT FROM '{pause_note}'
                            AND (c.ended_at IS NULL OR c.ended_at > $2)) AS stopped_now,
                 (SELECT max(c.ended_at) FROM core.coverage_span c
                   WHERE c.user_id = $1 AND c.logical_source = s.logical_source
-                    AND c.kind = 'stopped' AND c.ended_at <= $2) AS last_stop_end,
+                    AND c.kind = 'stopped' AND c.ended_at <= $2
+                    AND c.note IS DISTINCT FROM '{pause_note}') AS last_stop_end,
                 greatest(
                   (SELECT e.event_time FROM core.event e
                     WHERE e.user_id = $1 AND e.logical_source = s.logical_source
@@ -123,12 +116,46 @@ pub async fn inputs<'e>(
            FROM core.source s
            JOIN started st ON st.name = s.logical_source
           ORDER BY s.logical_source"
-    );
+    )
+}
+
+/// 登録簿の全ソースの材料を引く（端末・書庫・取り込み器。種類は `SourceKind::of`）。
+///
+/// - 最後の記録: 出来事の時刻の新しい順に後ろから読み、観測ではない種類を飛ばす。
+///   **未来の時刻**（`event_time > now`）の記録は受け取った時刻（`ingest_time`）で数える
+/// - 生存信号: 取得できる状態のものだけ。未来の `emitted_at` は `received_at`
+/// - 最も古い未送信（CH35 / D4（仮））: ソースごとに発信時刻が最も新しい生存信号（取得できる状態かを問わない。
+///   未来の `emitted_at` は `received_at` で並べる）の `unsent_oldest_enqueued_at`。発信時刻より後なら発信時刻で切る
+/// - 収集開始日: 引き継ぎの鎖の根から継ぐ（鎖は `UNION` で重複を落として、輪になっても止まる）
+/// - 引き継いだソースは、行ができた時刻を最後に生きていた時刻の下限にする
+/// - 書庫（日数を持つソース）: 読み終えた台帳で、そのソースを運んだ最後の書庫の作られた時刻（無ければ置き場で見つけた時刻）。
+///   台帳が 1 件も無ければ記録の届いた最後の時刻。形の確認待ち・項目が 0 件の書庫は台帳の側で数えない
+pub async fn inputs(
+    conn: &mut sqlx::PgConnection,
+    user: uuid::Uuid,
+    now: DateTime<Utc>,
+) -> Result<Vec<SourceInput>, sqlx::Error> {
+    let sql = inputs_sql();
     let rows: Vec<Row> = sqlx::query_as(&sql)
         .bind(user)
         .bind(now)
-        .fetch_all(db)
+        .fetch_all(&mut *conn)
         .await?;
+    // 種類を選んで止めた時間（始まった分だけ。これから止める時間は途切れの長さに関わらない）
+    let spans: Vec<(String, DateTime<Utc>, DateTime<Utc>)> = sqlx::query_as(
+        "SELECT logical_source, started_at, ended_at FROM core.coverage_span
+          WHERE user_id = $1 AND kind = 'stopped' AND note = $3 AND started_at < $2",
+    )
+    .bind(user)
+    .bind(now)
+    .bind(crate::pause::SPAN_NOTE)
+    .fetch_all(conn)
+    .await?;
+    let mut pauses: std::collections::HashMap<String, Vec<crate::pause::Interval>> =
+        std::collections::HashMap::new();
+    for (source, start, end) in spans {
+        pauses.entry(source).or_default().push((start, end));
+    }
     Ok(rows
         .into_iter()
         .map(
@@ -151,6 +178,7 @@ pub async fn inputs<'e>(
                 latest_unsent_oldest_at,
             )| SourceInput {
                 kind: SourceKind::of(&logical_source, alert_after_days),
+                pauses: pauses.remove(&logical_source).unwrap_or_default(),
                 logical_source,
                 display_name,
                 expected_gap_sec,
@@ -196,7 +224,7 @@ pub async fn judge_and_record(
         .bind(user)
         .execute(&mut *tx)
         .await?;
-    let found = inputs(&mut *tx, user, now).await?;
+    let found = inputs(&mut tx, user, now).await?;
     let mut outages = judge(&found, now);
     outages.sort_by(|a, b| {
         (&a.display_name, &a.logical_source).cmp(&(&b.display_name, &b.logical_source))

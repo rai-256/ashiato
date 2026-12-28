@@ -1240,6 +1240,9 @@ psql -c "DROP SCHEMA core CASCADE;" >/dev/null
 for m in "${MIGS[@]}"; do psql < "migrations/$m.sql" >/dev/null; done
 down_fail=0
 # **ST38 の書き出し用の読み出しを、さらにその前に戻す**（最後に足した版。論理ソースの列を読むので、先に戻さないと ST03 の戻しが依存で落ちる）
+# 様子を見る集計の view は書庫の台帳などに依るので、いちばん先に戻す（issue #620）
+psql < "migrations/202612271200_status_views.down.sql" >/dev/null 2>&1 \
+  || { echo "  NG 202612271200_status_views.down.sql が当たらない"; fail=1; down_fail=1; }
 psql < "migrations/202612031300_source_export_view.down.sql" >/dev/null 2>&1 \
   || { echo "  NG 202612031300_source_export_view.down.sql が当たらない"; fail=1; down_fail=1; }
 # **ST23 の本文ごと消す操作をいちばん先に戻す**（最後に足した版。core.stay_erased_purge が ST41 の end_time を読むので、

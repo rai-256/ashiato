@@ -87,3 +87,7 @@
 202612081200_heartbeat_unsent
 202612121700_server_alert_ledger
 202612141000_rejected_item
+# 本番の様子を見る集計の view（issue #620）
+202612271200_status_views
+# 収集を種類と時刻を選んで止める（issue #612）
+202612271500_pause

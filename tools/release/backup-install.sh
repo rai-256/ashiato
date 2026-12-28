@@ -4,6 +4,7 @@
 # CI の job install-windows）。別のドライブは VHD で作る（`subst` は権限が元のドライブのものになる）。
 #
 #   tools/release/backup-install.sh <配る zip> <試験の旧 zip> <試験の新 zip>
+#   tools/release/backup-install.sh --leave-offsite-key <試験の zip>   拠点外の鍵だけが残った PC にする
 #   tools/release/backup-install.sh --self-test   偽の道具で確かめの論理だけを試す（Linux）
 #   tools/release/backup-install.sh --list        Scenario の名前
 #
@@ -16,8 +17,9 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 . "$root/tools/release/check-ng-observations.sh"
 # 試験の zip の公開鍵と署名ファイル（ST64 D8。正式版の系統の入った PC へ入れ直す回はラベルの守りを通る）
 . "$root/tools/release/test-label-env.sh"
+. "$root/tools/release/least-privilege-check.sh"
 trap 'rc_err=$?; [[ $- != *e* ]] || ng_report "予期しない失敗（行 $LINENO・rc=$rc_err）: $BASH_COMMAND"' ERR
-usage() { echo "使い方: $0 <配る zip> <試験の旧 zip> <試験の新 zip> | --self-test | --list" >&2; exit 2; }
+usage() { echo "使い方: $0 <配る zip> <試験の旧 zip> <試験の新 zip> | --leave-offsite-key <試験の zip> | --self-test | --list" >&2; exit 2; }
 
 scenario_names=(
   '初めてのインストールで、変更の要約が有効になる'
@@ -64,6 +66,11 @@ scenario_names=(
   '予定と入切のファイルは、サーバだけが書ける'
   '予定は起こし直しても repair の後も変わらない'
   '入切は起こし直しても repair の後も変わらない'
+  '拠点外の写しから戻せるかを、サービスのサーバが一時の場所で試せる'
+  '試しは、動いている記録と設定を変えず、待ち受けも増やさない'
+  '違う鍵では戻せないと出て、前に戻せた時刻は残る'
+  '試しで打った鍵は、サーバのログと状態に残らない'
+  '試しの途中でサーバを落としても、次の起動で一時の場所が消える'
 )
 list_scenarios() { printf '%s\n' "${scenario_names[@]}"; }
 
@@ -98,6 +105,7 @@ SEEN_PASSWORDS=()
 ng_secret_values() {
   printf '%s\n' "$SCREEN_PASSWORD" "${SEEN_PASSWORDS[@]}"
   ng_settings_secrets "$SETTINGS" "$OWNER_SETTINGS" || return 1
+  lp_secret_values || return 1
   [[ ! -e "$SETTINGS" ]] || ng_read_secrets_py "$SETTINGS" "$BACKUP_KEY"
 }
 ng_inputs() {
@@ -500,7 +508,7 @@ with_settings_write() {
   me="$(windows_whoami /user /fo csv /nh | tr -d '\r' | grep -Eo 'S-1-[0-9-]+' | awk -v n=1 'NR<=n')"
   icacls.exe "$(win "$STATE/settings")" /grant "*$me:(OI)(CI)M" /L >/dev/null
   "$@" || rc=$?
-  icacls.exe "$(win "$STATE/settings")" /reset /L >/dev/null
+  icacls.exe "$(win "$STATE/settings")" /remove:g "*$me" /L >/dev/null
   return "$rc"
 }
 set_setting() { # 鍵 値
@@ -608,21 +616,24 @@ check_stop_after_role() {
 # 更新: ST30 より前の形のインストールから
 # ---------------------------------------------------------------------------
 send_records() {
-  local i id code body="$WORK/ingest.json" response="$WORK/ingest.response"
+  local i
   owner_sql "INSERT INTO core.source (logical_source, display_name, expected_gap_sec, external_id_kind)
     VALUES ('$RECORD_SOURCE', 'backup-install', 21600, 'none')" >/dev/null
-  for i in 1 2 3; do
-    id="$(PY -c 'import uuid; print(uuid.uuid4())' | tr -d '\r')"
-    record_json "$id" >"$body"
-    code="$(curl -s -o "$response" -w '%{http_code}' -H "Authorization: Bearer $(json_get "$SETTINGS" API_TOKEN)" \
-      -H 'Content-Type: application/json' --data-binary "@$(cygpath -m "$body")" "$URL/ingest" || true)"
-    [[ "$code" == 200 ]] && grep -Eq '"accepted"[[:space:]]*:[[:space:]]*true' "$response" ||
-      die_seen "記録が受理されない（HTTP $code）" "$(cat "$response" 2>/dev/null || true)"
-  done
+  for i in 1 2 3; do send_record; done
+}
+send_record() {
+  local id code body="$WORK/ingest.json" response="$WORK/ingest.response"
+  id="$(PY -c 'import uuid; print(uuid.uuid4())' | tr -d '\r')"
+  record_json "$id" >"$body"
+  code="$(curl -s -o "$response" -w '%{http_code}' -H "Authorization: Bearer $(json_get "$SETTINGS" API_TOKEN)" \
+    -H 'Content-Type: application/json' --data-binary "@$(cygpath -m "$body")" "$URL/ingest" || true)"
+  [[ "$code" == 200 ]] && grep -Eq '"accepted"[[:space:]]*:[[:space:]]*true' "$response" ||
+    die_seen "記録が受理されない（HTTP $code）" "$(cat "$response" 2>/dev/null || true)"
 }
 
 # 「前の版」の zip は同じ commit から版番号だけを替えて組むので、ST30 の整えを含む。入れた後に、ST30 より前の
 # インストールの形（要約の設定・写しの役割・設定の合言葉・組の置き場が無い）へ戻す
+status_role_count() { app_sql "SELECT count(*) FROM pg_roles WHERE rolname = 'ashiato_status'"; }
 make_pre_st30() {
   local conf="$STATE/db/17/postgresql.conf" hba="$STATE/db/17/pg_hba.conf" file
   stop_service ashiato-server
@@ -640,10 +651,18 @@ make_pre_st30() {
   wait_database
   PGPASSFILE=NUL "$(psql_bin)" -X -q -w -v ON_ERROR_STOP=1 -h 127.0.0.1 -p "$DB_PORT" -U ashiato -d postgres \
     -c 'DROP ROLE ashiato_backup' || die '前の版の形にするための役割の削除に失敗'
+  # issue #620 より前の形: 様子だけを読む役割が無く、設定のフォルダは根（本人が読める）を受け継ぐ。
+  # 集計の view は残す（この「前の版」は同じ commit の組み立てで、移行の記録が欠けるとサーバが起動を断る）
+  PGPASSFILE=NUL "$(psql_bin)" -X -q -w -v ON_ERROR_STOP=1 -h 127.0.0.1 -p "$DB_PORT" -U ashiato -d ashiato \
+    -c 'DROP OWNED BY ashiato_status; DROP ROLE ashiato_status' \
+    -c 'GRANT TEMPORARY ON DATABASE ashiato TO PUBLIC; GRANT EXECUTE ON FUNCTION lo_creat(integer), lo_create(oid), lo_from_bytea(oid, bytea) TO PUBLIC; GRANT CONNECT ON DATABASE postgres, template1 TO PUBLIC' ||
+    die '前の版の形にするための、様子を読む役割の削除に失敗'
   stop_service ashiato-db
   cat "$WORK/pg_hba.saved" >"$hba"
   for file in "$conf" "$hba"; do icacls.exe "$(win "$file")" /reset /L >/dev/null; done
   with_settings_write delete_setting "$BACKUP_KEY"
+  rm -rf "$LP_STATE/status-reader"
+  lp_make_old_settings
   takeown.exe /F "$(win "$SETS")" /A /R /D Y >/dev/null
   icacls.exe "$(win "$SETS")" /grant '*S-1-5-32-544:(OI)(CI)F' /T /C /L >/dev/null
   rm -rf "$SETS"
@@ -661,6 +680,9 @@ assert_pre_st30() {
   assert_equal "$(backup_role_count)" 0 '前の版の写しを取る役割の数'
   assert_no_setting_password '前の版'
   [[ ! -e "$SETS" ]] || die '前の版に組の置き場がある'
+  [[ ! -e "$LP_READER" ]] || die '前の版に、様子を読む接続のファイルがある'
+  [[ "$(lp_acl_shape "$STATE/settings")" == inherits* ]] || die '前の版の設定のフォルダが根を受け継いでいない'
+  assert_equal "$(status_role_count)" 0 '前の版の様子を読む役割の数'
   assert_scram_only "$(cat "$STATE/db/17/pg_hba.conf")"
 }
 
@@ -674,7 +696,7 @@ db_listeners() {
 
 assert_no_temporary_entry() { # いつの後か
   local file commands
-  for file in repair.pg_hba.conf repair.pg_ident.conf repair-db.log; do
+  for file in temporary-db repair.pg_hba.conf repair.pg_ident.conf repair-db.log; do
     [[ ! -e "$STATE/settings/$file" ]] || die "$1: 一時のファイルが残った: $file"
   done
   commands="$(powershell.exe -NoProfile -NonInteractive -Command \
@@ -731,7 +753,11 @@ check_update_unrepresentable() {
   assert_equal "$(backup_role_count)" 0 '飛ばした更新の後の写しを取る役割の数'
   assert_equal "$(marker_count "$(db_conf)")" 0 '飛ばした更新の後の postgresql.conf の印の数'
   assert_no_setting_password '飛ばした更新の後'
-  for file in repair.pg_hba.conf repair.pg_ident.conf repair-db.log; do
+  # 様子を読む役割も同じ段で飛ばす（役割もファイルも作らない）。設定のフォルダは、飛ばした回でも絞る
+  assert_equal "$(status_role_count)" 0 '飛ばした更新の後の様子を読む役割の数'
+  [[ ! -e "$LP_READER" ]] || die '飛ばした更新の後に、様子を読む接続のファイルがある'
+  lp_assert_settings_closed '飛ばした更新の後'
+  for file in temporary-db repair.pg_hba.conf repair.pg_ident.conf repair-db.log; do
     [[ ! -e "$STATE/settings/$file" ]] || die "飛ばした更新の後に一時のファイルがある: $file"
   done
   # 表せる名前の管理者で走らせ直すと整う
@@ -741,6 +767,7 @@ check_update_unrepresentable() {
   assert_backup_role "$(backup_role_row)"
   assert_replication_works
   assert_passwords_not_logged '名前を表せない更新の出力とログ' "$update_out" "$rerun_out"
+  lp_assert_status_role '飛ばした更新の後の走らせ直し' "$(windows_whoami /user /fo csv /nh | tr -d '\r' | grep -Eo 'S-1-[0-9-]+' | awk -v n=1 'NR<=n')" "$update_out" "$rerun_out"
 }
 
 check_update() {
@@ -765,6 +792,10 @@ check_update() {
   assert_equal "$(marker_count "$(db_conf)")" 1 '更新の後の postgresql.conf の印の数'
   assert_backup_role "$(backup_role_row)"
   assert_replication_works
+
+  # issue #620: 前の版からの更新でも、設定のフォルダが絞られ、様子を読む役割ができる
+  lp_assert_settings_closed '前の版からの更新の後'
+  lp_assert_status_role '前の版からの更新の後' "$(windows_whoami /user /fo csv /nh | tr -d '\r' | grep -Eo 'S-1-[0-9-]+' | awk -v n=1 'NR<=n')" "$update_out"
 
   echo '== Scenario: ST30 より前のインストールを更新しても、記録は変わらない'
   assert_equal "$(records_fingerprint)" "$before" '更新の後の記録の件数と指紋'
@@ -1167,9 +1198,11 @@ check_backup_dir() {
   assert_sets_acl "$(acl_of "$STATE")" "$(acl_of "$e")" 'NT SERVICE\ashiato-server' "$me"
 
   echo '== Scenario: 置き場を選んだ後に、書きの権限が残らない'
-  for directory in "$STATE" "$STATE/settings" "$STATE/backups" "$STATE/backups/pre-migrate" "$SETS" "$e"; do
+  for directory in "$STATE" "$STATE/backups" "$STATE/backups/pre-migrate" "$SETS" "$e"; do
     assert_only_services_write "$(acl_of "$directory")" "$directory"
   done
+  # 設定のフォルダは管理者と SYSTEM の項目を持つ。余分な項目が 1 つも無いことを形の全部で見る（issue #620）
+  lp_assert_settings_closed '置き場を選んだ後'
 
   take_a_set "$e" ''
   set_dir="${TAKEN%/manifest.json}"
@@ -1388,6 +1421,126 @@ check_backup_dir_lifecycle() {
   echo '== Scenario: 記録を残して消して入れ直しても、予定と入切は変わらない'
 }
 
+# 戻せるかの試し（#610）。サービスの利用者（管理者でない）が、同梱の restic と PostgreSQL で最後まで通せるかを見る。
+# 送り先は ci.yml が起こす loopback の rest-server。打つ鍵は試験だけの字
+trial_status() { # 欄。画面の状態の口から読む
+  [[ "$(web_get /backup-status "$WORK/trial-status.json")" == 200 ]] || die 'バックアップの状態を読めない'
+  json_path_get "$WORK/trial-status.json" "$1"
+}
+wait_trial() {
+  local deadline=$((SECONDS + 600))
+  while [[ "$(trial_status restore_trial.running_since)" != None ]]; do
+    [[ "$SECONDS" -lt "$deadline" ]] || die '戻せるかの試しが 10 分で終わらない'
+    sleep 1
+  done
+}
+start_trial() { # 打つ鍵
+  local code
+  code="$(web_post /backup/offsite/restore-trial "{\"key\":\"$1\"}" "$WORK/trial.json")"
+  [[ "$code" == 202 ]] || die "戻せるかの試しが受理されない（HTTP $code・error: $(web_error "$WORK/trial.json")）"
+}
+trial_processes() { # 試しの子（1 人用の postgres と、試しの場所を指す restic）の数
+  powershell.exe -NoProfile -NonInteractive -Command \
+    "@(Get-CimInstance Win32_Process | Where-Object { (\$_.Name -eq 'postgres.exe' -and \$_.CommandLine -match '--single') -or (\$_.Name -eq 'restic.exe' -and \$_.CommandLine -match 'restore-trial') }).Count" | tr -d '\r'
+}
+assert_key_not_kept() { # 文 何の。鍵が、区切りと大小を変えた形でも無い
+  local text
+  text="$(tr -d ' \r\n-' <<<"$1" | tr '[:lower:]' '[:upper:]')"
+  [[ -n "$text" ]] || die "$2が空"
+  ! grep -Fq "$TEST_OFFSITE_KEY" <<<"$text" || die "$2に試しで打った鍵がある"
+}
+check_restore_trial() {
+  local archive="$1" out="$WORK/trial.out" body="$WORK/trial-web.json" code typed sent live digest success deadline trial_dir="$STATE/offsite/restore-trial" kept
+  clean_machine
+  unpack "$archive" new
+  must_setup '戻せるかの試しの初めてのインストール' "$out" install
+  wait_healthz
+  make_offsite_key "$out"
+  # 前の段の別の鍵が資格情報ストアに残っていても、試しで打つ鍵で送らせる（run 52116295037 は残った鍵で送って key_mismatch）
+  timeout -k 10 600 env "ASHIATO_SETUP_TEST_KEY=$TEST_OFFSITE_KEY" "$SETUP" offsite-key enter >"$out" 2>&1 </dev/null ||
+    { ng_report 'offsite-key enter が失敗' '' 2 "$out"; exit 1; } # ng-observations: 直前の ng_report が理由と出力を出す
+  wait_healthz
+  with_settings_write set_setting ASHIATO_OFFSITE_ALLOWED_NETS 127.0.0.0/8 || die '試験の許す網を設定に置けない'
+  # runner の C: は余白（20 GiB）に足りないことがあるので、空きだけを差し込む（take_a_set と同じ理由）
+  reg.exe add "$SERVICE_ENVIRONMENT_KEY" /v Environment /t REG_MULTI_SZ /d "ASHIATO_SERVER_TEST_BACKUP_SPACE=$ROOMY_DRIVE" /f >/dev/null ||
+    die 'サーバのサービスの環境に差し込みを置けない'
+  stop_service ashiato-server
+  start_service ashiato-server
+  wait_healthz
+  send_records
+  web_login
+  code="$(web_put /backup/settings/offsite "{\"enabled\":true,\"url\":\"${ASHIATO_TEST_REST_URL:?ASHIATO_TEST_REST_URL が無い}/restore-trial\",\"password\":\"${ASHIATO_TEST_REST_PASSWORD:?ASHIATO_TEST_REST_PASSWORD が無い}\",\"login_password\":\"$SCREEN_PASSWORD\"}" "$body")"
+  [[ "$code" == 200 ]] || die "試しの送り先を保存できない（HTTP $code・error: $(web_error "$body")）"
+  assert_equal "$(trial_status restore_trial.ready)" False '送る前の、試せるか'
+  code="$(web_post /backup/offsite/send-now '{}' "$body")"
+  [[ "$code" == 202 ]] || die "今すぐ送るが受理されない（HTTP $code・error: $(web_error "$body")）"
+  deadline=$((SECONDS + 600))
+  # 予定の回が先に取った組の送りと取り違えないよう、今すぐの求めが終わるまで待つ
+  until [[ "$(trial_status offsite.last_sent)" != None && "$(trial_status local.now_pending)" == False && "$(trial_status offsite.sending)" == None ]]; do
+    [[ "$SECONDS" -lt "$deadline" ]] || die_seen '拠点外へ 10 分で送れない' "$(cat "$STATE/offsite/status.json" "$STATE/backups/status.json" 2>/dev/null || true)"
+    sleep 2
+  done
+  assert_equal "$(trial_status restore_trial.ready)" True '送れた後の、試せるか'
+  assert_equal "$(trial_status restore_trial.due)" True '一度も試していないときの、試す時期か'
+  sent="$(app_sql 'SELECT count(*) FROM core.event')"
+  # 送った後に動いている DB だけを増やす。試しが数えるのが写しの側なら、増える前の数になる
+  send_record
+  live="$(records_fingerprint)"
+  [[ "$(app_sql 'SELECT count(*) FROM core.event')" != "$sent" ]] || die '送った後の記録が増えていない'
+  digest="$(settings_digest)"
+  typed="$(sed 's/..../&-/g; s/-$//' <<<"$TEST_OFFSITE_KEY" | tr '[:upper:]' '[:lower:]')"
+
+  # 送りの後始末（古い写しの整理）が送り手を持っている間は busy で断られるので、空くまで待つ
+  deadline=$((SECONDS + 120))
+  until code="$(web_post /backup/offsite/restore-trial "{\"key\":\"$typed\"}" "$body")"; [[ "$code" == 202 ]]; do
+    [[ "$code" == 409 && "$SECONDS" -lt "$deadline" ]] || die "戻せるかの試しが受理されない（HTTP $code・error: $(web_error "$body")）"
+    sleep 1
+  done
+  wait_trial
+  [[ "$(trial_status restore_trial.last_failure)" == None ]] || die_seen '写しから戻せない' "$(trial_status restore_trial)"
+  assert_equal "$(trial_status restore_trial.last_success.records)" "$sent" '写しから数えた記録の件数'
+  assert_equal "$(trial_status restore_trial.due)" False '戻せた後の、試す時期か'
+  [[ ! -e "$trial_dir" ]] || die '試しの一時の場所が残っている'
+  echo '== Scenario: 拠点外の写しから戻せるかを、サービスのサーバが一時の場所で試せる'
+  success="$(trial_status restore_trial.last_success)"
+
+  start_trial "ZZZZ${typed:4}"
+  wait_trial
+  assert_equal "$(trial_status restore_trial.last_failure.reason)" key_mismatch '違う鍵の理由'
+  assert_equal "$(trial_status restore_trial.last_success)" "$success" '違う鍵の後の、前に戻せた試し'
+  [[ ! -e "$trial_dir" ]] || die '違う鍵の後に、一時の場所が残っている'
+  echo '== Scenario: 違う鍵では戻せないと出て、前に戻せた時刻は残る'
+
+  assert_equal "$(records_fingerprint)" "$live" '試しの後の、動いている記録'
+  assert_equal "$(settings_digest)" "$digest" '試しの後の設定'
+  assert_only_listener "$(db_listeners)"
+  echo '== Scenario: 試しは、動いている記録と設定を変えず、待ち受けも増やさない'
+
+  start_trial "$typed"
+  taskkill.exe /F /PID "$(server_pid)" >/dev/null || die 'サーバを落とせない'
+  # 起こし直しを待つ前に、置き去りの子が残っていれば数を記録する（1 人用の postgres は親が落ちると自分で終わる）
+  echo "記録: サーバを落とした直後の試しの子の数: $(trial_processes)"
+  start_service ashiato-server
+  wait_healthz
+  web_login
+  assert_equal "$(trial_status restore_trial.last_failure.reason)" interrupted 'サーバを落とした後の理由'
+  assert_equal "$(trial_status restore_trial.last_success)" "$success" 'サーバを落とした後の、前に戻せた試し'
+  deadline=$((SECONDS + 300))
+  while [[ -e "$trial_dir" || "$(trial_processes)" != 0 ]]; do
+    [[ "$SECONDS" -lt "$deadline" ]] || die_seen 'サーバを落とした後、一時の場所か試しの子が残っている' "$(ls -R "$trial_dir" 2>&1 | tail -n 20)"
+    sleep 2
+  done
+  assert_equal "$(records_fingerprint)" "$live" 'サーバを落とした後の、動いている記録'
+  echo '== Scenario: 試しの途中でサーバを落としても、次の起動で一時の場所が消える'
+
+  assert_key_not_kept "$(outputs_and_logs "$out")" 'サーバのログ'
+  kept="$(find "$STATE/offsite" "$STATE/backups" -maxdepth 1 -type f -exec cat {} +)" || die '状態の記録を読み切れない'
+  assert_key_not_kept "$kept" '状態の記録'
+  echo '== Scenario: 試しで打った鍵は、サーバのログと状態に残らない'
+  reg.exe delete "$SERVICE_ENVIRONMENT_KEY" /v Environment /f >/dev/null || die 'サーバのサービスの差し込みを外せない'
+  clean_machine
+}
+
 run_windows_check() {
   local archive
   [[ "$(uname -s)" == MINGW* || "$(uname -s)" == MSYS* ]] || die '実地の確かめは Windows（Git Bash）でだけ走る'
@@ -1413,9 +1566,28 @@ run_windows_check() {
   make_drives
   check_backup_dir "$3"
   check_ch45_backup_web "$3"
+  check_restore_trial "$3"
   check_backup_dir_lifecycle "$2" "$3"
   clean_machine
   echo 'OK: バックアップの実地の確かめ'
+}
+
+# 本物のインストーラとサーバに拠点外の鍵を持たせてから消し、鍵だけが資格情報ストアに残った PC にする
+# （install-check.sh の拠点外の段の後と同じ形。CI の install-windows-update-apply が更新の試験の前に走らせる）
+leave_offsite_key() {
+  [[ "$(uname -s)" == MINGW* || "$(uname -s)" == MSYS* ]] || die '実地の確かめは Windows（Git Bash）でだけ走る'
+  export MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' PYTHONUTF8=1 PYTHONIOENCODING=utf-8
+  [[ -f "$1" && "$1" == *package-windows-test* ]] || die "試験の zip が無い: $1"
+  WORK="$(mktemp -d "${TMPDIR:-/tmp}/ashiato-offsite-key.XXXXXX")"
+  trap 'rm -rf "$WORK"' EXIT
+  ng_inputs
+  clean_machine
+  unpack "$1" new
+  must_setup '鍵を残すためのインストール' "$WORK/install.out" install
+  wait_healthz
+  make_offsite_key "$WORK/key.out"
+  clean_machine
+  echo 'OK: 拠点外の鍵だけを残した'
 }
 
 # ---------------------------------------------------------------------------
@@ -1638,7 +1810,10 @@ EOF
   echo 'OK: backup-install の自己試験'
 }
 
+# 読み込まれたとき（restore-install.sh）は、道具だけを渡す
+[[ "${BASH_SOURCE[0]}" == "$0" ]] || return 0
 [[ "${1:-}" == --list && $# == 1 ]] && { list_scenarios; exit 0; }
 [[ "${1:-}" == --self-test && $# == 1 ]] && { self_test; exit 0; }
+[[ "${1:-}" == --leave-offsite-key && $# == 2 ]] && { leave_offsite_key "$2"; exit 0; }
 [[ $# == 3 ]] || usage
 run_windows_check "$@"

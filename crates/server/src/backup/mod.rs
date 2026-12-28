@@ -447,6 +447,7 @@ async fn watch_with_sender(
         progress,
         sender,
         settings_bytes: settings_file_bytes(),
+        sender_outdated: false,
     };
     let mut schedule = schedule;
     let mut seen = Seen::default();
@@ -461,7 +462,7 @@ async fn watch_with_sender(
 /// 送り手の設定を組む（呼ぶと置き場を調べる。worker の外で呼ぶ）。組の置き場は、いま組を書く置き場（選んだ置き場が
 /// 読めればそこ）から始める。起動の後の再開と試し直しは回の知らせ（`receive_at`）より前に走るので、既定の置き場から
 /// 始めると、選んだ置き場に取った最新の完全を見ずに古い組を送る（review R109）。
-fn offsite_sender_config(
+pub(crate) fn offsite_sender_config(
     config: &BackupConfig,
 ) -> impl FnOnce() -> crate::offsite::sender::SenderConfig {
     let config = config.clone();
@@ -485,6 +486,18 @@ fn lock_sender(
         );
         poisoned.into_inner()
     })
+}
+
+/// 送り手の錠を待たずに取る。送っている・戻せるかを試している最中なら `None`。
+fn try_lock_sender(
+    sender: &Mutex<crate::offsite::sender::Sender>,
+) -> Option<std::sync::MutexGuard<'_, crate::offsite::sender::Sender>> {
+    match sender.try_lock() {
+        Ok(sender) => Some(sender),
+        // `lock_sender` を呼び直すと、この誤りが持つ錠を同じスレッドで待って止まる
+        Err(std::sync::TryLockError::Poisoned(poisoned)) => Some(poisoned.into_inner()),
+        Err(std::sync::TryLockError::WouldBlock) => None,
+    }
 }
 
 /// 取らない判定の間に、選んだ置き場へ試しのファイルを書く間（code.md R12。D43（仮））。
@@ -516,6 +529,8 @@ struct Schedule {
     progress: SharedProgress,
     sender: Option<Arc<Mutex<crate::offsite::sender::Sender>>>,
     settings_bytes: Option<Vec<u8>>,
+    /// 送り手にまだ渡せていない設定がある（送っている・戻せるかを試している最中だった）。
+    sender_outdated: bool,
 }
 
 /// 失敗した回の時刻。取りにいった置き場ごとに別に数える（D38）。
@@ -568,21 +583,32 @@ async fn survey(config: BackupConfig) -> Option<Survey> {
 impl Schedule {
     async fn reload_settings(&mut self) {
         let current_bytes = settings_file_bytes();
-        if current_bytes == self.settings_bytes {
+        if current_bytes != self.settings_bytes {
+            self.settings_bytes = current_bytes;
+            if let Some(config) = reload_config_from_settings(&self.config) {
+                self.config = config;
+                self.sender_outdated = true;
+            }
+        }
+        if !self.sender_outdated {
             return;
         }
-        self.settings_bytes = current_bytes;
-        let Some(config) = reload_config_from_settings(&self.config) else {
-            return;
+        // 送り手の錠は、送りと戻せるかの試しが何時間も持つ。待つと拠点内の回まで止まるので、空いた見直しで渡す
+        self.sender_outdated = match self.sender.clone() {
+            Some(sender) => {
+                let sender_config = offsite_sender_config(&self.config);
+                tokio::task::spawn_blocking(move || match try_lock_sender(&sender) {
+                    Some(mut sender) => {
+                        sender.refresh_config(sender_config());
+                        false
+                    }
+                    None => true,
+                })
+                .await
+                .unwrap_or(true)
+            }
+            None => false,
         };
-        if let Some(sender) = self.sender.clone() {
-            let sender_config = offsite_sender_config(&config)();
-            let _ = tokio::task::spawn_blocking(move || {
-                lock_sender(&sender).refresh_config(sender_config);
-            })
-            .await;
-        }
-        self.config = config;
     }
 
     /// 失敗した拠点外の送りの試し直しの時刻を過ぎていれば、送りを起こす（次の完全の知らせを待たない。review R77）。
@@ -619,7 +645,15 @@ impl Schedule {
             if let Some(sender) = self.sender.clone() {
                 let offsite_state_dir = self.config.offsite.state_dir.clone();
                 let _ = tokio::task::spawn_blocking(move || {
-                    let mut sender = lock_sender(&sender);
+                    // 送り手の錠を待つと、夜の書き直しと共有する錠を握ったまま止まる。次の日の回に任せる
+                    let Some(mut sender) = try_lock_sender(&sender) else {
+                        tracing::warn!(
+                            kind = "backup_retention_skipped",
+                            reason = "sender_busy",
+                            "拠点外の保持だけの回を飛ばした（次の日の回で行う）"
+                        );
+                        return;
+                    };
                     if let Err(error) = sender.retain_only(started) {
                         crate::offsite::status::record_retention_failure(
                             &offsite_state_dir,
@@ -787,7 +821,12 @@ impl Schedule {
         }
         let config = self.config.clone();
         let local = controls.local.enabled;
-        let has_sender = self.sender.is_some();
+        // 送り手が塞がっている間（送り・戻せるかの試し）は保持だけの回を進められない。ここへ入り続けて
+        // 拠点内の予定の回まで止めないように、空くまでは「まだ」とする
+        let has_sender = self
+            .sender
+            .as_ref()
+            .is_some_and(|sender| try_lock_sender(sender).is_some());
         tokio::task::spawn_blocking(move || {
             if !local {
                 return read_status(&config)
@@ -1081,6 +1120,7 @@ mod tests {
             progress: Arc::new(Mutex::new(BackupProgress::new(now))),
             sender: None,
             settings_bytes: None,
+            sender_outdated: false,
         };
         let mut failures = Failures {
             default: Vec::new(),
@@ -1119,6 +1159,7 @@ mod tests {
             progress: Arc::new(Mutex::new(BackupProgress::new(now))),
             sender: None,
             settings_bytes: None,
+            sender_outdated: false,
         };
 
         schedule
@@ -1154,6 +1195,7 @@ mod tests {
             progress: Arc::new(Mutex::new(BackupProgress::new(now))),
             sender: None,
             settings_bytes: None,
+            sender_outdated: false,
         };
 
         assert!(!schedule.retention_only_due().await);
@@ -1269,6 +1311,7 @@ mod tests {
             progress: Arc::new(Mutex::new(BackupProgress::new(now))),
             sender: None,
             settings_bytes: None,
+            sender_outdated: false,
         };
         let mut failures = Failures {
             default: Vec::new(),
@@ -1304,6 +1347,7 @@ mod tests {
             progress: Arc::new(Mutex::new(BackupProgress::new(now))),
             sender: None,
             settings_bytes: None,
+            sender_outdated: false,
         };
         let mut failures = Failures {
             default: Vec::new(),
@@ -1321,5 +1365,126 @@ mod tests {
             ),
             Decision::Wait(Wait::Unreadable)
         );
+    }
+
+    /// 送り手を持ったまま落ちた後も、待たずに取れる。
+    #[tokio::test]
+    async fn try_lock_sender_survives_a_poisoned_lock() {
+        let site = crate::st30_tests::run::Site::new().await;
+        let sender = Arc::new(Mutex::new(
+            crate::offsite::sender::Sender::new(offsite_sender_config(&site.config())()).unwrap(),
+        ));
+        let broken = sender.clone();
+        let _ = std::thread::spawn(move || {
+            let _held = broken.lock().unwrap();
+            panic!("送り手を持ったまま落ちる");
+        })
+        .join();
+        assert!(sender.is_poisoned());
+        let (done, finished) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = done.send(try_lock_sender(&sender).is_some());
+        });
+        assert_eq!(
+            finished.recv_timeout(std::time::Duration::from_secs(10)),
+            Ok(true)
+        );
+    }
+
+    /// 拠点外だけを切っていて送り手が塞がっていても（戻せるかの試し）、拠点内の予定の回は取る。保持は空いてから。
+    #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
+    async fn review_takes_the_local_round_while_the_sender_is_busy() {
+        let site = crate::st30_tests::run::Site::new().await;
+        let mut settings = site.settings();
+        for (name, value) in [
+            ("ASHIATO_OFFSITE_URL", "rest:http://127.0.0.1:1/r"),
+            ("ASHIATO_OFFSITE_PASSWORD", "rest-pw"),
+        ] {
+            settings.insert(name.into(), value.into());
+        }
+        let config = site.config_for(ashiato_build_stamp::Channel::Official, &settings);
+        let mut switches = controls::Controls::default();
+        switches.offsite.enabled = false;
+        controls::write(&config.controls_file(), &switches).unwrap();
+        site.set_now(crate::st30_tests::sched::jst("2026-12-01T04:00:00"));
+        let sender = Arc::new(Mutex::new(
+            crate::offsite::sender::Sender::new(offsite_sender_config(&config)()).unwrap(),
+        ));
+        let now = (site.clock())();
+        let schedule = Schedule {
+            pool: site.pool.clone(),
+            config: config.clone(),
+            lock: MaintenanceLock::default(),
+            clock: site.clock(),
+            booted_at: now - chrono::TimeDelta::hours(3),
+            progress: Arc::new(Mutex::new(BackupProgress::new(now))),
+            sender: Some(sender.clone()),
+            settings_bytes: None,
+            sender_outdated: false,
+        };
+        let mut failures = Failures {
+            default: Vec::new(),
+            chosen: Vec::new(),
+        };
+        let busy = sender.lock().unwrap();
+        schedule.review(&mut failures, &mut Seen::default()).await;
+        assert_eq!(
+            sets_in(&config.default_place()).len(),
+            1,
+            "拠点内の回を取る"
+        );
+        assert!(!schedule.retention_only_due().await);
+        drop(busy);
+        // 取れた回の知らせが、空いた直後に少しの間だけ送り手を使う
+        let mut due = false;
+        for _ in 0..100 {
+            due = schedule.retention_only_due().await;
+            if due {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        assert!(due, "空いたら保持の回");
+    }
+
+    /// 送り手が長く塞がっていても（送り・戻せるかの試し）、設定の読み直しは待たない。空いたら渡す。
+    #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
+    async fn reload_settings_does_not_wait_for_a_busy_sender() {
+        let _lock = crate::st55_tests::env_lock();
+        let _env = crate::st55_tests::EnvRestore::save(&["ASHIATO_SETTINGS_PATH"]);
+        let site = crate::st30_tests::run::Site::new().await;
+        let settings = site.path("server.json");
+        std::env::set_var("ASHIATO_SETTINGS_PATH", &settings);
+        let config = site.config();
+        let sender = Arc::new(Mutex::new(
+            crate::offsite::sender::Sender::new(offsite_sender_config(&config)()).unwrap(),
+        ));
+        let now = (site.clock())();
+        let mut schedule = Schedule {
+            pool: site.pool.clone(),
+            config,
+            lock: MaintenanceLock::default(),
+            clock: site.clock(),
+            booted_at: now,
+            progress: Arc::new(Mutex::new(BackupProgress::new(now))),
+            sender: Some(sender.clone()),
+            settings_bytes: None,
+            sender_outdated: false,
+        };
+        fs::write(&settings, serde_json::to_vec(&site.settings()).unwrap()).unwrap();
+
+        let busy = sender.lock().unwrap();
+        tokio::time::timeout(
+            std::time::Duration::from_secs(20),
+            schedule.reload_settings(),
+        )
+        .await
+        .expect("塞がった送り手を待った");
+        assert!(schedule.sender_outdated);
+        drop(busy);
+        schedule.reload_settings().await;
+        assert!(!schedule.sender_outdated);
     }
 }

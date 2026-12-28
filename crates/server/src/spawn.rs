@@ -14,6 +14,7 @@ pub enum Executable {
     PgDump,
     PgBasebackup,
     PgVerifybackup,
+    Postgres,
     Restic,
 }
 
@@ -26,6 +27,7 @@ pub fn command(executable: Executable, path: &Path) -> Result<Command> {
         Executable::PgDump => "pg_dump",
         Executable::PgBasebackup => "pg_basebackup",
         Executable::PgVerifybackup => "pg_verifybackup",
+        Executable::Postgres => "postgres",
         Executable::Restic => "restic",
     };
     let actual = path

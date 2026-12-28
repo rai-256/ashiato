@@ -12,6 +12,13 @@
 
 import type { RefusalKind } from "./satellites";
 
+/** 戻せるかの試しで、まだ戻せていない訳。帯と設定の行が同じ言葉で言う（携帯と PC の通知も同じ文。#610）。 */
+const UNTRIED = {
+  never: "まだ一度も試していません",
+  failed: "まだ戻せていません",
+  replaced: "保管先か鍵を替えてから、まだ試していません",
+} as const;
+
 const ja = {
   /** 数の書き方（`toLocaleString` / `Intl.DateTimeFormat`）に渡す地域。 */
   locale: "ja-JP",
@@ -62,6 +69,18 @@ const ja = {
   /** 見出しの上のサーバの異常の帯（ServerAlertBand.tsx / serverAlerts.ts。CH39 / design D7（仮）・D10（仮））。携帯と PC の通知と同じ言葉 */
   serverAlert: {
     line: (title: string, body: string): string => `${title}（${body}）`,
+    originals_mismatch: {
+      title: "写真か動画の原本が、置いた場所に見つからないか、変わっています",
+      body: (): string => "バックアップが残っているうちに戻せます。稼働状況の「原本の確かめ」に一覧があります",
+    },
+    originals_unreadable: {
+      title: "写真と動画の原本の置き場を読めません",
+      body: (): string => "原本が残っているかを確かめられません。置き場のドライブがつながっているか確かめてください",
+    },
+    originals_check_stale: {
+      title: "写真と動画の原本が残っているかを、2 週間以上確かめられていません",
+      body: (at: string | null): string => (at === null ? "まだ一度も確かめ終えていません" : `最後に確かめ終えたのは ${at} です`),
+    },
     backup_stale: {
       title: "バックアップが取れていません",
       body: (at: string | null): string => (at === null ? "まだ一度も取れていません" : `最後に取れたのは ${at} です`),
@@ -96,6 +115,11 @@ const ja = {
     offsite_no_source: {
       title: "拠点外へ送る新しい写しがありません",
       body: (at: string | null): string => `拠点内のバックアップを ${at ?? ""} から切っているので、拠点外へ送る写しが増えません`,
+    },
+    restore_trial_due: {
+      title: "バックアップから戻せるか、試す時期です",
+      body: (at: string | null, standing: "never" | "failed" | "replaced" = "never"): string =>
+        `${at === null ? UNTRIED[standing] : `前に戻せたのは ${at} です`}。設定のバックアップから試せます`,
     },
   },
 
@@ -160,6 +184,41 @@ const ja = {
       sameDrive: "同じドライブです。ドライブの故障は守りません", retainedPlace: (place: string): string => `前の置き場 ${place} に組が残っています。要らなければ手で消してください`, retainedRepository: (url: string): string => `元の保管庫 ${url} が残っています。要らなければ機器で手で消してください`, cleanup: "片付けた",
       statusLine: (label: string, line: string): string => `${label}: ${line}`, kindExternal: "・外付け", kindNetwork: "・ネットワーク",
       drive: (name: string, filesystem: string, free: number, total: number, kind: string): string => `${name}（${filesystem}・空き ${free} GB / ${total} GB${kind}）`,
+    },
+    /** 戻せるかの試し（RestoreTrial.tsx。#610） */
+    restoreTrial: {
+      line: (state: string): string => `戻せるかの試し: ${state}`,
+      never: "まだ試していません", notYet: UNTRIED.failed, replaced: UNTRIED.replaced,
+      noCopy: "拠点外へ送れた写しがまだ無いので、試せません",
+      succeeded: (at: string, taken: string, records: string): string => `${at} に戻せました（${taken} の写しに ${records} 件の記録）`,
+      next: (at: string): string => `・次は ${at} から`,
+      dueNow: "・試す時期です",
+      explain: "紙に書いた鍵で、拠点外の最新の写しを一時の場所に取り出して開き、記録の件数を数えます。いまの記録は変わりません。取り出した物は終わると消します。",
+      key: "紙に書いた暗号化の鍵",
+      show: "打った字を見せる",
+      start: "戻せるか試す",
+      running: (since: string): string => `試しています（${since} から）。画面を閉じても続きます`,
+      cancel: "取りやめる",
+      failed: (at: string, reason: string): string => `${at} の試しでは戻せませんでした。${reason}`,
+      reasons: {
+        key_mismatch: "鍵が合いません。紙の字を見直して、もう一度打ってください",
+        unreachable: "写しを置いた機器に届きません。機器が動いているか確かめてください",
+        auth_failed: "写しを置いた機器に断られました。rest-server のパスワードを確かめてください",
+        no_copy: "写しを置いた機器に、完全の写しがありません",
+        damaged: "写しが壊れています。「今すぐ送る」で新しい写しを送ってから、もう一度試してください",
+        no_space: "この PC の空きが足りません",
+        interrupted: "途中でサーバが止まりました。もう一度試してください",
+        cancelled: "取りやめました",
+        failed: "この PC の中で失敗しました。もう一度試してください",
+      } as Record<string, string>,
+      space: (needed: number, free: number): string => `（要る空き ${needed} GB・いまの空き ${free} GB）`,
+      errors: {
+        invalid_key: "鍵の形が違います。32 字あるか見直してください",
+        busy: "いまは写しを送っているか、別の試しをしています。終わってから試してください",
+        not_configured: "拠点外へのバックアップが設定されていません",
+        no_copy: "拠点外へ送れた写しがまだありません",
+      } as Record<string, string>,
+      notStarted: "始められませんでした。もう一度試してください",
     },
     update: {
       title: "更新の確認",
@@ -373,6 +432,81 @@ const ja = {
     band: (n: string): string => `衛星の承認待ち ${n}`,
   },
 
+  /** 収集を種類と時刻を選んで止める（PausePanel.tsx / pauses.ts。issue #612） */
+  pause: {
+    title: "収集を止める",
+    lead: "止めた時間の記録は残しません。再開した後にも入りません。",
+    notes: [
+      "写真と動画は携帯に残ります。Google の書き出しファイルから後で入る同じ種類の分も入りません。",
+      "位置だけを止めても、写真に付いた撮影位置と、Google のほかの履歴（検索など）に付いた位置は、その記録と一緒に残ります。",
+      "短く止めても丸ごと入らない物があります。アプリ利用の「1 日の集計」は止めた日の分が、週・月・年の集計は最後に使った時刻が止めた時間の中の分が、Google の書き出しファイルの訪問と移動は、止めた時間に少しでもかかる分が入りません。",
+      "時間が来ると自動で再開します。過ぎた時間をさかのぼって止めることはできません。",
+    ],
+    kind: {
+      location: "位置",
+      media: "写真・動画・スクリーンショット",
+      app_usage: "携帯のアプリ利用",
+      pc_window: "PC のウィンドウ",
+      pc_browser: "PC のブラウザ履歴",
+    } as Record<string, string | undefined>,
+    kindSeparator: "、",
+    /** 止めた時間の印（稼働状況の格子と同じ形） */
+    mark: "Ⅱ ",
+    loadFailed: "止めている時間を読み出せませんでした。止めていないのではありません。",
+    none: "いまは何も止めていません。",
+    active: (kinds: string): string => `止めている: ${kinds}`,
+    scheduled: (kinds: string): string => `これから止める: ${kinds}`,
+    span: (from: string, to: string): string => `${from} 〜 ${to}`,
+    /** 7 日を超える停止の一覧に添える */
+    daysLeft: (days: number): string => `（あと約 ${days} 日）`,
+    daysLong: (days: number): string => `（約 ${days} 日間）`,
+    /** 7 日を超える停止を送る前の確かめ */
+    longAsk: (kinds: string, to: string, days: number, left: number): string =>
+      `${kinds}を、${to} まで、約 ${days} 日間止めます${left < 1 ? "" : `（終わりまで、あと約 ${left} 日）`}。その間の記録は残らず、再開した後にも戻りません。年と日付は合っていますか。`,
+    longStop: "この長さで止める",
+    longExtend: "この長さまで延ばす",
+    longBack: "やめて直す",
+    resume: "再開する",
+    resumeOf: (kinds: string): string => `${kinds}を再開する`,
+    resumed: (kinds: string): string => `再開しました: ${kinds}`,
+    /** 別の停止がまだ続いている種類（再開した停止と重なっていた） */
+    stillStopped: (done: string, kinds: string): string => `${done}。別の停止がまだ続いています: ${kinds}`,
+    cancel: "取り消す",
+    cancelOf: (kinds: string): string => `${kinds}の予定を取り消す`,
+    cancelled: (kinds: string): string => `予定を取り消しました: ${kinds}`,
+    extend: "延ばす",
+    extendOf: (kinds: string): string => `${kinds}の終わりを延ばす`,
+    extendTo: "終わりを延ばす先",
+    extended: (kinds: string, to: string): string => `${to} まで延ばしました: ${kinds}`,
+    what: "止める種類",
+    when: "止める時間",
+    fromNow: "今から",
+    pickTimes: "日時を選ぶ",
+    length: "長さ",
+    hours: (n: number): string => `${n} 時間`,
+    from: "始まり",
+    to: "終わり",
+    stop: "止める",
+    chooseKind: "止める種類を選んでください",
+    chooseTimes: "始まりと終わりを入れてください",
+    endBeforeStart: "終わりは、始まりより後にしてください",
+    started: (kinds: string, to: string): string => `${to} まで止めました: ${kinds}`,
+    reserved: (kinds: string, from: string, to: string): string => `${from} 〜 ${to} に止めます: ${kinds}`,
+    failed: "操作に失敗しました。もう一度お試しください。",
+    refused: {
+      clock_skew: "端末の時計がずれています。",
+      past_start: "始まりが過ぎています。過ぎた時間はさかのぼって止められません。",
+      invalid_range: "終わりは、始まりと今より後にしてください。",
+      already_ended: "この停止はもう終わっています。",
+      not_later: "今の終わりより後の時刻を選んでください。",
+      unknown_pause: "この停止が見つかりません。",
+    } as Record<string, string | undefined>,
+    /** 稼働状況の見出しの横 */
+    link: "収集を止める",
+    linkUnknown: "止めているかを読み出せませんでした",
+    linkActive: (kinds: string): string => `Ⅱ 止めている: ${kinds}`,
+  },
+
   /** S-1 稼働状況（App.tsx） */
   coverage: {
     title: "収集が動いていたか",
@@ -431,8 +565,8 @@ const ja = {
     alreadyRead: (name: string, seen: string, previously: string | null): string =>
       `${name}（${seen}）— 既に読んだ書庫です（${previously === null ? "前に読んだ時刻が分かりません" : `${previously} に読んだものと同じ中身`}）`,
     pendingLatest: (name: string, seen: string): string => `${name}（${seen}）— 形の確認を待っています`,
-    read: (name: string, seen: string, inserted: number, duplicate: number, unreadable: number): string =>
-      `${name}（${seen}）— 入った ${inserted} · 既にあった ${duplicate} · 読めなかった ${unreadable}`,
+    read: (name: string, seen: string, inserted: number, duplicate: number, unreadable: number, paused: number): string =>
+      `${name}（${seen}）— 入った ${inserted} · 既にあった ${duplicate} · 読めなかった ${unreadable}${paused > 0 ? ` · 止めていた時間なので入れなかった ${paused}` : ""}`,
     more: (hidden: number): string => `ほか ${hidden} 件`,
     /** 読めなかった理由の種別（design D7 の 4 つと、D8 の M8 が足した `file_unreadable` の 5 つ） */
     unreadableKind: {
@@ -489,6 +623,8 @@ const ja = {
       before_start: "導入前",
       retired: "退役",
     },
+    /** 一部だけ止めた日の時間（issue #612）。丸ごと止めた日は状態の名前が言う */
+    stoppedRange: (from: string, to: string): string => `意図的な停止（${from}〜${to}）`,
     droppedCount: (count: string): string => `— ${count} 件`,
     droppedRange: (count: string, from: string, to: string): string => `うち ${count} 件を破棄（${from}〜${to}）`,
     droppedRangeNoCount: (from: string, to: string): string => `破棄（${from}〜${to}）`,
@@ -855,6 +991,24 @@ const ja = {
     reminderSave: "通知の時刻を保存",
     reminderSaved: (at: string): string => `通知の時刻を ${at} にしました`,
     reminderNotSaved: "通知の時刻を保存できませんでした。入れた時刻はそのまま残っています",
+  },
+
+  /** 稼働状況の「原本の確かめ」の欄（OriginalsCheckPanel.tsx。#611） */
+  originalsCheck: {
+    title: "原本の確かめ",
+    explain: "受け取った写真と動画の原本が、置いた時の中身のまま残っているかを毎週確かめます",
+    loading: "原本の確かめの結果を読み込み中…",
+    failed: "原本の確かめの結果を読み出せませんでした（問題が無いのではありません）",
+    never: "まだ一度も確かめ終えていません",
+    last: (at: string, checked: number): string => `最後に確かめ終えた時刻 ${at}（原本 ${checked} 件）`,
+    unreadable: (since: string): string => `${since} から原本の置き場を読めません。置き場のドライブがつながっているか確かめてください。つながっているのに出るときは、置き場が別のフォルダになったか、原本が失われています（docs/storage.md）`,
+    none: "食い違いはありません",
+    found: (count: number): string => `食い違い ${count} 件。バックアップの写しから戻せます（写しは 30 日で消えます。手順は docs/storage.md）。戻すと 1 時間ほどで一覧から消えます`,
+    more: (count: number): string => `ほか ${count} 件`,
+    problem: { missing: "ありません", changed: "中身が変わっています", unreadable: "読めません" } as Record<string, string>,
+    /** `hidden`: 収集を止めた時間の物なので、ほかの画面には出ない（issue #612） */
+    item: (source: string, at: string, paths: string[], problem: string, hidden: boolean): string =>
+      `${source}・${at} 撮影・${paths.join(" か ")}: ${problem}${hidden ? "（収集を止めた時間の物。記録は隠してあり、ほかの画面には出ません）" : ""}`,
   },
 
   /** 稼働状況の「原本の置き場」の欄（MediaStoragePanel.tsx / mediaStorage.ts。CH30 / design D10） */

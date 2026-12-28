@@ -21,7 +21,6 @@ async fn ch45_place_http_scenarios_use_drive_and_acl_hooks() {
     let _env = super::st55_tests::EnvRestore::save(&[
         "ASHIATO_SERVICE_MODE",
         "ASHIATO_SETTINGS_PATH",
-        "DATABASE_URL",
         "ASHIATO_BACKUP_DIR",
         "ASHIATO_BACKUP_TEST_DRIVES",
         "ASHIATO_BACKUP_TEST_ACL",
@@ -53,8 +52,9 @@ async fn ch45_place_http_scenarios_use_drive_and_acl_hooks() {
     );
     std::env::set_var("ASHIATO_BACKUP_TEST_ACL", "mismatch");
     let pool = super::testdb::pool().await;
-    std::env::set_var("DATABASE_URL", super::testdb::url());
-    let values: std::collections::BTreeMap<_, _> = std::env::vars().collect();
+    let mut values: std::collections::BTreeMap<_, _> = std::env::vars().collect();
+    // 環境は書き換えない（並んで走る試験の、アプリの役割の接続が所有者になる）
+    values.insert("DATABASE_URL".to_owned(), super::testdb::url());
     let config =
         super::backup::run::BackupConfig::from_values(super::build_channel(), &values).unwrap();
     let app = super::App::for_test(pool, "test-token-0123456789abcdef").with_backup(Some(config));
