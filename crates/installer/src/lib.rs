@@ -1018,17 +1018,22 @@ mod tests {
         let release = layout::Layout::release();
         let acl = commands::acl_commands(&release, "S-1-5-21-42");
         let text = lines(&acl);
-        for forbidden in ["Users", "Authenticated Users", "Everyone", "Administrators"] {
+        for forbidden in ["Users", "Authenticated Users", "Everyone"] {
             assert!(!text.contains(forbidden));
         }
-        // 置き場ごとに /reset の後に継承を切って 2 つだけを付ける
+        // 置き場ごとに /reset の後に継承を切って付ける。本人の読みは、中身の入る db には付けない（issue #627）
         assert_eq!(acl.len(), 6);
         for pair in acl.chunks(2) {
             assert_eq!(pair[0].args[1], "/reset");
             assert_eq!(pair[1].args[0], pair[0].args[0]);
             assert_eq!(pair[1].args[1..3], ["/inheritance:r", "/grant:r"]);
-            assert_eq!(pair[1].args[4], "*S-1-5-21-42:(OI)(CI)RX");
+            let owner_reads = pair[1].line().contains("*S-1-5-21-42:(OI)(CI)RX");
+            assert_eq!(owner_reads, !pair[1].args[0].ends_with(r"ashiato\db"));
         }
+        assert_eq!(
+            acl[3].args[4..6],
+            ["*S-1-5-32-544:(OI)(CI)F", "*S-1-5-18:(OI)(CI)F"]
+        );
         // サービスのアカウントは SID で渡す（登録の前でも引ける。review R31）
         let server = commands::service_sid("ashiato-server");
         let db = commands::service_sid("ashiato-db");
@@ -1659,10 +1664,7 @@ mod tests {
             &commands::bundled_tool(&release, "pg_dump.exe"),
         );
         let mut all = commands::acl_commands(&release, "S-1-5-21-42");
-        all.extend(commands::temporary_write_acl_commands(
-            &release,
-            "S-1-5-21-9",
-        ));
+        all.extend(commands::temporary_write_acl_commands(&release));
         all.push(commands::initdb_command(
             &release,
             Path::new(r"C:\ProgramData\ashiato\settings\.initdb.pwfile"),
@@ -2151,20 +2153,12 @@ mod tests {
 
     #[test]
     fn st55_rerun_temporary_write_targets_installer_owned_places_only() {
-        // 一時の書きは、インストーラだけが書く置き場（設定・移行の前の退避）に足し、/reset で外す（D21）
+        // インストーラが設定を書く前に足すのは管理者の項目だけ（D21・issue #620）。中身のフォルダは閉じた形のまま書く
         let release = layout::Layout::release();
-        assert_eq!(
-            commands::temporary_write_paths(&release),
-            [
-                r"C:\ProgramData\ashiato\settings".to_owned(),
-                r"C:\ProgramData\ashiato\backups\pre-migrate".to_owned()
-            ]
-        );
-        let grant = commands::temporary_write_acl_commands(&release, "S-1-5-21-admin");
-        assert_eq!(grant.len(), 8);
+        let settings = commands::temporary_write_acl_commands(&release);
+        assert_eq!(settings.len(), 4);
         // 設定のフォルダには、書く間も走らせた利用者の項目を足さない（途中で止まると残る。issue #620）
-        let (settings, others) = grant.split_at(4);
-        assert!(!lines(settings).contains("S-1-5-21-admin"));
+        assert!(!lines(&settings).contains("S-1-5-21-admin"));
         assert!(settings[0]
             .line()
             .contains("'S-1-5-32-544', 1245631, 1, 3)"));
@@ -2217,50 +2211,7 @@ mod tests {
                 "/L"
             ]
         );
-        for (commands, path) in others.chunks(4).zip(
-            commands::temporary_write_paths(&release)
-                .into_iter()
-                .skip(1),
-        ) {
-            // 別管理者 B は所有者になっても `icacls /grant` を実行できなかった。最初の ACL 更新は
-            // 同じプロセスが backup/restore 用のハンドルで既存 DACL に ACE を加える。この形なら
-            // 特権を有効にした親から、通常のハンドルで開く子プロセスへ失敗を持ち込まない。
-            assert_eq!(commands[0].program, "powershell.exe");
-            assert!(commands[0]
-                .args
-                .last()
-                .is_some_and(|script| script.contains("SeRestorePrivilege")));
-            assert!(commands[0]
-                .args
-                .last()
-                .is_some_and(|script| script.contains("SeBackupPrivilege")));
-            for required in [
-                "FILE_FLAG_BACKUP_SEMANTICS",
-                "GetSecurityInfo",
-                "SetEntriesInAcl",
-                "SetSecurityInfo",
-            ] {
-                assert!(commands[0]
-                    .args
-                    .last()
-                    .is_some_and(|script| script.contains(required)));
-            }
-            assert!(commands[0]
-                .args
-                .last()
-                .is_some_and(|script| !script.contains("icacls.exe")));
-            assert_eq!(commands[1].program, "takeown");
-            assert_eq!(commands[1].args, ["/F", &path, "/A", "/R", "/D", "Y"]);
-            assert_eq!(
-                commands[2].args[1..],
-                ["/grant", "*S-1-5-21-admin:(OI)(CI)M", "/L"]
-            );
-            // 一時の書込みを渡した後だけ Administrators を持ち主へ戻す。
-            assert_eq!(commands[3].program, "takeown");
-            assert_eq!(commands[3].args, ["/F", &path, "/A", "/R", "/D", "Y"]);
-        }
         let remove = lines(&commands::remove_temporary_write_acl_commands(&release));
-        assert!(remove.contains(r"backups\pre-migrate /reset"));
         assert!(!remove.contains("S-1-5-21-admin"));
         // 設定のフォルダは、根（本人が読める）の形へ戻さない
         assert!(!remove.contains(r"settings /reset"));
@@ -2270,31 +2221,42 @@ mod tests {
         )));
     }
 
+    // issue #627: 書いた後の DB の置き場は、DB のサービスと管理者と SYSTEM だけ。本人の読みは足さない
     #[test]
-    fn st55_repair_acl_cleanup_preserves_owner_read() {
+    fn h627_database_cleanup_leaves_no_user_entry() {
         let release = layout::Layout::release();
-        let other = lines(&commands::remove_database_write_acl_commands(
-            &release,
-            "S-1-5-21-admin",
-            "S-1-5-21-owner",
-        ));
-        assert!(other.contains(&format!(
-            "*{}:(OI)(CI)M",
-            commands::service_sid("ashiato-db")
-        )));
-        assert!(other.contains("*S-1-5-21-owner:(OI)(CI)RX"));
-        assert!(other.contains("/remove:g *S-1-5-21-admin"));
+        for invoking in ["S-1-5-21-admin", "S-1-5-21-owner"] {
+            let commands =
+                commands::remove_database_write_acl_commands(&release, invoking, "S-1-5-21-owner");
+            assert!(commands[0].line().contains(&format!(
+                r"::Replace('C:\ProgramData\ashiato\db', [string[]]@('{}','S-1-5-32-544','S-1-5-18'), [uint32[]]@(1245631,2032127,2032127), [uint32[]]@(3,3,3),",
+                commands::service_sid("ashiato-db")
+            )));
+        }
     }
 
+    // issue #627: 中身が入るフォルダは、書くサービスと管理者と SYSTEM だけの形で作る
     #[test]
-    fn st55_repair_acl_cleanup_keeps_owner_rx_when_owner_repairs() {
-        let text = lines(&commands::remove_database_write_acl_commands(
-            &layout::Layout::release(),
-            "S-1-5-21-owner",
-            "S-1-5-21-owner",
-        ));
-        assert!(text.contains("/grant:r") && text.contains("*S-1-5-21-owner:(OI)(CI)RX"));
-        assert!(!text.contains("/remove:g"));
+    fn h627_content_directories_open_only_to_their_service_and_administrators() {
+        for layout in [layout::Layout::release(), layout::Layout::development()] {
+            let directories = commands::content_directories(&layout);
+            assert_eq!(
+                directories.each_ref().map(|(path, _)| path
+                    .trim_start_matches(layout.state_dir)
+                    .trim_start_matches('\\')),
+                ["db", "backups", "media", "archive-copies", "offsite"]
+            );
+            assert!(directories
+                .iter()
+                .any(|(path, _)| layout.backup_sets_dir.starts_with(path.as_str())));
+            for (path, service) in &directories {
+                let line = commands::create_content_directory_command(path, service).line();
+                assert!(line.contains(&format!(
+                    "'O:BAD:P(A;OICI;0x1301bf;;;{})(A;OICI;0x1f01ff;;;S-1-5-32-544)(A;OICI;0x1f01ff;;;S-1-5-18)'",
+                    commands::service_sid(service)
+                )));
+            }
+        }
     }
 
     #[test]
@@ -2327,7 +2289,8 @@ mod tests {
             "S-1-5-21-owner",
             "S-1-5-21-owner",
         );
-        assert!(same.iter().all(|c| c.program != "powershell.exe"));
+        assert_eq!(same.len(), 1);
+        assert!(!lines(&same).contains(r"::Apply("));
         assert_eq!(
             commands::database_write_acl_commands(&release, "S-1-5-21-owner", "S-1-5-21-owner")
                 .len(),

@@ -475,23 +475,54 @@ pub fn acl_targets(layout: &Layout) -> [(String, &'static str); 3] {
     ]
 }
 
+/// 中身（記録・原本・写し・組）が入るフォルダと、そこに書くサービス（issue #627）。どれも、サービスと管理者・SYSTEM
+/// だけが開ける形に閉じる。本人の普段の権限では開けない。`offsite` は、送る前と試しの一時の写しを含む。
+pub fn content_directories(layout: &Layout) -> [(String, &'static str); 5] {
+    [
+        ("db", layout.db_service),
+        ("backups", layout.server_service),
+        ("media", layout.server_service),
+        ("archive-copies", layout.server_service),
+        ("offsite", layout.server_service),
+    ]
+    .map(|(name, service)| (format!(r"{}\{name}", layout.state_dir), service))
+}
+
+/// 中身が入るフォルダの項目: 書くサービスの MODIFY と、管理者・SYSTEM。
+pub(crate) fn content_entries(service: &str) -> [AclEntry; 3] {
+    [
+        (service_sid(service), MODIFY, INHERIT),
+        administrators_entry(),
+        system_entry(),
+    ]
+}
+
+/// 無い中身のフォルダを、初めから閉じた形で作る命令（サーバに作らせると、根から本人の読みを受け継ぐ）。
+pub fn create_content_directory_command(path: &str, service: &str) -> SetupCommand {
+    create_directory_command(path, &content_entries(service))
+}
+
 /// 置き場の ACL を、サービスのアカウントの書きと本人の読みだけにする（初めて作った置き場にだけ使う。
 /// サービスが書いたファイルができた後は変えない）。先に `/reset` で明示の ACE を消し、
-/// 次に継承を切って 2 つだけを付ける。
+/// 次に継承を切って付ける。中身が入る `db` だけは、本人でなく管理者と SYSTEM を付ける（issue #627）。
 pub fn acl_commands(layout: &Layout, owner_sid: &str) -> Vec<SetupCommand> {
+    let database = format!(r"{}\db", layout.state_dir);
     acl_targets(layout)
         .into_iter()
         .flat_map(|(path, service)| {
-            [
-                icacls([path.clone(), "/reset".into()]),
-                icacls([
-                    path,
-                    "/inheritance:r".into(),
-                    "/grant:r".into(),
-                    format!("{}:(OI)(CI)M", service_principal(service)),
-                    format!("*{owner_sid}:(OI)(CI)RX"),
-                ]),
-            ]
+            let mut apply = vec![
+                path.clone(),
+                "/inheritance:r".into(),
+                "/grant:r".into(),
+                format!("{}:(OI)(CI)M", service_principal(service)),
+            ];
+            if path == database {
+                apply.push(format!("*{ADMINISTRATORS}:(OI)(CI)F"));
+                apply.push(format!("*{SYSTEM}:(OI)(CI)F"));
+            } else {
+                apply.push(format!("*{owner_sid}:(OI)(CI)RX"));
+            }
+            [icacls([path, "/reset".into()]), icacls(apply)]
         })
         .collect()
 }
@@ -627,17 +658,6 @@ pub fn take_ownership_command(layout: &Layout) -> SetupCommand {
 /// 更新係の状態もサービス設定と同じく管理者が所有する。
 pub fn take_updater_ownership_command(layout: &Layout) -> SetupCommand {
     icacls([layout.updater_dir, "/setowner", "*S-1-5-32-544", "/T", "/C"])
-}
-
-/// インストーラ（上がった利用者）が書く段の間だけ書きを足す置き場（D21）。設定はサーバも
-/// `server.json` を安全な一時ファイル経由で書くが、移行の前の退避はインストーラだけが書く。
-/// サービスが書く置き場（根の `logs\server`・`db\17` など）へは一時の書きを足さない
-/// （持ち主がサービスのアカウントのファイルへは ACL の変更が届かない）。
-pub fn temporary_write_paths(layout: &Layout) -> [String; 2] {
-    [
-        settings_directory(layout),
-        format!(r"{}\backups\pre-migrate", layout.state_dir),
-    ]
 }
 
 /// 管理者が持つ backup/restore 特権を有効にして、既存 DACL に一時の ACE を加える。
@@ -970,60 +990,27 @@ fn root_traverse_revoke_command(layout: &Layout, sid: &str) -> SetupCommand {
     privileged_ace_command(layout.state_dir.to_owned(), sid, 0, 4, 0)
 }
 
-/// 一時の書きを足す。走らせ直した管理者には、まず書込みを足す。先に `/reset` すると、本人以外の
-/// 管理者は権限が無い状態で ACL の変更を求められて止まる。前の回の明示の ACE は終了時の `/reset` で消す。
-pub fn temporary_write_acl_commands(layout: &Layout, sid: &str) -> Vec<SetupCommand> {
+/// インストーラが設定を書く段の前に、設定のフォルダを管理者が書ける閉じた形にする（D21・issue #620）。走らせた
+/// 利用者の項目は足さない。移行の前の退避などの中身のフォルダは、閉じた形の管理者の項目で書く（issue #627）。
+pub fn temporary_write_acl_commands(layout: &Layout) -> Vec<SetupCommand> {
     // 持ち主を、子も含めて Administrators へ戻す。`icacls /setowner` は SeTakeOwnershipPrivilege を有効にせず、
     // WRITE_OWNER の無い初回のインストールでも拒まれた（run 42051778199）。特権を自分で有効にする `takeown /A` を使う。
-    let take_ownership = |path: &str| {
+    let path = settings_directory(layout);
+    // 書く前に絞る（初回の秘密を、絞った後に書く。前の版の形もここで替わる）
+    let mut commands = vec![
+        restore_privileged_grant_command(path.clone(), ADMINISTRATORS),
         SetupCommand::new(
             "takeown",
-            ["/F", path, "/A", "/R", "/D", "Y"].map(ToOwned::to_owned),
-        )
-    };
-    temporary_write_paths(layout)
-        .into_iter()
-        .flat_map(|path| {
-            // 既存の状態では本人だけが ACL に載る。管理者 B が所有者になっても、暗黙の
-            // WRITE_DAC に頼る `icacls /grant` は終了コード 5 になった（run 42153449016）。
-            // 最初の ACL は管理者の SeRestorePrivilege で付ける。これで親を読めるので、
-            // 子も含めた所有者の回復と、次の ACL の付与ができる。
-            if path == settings_directory(layout) {
-                // 書く前に絞る（初回の秘密を、絞った後に書く。前の版の形もここで替わる）
-                let mut commands = vec![
-                    restore_privileged_grant_command(path.clone(), ADMINISTRATORS),
-                    take_ownership(&path),
-                ];
-                commands.extend(close_settings_directory_commands(layout));
-                return commands;
-            }
-            vec![
-                restore_privileged_grant_command(path.clone(), sid),
-                take_ownership(&path),
-                // 上の一時の書込みで子を列挙できるので、Administrators を持ち主に戻した後、前の回の
-                // 管理者が持ち主だった物にも今回の書込みを届かせる。
-                icacls([path.clone(), "/grant".into(), format!("*{sid}:(OI)(CI)M")]),
-                // 一時の書込みを足せた後は、子を含む持ち主を Administrators へ戻す。`/reset` が
-                // ACE を外しても今回の管理者が持ち主のまま残り、ACL を戻せる状態にならないようにする。
-                take_ownership(&path),
-            ]
-        })
-        .collect()
+            ["/F", &path, "/A", "/R", "/D", "Y"].map(ToOwned::to_owned),
+        ),
+    ];
+    commands.extend(close_settings_directory_commands(layout));
+    commands
 }
 
-/// 一時の書きを外す。設定のフォルダは絞った形に、移行の前の退避は根から受け継ぐ形に戻す。
-/// 前の回が残した項目も、ここで無くなる。
+/// 書く段の後も、設定のフォルダを絞った形にそろえる。前の回が残した項目も、ここで無くなる。
 pub fn remove_temporary_write_acl_commands(layout: &Layout) -> Vec<SetupCommand> {
-    temporary_write_paths(layout)
-        .into_iter()
-        .flat_map(|path| {
-            if path == settings_directory(layout) {
-                close_settings_directory_commands(layout).to_vec()
-            } else {
-                vec![icacls([path, "/reset".into()])]
-            }
-        })
-        .collect()
+    close_settings_directory_commands(layout).to_vec()
 }
 
 /// `initdb` と DB の設定を書く間だけ、DB の置き場に上がった利用者の書きを足す。
@@ -1046,45 +1033,23 @@ pub fn database_write_acl_commands(
     commands
 }
 
-/// DB の置き場の一時の書きを外し、DB のサービスの書きと本人の読みだけに戻す。
+/// DB の置き場の一時の書きを外し、DB のサービスと管理者・SYSTEM だけの形に戻す。
+/// 中の既存のファイルと持ち主は、呼び手が続けてそろえる（`close_content_directory`）。
 pub fn remove_database_write_acl_commands(
     layout: &Layout,
     invoking_sid: &str,
     owner_sid: &str,
 ) -> Vec<SetupCommand> {
-    let db = format!(r"{}\db", layout.state_dir);
-    let mut commands = vec![icacls([
-        db.clone(),
-        "/inheritance:r".into(),
-        "/grant:r".into(),
-        format!("{}:(OI)(CI)M", service_principal(layout.db_service)),
-        format!("*{owner_sid}:(OI)(CI)RX"),
-    ])];
+    let service = service_sid(layout.db_service);
+    let mut commands = vec![replace_acl_command(
+        &format!(r"{}\db", layout.state_dir),
+        &content_entries(layout.db_service),
+        &[ADMINISTRATORS, SYSTEM, &service, invoking_sid],
+    )];
     if invoking_sid != owner_sid {
-        commands.push(icacls([db, "/remove:g".into(), format!("*{invoking_sid}")]));
         commands.push(root_traverse_revoke_command(layout, invoking_sid));
     }
     commands
-}
-
-/// バックアップの組の置き場を作るときの命令。置き場は状態の置き場の権限を継ぐ（D19）ので、
-/// 中には何も足さない。作る間だけ親（`backups`）に作る権限を足し、持ち主を管理者にして、外す。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BackupSetsAcl {
-    pub grant: SetupCommand,
-    pub own: SetupCommand,
-    pub revoke: SetupCommand,
-}
-
-pub fn backup_sets_acl_commands(layout: &Layout, sid: &str) -> BackupSetsAcl {
-    let parent = format!(r"{}\backups", layout.state_dir);
-    BackupSetsAcl {
-        // READ_EXECUTE | FILE_ADD_SUBDIRECTORY・GRANT_ACCESS・継がない
-        grant: privileged_ace_command(parent.clone(), sid, 0x0012_00AD, 1, 0),
-        own: SetupCommand::new("takeown", ["/F", layout.backup_sets_dir, "/A"]),
-        // REVOKE_ACCESS は、その主体の明示の ACE だけを外す（継いだ本人の読みは残る）
-        revoke: privileged_ace_command(parent, sid, 0, 4, 0),
-    }
 }
 
 /// 本人のダウンロードにサーバの読み、取り込み待ちに読み書き、親にそのフォルダだけの作り直しと読み（D9）。

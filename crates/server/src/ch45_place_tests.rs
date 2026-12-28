@@ -366,13 +366,12 @@ fn ch45_place_uses_default_sets_without_the_environment_key() {
 
 #[test]
 fn ch45_place_sddl_copies_the_default_entries() {
-    // Windows の本物で読んだ既定の置き場の形: 項目は状態の置き場から受け継ぎ（`ID`）、本人は組み込みの
-    // 管理者（RID 500）の別名 `LA` で返る。主体は読んだ字面のまま写す
-    let default = "O:BAD:AI(A;OICIID;0x1200a9;;;LA)(A;OICIID;0x1301bf;;;S-1-5-80-1-2)";
+    // 既定の置き場は、閉じた親から受け継ぐ（`ID`）。サービスのほかは管理者と SYSTEM だけ（issue #627）
+    let default = "O:BAD:AI(A;OICIID;0x1301bf;;;S-1-5-80-1-2)(A;OICIID;FA;;;BA)(A;OICIID;FA;;;SY)";
     assert_eq!(
         place_sddl(default).as_deref(),
         Some(
-            "O:S-1-5-80-1-2G:S-1-5-80-1-2D:P(A;OICI;0x1301bf;;;S-1-5-80-1-2)(A;OICI;0x1200a9;;;LA)"
+            "O:S-1-5-80-1-2G:S-1-5-80-1-2D:P(A;OICI;0x1301bf;;;S-1-5-80-1-2)(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)"
         )
     );
     assert!(same_acl(default, &place_sddl(default).unwrap_or_default()));

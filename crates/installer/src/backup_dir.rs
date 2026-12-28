@@ -149,45 +149,25 @@ pub fn directories_to_make(layout: &Layout, folder: &str) -> Vec<String> {
         .collect()
 }
 
-/// 組の置き場の権限（既定の置き場と同じ）: 持ち主は管理者、親から受け継がず、サーバのサービスが書き、本人が読む。
+/// 組の置き場の権限（既定の置き場と同じ）: 持ち主は管理者、親から受け継がず、サーバのサービスが書き、
+/// ほかは管理者と SYSTEM だけが開ける（issue #627）。
 /// 持ち主が管理者か SYSTEM の置き場だけを書き換える —— ほかの利用者が作ったフォルダは、中に自分の権限を持つ物を
 /// 置けるので受け入れない。この回に作った直後の置き場だけは、作った管理者（`creator`）の持ち物も受ける。
 /// リンクと、リンク越しの先も書き換えない。
-pub fn sets_acl_command(
-    layout: &Layout,
-    path: &str,
-    owner_sid: &str,
-    creator: Option<&str>,
-) -> SetupCommand {
-    replace_command(layout, path, &sets_entries(layout, owner_sid), creator)
+pub fn sets_acl_command(layout: &Layout, path: &str, creator: Option<&str>) -> SetupCommand {
+    replace_command(layout, path, &sets_entries(layout), creator)
 }
 
 /// 印を書く（片付ける）間だけ、上がった利用者の書きを足す（継がない）。外すのは `sets_acl_command`。
-pub fn sets_write_acl_command(
-    layout: &Layout,
-    path: &str,
-    owner_sid: &str,
-    invoking_sid: &str,
-) -> SetupCommand {
-    let mut entries = sets_entries(layout, owner_sid).to_vec();
+pub fn sets_write_acl_command(layout: &Layout, path: &str, invoking_sid: &str) -> SetupCommand {
+    let mut entries = sets_entries(layout).to_vec();
     // MODIFY | FILE_DELETE_CHILD（前の印を消して書き直す）
     entries.push((invoking_sid.to_owned(), 0x0013_01FF, 0));
     replace_command(layout, path, &entries, None)
 }
 
-fn sets_entries(layout: &Layout, owner_sid: &str) -> [commands::AclEntry; 2] {
-    // OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE
-    const CHILDREN: u32 = 1 | 2;
-    [
-        // MODIFY（状態の置き場の `M`）
-        (
-            commands::service_sid(layout.server_service),
-            0x0013_01BF,
-            CHILDREN,
-        ),
-        // READ_EXECUTE（状態の置き場の `RX`）
-        (owner_sid.to_owned(), 0x0012_00A9, CHILDREN),
-    ]
+fn sets_entries(layout: &Layout) -> [commands::AclEntry; 3] {
+    commands::content_entries(layout.server_service)
 }
 
 fn replace_command(
@@ -255,10 +235,10 @@ pub fn same_acl(default_sddl: &str, chosen_sddl: &str) -> bool {
     }
 }
 
-/// 無い組の置き場を、権限（持ち主は管理者・サービスの書きと本人の読みだけ・受け継がない）を付けて作る命令。
+/// 無い組の置き場を、権限（持ち主は管理者・サービスと管理者と SYSTEM だけ・受け継がない）を付けて作る命令。
 /// 作ってから絞るのでは、その間にほかの利用者が中に物を置ける（code.md R21）。
-pub fn create_sets_command(layout: &Layout, path: &str, owner_sid: &str) -> SetupCommand {
-    let entries = sets_entries(layout, owner_sid)
+pub fn create_sets_command(layout: &Layout, path: &str) -> SetupCommand {
+    let entries = sets_entries(layout)
         .iter()
         .map(|(sid, mask, _)| format!("(A;OICI;0x{mask:x};;;{sid})"))
         .collect::<Vec<_>>()
@@ -272,11 +252,36 @@ pub fn create_sets_command(layout: &Layout, path: &str, owner_sid: &str) -> Setu
 
 /// 前からある組の置き場を使えるか（権限を書き換える前に見る）。このインストーラが作った置き場なら、既定の
 /// 置き場と同じ権限で受け継ぎも切れている。違う置き場には、ほかの利用者が物を置けた（code.md R21）。
-pub fn check_existing_acl(default_sddl: &str, existing_sddl: &str) -> Result<(), String> {
-    if same_acl(default_sddl, existing_sddl) {
+/// 前の版が作った形（サービスの書きと、1 人の読みだけ・受け継がない）も受ける。使う前に今の形へ閉じる（issue #627）。
+pub fn check_existing_acl(
+    layout: &Layout,
+    default_sddl: &str,
+    existing_sddl: &str,
+) -> Result<(), String> {
+    if same_acl(default_sddl, existing_sddl) || older_form(layout, existing_sddl) {
         Ok(())
     } else {
         Err("前からある組の置き場の権限が、既定の置き場と違う".into())
+    }
+}
+
+fn older_form(layout: &Layout, sddl: &str) -> bool {
+    let service = format!(
+        "A;OICI;0x1301bf;;;{}",
+        commands::service_sid(layout.server_service)
+    );
+    match dacl_entries(sddl) {
+        Some((true, entries)) => {
+            entries.len() == 2
+                && entries.contains(&service)
+                && entries.iter().any(|entry| {
+                    // 広い群（`AU`・`WD` など）でなく、1 人の利用者だけ
+                    entry
+                        .strip_prefix("A;OICI;0x1200a9;;;")
+                        .is_some_and(|who| who == "LA" || who.starts_with("S-1-5-21-"))
+                })
+        }
+        _ => false,
     }
 }
 
@@ -512,6 +517,37 @@ pub fn result_message(
     lines.join("\n")
 }
 
+/// 状態の置き場の外の、組の置き場（issue #627）: 選んでいる置き場と、画面で選べるドライブ直下の置き場（前に選んで
+/// いた物も残っている）。どれも `ashiato-backups` の下の、組だけを入れるフォルダ。
+pub fn outside_sets(layout: &Layout, settings: &Value, drives: &[String]) -> Vec<String> {
+    let mut found: Vec<String> = Vec::new();
+    let chosen = previous_folder(settings).map(|folder| chosen_sets_dir(layout, folder));
+    let on_drives = drives.iter().map(|drive| chosen_sets_dir(layout, drive));
+    for path in chosen.into_iter().chain(on_drives) {
+        if !found.iter().any(|known| known.eq_ignore_ascii_case(&path)) {
+            found.push(path);
+        }
+    }
+    found
+}
+
+/// 設定で移した原本・書庫の写しの置き場は、ほかの物も入れたフォルダかもしれないので、権限を替えずに知らせる。
+pub fn moved_sources_notice(settings: &Value) -> Option<String> {
+    let moved = SOURCE_KEYS
+        .iter()
+        .filter_map(|(key, what)| {
+            let path = settings[key].as_str().filter(|path| !path.is_empty())?;
+            Some(format!("{what} {path}"))
+        })
+        .collect::<Vec<_>>();
+    (!moved.is_empty()).then(|| {
+        format!(
+            "別の場所へ移した {} の権限は替えていません。普段の権限で開けない形にするには docs/storage.md の手順 4 を打ってください",
+            moved.join("・")
+        )
+    })
+}
+
 /// 消す口の出力に足す、選んだ置き場の場所。選んでいなければ `None`。
 pub fn uninstall_notice(layout: &Layout, settings: &Value) -> Option<String> {
     previous_folder(settings).map(|folder| {
@@ -722,7 +758,7 @@ mod tests {
     }
 
     #[test]
-    fn st30_backupdir_acl_command_has_the_same_entries_as_the_state_directory() {
+    fn st30_backupdir_acl_command_opens_only_to_the_service_and_administrators() {
         let layout = release();
         let server = commands::service_sid(layout.server_service);
         let state = commands::acl_commands(&layout, OWNER)
@@ -736,19 +772,19 @@ mod tests {
         assert!(state.contains(&format!("*{server}:(OI)(CI)M")));
         assert!(state.contains(&format!("*{OWNER}:(OI)(CI)RX")));
         assert_eq!(state.matches("(OI)(CI)").count(), 2);
-        // 同じ 2 つの主体を、同じ権限（M = 0x1301bf・RX = 0x1200a9）で子へ継がせ、親からは受け継がない
-        let apply = sets_acl_command(&layout, SETS, OWNER, None).line();
+        // 組の置き場は、本人でなく管理者と SYSTEM に開け（issue #627）、親からは受け継がない
+        let apply = sets_acl_command(&layout, SETS, None).line();
         assert!(apply.contains(&format!(
-            "::Replace('{SETS}', [string[]]@('{server}','{OWNER}'), [uint32[]]@(1245631,1179817), [uint32[]]@(3,3), [string[]]@('S-1-5-32-544','S-1-5-18','{server}'))"
+            "::Replace('{SETS}', [string[]]@('{server}','S-1-5-32-544','S-1-5-18'), [uint32[]]@(1245631,2032127,2032127), [uint32[]]@(3,3,3), [string[]]@('S-1-5-32-544','S-1-5-18','{server}'))"
         )));
         assert!(apply.contains("PROTECTED_DACL_SECURITY_INFORMATION"));
         // 印を書く間だけ、上がった利用者の書き（子を消すを含み、継がない）を足す
-        let write = sets_write_acl_command(&layout, SETS, OWNER, ADMIN).line();
+        let write = sets_write_acl_command(&layout, SETS, ADMIN).line();
         assert!(write.contains(&format!(
-            "[string[]]@('{server}','{OWNER}','{ADMIN}'), [uint32[]]@(1245631,1179817,1245695), [uint32[]]@(3,3,0), [string[]]@('S-1-5-32-544','S-1-5-18','{server}'))"
+            "[string[]]@('{server}','S-1-5-32-544','S-1-5-18','{ADMIN}'), [uint32[]]@(1245631,2032127,2032127,1245695), [uint32[]]@(3,3,3,0), [string[]]@('S-1-5-32-544','S-1-5-18','{server}'))"
         )));
         // 場所の引用符は式を抜けない
-        let quoted = sets_acl_command(&layout, "E:\\it's\u{2019}s", OWNER, None).line();
+        let quoted = sets_acl_command(&layout, "E:\\it's\u{2019}s", None).line();
         assert!(quoted.contains("::Replace('E:\\it''s\u{2019}\u{2019}s',"));
         assert!(describe_acl_command(SETS)
             .line()
@@ -760,8 +796,8 @@ mod tests {
     fn st30_backupdir_acl_change_refuses_links_and_sets_made_by_others() {
         let layout = release();
         // どの書き換えも持ち主を見る。この回に作った置き場だけは、作った管理者本人の持ち物も受ける
-        let existing = sets_acl_command(&layout, SETS, OWNER, None).line();
-        let created = sets_acl_command(&layout, SETS, OWNER, Some(ADMIN)).line();
+        let existing = sets_acl_command(&layout, SETS, None).line();
+        let created = sets_acl_command(&layout, SETS, Some(ADMIN)).line();
         let service = commands::service_sid(layout.server_service);
         assert!(created.contains(&format!(
             "[string[]]@('S-1-5-32-544','S-1-5-18','{service}','{ADMIN}'))"
@@ -786,7 +822,7 @@ mod tests {
     #[test]
     fn ch45_setup_trusted_owner_rejects_untrusted_and_accepts_server_service() {
         let layout = release();
-        let command = sets_acl_command(&layout, SETS, OWNER, None).line();
+        let command = sets_acl_command(&layout, SETS, None).line();
         let service = commands::service_sid(layout.server_service);
 
         assert!(command.contains(&format!(
@@ -873,7 +909,7 @@ mod tests {
     fn st30_backupdir_mismatched_readback_builds_the_cleanup_of_this_run_only() {
         let layout = release();
         let created = [r"E:\keep\ashiato-backups".to_owned(), SETS.to_owned()];
-        let allow = sets_write_acl_command(&layout, SETS, OWNER, ADMIN);
+        let allow = sets_write_acl_command(&layout, SETS, ADMIN);
         assert_eq!(
             judge_readback(&default_sddl(), &same_sddl(), &created, SETS, &allow),
             Ok(())
@@ -900,7 +936,7 @@ mod tests {
     #[test]
     fn st30_backupdir_cleanup_never_removes_what_existed_before() {
         let layout = release();
-        let allow = sets_write_acl_command(&layout, SETS, OWNER, ADMIN);
+        let allow = sets_write_acl_command(&layout, SETS, ADMIN);
         // 前からある置き場: 何も消さず、権限も足さない（前の組と印が残る）
         assert_eq!(cleanup_steps(&[], SETS, &allow), vec![]);
         // 親だけをこの回に作った（組の置き場は後から作れなかった）
@@ -916,8 +952,8 @@ mod tests {
     #[test]
     fn st30_backupdir_failed_selection_restores_the_previous_mark() {
         let layout = release();
-        let allow = sets_write_acl_command(&layout, SETS, OWNER, ADMIN);
-        let acl = sets_acl_command(&layout, SETS, OWNER, None);
+        let allow = sets_write_acl_command(&layout, SETS, ADMIN);
+        let acl = sets_acl_command(&layout, SETS, None);
         let before = mark_json("0123456789abcdef0123456789abcdef");
         let mark = format!(r"{SETS}\place.json");
         assert_eq!(
@@ -949,8 +985,8 @@ mod tests {
     #[test]
     fn st30_backupdir_refusal_cleans_up_by_how_far_the_mark_went() {
         let layout = release();
-        let allow = sets_write_acl_command(&layout, SETS, OWNER, ADMIN);
-        let acl = sets_acl_command(&layout, SETS, OWNER, None);
+        let allow = sets_write_acl_command(&layout, SETS, ADMIN);
+        let acl = sets_acl_command(&layout, SETS, None);
         let steps = |before: &MarkBefore| refused_steps(&[], SETS, &allow, &acl, before);
         let mark = format!(r"{SETS}\place.json");
         assert_eq!(steps(&MarkBefore::Untouched), vec![]);
@@ -984,10 +1020,10 @@ mod tests {
     #[test]
     fn st30_backupdir_new_place_is_restricted_from_the_start() {
         let layout = release();
-        let line = create_sets_command(&layout, SETS, OWNER).line();
+        let line = create_sets_command(&layout, SETS).line();
         let service = commands::service_sid(layout.server_service);
         assert!(line.contains(&format!(
-            r"Create('{SETS}', 'O:BAD:P(A;OICI;0x1301bf;;;{service})(A;OICI;0x1200a9;;;{OWNER})')"
+            r"Create('{SETS}', 'O:BAD:P(A;OICI;0x1301bf;;;{service})(A;OICI;0x1f01ff;;;S-1-5-32-544)(A;OICI;0x1f01ff;;;S-1-5-18)')"
         )));
     }
 
@@ -996,15 +1032,34 @@ mod tests {
     fn st30_backupdir_existing_place_needs_the_same_acl_and_a_previous_mark() {
         let default = "D:AI(A;OICIID;0x1301bf;;;S-1-5-80-1)(A;OICIID;0x1200a9;;;S-1-5-21-1)";
         let own = "D:P(A;OICI;0x1200a9;;;S-1-5-21-1)(A;OICI;0x1301bf;;;S-1-5-80-1)";
-        assert!(check_existing_acl(default, own).is_ok());
+        assert!(check_existing_acl(&release(), default, own).is_ok());
         for loose in [
             "D:(A;OICI;0x1200a9;;;S-1-5-21-1)(A;OICI;0x1301bf;;;S-1-5-80-1)",
             "D:AI(A;OICIID;FA;;;BA)(A;OICIID;0x1301bf;;;AU)",
             "D:P(A;OICI;0x1200a9;;;S-1-5-21-1)(A;OICI;0x1301bf;;;S-1-5-80-1)(A;;FA;;;AU)",
             "",
         ] {
-            assert!(check_existing_acl(default, loose).is_err(), "{loose}");
+            assert!(
+                check_existing_acl(&release(), default, loose).is_err(),
+                "{loose}"
+            );
         }
+
+        // 前の版が作った形（サービスの書きと 1 人の読み）は受け、広い群の読みは受けない（issue #627）
+        let service = commands::service_sid(release().server_service);
+        let closed =
+            format!("D:AI(A;OICIID;0x1301bf;;;{service})(A;OICIID;FA;;;BA)(A;OICIID;FA;;;SY)");
+        let older =
+            |who: &str| format!("D:P(A;OICI;0x1301bf;;;{service})(A;OICI;0x1200a9;;;{who})");
+        for who in ["LA", "S-1-5-21-1-2-3-1001"] {
+            assert!(check_existing_acl(&release(), &closed, &older(who)).is_ok());
+        }
+        for who in ["AU", "BU", "WD", "S-1-5-11"] {
+            assert!(check_existing_acl(&release(), &closed, &older(who)).is_err());
+        }
+        assert!(
+            check_existing_acl(&release(), &closed, &older("LA").replace("D:P", "D:")).is_err()
+        );
 
         let contents = |empty, has_mark| PlaceContents { empty, has_mark };
         assert!(check_contents(true, contents(true, false)).is_ok());
@@ -1041,9 +1096,9 @@ mod tests {
     #[test]
     fn st30_backupdir_builds_no_command_that_copies_moves_or_deletes_sets() {
         let layout = release();
-        let allow = sets_write_acl_command(&layout, SETS, OWNER, ADMIN);
+        let allow = sets_write_acl_command(&layout, SETS, ADMIN);
         let all = [
-            sets_acl_command(&layout, SETS, OWNER, None),
+            sets_acl_command(&layout, SETS, None),
             allow,
             describe_acl_command(SETS),
             drive_type_command(r"E:\keep"),
@@ -1095,6 +1150,27 @@ mod tests {
         assert!(back.contains("前の置き場の組は消さず、サーバはもう触りません"));
     }
 
+    // issue #627: 閉じる組の置き場は、選んでいる物と、画面で選べるドライブ直下の物。移した原本は知らせるだけ
+    #[test]
+    fn h627_outside_sets_cover_the_chosen_place_and_every_drive() {
+        let settings = with_chosen(
+            &json!({"ASHIATO_MEDIA_DIR": r"D:\photos"}),
+            Some((r"E:\keep", "abc")),
+        );
+        assert_eq!(
+            outside_sets(&release(), &settings, &["C:".into(), "E:".into()]),
+            [SETS, r"C:\ashiato-backups\sets", r"E:\ashiato-backups\sets"]
+        );
+        let on_root = with_chosen(&json!({}), Some(("E:\\", "abc")));
+        assert_eq!(
+            outside_sets(&release(), &on_root, &["e:".into()]),
+            [r"E:\ashiato-backups\sets"]
+        );
+        let notice = moved_sources_notice(&settings).unwrap_or_default();
+        assert!(notice.contains(r"D:\photos") && notice.contains("docs/storage.md"));
+        assert_eq!(moved_sources_notice(&json!({})), None);
+    }
+
     #[test]
     fn st30_backupdir_uninstall_names_the_chosen_place() {
         let layout = release();
@@ -1114,12 +1190,12 @@ mod tests {
             &json!({"ASHIATO_BACKUP_ROLE_PASSWORD": password}),
             Some((r"E:\keep", &id)),
         );
-        let allow = sets_write_acl_command(&layout, SETS, OWNER, ADMIN);
+        let allow = sets_write_acl_command(&layout, SETS, ADMIN);
         let output = [
             result_message(&layout, previous_folder(&settings), Some(r"E:\keep"), false),
             uninstall_notice(&layout, &settings).unwrap_or_default(),
             REPAIR_NOTICE.to_owned(),
-            sets_acl_command(&layout, SETS, OWNER, None).line(),
+            sets_acl_command(&layout, SETS, None).line(),
             allow.line(),
             describe_acl_command(SETS).line(),
         ]

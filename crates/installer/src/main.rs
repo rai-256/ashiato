@@ -531,15 +531,12 @@ struct TemporaryWrite<'a> {
 }
 
 impl<'a> TemporaryWrite<'a> {
-    fn grant(layout: &'a layout::Layout, invoking: &str, trace: bool) -> Result<Self, String> {
+    fn grant(layout: &'a layout::Layout, trace: bool) -> Result<Self, String> {
         let guard = Self {
             layout,
             active: true,
         };
-        run_all(
-            &commands::temporary_write_acl_commands(layout, invoking),
-            trace,
-        )?;
+        run_all(&commands::temporary_write_acl_commands(layout), trace)?;
         Ok(guard)
     }
 
@@ -568,11 +565,10 @@ impl Drop for TemporaryWrite<'_> {
 /// （無いと上がった利用者の子の `ashiato-server migrate` が退避のファイルを作れず、更新が必ず落ちた）。
 fn with_temporary_write<T>(
     layout: &layout::Layout,
-    invoking: &str,
     trace: bool,
     body: impl FnOnce() -> Result<T, String>,
 ) -> Result<T, String> {
-    let temporary = TemporaryWrite::grant(layout, invoking, trace)?;
+    let temporary = TemporaryWrite::grant(layout, trace)?;
     let value = body()?;
     temporary.finish(trace)?;
     Ok(value)
@@ -611,6 +607,17 @@ impl<'a> DatabaseWrite<'a> {
         run_all(
             &commands::remove_database_write_acl_commands(self.layout, &self.invoking, &self.owner),
             trace,
+        )?;
+        self.close(trace)
+    }
+
+    /// 書いた間に出来たファイルの権限と持ち主（上がった利用者）を、DB のサービスを起こす前にそろえる。
+    fn close(&self, trace: bool) -> Result<(), String> {
+        close_content_directory(
+            &format!(r"{}\db", self.layout.state_dir),
+            self.layout.db_service,
+            Place::State,
+            trace,
         )
     }
 }
@@ -625,6 +632,7 @@ impl Drop for DatabaseWrite<'_> {
             ) {
                 let _ = run(&command, false);
             }
+            let _ = self.close(false);
         }
     }
 }
@@ -843,24 +851,137 @@ fn test_stop_after_backup_role(settings_path: &Path) -> Result<(), String> {
 }
 
 /// バックアップの組の置き場を、無ければ状態の置き場の権限を継ぐ形で作る（D19）。
-fn ensure_backup_sets(layout: &layout::Layout, invoking: &str, trace: bool) -> Result<(), String> {
-    let acl = commands::backup_sets_acl_commands(layout, invoking);
-    run(&acl.grant, trace)?;
+fn ensure_backup_sets(layout: &layout::Layout, trace: bool) -> Result<(), String> {
+    // 親（`backups`）は、管理者が書けて本人は開けない形に閉じてある
     let directory = Path::new(layout.backup_sets_dir);
-    let made = match fs::create_dir(directory) {
-        Err(error) if error.kind() != std::io::ErrorKind::AlreadyExists => {
-            Err(format!("バックアップの置き場を作れない: {error}"))
+    if let Err(error) = fs::create_dir(directory) {
+        if error.kind() != std::io::ErrorKind::AlreadyExists {
+            return Err(format!("バックアップの置き場を作れない: {error}"));
         }
-        _ => Ok(()),
     }
-    .and_then(|()| {
-        ensure_real_directory(directory)?;
-        // 作った直後に止まった回の置き場も、走らせ直しで管理者の持ち物にそろえる（code.md R29）
-        run(&acl.own, trace)
-    });
-    // 作れなくても、足した権限は外す
-    let revoked = run(&acl.revoke, trace);
-    made.and(revoked)
+    ensure_real_directory(directory)?;
+    // 作った直後に止まった回の置き場も、走らせ直しで管理者の持ち物にそろえる（code.md R29）
+    close_content_directory(
+        &format!(r"{}\backups", layout.state_dir),
+        layout.server_service,
+        Place::State,
+        trace,
+    )
+}
+
+/// 閉じるフォルダの場所。
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Place {
+    /// 状態の置き場の中。
+    State,
+    /// 本人が選んだ別の場所。前からほかの利用者が持ち主の物は閉じない。
+    Chosen,
+}
+
+/// 中身が入るフォルダを、中の既存のファイルと持ち主まで閉じる（issue #627）。もう閉じた物には書かないので、
+/// 何度走らせてもよい。途中で止まった跡も、次に走らせた回がそろえる。
+#[cfg(windows)]
+fn close_content_directory(
+    path: &str,
+    service: &str,
+    place: Place,
+    trace: bool,
+) -> Result<(), String> {
+    let started = Instant::now();
+    let root_owner = match place {
+        Place::State => ashiato_winsvc::RootOwner::Any,
+        Place::Chosen => ashiato_winsvc::RootOwner::Trusted,
+    };
+    let closed = ashiato_winsvc::close_directory_tree(
+        Path::new(path),
+        &commands::service_sid(service),
+        root_owner,
+    )?;
+    if closed.linked > 0 {
+        terminal_line(
+            &format!(
+                "{path} の中の {} 個のファイルは、別の場所にも名前があるので権限を替えていません",
+                closed.linked
+            ),
+            true,
+        );
+    }
+    if trace {
+        terminal_line(
+            &format!(
+                "result=ok close {path} changed={} kept={} ms={}",
+                closed.changed,
+                closed.kept,
+                started.elapsed().as_millis()
+            ),
+            false,
+        );
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn close_content_directory(
+    _path: &str,
+    _service: &str,
+    _place: Place,
+    _trace: bool,
+) -> Result<(), String> {
+    Ok(())
+}
+
+/// 状態の置き場の中の、中身が入るフォルダを全部閉じる。無いものは閉じた形で先に作る。
+fn close_state_directories(layout: &layout::Layout, trace: bool) -> Result<(), String> {
+    for (path, service) in commands::content_directories(layout) {
+        if !present(Path::new(&path)) {
+            run(
+                &commands::create_content_directory_command(&path, service),
+                trace,
+            )?;
+        }
+        close_content_directory(&path, service, Place::State, trace)?;
+    }
+    Ok(())
+}
+
+/// 状態の置き場の外の、中身が入るフォルダ（選んでいる組の置き場と、画面で前に選んだドライブの組の置き場）を閉じる。繋がっていないドライブや、閉じられない場所で、インストールは止めない。
+fn close_chosen_directories(layout: &layout::Layout, settings: &serde_json::Value, trace: bool) {
+    for path in backup_dir::outside_sets(layout, settings, &logical_drive_names()) {
+        if !present(Path::new(&path)) {
+            continue;
+        }
+        if let Err(error) =
+            close_content_directory(&path, layout.server_service, Place::Chosen, trace)
+        {
+            terminal_line(
+                &format!("{path} は、普段の権限で開けない形にできませんでした（{error}）"),
+                true,
+            );
+        }
+    }
+}
+
+#[cfg(windows)]
+fn logical_drive_names() -> Vec<String> {
+    ashiato_winsvc::logical_drives()
+        .into_iter()
+        .filter(|drive| drive.kind != "network")
+        .map(|drive| drive.name)
+        .collect()
+}
+
+#[cfg(not(windows))]
+fn logical_drive_names() -> Vec<String> {
+    Vec::new()
+}
+
+/// 中身が入るフォルダを、状態の置き場の中も外も閉じる。
+fn close_content(layout: &layout::Layout, trace: bool) -> Result<(), String> {
+    close_state_directories(layout, trace)?;
+    if let Some(settings) = read_settings_unprivileged(&commands::settings_path(layout)) {
+        close_chosen_directories(layout, &settings, trace);
+    }
+    Ok(())
 }
 
 /// いまある DB に、変更の要約の設定と写しを取る役割を整える（走らせ直しと更新。D25（仮））。
@@ -1744,7 +1865,10 @@ fn update_install(
         );
         return Err("同梱の PostgreSQL の大きい版が違うため、更新を止めました".into());
     }
-    with_temporary_write(layout, &identity.invoking, trace, || {
+    // 移行の前の退避を書く前に閉じる（前の版の退避は、本人が読める形で残っている。issue #627）
+    close_content(layout, trace)?;
+    test_crash_at("content-closed");
+    with_temporary_write(layout, trace, || {
         update_install_with_rollback(layout, installed, identity, trace)
     })
 }
@@ -2078,10 +2202,11 @@ fn update_install_attempt(
     )?;
     // 移行の後・新しい版のサーバを起こす前に、変更の要約の設定と写しの役割を整える（ST30 D25（仮））。
     // 落ちたら移行の失敗と同じく前の版へ戻る。名前を表せないときは D56 のとおり戻さず続ける
-    ensure_backup_sets(layout, &identity.invoking, trace)?;
+    ensure_backup_sets(layout, trace)?;
     let owner_sid =
         state::owner_sid_for_rerun(settings["ASHIATO_OWNER_SID"].as_str(), &identity.owner);
     configure_backup_database(layout, &identity.invoking, owner_sid, trace)?;
+    close_content(layout, trace)?;
     run_all(
         &update_plan::start_disabled_service_commands(layout.server_service),
         trace,
@@ -2160,6 +2285,8 @@ fn rollback(layout: &layout::Layout, trace: bool) -> Result<(), String> {
     if !update_stage_path(layout).exists() {
         return Err("戻すものはありません".into());
     }
+    // 前の版の更新が途中で止まった退避も、ここから読めるようにする（issue #627）
+    close_content(layout, trace)?;
     let state = read_update_state(layout)?;
     let stage = state["stage"].as_str().unwrap_or_default().to_owned();
     let stage_kind =
@@ -2386,6 +2513,8 @@ fn finish_restored(layout: &layout::Layout, trace: bool) -> Result<(), String> {
         }
         set_update_stage_fields(layout, &[("history_recorded", true.into())])?;
     }
+    // 前の版に戻しても、中身のフォルダは閉じたままにする（前の版のサービスも同じ項目で動く。issue #627）
+    close_content(layout, trace)?;
     start_previous_services(layout, trace)?;
     // Q10（FR-119）: 前の版が待ち受けを開いたら、落ちた DB（`ashiato_failed_*`）を直ちに消す。
     // 本人が消した記録を、本人に見えない写しに残さない。開かなければ残し、次に更新が通ったときに消す。
@@ -2940,7 +3069,7 @@ fn install(
             &fs::read(update_stage_path(layout)).map_err(|e| e.to_string())?,
         )
         .map_err(|e| e.to_string())?;
-        with_temporary_write(layout, &identity.invoking, trace, || {
+        with_temporary_write(layout, trace, || {
             if stage["stage"].as_str() == Some("listening") {
                 finish_update(layout, trace)
             } else {
@@ -3067,8 +3196,11 @@ fn install(
         run(&commands::update_directory_acl_command(layout), trace)?;
         remove_updater_from_update_directory(layout, trace)?;
     }
-    // その後で、書く段の間の一時の書きを足す（ACL を絞った後に足すので消えない。D21）
-    let temporary = TemporaryWrite::grant(layout, &identity.invoking, trace)?;
+    // 中身が入るフォルダを、何かを書く前に、前からあるファイルまで閉じる（走らせ直し・修復・消した後の入れ直しでも。
+    // issue #627）
+    close_content(layout, trace)?;
+    // その後で、設定を書けるようにする（D21）
+    let temporary = TemporaryWrite::grant(layout, trace)?;
     let existing = if settings_exists {
         Some((
             read_settings(&settings_path)?,
@@ -3218,7 +3350,7 @@ fn install(
 
     // バックアップの組の置き場。DB をいまあるまま使う回は、ここで変更の要約の設定と写しの役割を
     // 整える（初めて作る回は (4) の設定と (7) の役割。ST30 D25（仮））
-    ensure_backup_sets(layout, &identity.invoking, trace)?;
+    ensure_backup_sets(layout, trace)?;
     if !init_database {
         configure_backup_database(layout, &identity.invoking, &owner, trace)?;
     }
@@ -3261,6 +3393,9 @@ fn install(
             .map_err(|error| format!("移行の完了記録を書けない: {error}"))?;
     }
 
+    // この回に出来たファイルも閉じる
+    close_content(layout, trace)?;
+
     // (9) 取り込み待ちとダウンロードの権限
     fs::create_dir_all(commands::inbox_dir(profile))
         .map_err(|error| format!("取り込み待ちを作れない: {error}"))?;
@@ -3287,7 +3422,7 @@ fn install(
         .is_empty()
     {
         let verifier = read_web_passwords(&generated.api_token, &generated.web_session_key)?;
-        with_temporary_write(layout, &identity.invoking, trace, || {
+        with_temporary_write(layout, trace, || {
             write_settings(
                 &settings_path,
                 &secrets::replace_web_password_verifier(&settings, &verifier),
@@ -3315,6 +3450,9 @@ fn install(
     )?;
 
     // (13) 案内
+    if let Some(notice) = backup_dir::moved_sources_notice(&settings) {
+        terminal_line(&notice, false);
+    }
     open_browser(layout, trace);
     if setup_updater {
         write_update_check(layout, true)?;
@@ -3379,7 +3517,7 @@ fn uninstall(layout: &layout::Layout, trace: bool) -> Result<(), String> {
         };
     }
     let settings = if present(&commands::settings_path(layout)) {
-        let temporary = TemporaryWrite::grant(layout, &current_user_sid()?, trace)?;
+        let temporary = TemporaryWrite::grant(layout, trace)?;
         let settings = read_settings(&commands::settings_path(layout)).ok();
         temporary.finish(trace)?;
         settings
@@ -3613,13 +3751,12 @@ fn clean_up_backup_place(steps: &[backup_dir::Cleanup]) {
 fn prepare_backup_place(
     layout: &layout::Layout,
     selected: &backup_dir::SelectedFolder,
-    owner: &str,
     invoking: &str,
     trace: bool,
 ) -> Result<ChosenSets, String> {
     let folder = selected.resolved();
     let path = backup_dir::chosen_sets_dir(layout, folder);
-    let allow = backup_dir::sets_write_acl_command(layout, &path, owner, invoking);
+    let allow = backup_dir::sets_write_acl_command(layout, &path, invoking);
     let mut created = Vec::new();
     let made = backup_dir::directories_to_make(layout, folder)
         .into_iter()
@@ -3627,13 +3764,9 @@ fn prepare_backup_place(
             if !present(Path::new(&directory)) {
                 // 組の置き場は、作るときから権限を付ける（code.md R21）
                 if directory == path {
-                    run(
-                        &backup_dir::create_sets_command(layout, &directory, owner),
-                        false,
-                    )
-                    .map_err(|error| {
-                        format!("{}: {directory}（{error}）", backup_dir::ACL_REFUSED)
-                    })?;
+                    run(&backup_dir::create_sets_command(layout, &directory), false).map_err(
+                        |error| format!("{}: {directory}（{error}）", backup_dir::ACL_REFUSED),
+                    )?;
                 } else {
                     fs::create_dir(&directory)
                         .map_err(|error| format!("{directory} を作れない: {error}"))?;
@@ -3657,9 +3790,9 @@ fn prepare_backup_place(
         let default = read_output(&backup_dir::describe_acl_command(layout.backup_sets_dir))?;
         if !created.contains(&path) {
             let existing = read_output(&backup_dir::describe_acl_command(&path))?;
-            backup_dir::check_existing_acl(&default, &existing)?;
+            backup_dir::check_existing_acl(layout, &default, &existing)?;
         }
-        read_output(&backup_dir::sets_acl_command(layout, &path, owner, creator))?;
+        read_output(&backup_dir::sets_acl_command(layout, &path, creator))?;
         let chosen = match test_hook!("BACKUP_ACL") {
             Some(value) => value,
             None => read_output(&backup_dir::describe_acl_command(&path))?,
@@ -3681,7 +3814,7 @@ fn prepare_backup_place(
         terminal_line("result=ok backup-dir acl", false);
     }
     // 持ち主は上で管理者にしたので、以後の書き換えは管理者の持ち物だけを受ける
-    let acl = backup_dir::sets_acl_command(layout, &path, owner, None);
+    let acl = backup_dir::sets_acl_command(layout, &path, None);
     Ok(ChosenSets {
         path,
         created,
@@ -3767,7 +3900,7 @@ fn select_backup_dir(
     } else {
         Some(check_backup_folder(layout, target)?)
     };
-    let temporary = TemporaryWrite::grant(layout, invoking, trace)?;
+    let temporary = TemporaryWrite::grant(layout, trace)?;
     let settings = read_settings(&settings_path)?;
     // 組に写す元の置き場と重なる場所は、何も作る前に断る（code.md R11）
     let folder = folder
@@ -3775,15 +3908,10 @@ fn select_backup_dir(
         .transpose()?;
     let place = match &folder {
         Some(selected) => {
-            let owner = match settings["ASHIATO_OWNER_SID"].as_str() {
-                Some(owner) if backup_dir::is_sid(owner) => owner.to_owned(),
-                _ => owner_from_state_acl(layout)?,
-            };
-            // 比べる相手（既定の置き場）が無ければ作る
-            ensure_backup_sets(layout, invoking, trace)?;
-            Some(prepare_backup_place(
-                layout, selected, &owner, invoking, trace,
-            )?)
+            // 比べる相手（既定の置き場）が無ければ作り、今の形に閉じる
+            close_state_directories(layout, trace)?;
+            ensure_backup_sets(layout, trace)?;
+            Some(prepare_backup_place(layout, selected, invoking, trace)?)
         }
         None => None,
     };
@@ -3841,15 +3969,13 @@ fn select_backup_dir(
 
 fn password(layout: &layout::Layout, trace: bool) -> Result<(), String> {
     let settings_path = commands::settings_path(layout);
-    let invoking = current_user_sid()?;
-    let settings =
-        with_temporary_write(layout, &invoking, trace, || read_settings(&settings_path))?;
+    let settings = with_temporary_write(layout, trace, || read_settings(&settings_path))?;
     // 打たれるのを待つ間は、一時の書きを残さない（窓を閉じられると外す段が走らない。#620）
     let verifier = read_web_passwords(
         settings["API_TOKEN"].as_str().unwrap_or_default(),
         settings["WEB_SESSION_KEY"].as_str().unwrap_or_default(),
     )?;
-    with_temporary_write(layout, &invoking, trace, || {
+    with_temporary_write(layout, trace, || {
         run(
             &commands::stop_service_and_wait_command(layout.server_service),
             trace,
@@ -3938,8 +4064,9 @@ fn repair_rewrite(
     run_all(&commands::repair_cleanup_commands(layout), trace)?;
     let owner = owner_from_state_acl(layout)?;
     let invoking = current_user_sid()?;
-    // 今回の管理者に、設定と DB の置き場の一時の書きを足す（前の回の残りは `/reset` で消える。D21・D28）
-    let temporary = TemporaryWrite::grant(layout, &invoking, trace)?;
+    close_content(layout, trace)?;
+    // 今回の管理者に、設定と DB の置き場の一時の書きを足す（前の回の残りは上で消える。D21・D28）
+    let temporary = TemporaryWrite::grant(layout, trace)?;
     let database_write = DatabaseWrite::grant(layout, &invoking, &owner, trace)?;
     let generated = secrets::new_install_secrets();
     let repair_settings = state_root.join("settings").join("server.json.repair");
@@ -4154,7 +4281,7 @@ fn offsite_key_command(layout: &layout::Layout, refs: &[&str], trace: bool) -> R
     }
     let handoff = offsite::handoff_path(layout);
     // 前の版の形では、上がった管理者でも引き継ぎを作れなかった（CI run 50259996761）。書く前に今の形へ替える（D21）
-    let temporary = TemporaryWrite::grant(layout, &current_user_sid()?, trace)?;
+    let temporary = TemporaryWrite::grant(layout, trace)?;
     if let Some(parent) = handoff.parent() {
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
@@ -4213,7 +4340,7 @@ fn offsite_dest_command(layout: &layout::Layout, value: &str, trace: bool) -> Re
             .as_ref()
             .map(|(url, password)| (url.as_str(), password.as_str())),
     );
-    let temporary = TemporaryWrite::grant(layout, &current_user_sid()?, trace)?;
+    let temporary = TemporaryWrite::grant(layout, trace)?;
     write_settings(&path, &updated)?;
     temporary.finish(trace)?;
     restart_server(layout, trace)?;
@@ -4249,7 +4376,7 @@ fn backup_encrypt_command(
     }
     let path = commands::settings_path(layout);
     let settings = read_settings(&path)?;
-    let temporary = TemporaryWrite::grant(layout, &current_user_sid()?, trace)?;
+    let temporary = TemporaryWrite::grant(layout, trace)?;
     write_settings(&path, &offsite::set_encryption(&settings, enabled))?;
     temporary.finish(trace)?;
     restart_server(layout, trace)?;
@@ -4277,7 +4404,7 @@ fn offsite_repo_new_command(layout: &layout::Layout, trace: bool) -> Result<(), 
         return Ok(());
     };
     let request = offsite::repo_new_path(layout);
-    let temporary = TemporaryWrite::grant(layout, &current_user_sid()?, trace)?;
+    let temporary = TemporaryWrite::grant(layout, trace)?;
     fs::write(&request, b"new\n").map_err(|e| format!("保管庫の引き継ぎを書けない: {e}"))?;
     run(&offsite::handoff_acl_command(layout, &request), trace)?;
     temporary.finish(trace)?;
@@ -4433,9 +4560,7 @@ fn run_command(command: &str, refs: &[&str]) -> Result<(), String> {
         "repair" => repair(&selected, &profile, &downloads, trace),
         // 印が無ければ何も替えない（ACL にも触らない）。あれば退避を読み・消すので一時の書きを足す
         "rollback" if !update_stage_path(&selected).exists() => rollback(&selected, trace),
-        "rollback" => {
-            with_temporary_write(&selected, &invoking, trace, || rollback(&selected, trace))
-        }
+        "rollback" => with_temporary_write(&selected, trace, || rollback(&selected, trace)),
         "install" => install(
             &selected,
             &Identity {

@@ -389,17 +389,15 @@ fn create_place_dir(path: &Path, default_sets: &Path) -> io::Result<()> {
 #[cfg(any(windows, test))]
 pub(crate) fn place_sddl(default_sddl: &str) -> Option<String> {
     let service = acl_subject(default_sddl, SERVICE_MASK)?;
-    let owner = acl_subject(default_sddl, OWNER_MASK)?;
     Some(format!(
-        "O:{service}G:{service}D:P(A;OICI;0x{SERVICE_MASK:x};;;{service})(A;OICI;0x{OWNER_MASK:x};;;{owner})"
+        "O:{service}G:{service}D:P(A;OICI;0x{SERVICE_MASK:x};;;{service})(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)"
     ))
 }
 
-/// サービスの書き（MODIFY）と、本人の読み（READ_EXECUTE）。インストーラの `sets_entries` と同じ値。
+/// サービスの書き（MODIFY）。ほかは管理者と SYSTEM だけが開ける（issue #627）。インストーラの
+/// `content_entries` と同じ形。
 #[cfg(any(windows, test))]
 const SERVICE_MASK: u32 = 0x0013_01BF;
-#[cfg(any(windows, test))]
-const OWNER_MASK: u32 = 0x0012_00A9;
 
 fn acl_values(chosen: &Path, default_sets: &Path) -> Result<(String, String), &'static str> {
     #[cfg(ashiato_test_build)]
