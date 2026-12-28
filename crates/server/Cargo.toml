@@ -8,9 +8,12 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+ashiato-offsite-key = { path = "../offsite-key" }
 ashiato-build-stamp = { path = "../build-stamp" }
 ashiato-update-check = { path = "../update-check" }
 anyhow.workspace = true
+age = "0.11"
+hkdf = "0.12"
 serde.workspace = true
 serde_json.workspace = true
 tokio = { workspace = true, features = ["fs", "io-util"] }

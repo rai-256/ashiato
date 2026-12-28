@@ -846,7 +846,7 @@ async fn st50_item_version_out_of_column_range_is_refused_not_v1() {
         serde_json::json!(i64::from(i32::MAX) + 1),
     );
     let req: IngestRequest = serde_json::from_value(item).unwrap();
-    let res = ingest_request(&app, req, Writer::Collector, Settle::InTx)
+    let res = ingest_request(&app, req, Writer::Collector, Settle::InTx, None)
         .await
         .unwrap();
     assert!(!res.accepted);

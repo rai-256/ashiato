@@ -138,6 +138,7 @@ class StoragePoller(
         val result = if (dto == null || level == null) {
             StorageResult.Unreachable
         } else {
+            storageNotice.saveLastReadLevel(level)
             val free = dto.drives.mapNotNull { it.freeBytes }.minOrNull()
             val days = dto.drives.flatMap { it.lines }.mapNotNull { it.daysLeft }.minOrNull()
             StorageResult.Ready(StorageReading(level, free, days))

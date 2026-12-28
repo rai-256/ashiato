@@ -79,7 +79,7 @@ EOF
   prep="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/verify-prep.sh"
   [ -f "$prep" ]
   # `! a | b` は set -e で止まらない（/code-review R23）。if で落とす
-  if grep -v install_on_emulators "$prep" | grep -Eq 'adb|install'; then
+  if grep -v install_on_emulators "$prep" | grep -E 'adb|install' >/dev/null; then
     echo "verify-prep.sh が install_on_emulators を通さずに adb / install を呼ぶ" >&2
     return 1
   fi

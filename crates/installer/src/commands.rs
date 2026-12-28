@@ -635,7 +635,7 @@ pub fn take_updater_ownership_command(layout: &Layout) -> SetupCommand {
 /// （持ち主がサービスのアカウントのファイルへは ACL の変更が届かない）。
 pub fn temporary_write_paths(layout: &Layout) -> [String; 2] {
     [
-        format!(r"{}\settings", layout.state_dir),
+        settings_directory(layout),
         format!(r"{}\backups\pre-migrate", layout.state_dir),
     ]
 }
@@ -769,6 +769,23 @@ public static class AshiatoRestorePrivilege {{
       if (!CreateDirectory(path, ref attributes)) throw new Win32Exception(Marshal.GetLastWin32Error());
     }} finally {{ LocalFree(descriptor); }}
   }}
+  public static void CreateFilePrivileged(string path, string sddl) {{
+    Enable("SeBackupPrivilege"); Enable("SeRestorePrivilege");
+    IntPtr descriptor;
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptor(sddl, 1, out descriptor, IntPtr.Zero)) throw new Win32Exception(Marshal.GetLastWin32Error());
+    IntPtr attributes = IntPtr.Zero;
+    try {{
+      attributes = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(SecurityAttributes)));
+      Marshal.StructureToPtr(new SecurityAttributes {{ Length = (uint)Marshal.SizeOf(typeof(SecurityAttributes)), Descriptor = descriptor, Inherit = 0 }}, attributes, false);
+      IntPtr handle = CreateFile(path, 0x40000000, 0, attributes, 1, 0x80, IntPtr.Zero);
+      if (handle == new IntPtr(-1)) throw new Win32Exception(Marshal.GetLastWin32Error());
+      CloseHandle(handle);
+    }} finally {{ if (attributes != IntPtr.Zero) Marshal.FreeHGlobal(attributes); LocalFree(descriptor); }}
+  }}
+  public static void CreatePrivileged(string path, string sddl) {{
+    Enable("SeBackupPrivilege"); Enable("SeRestorePrivilege");
+    Create(path, sddl);
+  }}
   public static string Describe(string path) {{
     IntPtr handle = Open(path, READ_CONTROL, 0);
     IntPtr descriptor = IntPtr.Zero, dacl = IntPtr.Zero, text = IntPtr.Zero;
@@ -802,6 +819,138 @@ public static class AshiatoRestorePrivilege {{
     ))
 }
 
+pub const ADMINISTRATORS: &str = "S-1-5-32-544";
+pub const SYSTEM: &str = "S-1-5-18";
+/// 子のファイルとフォルダへ継ぐ（`OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE`）。
+pub(crate) const INHERIT: u32 = 1 | 2;
+const MODIFY: u32 = 0x0013_01BF;
+const FULL_CONTROL: u32 = 0x001F_01FF;
+
+/// 主体・権限・子への継ぎ方。
+pub(crate) type AclEntry = (String, u32, u32);
+
+pub(crate) fn administrators_entry() -> AclEntry {
+    (ADMINISTRATORS.to_owned(), FULL_CONTROL, INHERIT)
+}
+
+pub(crate) fn system_entry() -> AclEntry {
+    (SYSTEM.to_owned(), FULL_CONTROL, INHERIT)
+}
+
+/// フォルダの受け継ぎを切り、項目を `entries` だけに 1 回で替える命令（`Replace`。途中の広い形ができない）。
+/// 主体は SID のまま渡すので、サービスを登録していない間（消した後の入れ直し）でも通る。
+pub(crate) fn replace_acl_command(
+    path: &str,
+    entries: &[AclEntry],
+    trusted_owners: &[&str],
+) -> SetupCommand {
+    let list =
+        |item: fn(&AclEntry) -> String| entries.iter().map(item).collect::<Vec<_>>().join(",");
+    privileged_acl_script(&format!(
+        "[AshiatoRestorePrivilege]::Replace({}, [string[]]@({}), [uint32[]]@({}), [uint32[]]@({}), [string[]]@({}))",
+        crate::backup_dir::quoted(path),
+        list(|(sid, _, _)| crate::backup_dir::quoted(sid)),
+        list(|(_, mask, _)| mask.to_string()),
+        list(|(_, _, inherit)| inherit.to_string()),
+        trusted_owners
+            .iter()
+            .map(|sid| crate::backup_dir::quoted(sid))
+            .collect::<Vec<_>>()
+            .join(","),
+    ))
+}
+
+/// 無いフォルダを、持ち主は管理者・受け継がない・`entries` だけの形で作る命令。親に作る権限が無くても
+/// restore 特権で作る（親の権限は変えない）。項目はどれも子へ継ぐ。
+pub(crate) fn create_directory_command(path: &str, entries: &[AclEntry]) -> SetupCommand {
+    let entries = entries
+        .iter()
+        .map(|(sid, mask, _)| format!("(A;OICI;0x{mask:x};;;{sid})"))
+        .collect::<Vec<_>>()
+        .concat();
+    privileged_acl_script(&format!(
+        "[AshiatoRestorePrivilege]::CreatePrivileged({}, {})",
+        crate::backup_dir::quoted(path),
+        crate::backup_dir::quoted(&format!("O:BAD:P{entries}"))
+    ))
+}
+
+/// 新しい空のファイルを、最初から Administrators を持ち主にして作る（既にあれば失敗する）。作ってから替えると、
+/// その間に持ち主として開かれたハンドルが、替えた後も権限を書き換えられる。権限の項目は書かず、親から継ぐ
+/// （C# の側は `CREATE_NEW` = 1 と `GENERIC_WRITE` で開く）。
+pub fn create_admin_owned_file_command(path: &Path) -> SetupCommand {
+    privileged_acl_script(&format!(
+        "[AshiatoRestorePrivilege]::CreateFilePrivileged({}, 'O:BA')",
+        crate::backup_dir::quoted(&path.display().to_string())
+    ))
+}
+
+/// 新しいフォルダを、最初から管理者と SYSTEM だけの形で作る（既にあれば失敗する）。
+pub fn create_admin_only_directory_command(path: &Path) -> SetupCommand {
+    create_directory_command(
+        &path.display().to_string(),
+        &[administrators_entry(), system_entry()],
+    )
+}
+
+fn settings_directory(layout: &Layout) -> String {
+    format!(r"{}\settings", layout.state_dir)
+}
+
+/// 一時の DB の接続規則とログのフォルダ。DB は管理者の権限を落として動くので、走らせている利用者の項目が要る。
+/// 設定のフォルダにその項目を足さないよう、秘密の無いこのフォルダだけに付ける（issue #620）。
+pub fn temporary_database_directory(layout: &Layout) -> PathBuf {
+    PathBuf::from(format!(r"{}\temporary-db", settings_directory(layout)))
+}
+
+pub fn temporary_database_directory_command(layout: &Layout, sid: &str) -> SetupCommand {
+    create_directory_command(
+        &temporary_database_directory(layout).display().to_string(),
+        &[
+            administrators_entry(),
+            system_entry(),
+            // READ_EXECUTE。書けると、使う前に接続規則やフォルダそのものを差し替えられる
+            (sid.to_owned(), 0x0012_00A9, INHERIT),
+        ],
+    )
+}
+
+/// 管理者が先に作った空のログにだけ、一時の DB の書きを足す。
+pub fn temporary_database_log_grant_command(log: &Path, sid: &str) -> SetupCommand {
+    icacls([
+        log.display().to_string(),
+        "/grant".into(),
+        format!("*{sid}:M"),
+    ])
+}
+
+/// 設定のフォルダを、サーバのサービスの書きと管理者・SYSTEM だけにする命令（issue #620。本人の普段の権限では
+/// 開けない）。`server.json` はサーバも同じフォルダに書き直すので、ファイルでなくフォルダの権限で絞る。
+/// 上がったインストーラは管理者の項目で書く。利用者の項目は書く間も足さない（途中で止まると残るので）。
+fn close_settings_directory_commands(layout: &Layout) -> [SetupCommand; 2] {
+    let service = service_sid(layout.server_service);
+    let path = settings_directory(layout);
+    [
+        replace_acl_command(
+            &path,
+            &[
+                (service.clone(), MODIFY, INHERIT),
+                administrators_entry(),
+                system_entry(),
+            ],
+            &[ADMINISTRATORS, SYSTEM, &service],
+        ),
+        // 中のファイルが受け継いだ項目も今の形にそろえる（`owner.json` は受け継がないので変わらない）
+        icacls([
+            path,
+            "/inheritance:r".into(),
+            "/grant:r".into(),
+            format!("*{ADMINISTRATORS}:(OI)(CI)F"),
+            format!("*{SYSTEM}:(OI)(CI)F"),
+        ]),
+    ]
+}
+
 /// 一時の書き（M・子へ継ぐ）を特権で足す。
 fn restore_privileged_grant_command(path: String, sid: &str) -> SetupCommand {
     // MODIFY・GRANT_ACCESS・OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE
@@ -824,54 +973,56 @@ fn root_traverse_revoke_command(layout: &Layout, sid: &str) -> SetupCommand {
 /// 一時の書きを足す。走らせ直した管理者には、まず書込みを足す。先に `/reset` すると、本人以外の
 /// 管理者は権限が無い状態で ACL の変更を求められて止まる。前の回の明示の ACE は終了時の `/reset` で消す。
 pub fn temporary_write_acl_commands(layout: &Layout, sid: &str) -> Vec<SetupCommand> {
+    // 持ち主を、子も含めて Administrators へ戻す。`icacls /setowner` は SeTakeOwnershipPrivilege を有効にせず、
+    // WRITE_OWNER の無い初回のインストールでも拒まれた（run 42051778199）。特権を自分で有効にする `takeown /A` を使う。
+    let take_ownership = |path: &str| {
+        SetupCommand::new(
+            "takeown",
+            ["/F", path, "/A", "/R", "/D", "Y"].map(ToOwned::to_owned),
+        )
+    };
     temporary_write_paths(layout)
         .into_iter()
         .flat_map(|path| {
-            [
-                // 既存の状態では本人だけが ACL に載る。管理者 B が所有者になっても、暗黙の
-                // WRITE_DAC に頼る `icacls /grant` は終了コード 5 になった（run 42153449016）。
-                // 最初の一時 ACL は管理者の SeRestorePrivilege で付ける。これで親を読めるので、
-                // 子も含めた所有者の回復と一時 ACL の付与ができる。
+            // 既存の状態では本人だけが ACL に載る。管理者 B が所有者になっても、暗黙の
+            // WRITE_DAC に頼る `icacls /grant` は終了コード 5 になった（run 42153449016）。
+            // 最初の ACL は管理者の SeRestorePrivilege で付ける。これで親を読めるので、
+            // 子も含めた所有者の回復と、次の ACL の付与ができる。
+            if path == settings_directory(layout) {
+                // 書く前に絞る（初回の秘密を、絞った後に書く。前の版の形もここで替わる）
+                let mut commands = vec![
+                    restore_privileged_grant_command(path.clone(), ADMINISTRATORS),
+                    take_ownership(&path),
+                ];
+                commands.extend(close_settings_directory_commands(layout));
+                return commands;
+            }
+            vec![
                 restore_privileged_grant_command(path.clone(), sid),
-                SetupCommand::new(
-                    "takeown",
-                    [
-                        "/F".to_owned(),
-                        path.clone(),
-                        "/A".to_owned(),
-                        "/R".to_owned(),
-                        "/D".to_owned(),
-                        "Y".to_owned(),
-                    ],
-                ),
-                // 上の一時の書込みで子を列挙できるので、Administrators を持ち主に戻す。前の回の
-                // 管理者が持ち主だった `server.json` などにも今回の書込みを届かせる。
+                take_ownership(&path),
+                // 上の一時の書込みで子を列挙できるので、Administrators を持ち主に戻した後、前の回の
+                // 管理者が持ち主だった物にも今回の書込みを届かせる。
                 icacls([path.clone(), "/grant".into(), format!("*{sid}:(OI)(CI)M")]),
                 // 一時の書込みを足せた後は、子を含む持ち主を Administrators へ戻す。`/reset` が
                 // ACE を外しても今回の管理者が持ち主のまま残り、ACL を戻せる状態にならないようにする。
-                // `icacls /setowner` は SeTakeOwnershipPrivilege を有効にせず、WRITE_OWNER の無い
-                // 初回のインストールでも拒まれた（run 42051778199）。特権を自分で有効にする `takeown /A` で戻す。
-                SetupCommand::new(
-                    "takeown",
-                    [
-                        "/F".to_owned(),
-                        path,
-                        "/A".to_owned(),
-                        "/R".to_owned(),
-                        "/D".to_owned(),
-                        "Y".to_owned(),
-                    ],
-                ),
+                take_ownership(&path),
             ]
         })
         .collect()
 }
 
-/// 一時の書きを外す。根から受け継ぐ形だけに戻す。
+/// 一時の書きを外す。設定のフォルダは絞った形に、移行の前の退避は根から受け継ぐ形に戻す。
+/// 前の回が残した項目も、ここで無くなる。
 pub fn remove_temporary_write_acl_commands(layout: &Layout) -> Vec<SetupCommand> {
     temporary_write_paths(layout)
         .into_iter()
-        .map(|path| icacls([path, "/reset".into()]))
+        .flat_map(|path| {
+            if path == settings_directory(layout) {
+                close_settings_directory_commands(layout).to_vec()
+            } else {
+                vec![icacls([path, "/reset".into()])]
+            }
+        })
         .collect()
 }
 
@@ -990,7 +1141,7 @@ pub fn owner_settings_path(layout: &Layout) -> PathBuf {
 
 /// 置いた `owner.json` の継承を切り、管理者（`S-1-5-32-544`）と SYSTEM（`S-1-5-18`）だけを明示の項目にする。
 /// 書きかけの置き場から受け継いだ項目のまま置くと、設定の置き場の ACL を変えたとき（一時の書きの `/reset`）に
-/// 設定の置き場の形（サーバのアカウントの書きと本人の読み）を受け継ぎ直す。
+/// 設定の置き場の形（サーバのアカウントの書き）を受け継ぎ直す。
 pub fn owner_settings_acl_command(path: &Path) -> SetupCommand {
     icacls([
         path.display().to_string(),
@@ -1001,8 +1152,8 @@ pub fn owner_settings_acl_command(path: &Path) -> SetupCommand {
     ])
 }
 
-/// `owner.json` の持ち主を管理者にする（持ち主は ACL を書き換えられるので、ほかの主体を持ち主にしない）。
-pub fn owner_settings_owner_command(path: &Path) -> SetupCommand {
+/// 秘密のファイルや置き場の持ち主を管理者にする（持ち主は ACL を書き換えられるので、ほかの主体を持ち主にしない）。
+pub fn administrators_owner_command(path: &Path) -> SetupCommand {
     icacls([
         path.display().to_string(),
         "/setowner".into(),
@@ -1011,12 +1162,14 @@ pub fn owner_settings_owner_command(path: &Path) -> SetupCommand {
 }
 
 /// プログラムの置き場へ写すもの（zip を展開した置き場からの相対。D29（仮））。
-pub fn program_files() -> [&'static str; 4] {
+/// `restic` は拠点外の写しの道具（ST31）。サーバは `<exe のフォルダ>\restic\restic.exe` を探す（review R97）
+pub fn program_files() -> [&'static str; 5] {
     [
         "ashiato-server.exe",
         "ashiato-setup.exe",
         "db-roles.sql",
         "pgsql",
+        "restic",
     ]
 }
 
@@ -1211,6 +1364,12 @@ pub fn parse_args(args: &[&str]) -> Result<String, String> {
             | "update-check"
             | "rollback"
             | "backup-dir"
+            | "offsite-key"
+            | "offsite-dest"
+            | "offsite-repo"
+            | "backup-encrypt"
+            | "backup-decrypt"
+            | "last-received"
     ) {
         return Err(format!("不明な引数: {command}"));
     }
@@ -1226,6 +1385,42 @@ pub fn parse_args(args: &[&str]) -> Result<String, String> {
             Some(target) if !target.starts_with('-') => index += 1,
             _ => return Err("backup-dir はフォルダか default を指定してください".into()),
         }
+    }
+    if command == "offsite-key" {
+        match args.get(index).copied() {
+            Some("new" | "enter") => index += 1,
+            _ => return Err("offsite-key は new または enter を指定してください".into()),
+        }
+        if args.get(1).copied() == Some("new") && args.get(index).copied() == Some("--replace") {
+            if args.get(index + 1).is_none() {
+                return Err("--replace の場所が無い".into());
+            }
+            index += 2;
+        }
+    }
+    if command == "offsite-dest" {
+        if args.get(index).is_none() {
+            return Err("offsite-dest は場所か off を指定してください".into());
+        }
+        index += 1;
+    }
+    if command == "offsite-repo" {
+        if args.get(index).copied() != Some("new") {
+            return Err("offsite-repo は new を指定してください".into());
+        }
+        index += 1;
+    }
+    if command == "backup-encrypt" {
+        match args.get(index).copied() {
+            Some("on" | "off") => index += 1,
+            _ => return Err("backup-encrypt は on または off を指定してください".into()),
+        }
+    }
+    if command == "backup-decrypt" {
+        if args.get(index).is_none() || args.get(index + 1).is_none() {
+            return Err("backup-decrypt は組と出力を指定してください".into());
+        }
+        index += 2;
     }
     if command == "rollback" {
         if args.len() > 2 || args.get(1).is_some_and(|arg| *arg != "--elevated") {
@@ -1272,6 +1467,11 @@ pub fn update_history_record_rollback_command(
     )
 }
 
+/// 所有者の接続で最後の到着を読むサーバ命令（ST64 / D10）。
+pub fn last_received_command(program: &Path) -> SetupCommand {
+    SetupCommand::new(program.display().to_string(), ["last-received"])
+}
+
 pub fn rollback_history_command(
     program: &Path,
     pending_out: &Path,
@@ -1308,9 +1508,10 @@ pub fn update_history_replay_command(program: &Path, pending: &Path) -> SetupCom
 }
 
 /// 更新の置き場の ACL。サービス SID は登録済みのサービスでないと `icacls` が名前解決できない
-/// （1332）ので、サーバのサービスを登録した後に呼び、更新係は登録済みのときだけ ACE を付ける。
-pub fn update_directory_acl_command(layout: &Layout, updater_registered: bool) -> SetupCommand {
-    let mut args = vec![
+/// （1332）ので、サーバのサービスを登録した後に呼ぶ。更新係は名指さない（更新係のプログラムは
+/// 状態の置き場を読まない。正典の「更新係のアカウントに、状態の置き場の読み書きを付けない」）。
+pub fn update_directory_acl_command(layout: &Layout) -> SetupCommand {
+    icacls([
         format!(r"{}\update", layout.state_dir),
         "/inheritance:r".into(),
         "/grant:r".into(),
@@ -1320,14 +1521,24 @@ pub fn update_directory_acl_command(layout: &Layout, updater_registered: bool) -
         // 仕様: サーバと DB のサービスのアカウントは読めるが書けない（distribution の「更新の途中の印」）。
         // DB のサービスはサーバより先に登録するので、ここでは名前解決できる
         format!("{}:(OI)(CI)RX", service_principal(layout.db_service)),
-    ];
-    if updater_registered {
-        args.push(format!(
-            "{}:(OI)(CI)RX",
-            service_principal(layout.updater_service)
-        ));
+    ])
+}
+
+/// 前の版が更新の置き場に付けた更新係の項目を消す。更新の置き場が本物のフォルダで、更新係が
+/// 登録されているときだけ（未登録のサービス SID は `icacls` が 1332 で落ちる）。`/T` は付けない。
+pub fn updater_cleanup_commands(
+    layout: &Layout,
+    update_dir_is_real: bool,
+    updater_registered: bool,
+) -> Vec<SetupCommand> {
+    if !(update_dir_is_real && updater_registered) {
+        return Vec::new();
     }
-    icacls(args)
+    vec![icacls([
+        format!(r"{}\update", layout.state_dir),
+        "/remove:g".into(),
+        service_principal(layout.updater_service),
+    ])]
 }
 
 /// 引数の値を読む（`parse_args` で形を確かめた後に使う）。
@@ -1435,7 +1646,7 @@ pub fn stop_service_and_wait_command(service: &str) -> SetupCommand {
 }
 
 /// repair の一時の形（D28）。手元の一時の番号で、一時の `hba_file` と `ident_file` を渡して起こす。
-/// ログは `logs\db`（DB のサービスだけが書ける）でなく、上がった利用者が一時に書ける `log`（設定の置き場）へ
+/// ログは `logs\db`（DB のサービスだけが書ける）でなく、上がった利用者がそのファイルにだけ書ける `log`（`settings\temporary-db`）へ
 /// `pg_ctl -l` で書き、ログを集める子（`logging_collector`）は起こさない（review R32）。
 pub fn repair_start_command(
     layout: &Layout,

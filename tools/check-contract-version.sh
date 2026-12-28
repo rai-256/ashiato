@@ -51,7 +51,7 @@ SUBSET_JQ='
 
 S01_LINES_JQ='to_entries[] | .key as $g | .value | to_entries[] | "\($g).\(.key)=\(.value | tojson)"'
 
-const_of() { sed -n 's/^[[:space:]]*\(pub \)\{0,1\}const \(val \)\{0,1\}CONTRACT_VERSION: [A-Za-z0-9]* = \([0-9][0-9]*\).*/\3/p' "$1" | head -1; }
+const_of() { sed -n 's/^[[:space:]]*\(pub \)\{0,1\}const \(val \)\{0,1\}CONTRACT_VERSION: [A-Za-z0-9]* = \([0-9][0-9]*\).*/\3/p' "$1" | awk -v n=1 'NR<=n'; }
 
 # 差分の欄の名前（"<部>.<口>.<欄>" の重複なし）
 # diff は差があると rc=1 を返す（errexit と pipefail で台本が無言で止まらないよう吸う）
@@ -192,7 +192,7 @@ check_candidate() {
     # 相手が候補より新しい側か（HEAD は全番号より新しい。同じ番号は新しい側に数える）
     newer=yes
     if [ "$ref" != HEAD ]; then
-      if ! newer="$(printf '%s\n' "$ref" "v$cand_num" | tools/release/version.sh order | head -n1)"; then
+      if ! newer="$(printf '%s\n' "$ref" "v$cand_num" | tools/release/version.sh order | awk -v n=1 'NR<=n')"; then
         echo "  NG 印 $ref と候補の番号 $cand_num の順を決められない"; bad=1; continue
       fi
       if [ "$newer" = "$ref" ] && [ "$ref" != "v$cand_num" ]; then newer=no; else newer=yes; fi
@@ -310,7 +310,7 @@ expect() {
 expect_msg() {
   local out rc=0
   out="$(cd "$T" && bash tools/check-contract-version.sh 2>&1)" || rc=$?
-  if [ "$rc" -ne 1 ] || ! printf '%s\n' "$out" | grep -qF -- "$1"; then
+  if [ "$rc" -ne 1 ] || ! printf '%s\n' "$out" | grep -F -- "$1" >/dev/null; then
     echo "  FAIL: rc=$rc で「$1」が出ない"; printf '%s\n' "$out" | sed 's/^/    /'
     fail=1
   fi
@@ -420,7 +420,7 @@ expect_cand() {
     echo "  FAIL: rc=$rc（期待 $want）"; printf '%s\n' "$out" | sed 's/^/    /'; fail=1
   fi
   for want_msg in "$@"; do
-    if ! printf '%s\n' "$out" | grep -qF -- "$want_msg"; then
+    if ! printf '%s\n' "$out" | grep -F -- "$want_msg" >/dev/null; then
       echo "  FAIL: 出力に「$want_msg」が無い"; printf '%s\n' "$out" | sed 's/^/    /'; fail=1
     fi
   done

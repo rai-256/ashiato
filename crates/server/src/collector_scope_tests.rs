@@ -92,6 +92,7 @@ fn fill(path: &str) -> String {
             "kind" => "location",
             "direction" => "read",
             "logical_source" => "c03-myactivity-maps",
+            "index" => "0",
             _ => panic!("形を埋める値が無い path parameter: {name}"),
         });
         rest = &rest[close + 1..];
@@ -169,9 +170,10 @@ async fn st44_scope_allowlist_is_nine() {
         (Method::HEAD, "/media/originals/{sha256}"),
         (Method::GET, "/feelings/reminder"),
         (Method::GET, "/outages"),
+        (Method::GET, "/server-alerts"),
         (Method::GET, "/media/storage"),
     ];
-    assert_eq!(COLLECTOR_ALLOWED.len(), 10);
+    assert_eq!(COLLECTOR_ALLOWED.len(), 11);
     assert!(expected.iter().all(|x| COLLECTOR_ALLOWED.contains(x)));
     assert!(COLLECTOR_ALLOWED.iter().all(|x| expected.contains(x)));
     let (app, _) = app().await;
@@ -635,6 +637,6 @@ async fn st44_routes_allowlist_in_contract() {
         .iter()
         .map(|(method, path)| (method.clone(), (*path).to_owned()))
         .collect();
-    assert_eq!(allowed.len(), 10);
+    assert_eq!(allowed.len(), 11);
     assert!(allowed.is_subset(&contract));
 }

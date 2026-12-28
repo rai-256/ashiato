@@ -2,7 +2,11 @@
 
 use ashiato_setup::commands::{self, SetupCommand};
 use ashiato_setup::update_plan::{self, VersionAction};
-use ashiato_setup::{backup_dir, backup_setup, console, db, layout, secrets, state};
+use ashiato_setup::{
+    backup_dir, backup_setup, console, db, install_guard, label_keys, layout, offsite, secrets,
+    state, status_role,
+};
+use sha2::{Digest as _, Sha256};
 use std::fs;
 use std::io::{BufRead as _, IsTerminal as _, Write as _};
 use std::path::{Path, PathBuf};
@@ -650,6 +654,7 @@ impl Drop for TemporaryPostmaster<'_> {
 
 /// 一時の DB の接続規則（`hba_file`・`ident_file`）とログ。途中で落ちても残さない（Drop）。
 struct TemporaryRules {
+    directory: PathBuf,
     hba: PathBuf,
     ident: PathBuf,
     log: PathBuf,
@@ -658,31 +663,53 @@ struct TemporaryRules {
 
 impl TemporaryRules {
     fn paths(layout: &layout::Layout) -> Self {
-        let settings = PathBuf::from(layout.state_dir).join("settings");
+        let directory = commands::temporary_database_directory(layout);
         Self {
-            hba: settings.join("repair.pg_hba.conf"),
-            ident: settings.join("repair.pg_ident.conf"),
-            log: settings.join("repair-db.log"),
+            hba: directory.join("repair.pg_hba.conf"),
+            ident: directory.join("repair.pg_ident.conf"),
+            log: directory.join("repair-db.log"),
+            directory,
             active: false,
         }
     }
 
-    fn write(layout: &layout::Layout, ident_bytes: &[u8]) -> Result<Self, String> {
-        let mut rules = Self::paths(layout);
-        let _ = fs::remove_file(&rules.hba);
-        let _ = fs::remove_file(&rules.ident);
-        // 前の回の残り（リンクを含む）を消してから pg_ctl に作らせる。消せなければ止まる
-        match fs::remove_file(&rules.log) {
-            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
-                return Err(format!("一時の DB のログを消せない: {error}"));
-            }
-            _ => {}
+    /// 前の版は、同じ名前のファイルを設定のフォルダに直に置いた。途中で止まった跡があれば消す。
+    fn remove_older_files(layout: &layout::Layout) {
+        let settings = PathBuf::from(layout.state_dir).join("settings");
+        for name in [
+            "repair.pg_hba.conf",
+            "repair.pg_ident.conf",
+            "repair-db.log",
+        ] {
+            let _ = fs::remove_file(settings.join(name));
         }
+    }
+
+    fn write(
+        layout: &layout::Layout,
+        invoking: &str,
+        ident_bytes: &[u8],
+        trace: bool,
+    ) -> Result<Self, String> {
+        let mut rules = Self::paths(layout);
+        Self::remove_older_files(layout);
+        // 前の回の残り（リンクを含む）はフォルダごと消してから作る。消せなければ、作る命令が「ある」で止まる
+        discard_directory(&rules.directory);
+        run(
+            &commands::temporary_database_directory_command(layout, invoking),
+            trace,
+        )?;
         rules.active = true;
-        fs::write(&rules.hba, commands::repair_hba_contents())
+        write_admin_owned(&rules.hba, commands::repair_hba_contents().as_bytes())
             .map_err(|error| format!("一時の接続規則を書けない: {error}"))?;
-        fs::write(&rules.ident, ident_bytes)
+        write_admin_owned(&rules.ident, ident_bytes)
             .map_err(|error| format!("一時の利用者規則を書けない: {error}"))?;
+        fs::write(&rules.log, b"")
+            .map_err(|error| format!("一時の DB のログを作れない: {error}"))?;
+        run(
+            &commands::temporary_database_log_grant_command(&rules.log, invoking),
+            trace,
+        )?;
         Ok(rules)
     }
 
@@ -714,7 +741,15 @@ impl TemporaryRules {
         fs::remove_file(&self.hba).map_err(|error| format!("一時の接続規則を消せない: {error}"))?;
         fs::remove_file(&self.ident)
             .map_err(|error| format!("一時の利用者規則を消せない: {error}"))?;
-        let _ = fs::remove_file(&self.log);
+        // 規則は上で消した。止めた直後の DB がログを掴んでいることがあるので、少し待ってやり直す
+        // （残っても秘密は無く、次に使う前に消す）
+        for _ in 0..20 {
+            discard_directory(&self.directory);
+            if !present(&self.directory) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(250));
+        }
         self.active = false;
         Ok(())
     }
@@ -723,9 +758,7 @@ impl TemporaryRules {
 impl Drop for TemporaryRules {
     fn drop(&mut self) {
         if self.active {
-            for path in [&self.hba, &self.ident, &self.log] {
-                let _ = fs::remove_file(path);
-            }
+            discard_directory(&self.directory);
         }
     }
 }
@@ -734,10 +767,14 @@ impl Drop for TemporaryRules {
 /// 残したままだと、更新の戻しが DB のサービスを起こせない。
 fn discard_stale_temporary_database(layout: &layout::Layout, trace: bool) -> Result<(), String> {
     let mut rules = TemporaryRules::paths(layout);
-    if !present(&rules.hba) {
+    let older = PathBuf::from(layout.state_dir)
+        .join("settings")
+        .join("repair.pg_hba.conf");
+    if !present(&rules.directory) && !present(&older) {
         return Ok(());
     }
     run_all(&commands::repair_cleanup_commands(layout), trace)?;
+    TemporaryRules::remove_older_files(layout);
     rules.active = true;
     Ok(())
 }
@@ -868,13 +905,17 @@ fn run_backup_database_steps(
     use backup_setup::Step;
     let settings_path = commands::settings_path(layout);
     let mut password = String::new();
+    let mut status_password = String::new();
     // 途中で落ちたときは宣言の逆の順に片付く（一時の DB を止める → 一時の規則を消す → 一時の書きを外す）
     let mut database_write = None;
     let mut rules: Option<TemporaryRules> = None;
     let mut postmaster: Option<TemporaryPostmaster> = None;
     for step in backup_setup::steps() {
         match step {
-            Step::SavePassword => password = save_backup_password(&settings_path)?,
+            Step::SavePassword => {
+                password = save_backup_password(&settings_path)?;
+                status_password = save_status_password(layout, owner, trace)?;
+            }
             Step::StopServices => {
                 run(
                     &commands::stop_service_and_wait_command(layout.server_service),
@@ -891,7 +932,7 @@ fn run_backup_database_steps(
             }
             Step::AppendDatabaseSettings => append_backup_settings(layout, trace)?,
             Step::WriteTemporaryRules => {
-                rules = Some(TemporaryRules::write(layout, ident_bytes)?);
+                rules = Some(TemporaryRules::write(layout, invoking, ident_bytes, trace)?);
             }
             Step::StartTemporaryDatabase => {
                 let rules = rules.as_ref().ok_or("一時の接続規則が無い")?;
@@ -900,6 +941,7 @@ fn run_backup_database_steps(
             Step::ApplyRole => {
                 let port = postmaster.as_ref().ok_or("一時の DB が起きていない")?.port;
                 apply_backup_role(layout, &password, port, trace)?;
+                apply_status_role(layout, &status_password, port, trace)?;
                 test_stop_after_backup_role(&settings_path)?;
             }
             Step::StopTemporaryDatabase => {
@@ -936,7 +978,70 @@ fn apply_backup_role(
     trace: bool,
 ) -> Result<(), String> {
     let command = backup_setup::role_command(layout, port);
-    let mut child = backup_setup::with_role_password_env(&command, password)
+    pipe_role_sql(
+        &command,
+        backup_setup::with_role_password_env(&command, password),
+        backup_setup::role_sql(),
+        "写しを取る役割を作れない",
+        trace,
+    )
+}
+
+/// 同じ入り方で、本番の様子だけを読む役割の SQL を流す（issue #620）。
+fn apply_status_role(
+    layout: &layout::Layout,
+    password: &str,
+    port: u16,
+    trace: bool,
+) -> Result<(), String> {
+    let command = status_role::role_command(layout, port);
+    let mut process = Command::new(&command.program);
+    process
+        .args(&command.args)
+        .env(status_role::PASSWORD_ENV, password)
+        .env_remove("PGPASSFILE");
+    pipe_role_sql(
+        &command,
+        process,
+        status_role::role_sql(),
+        "様子を読む役割を作れない",
+        trace,
+    )
+}
+
+/// 本番の様子だけを読む役割の合言葉を新しく作り、本人が読めるフォルダに書いて返す。ほかに使う者がいないので、
+/// 役割を整える回ごとに作り直す（書いた後・役割に当てる前に落ちた回も、走らせ直しで揃う）。
+fn save_status_password(
+    layout: &layout::Layout,
+    owner: &str,
+    trace: bool,
+) -> Result<String, String> {
+    let owner = if backup_dir::is_sid(owner) {
+        owner.to_owned()
+    } else {
+        owner_from_state_acl(layout)?
+    };
+    let exists = present(&status_role::directory(layout));
+    run(
+        &status_role::directory_command(layout, &owner, exists),
+        trace,
+    )?;
+    let password = secrets::new_role_password();
+    write_settings(
+        &status_role::settings_path(layout),
+        &status_role::settings_json(layout, &password),
+    )?;
+    Ok(password)
+}
+
+fn pipe_role_sql(
+    command: &SetupCommand,
+    mut process: Command,
+    sql: &str,
+    failure: &str,
+    trace: bool,
+) -> Result<(), String> {
+    let mut child = process
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
@@ -946,16 +1051,13 @@ fn apply_backup_role(
         .stdin
         .take()
         .ok_or_else(|| "psql の入力を開けない".to_owned())?
-        .write_all(backup_setup::role_sql().as_bytes())
+        .write_all(sql.as_bytes())
         .map_err(|error| format!("DB 役割 SQL を渡せない: {error}"))?;
     let output = child
         .wait_with_output()
         .map_err(|error| format!("psql が終わらない: {error}"))?;
     if !output.status.success() {
-        return Err(format!(
-            "写しを取る役割を作れない: {}",
-            output_tail(&output)
-        ));
+        return Err(format!("{failure}: {}", output_tail(&output)));
     }
     if trace {
         terminal_line(&format!("result=ok {} <stdin>", command.line()), false);
@@ -992,11 +1094,7 @@ impl PwFile {
             &commands::staging_reader_grant_command(&pwfile.directory, invoking_sid),
             trace,
         )?;
-        fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&pwfile.file)
-            .and_then(|mut file| file.write_all(password.as_bytes()))
+        write_admin_owned(&pwfile.file, password.as_bytes())
             .map_err(|error| format!("DB の一時の合言葉を書けない: {error}"))?;
         Ok(pwfile)
     }
@@ -1018,6 +1116,26 @@ fn present(path: &Path) -> bool {
     }
 }
 
+/// 前の版が更新の置き場に付けた更新係の項目を消す。更新の置き場が無い（ST58 より前の状態）か、
+/// 更新係が未登録なら何もしない。
+fn remove_updater_from_update_directory(
+    layout: &layout::Layout,
+    trace: bool,
+) -> Result<(), String> {
+    let update_dir = PathBuf::from(layout.state_dir).join("update");
+    let is_real = fs::symlink_metadata(&update_dir)
+        .map(|metadata| !metadata.file_type().is_symlink() && metadata.is_dir())
+        .unwrap_or(false);
+    run_all(
+        &commands::updater_cleanup_commands(
+            layout,
+            is_real,
+            service_exists(layout.updater_service),
+        ),
+        trace,
+    )
+}
+
 /// ACL を付ける前に、その場所が本物のフォルダ（ジャンクションやリンクでない）であることを見る。
 /// リンクだと、行き先の別の置き場に権限を付けてしまう。
 fn ensure_real_directory(path: &Path) -> Result<(), String> {
@@ -1032,7 +1150,7 @@ fn ensure_real_directory(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// 一時の書きを足す前に設定を読めるか試す（本人なら読める。別の管理者なら読めないので None）。
+/// 一時の書きを足す前に設定を読めるか試す（読めなければ None。前の版の形では、本人でない管理者は読めない）。
 /// 段の判定の手がかりだけに使い、読めなくても止めない。
 fn read_settings_unprivileged(path: &Path) -> Option<serde_json::Value> {
     serde_json::from_slice(&fs::read(path).ok()?).ok()
@@ -1043,11 +1161,39 @@ fn read_settings(path: &Path) -> Result<serde_json::Value, String> {
         .map_err(|error| format!("設定を読めない: {error}"))
 }
 
+/// 新しいファイルを、最初から Administrators を持ち主にして作り、中身を書く。作った利用者が持ち主だと、
+/// 権限の項目が無くても、普段の権限でそのファイルの権限を書き換えて読める（issue #620。CI run 52132192735 で実測）。
+fn write_admin_owned(path: &Path, contents: &[u8]) -> Result<(), String> {
+    match fs::remove_file(path) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+            return Err(format!("前の書きかけを消せない: {error}"));
+        }
+        _ => {}
+    }
+    if cfg!(windows) {
+        run(&commands::create_admin_owned_file_command(path), false)?;
+    } else {
+        fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(path)
+            .map_err(|error| format!("ファイルを作れない: {error}"))?;
+    }
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .truncate(true)
+        .open(path)
+        .map_err(|error| format!("作ったファイルを開けない: {error}"))?;
+    file.write_all(contents)
+        .and_then(|()| file.sync_all())
+        .map_err(|error| format!("ファイルに書けない: {error}"))
+}
+
 fn write_settings(path: &Path, settings: &serde_json::Value) -> Result<(), String> {
     let temporary = path.with_extension("json.writing");
-    fs::write(
+    write_admin_owned(
         &temporary,
-        serde_json::to_vec_pretty(settings).map_err(|error| error.to_string())?,
+        &serde_json::to_vec_pretty(settings).map_err(|error| error.to_string())?,
     )
     .map_err(|error| format!("設定を書けない: {error}"))?;
     fs::rename(&temporary, path).map_err(|error| format!("設定を置けない: {error}"))
@@ -1060,7 +1206,7 @@ const OWNER_STAGING_PREFIX: &str = ".owner-staging-";
 const INITDB_STAGING_PREFIX: &str = ".initdb-staging-";
 
 /// 設定の置き場の下に、管理者と SYSTEM だけが開ける新しいフォルダを作って返す。前の回の同じ頭の置き場は先に消す。
-/// 設定の置き場はサーバのアカウントと本人が受け継ぐので、秘密をそこに直に作ると読まれる。新しいフォルダを
+/// 設定の置き場はサーバのアカウントが受け継ぐので、秘密をそこに直に作ると読まれる。新しいフォルダを
 /// 作って継承を切り、空であることを確かめてから使う（中のファイルは作られたときから絞った形を受け継ぐ。
 /// design D4。deep.md Q11・review R48・R76）。
 fn admin_only_staging_dir(
@@ -1069,23 +1215,17 @@ fn admin_only_staging_dir(
     label: &str,
     trace: bool,
 ) -> Result<PathBuf, String> {
-    if let Ok(entries) = fs::read_dir(settings_dir) {
-        for entry in entries.flatten() {
-            if entry.file_name().to_string_lossy().starts_with(prefix) {
-                discard_directory(&entry.path());
-            }
-        }
-    }
+    discard_staging_dirs(settings_dir, prefix);
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_nanos());
     let directory = settings_dir.join(format!("{prefix}{}-{stamp}", std::process::id()));
-    fs::create_dir(&directory).map_err(|error| format!("{label}の置き場を作れない: {error}"))?;
+    run(
+        &commands::create_admin_only_directory_command(&directory),
+        trace,
+    )
+    .map_err(|error| format!("{label}の置き場を作れない: {error}"))?;
     let prepared = (|| {
-        run(
-            &commands::admin_only_directory_acl_command(&directory),
-            trace,
-        )?;
         ensure_real_directory(&directory)?;
         let empty = fs::read_dir(&directory)
             .map_err(|error| format!("{label}の置き場を読めない: {error}"))?
@@ -1119,16 +1259,10 @@ fn stage_owner_settings(
         trace,
     )?;
     let staged = directory.join("owner.json");
-    let written = (|| {
-        let mut file = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&staged)
-            .map_err(|error| format!("所有者の設定を作れない: {error}"))?;
-        file.write_all(&serde_json::to_vec_pretty(settings).map_err(|error| error.to_string())?)
-            .and_then(|()| file.sync_all())
-            .map_err(|error| format!("所有者の設定を書けない: {error}"))
-    })();
+    let written = serde_json::to_vec_pretty(settings)
+        .map_err(|error| error.to_string())
+        .and_then(|contents| write_admin_owned(&staged, &contents))
+        .map_err(|error| format!("所有者の設定を書けない: {error}"));
     if let Err(error) = written {
         discard_directory(&directory);
         return Err(error);
@@ -1140,12 +1274,23 @@ fn stage_owner_settings(
 fn place_owner_settings(staged: &Path, target: &Path, trace: bool) -> Result<(), String> {
     fs::rename(staged, target).map_err(|error| format!("所有者の設定を置けない: {error}"))?;
     run(&commands::owner_settings_acl_command(target), trace)?;
-    run(&commands::owner_settings_owner_command(target), trace)?;
+    run(&commands::administrators_owner_command(target), trace)?;
     if let Some(directory) = staged.parent() {
         fs::remove_dir(directory)
             .map_err(|error| format!("所有者の設定の書きかけの置き場を消せない: {error}"))?;
     }
     Ok(())
+}
+
+/// 前の回が途中で止まって残した、同じ頭の書きかけの置き場を消す。
+fn discard_staging_dirs(settings_dir: &Path, prefix: &str) {
+    if let Ok(entries) = fs::read_dir(settings_dir) {
+        for entry in entries.flatten() {
+            if entry.file_name().to_string_lossy().starts_with(prefix) {
+                discard_directory(&entry.path());
+            }
+        }
+    }
 }
 
 /// 作ったフォルダを消す。リンクに替わっていれば、行き先でなくリンクだけを消す（失敗しても止めない）。
@@ -1293,24 +1438,38 @@ fn run_psql(
     layout: &layout::Layout,
     generated: &secrets::InstallSecrets,
     backup_password: &str,
+    status_password: &str,
     port: u16,
     trace: bool,
 ) -> Result<(), String> {
     // DB の管理者の合言葉は、入るときの値（initdb の値）と別の新しい乱数に置き直し、どこにも控えない。
     // initdb の値が漏れても、役割を作った後は使えない（以後の管理は repair の一時の sspi で行う。review R76）
     let admin_after = secrets::new_admin_password();
-    for (database, script) in [
-        ("postgres", commands::create_database_sql().as_bytes()),
+    let admin_before = &generated.admin_password;
+    for (database, admin_password, script) in [
+        (
+            "postgres",
+            admin_before,
+            commands::create_database_sql().as_bytes(),
+        ),
         // 写しを取る役割。管理者の合言葉を置き直す前に流す（ST30 D25（仮））
-        ("postgres", backup_setup::role_sql().as_bytes()),
+        (
+            "postgres",
+            admin_before,
+            backup_setup::role_sql().as_bytes(),
+        ),
         (
             "ashiato",
+            admin_before,
             include_bytes!("../../../tools/db-roles.sql").as_slice(),
         ),
+        // サーバの役割の権限にも触れるので、上の後に流す。管理者の合言葉は、もう置き直した値
+        ("ashiato", &admin_after, status_role::role_sql().as_bytes()),
     ] {
         let command = commands::psql_command(layout, "127.0.0.1", port, database);
         let mut child = backup_setup::with_role_password_env(&command, backup_password)
-            .env("PGPASSWORD", &generated.admin_password)
+            .env("PGPASSWORD", admin_password)
+            .env(status_role::PASSWORD_ENV, status_password)
             .env("ADMIN_PW", &admin_after)
             .env("OWNER_PW", &generated.owner_password)
             .env("APP_PW", &generated.app_password)
@@ -1790,10 +1949,8 @@ fn update_install_attempt(
         .join(&run_id);
     fs::create_dir_all(&backup).map_err(|error| format!("移行の退避を作れない: {error}"))?;
     fs::create_dir_all(&update_root).map_err(|error| format!("更新の置き場を作れない: {error}"))?;
-    run(
-        &commands::update_directory_acl_command(layout, service_exists(layout.updater_service)),
-        trace,
-    )?;
+    run(&commands::update_directory_acl_command(layout), trace)?;
+    remove_updater_from_update_directory(layout, trace)?;
     write_update_stage(
         layout,
         &run_id,
@@ -2662,6 +2819,109 @@ fn append_outcome(
     }
 }
 
+fn install_guard_markers(
+    layout: &layout::Layout,
+    profile: &str,
+) -> install_guard::InstalledMarkers {
+    install_guard::InstalledMarkers {
+        server_settings: present(&commands::settings_path(layout)),
+        owner_settings: present(&commands::owner_settings_path(layout)),
+        pg_version: present(&PathBuf::from(layout.db_dir).join("PG_VERSION")),
+        server_executable: present(&commands::server_executable(layout)),
+        collector_directory: PathBuf::from(profile)
+            .join("AppData")
+            .join("Local")
+            .join("ashiato")
+            .join("collector")
+            .is_dir(),
+    }
+}
+
+fn executable_sha256(path: &Path) -> Result<String, String> {
+    let bytes =
+        fs::read(path).map_err(|error| format!("{} を読めない: {error}", path.display()))?;
+    Ok(format!("{:x}", Sha256::digest(bytes)))
+}
+
+fn verify_install_label(
+    layout: &layout::Layout,
+    profile: &str,
+    downloads: &str,
+    command: &str,
+) -> Result<Option<PathBuf>, String> {
+    let version = env!("ASHIATO_VERSION");
+    if !install_guard::should_check(command, version, install_guard_markers(layout, profile)) {
+        // 正式版の系統が何も入っていない PC（初めてのインストール）は確かめずに進む（D5）。それでも横かダウンロードに
+        // 通る署名ファイルがあれば、入れ終えた後にプログラムの置き場へ並べる。置かないと、後でプログラムの置き場の
+        // ashiato-setup.exe から走らせた入れ直し・repair が「署名ファイルが無い」で断られる（review/code.md R40）。
+        // 無い・通らないときは今までどおり何も置かずに進む（初めての PC では断らない）
+        if install_guard::places_label_on_fresh_install(command, version) {
+            return Ok(find_verified_label(downloads, version).ok());
+        }
+        return Ok(None);
+    }
+    find_verified_label(downloads, version).map(Some)
+}
+
+/// インストーラと同じフォルダ → 呼んだ人のダウンロードの順に自分の番号の署名ファイルを探し、
+/// 3 つの実行ファイルの SHA-256 と組み込みの鍵で確かめる（D5）。断るときは D5 の形の文言を返す。
+fn find_verified_label(downloads: &str, version: &str) -> Result<PathBuf, String> {
+    let source = std::env::current_exe()
+        .map_err(|error| format!("インストーラの場所を読めない: {error}"))?
+        .parent()
+        .map(Path::to_path_buf)
+        .ok_or("インストーラの置き場を読めない")?;
+    let candidates = install_guard::signature_candidates(&source, Path::new(downloads), version);
+    let signature = candidates
+        .iter()
+        .find(|path| path.is_file())
+        .cloned()
+        .ok_or_else(|| {
+            install_guard::refusal_message(
+                version,
+                &format!(
+                    "署名ファイルが無い（{}）。配布元から zip と一緒に {} を落としてください",
+                    install_guard::signature_name(version),
+                    install_guard::signature_name(version),
+                ),
+            )
+        })?;
+    let signature_bytes = fs::read(&signature).map_err(|error| {
+        install_guard::refusal_message(version, &format!("署名ファイルを読めない: {error}"))
+    })?;
+    for name in [
+        "ashiato-setup.exe",
+        "ashiato-server.exe",
+        "ashiato-updater.exe",
+    ] {
+        // 読めないときも D5 の形（版・定型文・理由）で断る（review/code.md R25）
+        let digest = executable_sha256(&source.join(name))
+            .map_err(|error| install_guard::refusal_message(version, &error))?;
+        if let Err(error) =
+            label_keys::verify_label_signature(&signature_bytes, version, name, &digest)
+        {
+            return Err(install_guard::refusal_message(
+                version,
+                &format!("合わない（{name}: {error}）"),
+            ));
+        }
+    }
+    Ok(signature)
+}
+
+fn install_label_after_success(
+    signature: Option<&Path>,
+    layout: &layout::Layout,
+) -> Result<(), String> {
+    let Some(signature) = signature else {
+        return Ok(());
+    };
+    let target = PathBuf::from(layout.program_dir)
+        .join(install_guard::signature_name(env!("ASHIATO_VERSION")));
+    copy_atomically(signature, &target)
+        .map_err(|error| format!("署名ファイルをプログラムの置き場へ置けない: {error}"))
+}
+
 /// インストールの段（D10・D29（仮））。各段は「既にあるか」を見て、あれば触らない。
 fn install(
     layout: &layout::Layout,
@@ -2670,7 +2930,9 @@ fn install(
     downloads: &str,
     trace: bool,
     setup_updater: bool,
+    command: &str,
 ) -> Result<(), String> {
+    let signature = verify_install_label(layout, profile, downloads, command)?;
     ensure_ports_available(layout)?;
     let state_root = PathBuf::from(layout.state_dir);
     if update_stage_path(layout).exists() {
@@ -2701,7 +2963,13 @@ fn install(
     if !fresh && present(&commands::server_executable(layout)) {
         let installed = installed_version(layout)?;
         match update_plan::version_action(&installed, env!("ASHIATO_VERSION")) {
-            VersionAction::Update => return update_install(layout, &installed, identity, trace),
+            VersionAction::Update => {
+                let result = update_install(layout, &installed, identity, trace);
+                if result.is_ok() {
+                    install_label_after_success(signature.as_deref(), layout)?;
+                }
+                return result;
+            }
             VersionAction::LeaveAlone => {
                 return Err(commands::program_version_mismatch_message(&installed));
             }
@@ -2796,10 +3064,8 @@ fn install(
             run_all(&commands::acl_commands(layout, &identity.owner), trace)?;
         }
         // サービスを登録した後に付ける（未登録のサービス SID は icacls が名前解決できない）
-        run(
-            &commands::update_directory_acl_command(layout, service_exists(layout.updater_service)),
-            trace,
-        )?;
+        run(&commands::update_directory_acl_command(layout), trace)?;
+        remove_updater_from_update_directory(layout, trace)?;
     }
     // その後で、書く段の間の一時の書きを足す（ACL を絞った後に足すので消えない。D21）
     let temporary = TemporaryWrite::grant(layout, &identity.invoking, trace)?;
@@ -2820,8 +3086,9 @@ fn install(
     )
     .to_owned();
 
-    // 前の版が設定の置き場に直に残した一時の合言葉のファイルを消す（中身は使わない）。
-    // 今の版の置き場（`.initdb-staging-*`）は `PwFile::write` が作る前に消す
+    // 前の回が残した一時の合言葉を消す（中身は使わない）。`initdb` をやり直さない走行でも、
+    // 途中で止まって残った置き場（利用者が読める）を片付ける
+    discard_staging_dirs(&settings_dir, INITDB_STAGING_PREFIX);
     db::remove_pwfile(&settings_dir.join(".initdb.pwfile"))
         .map_err(|error| format!("DB の一時の合言葉を消せない: {error}"))?;
 
@@ -2945,6 +3212,8 @@ fn install(
                 trace,
             )?;
         }
+        // 更新係の登録の後に消す（手で消した更新係を足し直した回も、項目が効く前に消える）
+        remove_updater_from_update_directory(layout, trace)?;
     }
 
     // バックアップの組の置き場。DB をいまあるまま使う回は、ここで変更の要約の設定と写しの役割を
@@ -2966,7 +3235,15 @@ fn install(
     // (7) 役割
     if init_database {
         let backup_password = save_backup_password(&settings_path)?;
-        run_psql(layout, &generated, &backup_password, layout.db_port, trace)?;
+        let status_password = save_status_password(layout, &owner, trace)?;
+        run_psql(
+            layout,
+            &generated,
+            &backup_password,
+            &status_password,
+            layout.db_port,
+            trace,
+        )?;
         fs::write(&roles_marker, b"ok")
             .map_err(|error| format!("役割の完了記録を書けない: {error}"))?;
         db::remove_pwfile(&initdb_marker)
@@ -3002,18 +3279,21 @@ fn install(
     // (11) 画面の合言葉（照らすための値が無ければ）。サーバは照らすための値が無いと起動しないので、
     // (10) より前に決める
     let settings = read_settings(&settings_path)?;
+    // 打たれるのを待つ間は、一時の書きを残さない（窓を閉じられると外す段が走らず、上がった利用者の書きが残る。#620）
+    temporary.finish(trace)?;
     if settings["WEB_PASSWORD_VERIFIER"]
         .as_str()
         .unwrap_or_default()
         .is_empty()
     {
         let verifier = read_web_passwords(&generated.api_token, &generated.web_session_key)?;
-        write_settings(
-            &settings_path,
-            &secrets::replace_web_password_verifier(&settings, &verifier),
-        )?;
+        with_temporary_write(layout, &identity.invoking, trace, || {
+            write_settings(
+                &settings_path,
+                &secrets::replace_web_password_verifier(&settings, &verifier),
+            )
+        })?;
     }
-    temporary.finish(trace)?;
 
     // (10) サーバの開始（起こし直し）
     run(
@@ -3062,6 +3342,7 @@ fn install(
     {
         let _ = ensure_running(layout.updater_service, trace);
     }
+    install_label_after_success(signature.as_deref(), layout)?;
     Ok(())
 }
 
@@ -3168,6 +3449,9 @@ fn uninstall(layout: &layout::Layout, trace: bool) -> Result<(), String> {
         .as_ref()
         .and_then(|value| backup_dir::uninstall_notice(layout, value))
     {
+        terminal_line(&notice, false);
+    }
+    if let Some(notice) = settings.as_ref().and_then(offsite::uninstall_notice) {
         terminal_line(&notice, false);
     }
     Ok(())
@@ -3557,21 +3841,26 @@ fn select_backup_dir(
 
 fn password(layout: &layout::Layout, trace: bool) -> Result<(), String> {
     let settings_path = commands::settings_path(layout);
-    let temporary = TemporaryWrite::grant(layout, &current_user_sid()?, trace)?;
-    let settings = read_settings(&settings_path)?;
+    let invoking = current_user_sid()?;
+    let settings =
+        with_temporary_write(layout, &invoking, trace, || read_settings(&settings_path))?;
+    // 打たれるのを待つ間は、一時の書きを残さない（窓を閉じられると外す段が走らない。#620）
     let verifier = read_web_passwords(
         settings["API_TOKEN"].as_str().unwrap_or_default(),
         settings["WEB_SESSION_KEY"].as_str().unwrap_or_default(),
     )?;
-    run(
-        &commands::stop_service_and_wait_command(layout.server_service),
-        trace,
-    )?;
-    write_settings(
-        &settings_path,
-        &secrets::replace_web_password_verifier(&settings, &verifier),
-    )?;
-    temporary.finish(trace)?;
+    with_temporary_write(layout, &invoking, trace, || {
+        run(
+            &commands::stop_service_and_wait_command(layout.server_service),
+            trace,
+        )?;
+        // 待つ間にサーバが書き直していれば、その値を残す
+        let settings = read_settings(&settings_path)?;
+        write_settings(
+            &settings_path,
+            &secrets::replace_web_password_verifier(&settings, &verifier),
+        )
+    })?;
     ensure_running(layout.server_service, trace)?;
     if !wait_for_port(layout.server_port, Duration::from_secs(180)) {
         return Err("決め直した後にサーバが起きない".into());
@@ -3591,7 +3880,7 @@ fn repair(
     let state_root = PathBuf::from(layout.state_dir);
     let settings = commands::settings_path(layout);
     let owner_settings = commands::owner_settings_path(layout);
-    if !state::repair_allowed(
+    let allowed = state::repair_allowed(
         present(&Path::new(layout.db_dir).join("PG_VERSION")),
         present(&settings) && present(&owner_settings),
         present(
@@ -3599,11 +3888,42 @@ fn repair(
                 .join("settings")
                 .join(".installer-roles-complete"),
         ),
-    ) {
+    );
+    repair_in_order(
+        allowed,
+        || verify_install_label(layout, profile, downloads, "repair").map(|_| ()),
+        || repair_rewrite(layout, profile, downloads, trace),
+    )
+}
+
+/// repair の入口の順（review/code.md R23。design D26（仮））。要るかを見て、署名ファイルを確かめ、
+/// 通ったときだけサービスを止めて秘密を作り直す（`rewrite`）。repair は最後に install を呼び実行ファイルを
+/// 置き換えうるので、確かめは何かを書き換える前に置く。
+fn repair_in_order(
+    allowed: bool,
+    verify: impl FnOnce() -> Result<(), String>,
+    rewrite: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    if !allowed {
         return Err(
             "repair は要りません。インストールを走らせ直すか password を使ってください。".into(),
         );
     }
+    verify()?;
+    rewrite()
+}
+
+/// repair の書き換えの段（サービスの停止・秘密の作り直し・役割の作り直し・install）。
+/// `repair_in_order` が確かめの後にだけ呼ぶ。
+fn repair_rewrite(
+    layout: &layout::Layout,
+    profile: &str,
+    downloads: &str,
+    trace: bool,
+) -> Result<(), String> {
+    let state_root = PathBuf::from(layout.state_dir);
+    let settings = commands::settings_path(layout);
+    let owner_settings = commands::owner_settings_path(layout);
     // PostgreSQL は SSPI の利用者名を ANSI のコード頁のバイト列で受け取る（D9）。表せない名前なら、
     // サービスを止める・一時の書きを足す前に止まる（review/code.md R2）
     let ident_bytes = temporary_ident_bytes()?;
@@ -3628,9 +3948,9 @@ fn repair(
     let new_settings = backup_setup::with_role_password(&new_settings).unwrap_or(new_settings);
     let backup_password =
         backup_setup::role_password(&new_settings).ok_or("写しを取る役割の合言葉を作れない")?;
-    fs::write(
+    write_admin_owned(
         &repair_settings,
-        serde_json::to_vec_pretty(&new_settings).map_err(|error| error.to_string())?,
+        &serde_json::to_vec_pretty(&new_settings).map_err(|error| error.to_string())?,
     )
     .map_err(|error| format!("repair の設定を書けない: {error}"))?;
     let repair_owner_settings = stage_owner_settings(
@@ -3638,13 +3958,15 @@ fn repair(
         &generated.owner_settings_json(layout),
         trace,
     )?;
-    let rules = TemporaryRules::write(layout, &ident_bytes)?;
+    let rules = TemporaryRules::write(layout, &invoking, &ident_bytes, trace)?;
     // ここから先で落ちても、一時の DB（上がった利用者を信じる接続規則で動く）を残さない（review R52）
     let temporary_postmaster = rules.start(layout, trace)?;
+    let status_password = save_status_password(layout, &owner, trace)?;
     run_psql(
         layout,
         &generated,
         backup_password,
+        &status_password,
         temporary_postmaster.port,
         trace,
     )?;
@@ -3686,10 +4008,288 @@ fn repair(
         downloads,
         trace,
         false,
+        "repair",
     )?;
     terminal_line(state::repair_completion_message(), false);
     terminal_line(backup_dir::REPAIR_NOTICE, false);
+    terminal_line(offsite::repair_notice(), false);
     Ok(())
+}
+
+fn offsite_state_path(layout: &layout::Layout) -> PathBuf {
+    PathBuf::from(format!(r"{}\offsite\state.json", layout.state_dir))
+}
+
+fn restart_server(layout: &layout::Layout, trace: bool) -> Result<(), String> {
+    run(
+        &commands::stop_service_and_wait_command(layout.server_service),
+        trace,
+    )?;
+    run(
+        &commands::start_service_command(layout.server_service),
+        trace,
+    )
+}
+
+fn read_offsite_key(enter: bool) -> Result<ashiato_setup::OffsiteKey, String> {
+    if !std::io::stdin().is_terminal() && test_hook!("KEY").is_none() {
+        return Err("対話できる端末で実行してください".into());
+    }
+    let value = test_hook!("KEY")
+        .unwrap_or_else(|| rpassword::prompt_password("紙の鍵: ").unwrap_or_default());
+    let key = ashiato_setup::OffsiteKey::parse(&value)
+        .map_err(|_| "鍵の形が正しくありません".to_owned())?;
+    if enter {
+        terminal_line(&format!("鍵の指紋: {}", key.fingerprint()), false);
+    }
+    Ok(key)
+}
+
+fn wait_for_key_handoff(
+    layout: &layout::Layout,
+    key: &ashiato_setup::OffsiteKey,
+) -> Result<(), String> {
+    let fingerprint = PathBuf::from(format!(r"{}\offsite\key.json", layout.state_dir));
+    for _ in 0..180 {
+        if !offsite::handoff_path(layout).exists()
+            && fs::read_to_string(&fingerprint).is_ok_and(|text| text.contains(&key.fingerprint()))
+        {
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_secs(1));
+    }
+    // Do not leave the plaintext handoff behind when the server cannot
+    // import it (including an unavailable credential store).
+    let _ = fs::remove_file(offsite::handoff_path(layout));
+    Err("サーバが鍵の引き継ぎを完了しませんでした".into())
+}
+
+fn offsite_key_command(layout: &layout::Layout, refs: &[&str], trace: bool) -> Result<(), String> {
+    let action = refs.get(1).copied().unwrap_or_default();
+    if !matches!(action, "new" | "enter") {
+        return Err("offsite-key は new または enter を指定してください".into());
+    }
+    let replace = refs
+        .iter()
+        .position(|value| *value == "--replace")
+        .and_then(|index| refs.get(index + 1))
+        .copied();
+    // 鍵を替える（--replace）ときは、拠点内の暗号化した組が残っていても断らない。前の鍵の組は前の紙の鍵で解け、
+    // サーバは印の時刻で数えて 30 日の保持で消す（spec distribution・design D25（仮）。review R82）
+    if let Some(destination) = replace {
+        offsite::validate_destination(destination)?;
+    }
+    let fingerprint = PathBuf::from(format!(r"{}\offsite\key.json", layout.state_dir));
+    // enter は鍵があっても断らない（入れ直し・repair の後・鍵を失った回の口。review R76）。合うかは打ち込んだ後に見る
+    if action == "new" && !offsite::new_key_allowed(fingerprint.exists(), replace.is_some()) {
+        return Err(
+            "鍵は既にあります。替えるときは offsite-key new --replace <場所> を使ってください"
+                .into(),
+        );
+    }
+    if action == "new"
+        && !offsite::key_creation_allowed(
+            std::io::stdin().is_terminal(),
+            test_hook!("KEY").is_some(),
+        )
+    {
+        return Err("対話できる端末で実行してください".into());
+    }
+    let replacement_settings = if let Some(destination) = replace {
+        let path = commands::settings_path(layout);
+        let settings = read_settings(&path)?;
+        let previous = settings[offsite::OFFSITE_URL].as_str().map(str::to_owned);
+        let password = settings[offsite::OFFSITE_PASSWORD]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        if previous.is_none() || password.is_empty() {
+            return Err("--replace の前に offsite-dest で保管先を設定してください".into());
+        }
+        Some((path, settings, previous, destination.to_owned(), password))
+    } else {
+        None
+    };
+    let expected = if action == "enter" {
+        let entered = read_offsite_key(true)?;
+        let settings = read_settings(&commands::settings_path(layout))?;
+        let chosen = settings
+            .get(backup_dir::CHOSEN_DIR_KEY)
+            .and_then(serde_json::Value::as_str)
+            .map(|folder| backup_dir::chosen_sets_dir(layout, folder));
+        // 断るなら、引き継ぎを置かずにここで終える（review R104）
+        let notice = offsite::enter_decision(
+            &fingerprint,
+            Path::new(layout.backup_sets_dir),
+            chosen.as_deref().map(Path::new),
+            &entered,
+        )?;
+        for line in notice.lines() {
+            terminal_line(line, true);
+        }
+        entered
+    } else {
+        offsite::new_key(test_hook!("KEY").as_deref())
+    };
+    if action == "new" {
+        terminal_line(
+            &format!("鍵: {}", offsite::format_key_for_paper(&expected)),
+            false,
+        );
+        terminal_line(offsite::PAPER_NOTICE, false);
+        let mut matched = false;
+        for attempt in 1..=3 {
+            let entered = read_offsite_key(false)?;
+            if offsite::confirm_key(&expected, entered.as_str()) {
+                matched = true;
+                break;
+            }
+            if attempt < 3 {
+                terminal_line("鍵が一致しません。もう一度打ち直してください。", true);
+            }
+        }
+        if !matched {
+            return Err("鍵の打ち直しが 3 回一致しませんでした。鍵を渡しません".into());
+        }
+    }
+    let handoff = offsite::handoff_path(layout);
+    // 前の版の形では、上がった管理者でも引き継ぎを作れなかった（CI run 50259996761）。書く前に今の形へ替える（D21）
+    let temporary = TemporaryWrite::grant(layout, &current_user_sid()?, trace)?;
+    if let Some(parent) = handoff.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let staged_handoff = handoff.with_extension("handoff.tmp");
+    let _ = fs::remove_file(&staged_handoff);
+    write_admin_owned(&staged_handoff, b"").map_err(|e| format!("鍵の引き継ぎを作れない: {e}"))?;
+    run(
+        &offsite::handoff_acl_command(layout, &staged_handoff),
+        trace,
+    )?;
+    fs::write(&staged_handoff, expected.as_str())
+        .map_err(|e| format!("鍵の引き継ぎを書けない: {e}"))?;
+    offsite::place_handoff(&staged_handoff, &handoff, || {
+        if let Some((path, settings, _, destination, password)) = replacement_settings.as_ref() {
+            write_settings(
+                path,
+                &offsite::update_destination(settings, Some((destination, password))),
+            )?;
+        }
+        Ok(())
+    })?;
+    if let Err(error) = temporary.finish(trace) {
+        let _ = fs::remove_file(&handoff);
+        return Err(error);
+    }
+    if let Err(error) = restart_server(layout, trace) {
+        // サービスを起こし直せなければ、サーバは引き継ぎを読まない。平文の鍵を残さない（review R85）
+        let _ = fs::remove_file(&handoff);
+        return Err(error);
+    }
+    wait_for_key_handoff(layout, &expected)?;
+    terminal_line(&format!("鍵の指紋: {}", expected.fingerprint()), false);
+    if let Some((_, _, previous, destination, _)) = replacement_settings {
+        let previous_notice = previous
+            .map(|url| format!("\n前の保管庫の場所: {url}"))
+            .unwrap_or_default();
+        terminal_line(&format!("新しい保管先: {destination}{previous_notice}\n前の保管庫は消していません。前の紙は 30 日残してください。"), false);
+    }
+    Ok(())
+}
+
+fn offsite_dest_command(layout: &layout::Layout, value: &str, trace: bool) -> Result<(), String> {
+    let path = commands::settings_path(layout);
+    let settings = read_settings(&path)?;
+    let destination = if value == "off" {
+        None
+    } else {
+        let url = offsite::validate_destination(value)?;
+        let password =
+            rpassword::prompt_password("rest-server のパスワード: ").map_err(|e| e.to_string())?;
+        Some((url, password))
+    };
+    let updated = offsite::update_destination(
+        &settings,
+        destination
+            .as_ref()
+            .map(|(url, password)| (url.as_str(), password.as_str())),
+    );
+    let temporary = TemporaryWrite::grant(layout, &current_user_sid()?, trace)?;
+    write_settings(&path, &updated)?;
+    temporary.finish(trace)?;
+    restart_server(layout, trace)?;
+    if let Some((url, _)) = destination {
+        if let Some((_, old_url)) = offsite::repo_state(&offsite_state_path(layout))? {
+            if let Some(warning) = offsite::destination_warning(Some((&old_url, "present")), &url) {
+                terminal_line(&warning, false);
+            }
+        }
+        terminal_line(
+            &format!(
+                "紙に書く rest-server の URL: {url}\nrest-server を起こす手順: docs/install.md"
+            ),
+            false,
+        );
+    } else {
+        let kept = offsite::repo_state(&offsite_state_path(layout))?.map(|(_, url)| url);
+        if let Some(notice) = offsite::dest_off_notice(kept.as_deref(), &settings) {
+            terminal_line(&notice, false);
+        }
+    }
+    Ok(())
+}
+
+fn backup_encrypt_command(
+    layout: &layout::Layout,
+    enabled: bool,
+    trace: bool,
+) -> Result<(), String> {
+    let key = PathBuf::from(format!(r"{}\offsite\key.json", layout.state_dir));
+    if !offsite::encryption_allowed(key.exists(), enabled) {
+        return Err("鍵がありません。先に offsite-key new を実行してください".into());
+    }
+    let path = commands::settings_path(layout);
+    let settings = read_settings(&path)?;
+    let temporary = TemporaryWrite::grant(layout, &current_user_sid()?, trace)?;
+    write_settings(&path, &offsite::set_encryption(&settings, enabled))?;
+    temporary.finish(trace)?;
+    restart_server(layout, trace)?;
+    terminal_line(
+        if enabled {
+            "次に取る組から暗号化する。前に取った組は暗号化されないまま残ります。"
+        } else {
+            "次に取る組から暗号化しない。暗号化した組を戻すには鍵が要ります。"
+        },
+        false,
+    );
+    if enabled {
+        terminal_line(
+            &format!("暗号化していない組の置き場: {}", layout.backup_sets_dir),
+            false,
+        );
+    }
+    Ok(())
+}
+
+fn offsite_repo_new_command(layout: &layout::Layout, trace: bool) -> Result<(), String> {
+    let path = offsite_state_path(layout);
+    let Some((_, url)) = offsite::repo_state(&path)? else {
+        terminal_line("控えた保管庫は無い", false);
+        return Ok(());
+    };
+    let request = offsite::repo_new_path(layout);
+    let temporary = TemporaryWrite::grant(layout, &current_user_sid()?, trace)?;
+    fs::write(&request, b"new\n").map_err(|e| format!("保管庫の引き継ぎを書けない: {e}"))?;
+    run(&offsite::handoff_acl_command(layout, &request), trace)?;
+    temporary.finish(trace)?;
+    restart_server(layout, trace)?;
+    for _ in 0..180 {
+        if !request.exists() && offsite::repo_state(&path)?.is_none() {
+            terminal_line(&offsite::repo_new_notice(&url), false);
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_secs(1));
+    }
+    Err("サーバが保管庫の引き継ぎを完了しませんでした".into())
 }
 
 fn main() {
@@ -3715,6 +4315,33 @@ fn main() {
     }
     if result.is_err() {
         std::process::exit(1);
+    }
+}
+
+/// 管理者として起こし直す式をサブコマンドごとに組む（純粋。review/code.md R10: last-received の昇格を試験で見る）。
+fn elevation_script_for(
+    command: &str,
+    executable: &str,
+    invoking: &str,
+    profile: &str,
+    downloads: &str,
+    refs: &[&str],
+) -> String {
+    match command {
+        "install" => commands::elevation_command(executable, invoking, profile, downloads),
+        "password" => commands::password_elevation_command(executable),
+        "repair" => commands::repair_elevation_command(executable, profile, downloads),
+        "update-check" => commands::update_check_elevation_command(
+            executable,
+            refs.get(1).is_some_and(|arg| *arg == "on"),
+        ),
+        "rollback" => commands::elevation_script(executable, &["rollback", "--elevated"]),
+        "backup-dir" => commands::backup_dir_elevation_command(
+            executable,
+            refs.get(1).copied().unwrap_or_default(),
+        ),
+        "last-received" => commands::elevation_script(executable, &["last-received", "--elevated"]),
+        _ => commands::uninstall_elevation_command(executable),
     }
 }
 
@@ -3751,21 +4378,56 @@ fn run_command(command: &str, refs: &[&str]) -> Result<(), String> {
     }
     if commands::elevation_count(is_elevated()) == 1 {
         let script = match command {
-            "install" => commands::elevation_command(&executable, &invoking, &profile, &downloads),
-            "password" => commands::password_elevation_command(&executable),
-            "repair" => commands::repair_elevation_command(&executable, &profile, &downloads),
-            "update-check" => commands::update_check_elevation_command(
-                &executable,
-                refs.get(1).is_some_and(|arg| *arg == "on"),
-            ),
-            "rollback" => commands::elevation_script(&executable, &["rollback", "--elevated"]),
-            "backup-dir" => commands::backup_dir_elevation_command(
-                &executable,
-                refs.get(1).copied().unwrap_or_default(),
-            ),
-            _ => commands::uninstall_elevation_command(&executable),
+            "offsite-key" | "offsite-dest" | "offsite-repo" | "backup-encrypt" => {
+                let mut elevated_args = refs.to_vec();
+                elevated_args.push("--elevated");
+                commands::elevation_script(&executable, &elevated_args)
+            }
+            "backup-decrypt" => {
+                let mut owned_args = refs.iter().map(ToString::to_string).collect::<Vec<_>>();
+                for index in [1, 2] {
+                    if let Some(path) = owned_args.get_mut(index) {
+                        let absolute = std::path::absolute(&*path)
+                            .map_err(|error| format!("backup-decrypt の場所を読めない: {error}"))?;
+                        *path = absolute.display().to_string();
+                    }
+                }
+                let mut elevated_args = owned_args.iter().map(String::as_str).collect::<Vec<_>>();
+                elevated_args.push("--elevated");
+                commands::elevation_script(&executable, &elevated_args)
+            }
+            _ => elevation_script_for(command, &executable, &invoking, &profile, &downloads, refs),
         };
         return relaunch_elevated(&script);
+    }
+    if command == "last-received" {
+        let settings = read_settings(&commands::settings_path(&selected))?;
+        let owner = read_settings(&commands::owner_settings_path(&selected))?;
+        let generated = secrets::InstallSecrets::from_settings(
+            &settings,
+            &owner,
+            secrets::new_admin_password(),
+        )?;
+        let command = commands::last_received_command(&commands::server_executable(&selected));
+        let output = Command::new(&command.program)
+            .args(&command.args)
+            .env("DATABASE_OWNER_URL", generated.owner_url(&selected))
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|error| format!("{} を起こせない: {error}", command.program))?;
+        if !output.status.success() {
+            return Err(format!(
+                "{} が失敗した: {}",
+                command.line(),
+                output_tail(&output)
+            ));
+        }
+        std::io::stdout()
+            // サーバは Rust の子で、窓のコード頁に依らず UTF-8 で書く。窓のコード頁を先に見ると、`まだ` の行が
+            // cp932 として読めてしまい化ける（review/code.md R41）。UTF-8 を先に見る読みを使う
+            .write_all(console::decode_tail_output(&output.stdout).as_bytes())
+            .map_err(|error| format!("結果を表示できない: {error}"))?;
+        return Ok(());
     }
     match command {
         "repair" => repair(&selected, &profile, &downloads, trace),
@@ -3785,6 +4447,7 @@ fn run_command(command: &str, refs: &[&str]) -> Result<(), String> {
             &downloads,
             trace,
             true,
+            "install",
         ),
         "password" => password(&selected, trace),
         "uninstall" => uninstall(&selected, trace),
@@ -3794,6 +4457,22 @@ fn run_command(command: &str, refs: &[&str]) -> Result<(), String> {
             &invoking,
             trace,
         ),
+        "offsite-key" => offsite_key_command(&selected, refs, trace),
+        "offsite-dest" => {
+            offsite_dest_command(&selected, refs.get(1).copied().unwrap_or_default(), trace)
+        }
+        "backup-encrypt" => {
+            backup_encrypt_command(&selected, refs.get(1).copied() == Some("on"), trace)
+        }
+        "offsite-repo" => offsite_repo_new_command(&selected, trace),
+        "backup-decrypt" => {
+            let input = Path::new(refs.get(1).copied().unwrap_or_default());
+            let output = Path::new(refs.get(2).copied().unwrap_or_default());
+            terminal_line("紙の鍵を入力してください", false);
+            let entered =
+                rpassword::read_password().map_err(|_| "鍵を読み取れません".to_owned())?;
+            offsite::decrypt_backup_set(input, output, &entered)
+        }
         "update-check" => update_check(
             &selected,
             refs.get(1).is_some_and(|arg| *arg == "on"),
@@ -3805,6 +4484,59 @@ fn run_command(command: &str, refs: &[&str]) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+    // Scenario: 修復は、実行ファイルを置き換えうるので署名ファイルを確かめる
+    // 確かめが落ちたら、サービスの停止・秘密の作り直し（rewrite）を呼ばずに止まる（review/code.md R23。D26（仮））
+    #[test]
+    fn st64_guard_repair_stops_before_rewriting_when_signature_fails() {
+        let mut rewritten = false;
+        let result = super::repair_in_order(
+            true,
+            || {
+                Err(super::install_guard::refusal_message(
+                    "0.1.0",
+                    "署名ファイルが無い",
+                ))
+            },
+            || {
+                rewritten = true;
+                Ok(())
+            },
+        );
+        let error = result.expect_err("確かめが落ちたら repair は止まる");
+        assert!(
+            error.starts_with("正式版 0.1.0 は入りませんでした。"),
+            "{error}"
+        );
+        assert!(!rewritten, "確かめが落ちたのに秘密を作り直した");
+    }
+    #[test]
+    fn st64_guard_repair_rewrites_after_signature_passes() {
+        let order = std::cell::RefCell::new(Vec::new());
+        super::repair_in_order(
+            true,
+            || {
+                order.borrow_mut().push("verify");
+                Ok(())
+            },
+            || {
+                order.borrow_mut().push("rewrite");
+                Ok(())
+            },
+        )
+        .expect("確かめが通れば repair は進む");
+        assert_eq!(order.into_inner(), ["verify", "rewrite"]);
+    }
+    #[test]
+    fn st64_guard_repair_not_needed_checks_nothing() {
+        let result = super::repair_in_order(
+            false,
+            || panic!("要らない repair は確かめない"),
+            || panic!("要らない repair は書き換えない"),
+        );
+        assert!(result
+            .expect_err("要らない")
+            .starts_with("repair は要りません"));
+    }
     use super::{
         expand_downloads_shell_folder, postgres_url_role, reg_query_value, run_detached, Duration,
         Instant, SetupCommand,
@@ -4313,5 +5045,31 @@ mod tests {
             Some(r"%USERPROFILE%\Downloads")
         );
         assert_eq!(reg_query_value("nothing", "{374DE290}"), None);
+    }
+
+    #[test]
+    // Scenario: インストーラの last-received は昇格後にサーバの同じサブコマンドを組む
+    fn st64_setup_last_received_builds_server_command() {
+        use ashiato_setup::commands;
+        use std::path::Path;
+        let command = commands::last_received_command(Path::new(r"C:\ashiato\ashiato-server.exe"));
+        assert_eq!(command.args, vec!["last-received"]);
+        assert!(command.program.ends_with("ashiato-server.exe"));
+        // 昇格の命令: 自分を last-received --elevated で起こし直す（削除や他のサブコマンドに替わると落ちる。review/code.md R10）
+        let exe = r"C:\setup\ashiato-setup.exe";
+        let script = super::elevation_script_for(
+            "last-received",
+            exe,
+            "S-1-5-21-1",
+            r"C:\Users\u",
+            r"C:\Users\u\Downloads",
+            &["last-received"],
+        );
+        assert_eq!(
+            script,
+            commands::elevation_script(exe, &["last-received", "--elevated"])
+        );
+        assert!(script.contains("-Verb RunAs"), "{script}");
+        assert!(!script.contains("uninstall"), "{script}");
     }
 }

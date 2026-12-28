@@ -8,11 +8,11 @@ compose_file="${PG_MAJOR_COMPOSE_FILE:-$root/docker-compose.yml}"
 die() { echo "NG: $*" >&2; exit 1; }
 
 major_from_lock() {
-  sed -n 's/^version=\([0-9][0-9]*\)\..*/\1/p' "$lock_file" | head -n 1
+  sed -n 's/^version=\([0-9][0-9]*\)\..*/\1/p' "$lock_file" | awk -v n=1 'NR<=n'
 }
 
 major_from_compose() {
-  sed -n 's/.*image: postgres:\([0-9][0-9]*\).*/\1/p' "$compose_file" | head -n 1
+  sed -n 's/.*image: postgres:\([0-9][0-9]*\).*/\1/p' "$compose_file" | awk -v n=1 'NR<=n'
 }
 
 check() {

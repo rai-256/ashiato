@@ -4,6 +4,7 @@ import { msg } from "./messages";
 import { APPROVALS_CHANGED, bandText, listSatellites } from "./satellites";
 import { FOCUS_ATTR, useScheme } from "./scheme";
 import { font, MIN_TARGET_PX, SCHEMES, SPACE, tone, TYPE } from "./tokens";
+import { useLeave } from "./leave";
 
 /**
  * 承認待ちの帯（ST38 / design D10）。承認待ちが 1 件以上あるあいだ、どの頁でも見出しの上に「衛星の承認待ち N」を出す。
@@ -13,6 +14,7 @@ import { font, MIN_TARGET_PX, SCHEMES, SPACE, tone, TYPE } from "./tokens";
  */
 export function ApprovalBand(): React.ReactElement | null {
   const c = SCHEMES[useScheme()];
+  const { requestLeave } = useLeave();
   const [total, setTotal] = useState(0);
   // 読み直しが重なったら、最後に出した求めの答えだけを使う（古い答えが後から着いても件数を戻さない。R14）
   const latest = useRef(0);
@@ -50,6 +52,7 @@ export function ApprovalBand(): React.ReactElement | null {
         href="#/settings/satellites"
         {...{ [FOCUS_ATTR]: "" }}
         style={{ color: "inherit", textDecoration: "underline", textUnderlineOffset: 3, display: "inline-flex", alignItems: "center", minHeight: MIN_TARGET_PX }}
+        onClick={(event) => { if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.button !== 0) return; event.preventDefault(); requestLeave(() => { window.location.hash = "#/settings/satellites"; }); }}
       >
         {text}
       </a>

@@ -1,0 +1,82 @@
+{
+  "title": "確認バッチ 20261217-2102",
+  "subtitle": "CH44 インストーラが更新係に状態の置き場の update フォルダの読みを付けている違反を直す",
+  "note": [
+    "選んだら一番下の「回答をコピー」を押して、セッションに貼り戻してください。通らなかったものは補足に「何が違ったか」を 1 行。",
+    "起動: `./dist/verify-20261217-2102/run.sh` —— DB → サーバ（release、ビルド済み）→ 画面（build 済み）→ 偽データ（SEED=normal|max|empty）。Ctrl-C で全部止まる。",
+    "画面 `http://127.0.0.1:5180`（`WEB_PORT` で変えられる）/ API は `.env` の BIND（既定 `127.0.0.1:18787`）。port が使用中なら run.sh がその場で止まる。どの画面がどの URL かは `docs/screens.md`。",
+    "画面を開くと合言葉のログインが出る（`.env` の `WEB_PASSWORD`。`API_TOKEN` とは別の値）。読む・作り直すのは画面の合言葉でログインして（`tools/web-login.sh`）。API の合言葉は送るだけ。",
+    "スマホ・端末から届かせるなら `https://<手元の網のホスト名>:<port>`（`tailscale serve` の HTTPS。手順は `docs/network.md`）（`.env` の `ALLOWED_HOSTS`） ——  **IP ではなくホスト名**（`tailscale serve` はホスト名で振り分けるので、IP 宛は tailscale 自身が 404 を返す。実測 2026-09-16: 収集アプリが `error=server_404` を出し続けた）。",
+    "確認に使う 1 行（手順書の問いが「手順書の…を叩く」と書いているもの）—— 作り直し: `cookie=\"$(tools/web-login.sh http://127.0.0.1:18787)\"; curl -sS -H \"$cookie\" -H 'content-type: application/json' -X POST http://127.0.0.1:18787/stays/rebuild -d '{\"radius_m\":30}'`（戻すときは `100`。範囲外の値は 400 で、基準も滞在も変わらない）。 位置が変わっていないこと: `COMPOSE_PROJECT_NAME=ashiato-verify-20261217-2102 docker compose exec -T db psql -U ashiato -d ashiato -tAc \"select count(*), md5(string_agg(content_hash, ',' order by content_hash)) from core.event where logical_source='c01-location'\"`（作り直しの前後で同じ値）。",
+    "Android: `dist/verify-20261217-2102/app-debug.apk` を作った。エミュレータが無いので入れていない（手で入れる: `adb -s エミュレータ install -r dist/verify-20261217-2102/app-debug.apk`）。接続先は `~/.gradle/gradle.properties` の `ashiato.baseUrl`（`collector-android/README.md`）。",
+    "時計のずれの測り直し（`c01-clock`）: DB 1 個（ashiato2-verify）の直近 7 日の合計は `retry` = 0 件 / `hourly` = 0 件。hourly が 0 件なので比は出ない（数えた DB に本物の端末の測定が届いていない。偽データの DB では判定できない）",
+    "この回の DB（project `ashiato-verify-20261217-2102`）は、確認を終えても消えずに残る（次の回は別の DB に立つ。本体で消した記録も、この DB からは消えない）。消すなら: `COMPOSE_PROJECT_NAME=ashiato-verify-20261217-2102 docker compose down -v`（この回に電話が送った記録も消える）。design D13・deep.md Q6。",
+    "成果物: `dist/verify-20261217-2102/`（ashiato-server / web / app-debug.apk / run.sh）。ソースは verify ブランチの head。",
+    "録画: 撮っていない —— このバッチの Story（CH44）に録画のシナリオが無い"
+  ],
+  "questions": [
+    {
+      "id": "CH44-T5.1",
+      "topic": "CH44 5.1",
+      "kind": "check",
+      "question": "この change の PR の CI で、`chain`・`package-windows`・`install-windows` が緑になる。`install-windows` は、Task 2 の判定（新しく入れた PC）と Task 3.1 の 2 つの場面（既に項目が付いた PC）を本物の Windows で走らせる。",
+      "why": "CH44 の tasks.md「人間の確認待ち」。機械で代われない",
+      "context": "",
+      "options": [
+        {
+          "label": "通った",
+          "detail": "手順どおりに確かめて、成り立った"
+        },
+        {
+          "label": "通らなかった",
+          "detail": "成り立たなかった。補足に何が違ったかを書く"
+        },
+        {
+          "label": "確認できない（まだ）",
+          "detail": "実データや期日が要る。持ち越しの一覧に残る（見られるようになったら操作盤で「次の確認に入れる」）"
+        }
+      ]
+    },
+    {
+      "id": "CH44-T5.2",
+      "topic": "CH44 5.2",
+      "kind": "check",
+      "question": "本番の PC にこの change を含む版を入れた後（更新か【Q1】同じ版の走らせ直し）、`icacls C:\\ProgramData\\ashiato /T` に `NT SERVICE\\ashiato-updater` の行が無く、",
+      "why": "CH44 の tasks.md「人間の確認待ち」。機械で代われない",
+      "context": "",
+      "options": [
+        {
+          "label": "通った",
+          "detail": "手順どおりに確かめて、成り立った"
+        },
+        {
+          "label": "通らなかった",
+          "detail": "成り立たなかった。補足に何が違ったかを書く"
+        },
+        {
+          "label": "確認できない（まだ）",
+          "detail": "実データや期日が要る。持ち越しの一覧に残る（見られるようになったら操作盤で「次の確認に入れる」）"
+        }
+      ]
+    },
+    {
+      "id": "CH44-F",
+      "topic": "CH44 違和感",
+      "kind": "check",
+      "question": "CH44「インストーラが更新係に状態の置き場の update フォルダの読みを付けている違反を直す」の説明（下）と、触った画面と動きは合っていたか。違和感は無かったか（あれば補足に「何が・どこで」）",
+      "why": "正しさは機械のテストが持つ。人間にしか分からないのは「使ってみてどうか」と、作られた製品の振る舞いが分かるかだけ",
+      "context": "合意したときから変わった仕様: tasks.md\n仕様書の要点がいまの仕様とずれている（6 件。例: impact.evidence[E1]: quote が crates/installer/src/commands.rs:1324 の近く（前後 10 行）に無い —— 読んだ実物から引く）\nAI が決めたこと・答えで直したこと（3 件。読むだけでよい・返事は要らない。変えたいものがあれば、この問いを「通らなかった」にして補足に「D<n> を〜に」と書く）:\n- D2（仮）既に付いた更新係の項目を、どの条件でどう消すか →「更新の置き場があり更新係が登録されているときだけ、更新の置き場 1 つに /remove:g をかける（/T なし）」（失わない理由: 落ちると分かっている場合（未登録の 1332・置き場なし）を外すので走らせ直しを止めず、登録し直す回は登録の後に消すので項目が効く前に消える）\n- D3（仮）既に入っている PC が直ることを、CI でどう確かめるか →「update-apply-install.sh に、前準備で更新係の読みを付けてから更新・走らせ直しをする場面を 2 つ足す」（失わない理由: 前の版の状態を試験の側で作るので、同じコミットから組む前の版の zip でも既に付いた項目を消す道を通る）\n- D6（仮）直す前の版のインストーラが項目を付け直すことをどう扱うか →「防がず、docs/install.md に 1 行書く」（失わない理由: 次にこの版以降で入れ直せば消え、記録も設定も失わない）\n録画 ▶ 動画なし（この Story の録画のシナリオが無い）。起動して触って確かめる",
+      "options": [
+        {
+          "label": "通った",
+          "detail": "違和感なし"
+        },
+        {
+          "label": "通らなかった",
+          "detail": "違和感あり。補足に何が・どこで"
+        }
+      ],
+      "doc": "docs/briefs/verify-20261217-2102/CH44-spec.html"
+    }
+  ]
+}

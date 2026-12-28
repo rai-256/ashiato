@@ -1,0 +1,1 @@
+{"at": "2026-12-22T15:09:46+00:00", "declared": "build", "next": "build", "why": [], "spent": 105663, "ai_open": ["U1"], "human_open": [], "reason": "本人が確かめた具体的な依頼（受け皿 #574）で、何を・どこまで作るかが決まっている。同じ形の実装（更新の後に収集を再開する PackageReplacedReceiver、ST58）が既にあり、先に調べる・試作して見せる必要のあることが無い（既定の build）"}

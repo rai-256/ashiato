@@ -10,6 +10,11 @@
 # ASHIATO_EMULATOR_DEVICE_TIMEOUT 120 adb に端末が現れるまでの秒
 # ASHIATO_EMULATOR_BOOT_ATTEMPTS  180 起動完了を調べる回数（2 秒ごと）
 # ASHIATO_ADB_CALL_TIMEOUT 10        起動完了・設定の adb shell 1 回の秒
+# EMU_RECORD               （無し）   置けば emu_start が起こした直後に <値>.start（/proc の starttime）と
+#                                     <値>.pid をこの順に書く。起動の待ちの途中で呼び手が止められても、
+#                                     片付けが PID と starttime の両方を持つ（CH21 review/code.md R82）
+# EMU_OWN_SESSION          （無し）   1 なら emulator を新しい session で起こす。呼び手の process group を
+#                                     止めても emulator は残り、片付けが止める（CH21 review/code.md R80）
 #
 # 起動直後に終わる・端末が現れない経路で無期限に待たず、理由とログを残すために使う。
 
@@ -37,6 +42,16 @@ emu_pid_alive() {
   return 0
 }
 
+# PID は wait 後に別のプロセスへ再利用されうる。起動時の /proc starttime が
+# 無い回も、同じプロセスだと確かめられないので信号を送らない。
+emu_pid_is_ours() {
+  local now
+  emu_pid_alive || return 1
+  [ -n "${EMU_START:-}" ] || return 1
+  now="$(awk '{print $22}' "/proc/$EMU_PID/stat" 2>/dev/null)"
+  [ -n "$now" ] && [ "$now" = "$EMU_START" ]
+}
+
 emu_check_kvm() {
   local device=${ASHIATO_KVM_DEVICE:-/dev/kvm}
   if [ ! -e "$device" ] || ! ( exec 3<>"$device" ) 2>/dev/null; then
@@ -61,25 +76,36 @@ emu_start() {
   EMU_LOG=${EMU_LOG:-collector-android/app/build/outputs/emulator.log}
   mkdir -p "$(dirname "$EMU_LOG")"
   echo "== エミュレータを起動（画面なし）"
-  "$ANDROID_HOME/emulator/emulator" -avd "$avd" "$@" >"$EMU_LOG" 2>&1 &
+  if [ "${EMU_OWN_SESSION:-}" = 1 ]; then
+    # 背景の子は process group の頭でないので、setsid は fork せず exec する（$! が emulator の PID のまま）
+    setsid "$ANDROID_HOME/emulator/emulator" -avd "$avd" "$@" >"$EMU_LOG" 2>&1 &
+  else
+    "$ANDROID_HOME/emulator/emulator" -avd "$avd" "$@" >"$EMU_LOG" 2>&1 &
+  fi
   EMU_PID=$!
+  EMU_START="$(awk '{print $22}' "/proc/$EMU_PID/stat" 2>/dev/null)"
+  if [ -n "${EMU_RECORD:-}" ]; then
+    printf '%s\n' "$EMU_START" >"$EMU_RECORD.start"
+    printf '%s\n' "$EMU_PID" >"$EMU_RECORD.pid"
+  fi
 }
 
 # 自分の起こした PID とその子孫に TERM、5 秒たっても生きていれば KILL。EMU_PID が無い・終わっていれば何もしない
 emu_stop_own() {
   local deadline
-  emu_pid_alive || return 0
+  emu_pid_is_ours || return 0
   emu_signal_descendants TERM "$EMU_PID"
   kill -TERM "$EMU_PID" 2>/dev/null || true
   deadline=$((SECONDS + 5))
-  while emu_pid_alive && [ "$SECONDS" -lt "$deadline" ]; do sleep 1; done
-  if emu_pid_alive; then
+  while emu_pid_is_ours && [ "$SECONDS" -lt "$deadline" ]; do sleep 1; done
+  if emu_pid_is_ours; then
     emu_signal_descendants KILL "$EMU_PID"
     kill -KILL "$EMU_PID" 2>/dev/null || true
   fi
   wait "$EMU_PID" 2>/dev/null || true
   # bash は終わった背景の job を自分で回収するので、PID は空いて別のプロセスに使われうる。止めた後は持たない
   EMU_PID=
+  EMU_START=
 }
 
 emu_fail() {

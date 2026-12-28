@@ -7,6 +7,7 @@ Claude Code は `CLAUDE.md` の末尾の import でこのファイルを読み�
 - **Codex**: harness2 がグラフから `codex exec` を起こすたびに `developer_instructions` で渡す（`.harness2/codex/executor.md`。
   役割・長いコマンドの待ち方・`verify-run`・push / PR をしない境界）
 - **Claude**: implement / fix は prompt に埋め込まれた `.harness2/skills/story/task.md`、それ以外は呼ばれた skill が持つ
+- **例外**: 本人が「harness3 で」と決めた題は `docs/harness3.md` に従う（2026-12-27 本人が承認。`CLAUDE.md`「進め方の要点」）
 - **正式な実行経路はグラフ（`scripts/hx`）だけ。** 手で `codex` / `claude` を起動したセッションには上のハーネスの規律は届かない
   （このファイルと `CLAUDE.md` だけ）。そのセッションで Story を進めない。main への commit とレビュー前の `feat/st*` の push は、
   どの経路でも `.githooks/` が止める

@@ -51,8 +51,8 @@ fi
 # 同じ host:port か、全インタフェース（0.0.0.0 / [::] / *）で塞がれているときだけ「使用中」。
 # 番号だけで見ない —— 本番のサーバが Tailscale の IP:18787 で動いている横で 127.0.0.1:18787 は使える（実測）
 busy() { local l port="${1##*:}"; l="$(ss -ltn 2>/dev/null | awk '{print $4}')"
-  printf '%s\n' "$l" | grep -qxF "$1" || printf '%s\n' "$l" | grep -qE "^(0\.0\.0\.0|\[::\]|\*):$port$"; }
-busy "$BIND" && { echo "error: $BIND は使用中（$(ss -ltnp 2>/dev/null | grep -F "$BIND " | grep -oE 'users:\(.*' | head -1)）。BIND を変えるか、そのサーバを止める"; exit 1; }
+  printf '%s\n' "$l" | grep -xF "$1" >/dev/null || printf '%s\n' "$l" | grep -E "^(0\.0\.0\.0|\[::\]|\*):$port$" >/dev/null; }
+busy "$BIND" && { echo "error: $BIND は使用中（$(ss -ltnp 2>/dev/null | grep -F "$BIND " | grep -oE 'users:\(.*' | awk -v n=1 'NR<=n')）。BIND を変えるか、そのサーバを止める"; exit 1; }
 if [ "$check_only" = 0 ] && busy "127.0.0.1:$WEB_PORT"; then
   echo "error: port $WEB_PORT は使用中。WEB_PORT=<別の番号> で叩き直す"; exit 1
 fi
@@ -106,6 +106,7 @@ if [ "${STACK_RESET:-}" = "1" ]; then export MIGRATE_BACKUP=off
 else export PG_DUMP="${PG_DUMP:-$PWD/tools/pg_dump-docker.sh}"; fi
 # 毎日と毎週のバックアップ（ST30）は、開発と確認バッチの DB では取らない（手元に写しの道具と役割が無い）
 export ASHIATO_BACKUP=off
+export ASHIATO_BACKUP_TEST_DRIVES='[{"name":"C:","filesystem":"NTFS","total_bytes":100000000000,"free_bytes":50000000000,"kind":"fixed"},{"name":"E:","filesystem":"FAT32","total_bytes":64000000000,"free_bytes":12000000000,"kind":"external"},{"name":"N:","filesystem":"NTFS","total_bytes":80000000000,"free_bytes":10000000000,"kind":"network"}]'
 echo "== 移行（所有者の接続。サーバは移行を当てない）"
 # 終了コード 3 = DB の版がこの木と合わない。作り直さずに手順を示して止まる（design D14）
 migrate_rc=0; "$server" migrate || migrate_rc=$?

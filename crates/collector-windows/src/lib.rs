@@ -34,6 +34,8 @@ pub mod fsutil;
 pub mod heartbeat;
 /// ブラウザ履歴の発見・読取り・契約・帳面・取得（ST08）。
 pub mod history;
+pub mod label_guard;
+pub mod label_keys;
 pub mod launch;
 pub mod launcher;
 pub mod marker;
@@ -45,6 +47,7 @@ pub mod runtime;
 pub mod schedule;
 pub mod secret;
 pub mod sender;
+pub mod server_alert_notice;
 pub mod setup;
 pub mod setup_string;
 pub mod start_notice;

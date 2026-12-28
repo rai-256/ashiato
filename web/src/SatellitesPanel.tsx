@@ -182,7 +182,7 @@ export function SatellitesPanel({ colors: c }: { colors: SchemeColors }): React.
 
   return (
     <>
-    <section ref={sectionRef} data-testid="satellites-section" aria-labelledby="satellites-title" style={sectionStyle(c, c.surface1)}>
+    <section ref={sectionRef} data-testid="satellites-section" data-list={list.at} aria-labelledby="satellites-title" style={sectionStyle(c, c.surface1)}>
       <h2 id="satellites-title" style={{ font: font(TYPE.body, 600), margin: "0 0 6px" }}>
         {m.sectionTitle}
       </h2>

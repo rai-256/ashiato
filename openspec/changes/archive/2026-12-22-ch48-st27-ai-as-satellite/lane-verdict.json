@@ -1,0 +1,70 @@
+{
+ "lane": "light",
+ "reason": "same",
+ "declared": {
+  "reason": "same",
+  "paths": [
+   "openspec/changes/ch48-st27-ai-as-satellite/**",
+   "openspec/specs/satellite-platform/spec.md",
+   "openspec/specs/ai-access/spec.md",
+   "docs/changes/CH48.md",
+   "docs/stories/ST27.md",
+   "docs/stories/INDEX.md",
+   "docs/requirements.md",
+   "docs/handoff/ST27.md"
+  ],
+  "why": "文書と正典だけを直す change で、コード・API や送信の契約・移行・依存・道具には触れない。まだ作っていない ST27 の要求を、本人が決めた形（AI は衛星として、ほかの衛星と同じ口・承認・読み出しの台帳で読む。本体に MCP の口を足さない。語の検索は入れない）に書き直し、ST27 の requires から ST26 を外し、旧要件 FR-59・FR-60 に置き換えの印を付けるだけ。今の製品の振る舞い（衛星の承認と「出さない」の印・読み出しの台帳・衛星向けの契約 v1）は変わらない。何を作るかの中身は依頼の本人の決定で決まっており、AI のつなぎ方など利用者から見える形は ST27 の GO で本人に聞く。記録の消失・秘密・認可・待ち受けに触れず、文書なので取り消せる"
+ },
+ "at": "2026-12-20T09:25:11+00:00",
+ "config": "tools/lanes.json",
+ "entry": {
+  "ok": true,
+  "why": [],
+  "paths": [
+   "openspec/changes/ch48-st27-ai-as-satellite/**",
+   "openspec/specs/satellite-platform/spec.md",
+   "openspec/specs/ai-access/spec.md",
+   "docs/changes/CH48.md",
+   "docs/stories/ST27.md",
+   "docs/stories/INDEX.md",
+   "docs/requirements.md",
+   "docs/handoff/ST27.md"
+  ],
+  "classes": [
+   "docs"
+  ],
+  "code": [
+   "openspec/changes/ch48-st27-ai-as-satellite/**",
+   "openspec/specs/satellite-platform/spec.md",
+   "openspec/specs/ai-access/spec.md"
+  ]
+ },
+ "diff": {
+  "ok": true,
+  "why": [],
+  "reason": "same",
+  "base": "ae1d151064a2417c331c71e1199df1ec78295172",
+  "head": "e4625e131fe6bf73a594b495de3fbbffb7cf0dd1",
+  "paths": [
+   "crates/server/src/ch48_ai_satellite_tests.rs",
+   "crates/server/src/lib.rs",
+   "crates/server/src/st45_read_tests.rs"
+  ],
+  "classes": [
+   "server",
+   "tests"
+  ],
+  "code": [
+   "crates/server/src/lib.rs"
+  ],
+  "code_tasks": 1,
+  "seats": {
+   "task_review": "常に",
+   "code_review": "常に",
+   "merge_gate": "常に",
+   "code_verify": "本番のコードに触れる（crates/server/src/lib.rs）"
+  },
+  "grounds": [],
+  "at": "2026-12-20T10:18:37+00:00"
+ }
+}

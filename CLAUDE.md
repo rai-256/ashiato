@@ -32,7 +32,8 @@
 | `docs/adr/` | Story をまたぐ判断の記録 | する |
 | `openspec/` | Story ごとの設計と正典（`openspec` CLI が管理） | する |
 | `.harness2` | harness2 を指す唯一のリンク（gitignore。`init.py` / `prepare.sh` が張る） | 作らない |
-| `scripts` `.claude/skills` `.claude/agents` `.agents/skills` `openspec/schemas/story` `.githooks/*` | `.harness2/…` への symlink | harness2 側で直す |
+| `scripts` `.claude/skills` `.claude/agents` `.agents/skills` `openspec/schemas/story` | `.harness2/…` への symlink | harness2 側で直す |
+| `.githooks/*` | commit と push の前の検査（この repo の実物。harness2 の link が無い作業ツリーでも効く） | する |
 | `AGENTS.md` | agent へのプロジェクト固有の指示（末尾で import） | する |
 
 ハーネスの設計原則・責務分担・フロー・関門の正本は harness2（`.harness2/README.md`、`.harness2/docs/flow-gates.md`）。
@@ -40,6 +41,8 @@
 
 ## 進め方の要点
 
+- **例外: harness3 の試作**（2026-12-27 本人が承認）。本人が「harness3 で」と決めた題は、グラフを通さず会話で進めて main への PR まで出してよい。
+  その題には、この節と `AGENTS.md` の harness2 の進め方（グラフ・change・Story の番号・深掘り・並列しない）を当てない。やり方は `docs/harness3.md`
 - **正式な実行経路は LangGraph のグラフ（`scripts/hx`）だけ。** Story を手動のセッションで進めない。
   操作: `scripts/hx dev` / `start ST<NN>` / `status` / `answer ST<NN> <file>` / `poke` / `retry ST<NN>` / `verify`
 - **要件から来ない作業（作り直し・lint・道具・画面の表面・見つかった不具合）も change としてグラフに流す。**
@@ -58,7 +61,7 @@
 ## git
 
 `main` / `develop` で commit しない（`.githooks/pre-commit` が止める。clone 後に `git config core.hooksPath .githooks`）。
-Story は `feat/st<NN>-<slug>`、change は `feat/ch<NN>-<slug>` で PR にする（どちらもグラフが作る）。コミットは `feat:` / `fix:` / `docs:` / `chore:` + 日本語 1 行、本文に「なぜ」。
+Story は `feat/st<NN>-<slug>`、change は `feat/ch<NN>-<slug>` で PR にする（どちらもグラフが作る）。harness3 の題は `h3/<内容>`。コミットは `feat:` / `fix:` / `docs:` / `chore:` + 日本語 1 行、本文に「なぜ」。
 
 ## agent への指示（プロジェクト固有）
 

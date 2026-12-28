@@ -1,0 +1,13 @@
+{
+ "tool": "yomiyasu",
+ "version": "2.4.0",
+ "source": "prose.final.md",
+ "fields": 109,
+ "applied": [
+  "impact.overview",
+  "walkthroughs[W3].exceptions[1].text"
+ ],
+ "kept": [],
+ "missing": [],
+ "unknown": []
+}

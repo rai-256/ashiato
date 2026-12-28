@@ -58,7 +58,12 @@ body() {
     if [[ $2 == *"$3"* ]]; then good "$1"; else ng "$1（$3 が無い）"; fi
   }
   cut0() {  # cut0 <説明> —— 出力に「切った接続: 0」の行がある（10 などには当たらない）
-    local c=0; both | grep -qE '切った接続: 0([^0-9]|$)' || c=1; ok "$1" $c
+    # pipefail の下で `cat | grep -q` にすると、grep が先に閉じたときの cat の
+    # SIGPIPE を不一致と誤認する。出力を一度受けてから調べる。
+    local c=0 output
+    output="$(both)"
+    grep -qE '切った接続: 0([^0-9]|$)' <<<"$output" || c=1
+    ok "$1" $c
   }
 
   q() { docker compose exec -T db psql -X -qtA -v ON_ERROR_STOP=1 -U ashiato -d ashiato "$@"; }
@@ -68,7 +73,7 @@ body() {
   }
   db_cid() { docker compose ps -aq db --no-trunc; }
   db_vols() { docker inspect "$(db_cid)" --format '{{range .Mounts}}{{if eq .Type "volume"}}{{.Name}}{{"\n"}}{{end}}{{end}}'; }
-  vol_exists() { docker volume ls -q | grep -qx "$1"; }
+  vol_exists() { docker volume ls -q | grep -x "$1" >/dev/null; }
   own_net=$(docker compose config --format json | python3 -c 'import json,sys; print(json.load(sys.stdin)["networks"]["default"]["name"])')
   net_id() { docker network inspect "$1" --format '{{.Id}}' 2>/dev/null || true; }
   cid_of() { docker inspect "$1" --format '{{.Id}}' 2>/dev/null || true; }
@@ -123,7 +128,7 @@ body() {
 
   stage="4. 別のコンテナが volume を使っている"
   echo "Scenario: DB の volume をほかのコンテナが使っていれば、何も消さずに非 0 で終わる"
-  vol4=$(db_vols | head -n1)
+  vol4=$(db_vols | awk -v n=1 'NR<=n')
   cid4=$(db_cid)
   docker create --name "$sp-vol" -v "$vol4:/sentinel" "$image" true >/dev/null
   marked

@@ -1240,6 +1240,9 @@ psql -c "DROP SCHEMA core CASCADE;" >/dev/null
 for m in "${MIGS[@]}"; do psql < "migrations/$m.sql" >/dev/null; done
 down_fail=0
 # **ST38 の書き出し用の読み出しを、さらにその前に戻す**（最後に足した版。論理ソースの列を読むので、先に戻さないと ST03 の戻しが依存で落ちる）
+# 様子を見る集計の view は書庫の台帳などに依るので、いちばん先に戻す（issue #620）
+psql < "migrations/202612271200_status_views.down.sql" >/dev/null 2>&1 \
+  || { echo "  NG 202612271200_status_views.down.sql が当たらない"; fail=1; down_fail=1; }
 psql < "migrations/202612031300_source_export_view.down.sql" >/dev/null 2>&1 \
   || { echo "  NG 202612031300_source_export_view.down.sql が当たらない"; fail=1; down_fail=1; }
 # **ST23 の本文ごと消す操作をいちばん先に戻す**（最後に足した版。core.stay_erased_purge が ST41 の end_time を読むので、
@@ -1396,7 +1399,7 @@ for op in "session_replication_role:SET session_replication_role = replica" \
   name="${op%%:*}"; sql="${op#*:}"
   if err=$(app_psql -c "$sql" 2>&1); then
     echo "  NG app-role $name が通ってしまった"; fail=1
-  elif printf '%s' "$err" | grep -qE 'permission denied|must be owner'; then
+  elif printf '%s' "$err" | grep -E 'permission denied|must be owner' >/dev/null; then
     echo "  OK app-role $name を拒んだ"
   else
     echo "  NG app-role $name が権限の不足以外で落ちた"; fail=1

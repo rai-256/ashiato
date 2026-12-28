@@ -115,6 +115,8 @@ build_server() {
     # 許諾の 3 点（ST53）。依存の一覧は notices.sh の全体の一覧に、同梱した PostgreSQL と DLL の節を足す
     cp "$license_bundle/licenses/LICENSE" "$license_bundle/licenses/SOURCE.txt" "$stage/"
     { cat "$license_bundle/licenses/THIRD-PARTY-NOTICES.txt"; printf '\n'; windows_notices "$pgsql_dir"; } >"$stage/THIRD-PARTY-NOTICES.txt"
+    # 拠点外の写しの道具（ST31）。番号付きの release と nightly はここを直に呼ぶので、package.sh でなくここで足す（review R75）
+    bundle_restic "$stage"
     archive_directory "$out/ashiato-server-$asset_version-windows-x86_64.zip" "$stage"
     rm -rf "$stage" "$out/.pgsql-slim" "$out/.pgsql-cache" "$out/.pgsql-extracted"
   else
@@ -182,6 +184,29 @@ bundle_vc_runtime() {
   done
 }
 
+# restic（ST31）を tools/release/restic.lock の版と指紋で取り、stage の restic\restic.exe に置いて許諾の節を足す。
+# 版は lock から読む（直に書かない。review R85）。取得の元は restic.sh の RESTIC_URL / RESTIC_LOCK_FILE で差し替えられる
+restic_lock_value() { awk -F= -v key="$1" '$1 == key { sub(/^[^=]*=/, ""); print; exit }' "${RESTIC_LOCK_FILE:-$root/tools/release/restic.lock}"; }
+bundle_restic() {
+  local stage="$1" fetched archive version license_text
+  version="$(restic_lock_value version)"; license_text="$(restic_lock_value license_text)"
+  [[ -n "$version" && -f "$root/$license_text" ]] || die 'restic.lock の版か許諾の全文が無い'
+  fetched="$(mktemp -d "${TMPDIR:-/tmp}/ashiato-restic-fetch.XXXXXX")"
+  archive="$("$root/tools/release/restic.sh" fetch windows "$fetched")" || { rm -rf "$fetched"; die 'restic を取れない'; }
+  # 公式の zip の中身は版つきの名前の 1 ファイル（restic_<版>_windows_amd64.exe）。それだけを取り出して
+  # restic\restic.exe に改名する（サーバが探す名前。review R96）
+  mkdir -p "$fetched/x" "$stage/restic"
+  (cd "$fetched/x" && unzip -q -o "$archive" "restic_${version}_windows_amd64.exe") \
+    || { rm -rf "$fetched"; die "restic の zip に restic_${version}_windows_amd64.exe が無い"; }
+  mv "$fetched/x/restic_${version}_windows_amd64.exe" "$stage/restic/restic.exe"
+  rm -rf "$fetched"
+  [[ -f "$stage/restic/restic.exe" ]] || die 'restic.exe を展開できない'
+  mkdir -p "$stage/licenses"
+  cp "$root/$license_text" "$stage/licenses/$(basename "$license_text")"
+  printf '\n== restic\nversion: %s\nlocation: restic\\restic.exe\nlicense: %s\nfull text: licenses\\%s\n' \
+    "$version" "$(restic_lock_value license)" "$(basename "$license_text")" >>"$stage/THIRD-PARTY-NOTICES.txt"
+}
+
 installer_src=""
 pgsql_dir=""
 build_installer() {
@@ -201,12 +226,30 @@ remove_owned_pgsql_cache() {
   fi
 }
 
+extract_zip() {
+  local archive="$1" destination="$2"
+  # Git Bash では、同じ local 文で初期化した変数を後ろの初期値から参照できない。
+  local ps_archive="$archive" ps_destination="$destination"
+  if command -v unzip >/dev/null 2>&1; then
+    unzip -q "$archive" -d "$destination"
+  elif command -v powershell.exe >/dev/null 2>&1; then
+    command -v cygpath >/dev/null 2>&1 && ps_archive="$(cygpath -w "$archive")" && ps_destination="$(cygpath -w "$destination")"
+    powershell.exe -NoProfile -NonInteractive -Command \
+      "\$ErrorActionPreference = 'Stop'; Add-Type -AssemblyName System.IO.Compression.FileSystem; [System.IO.Compression.ZipFile]::ExtractToDirectory('$ps_archive', '$ps_destination')"
+  elif command -v pwsh >/dev/null 2>&1; then
+    pwsh -NoProfile -NonInteractive -Command \
+      "\$ErrorActionPreference = 'Stop'; Add-Type -AssemblyName System.IO.Compression.FileSystem; [System.IO.Compression.ZipFile]::ExtractToDirectory('$archive', '$destination')"
+  else
+    die 'zip を展開する道具が無い（unzip / PowerShell）'
+  fi
+}
+
 build_postgres_bundle() {
   local cache="${PGSQL_CACHE_DIR:-$out/.pgsql-cache}" extracted="$out/.pgsql-extracted"
   mkdir -p "$cache"
   local archive; archive="$($root/tools/release/pgsql.sh fetch "$cache")"
   rm -rf "$extracted"; mkdir -p "$extracted"
-  unzip -q "$archive" -d "$extracted"
+  extract_zip "$archive" "$extracted"
   pgsql_dir="$out/.pgsql-slim"
   "$root/tools/release/pgsql.sh" slim "$extracted" "$pgsql_dir"
   rm -rf "$extracted"
@@ -214,15 +257,36 @@ build_postgres_bundle() {
   remove_owned_pgsql_cache "$cache" "$out/.pgsql-cache"
 }
 
+# GitHub Actions の Windows runner（Git Bash）には unzip が無い。PowerShell を使うと、
+# Linux・Windows のどちらでも同じ PostgreSQL の zip を展開できる。
+extract_zip() {
+  local archive="$1" destination="$2" ps_archive ps_destination
+  ps_archive="$archive"
+  ps_destination="$destination"
+  if command -v unzip >/dev/null 2>&1; then
+    unzip -q "$archive" -d "$destination"
+  elif command -v powershell.exe >/dev/null 2>&1; then
+    command -v cygpath >/dev/null 2>&1 && ps_archive="$(cygpath -w "$archive")" && ps_destination="$(cygpath -w "$destination")"
+    powershell.exe -NoProfile -NonInteractive -Command \
+      "\$ErrorActionPreference = 'Stop'; Expand-Archive -LiteralPath '$ps_archive' -DestinationPath '$ps_destination' -Force"
+  elif command -v pwsh >/dev/null 2>&1; then
+    pwsh -NoProfile -NonInteractive -Command \
+      "\$ErrorActionPreference = 'Stop'; Expand-Archive -LiteralPath '$archive' -DestinationPath '$destination' -Force"
+  else
+    die "zip を展開する道具が無い（unzip / PowerShell）"
+  fi
+}
+
 build_collector() {
-  local target="${1:-}" binary="ashiato-collector-windows"
+  local target="${1:-}" binary="ashiato-collector-windows" collector_release=1
+  [[ "${ASHIATO_PACKAGE_TEST_BUILD:-}" == 1 ]] && collector_release=0
   if [[ -n "$target" && "$target" != native ]]; then
     cargo_args=(--target "$target")
   else
     cargo_args=()
   fi
   [[ -n "$target" ]] && binary+=".exe"
-  (cd "$root" && ASHIATO_BUILD_VERSION="$version" cargo build --release -p ashiato-collector-windows "${cargo_args[@]}")
+  (cd "$root" && ASHIATO_BUILD_VERSION="$version" ASHIATO_RELEASE="$collector_release" cargo build --release -p ashiato-collector-windows "${cargo_args[@]}")
   mkdir -p "$out"
   local target_dir="${CARGO_TARGET_DIR:-$root/target}"
   local target_dir_name="${target:+$target/}"
@@ -353,7 +417,9 @@ build_one() {
 }
 
 self_test() {
-  local work internal_cache external_cache
+  echo "== Scenario: 公開鍵の無い commit の配る組み立ても組める"
+  [[ ! -e "$root/tools/release/label-keys/label-test-key.pub" ]] || die '試験鍵がリポジトリにある'
+  local work internal_cache external_cache fakebin archive extracted
   work="$(mktemp -d "${TMPDIR:-/tmp}/release-build.XXXXXX")"
   trap "rm -rf '$work'" EXIT
   internal_cache="$work/out/.pgsql-cache"
@@ -363,6 +429,24 @@ self_test() {
   [[ ! -e "$internal_cache" ]] || die '自分で作った PostgreSQL の cache を消せない'
   remove_owned_pgsql_cache "$external_cache" "$internal_cache"
   [[ -d "$external_cache" ]] || die '外から渡した PostgreSQL の cache を消した'
+  # GitHub Actions の Windows runner には unzip が無い。PowerShell に切り替えて、
+  # PostgreSQL の archive を展開できなければ Windows の配布物を作れない。
+  fakebin="$work/fakebin"; archive="$work/archive.zip"; extracted="$work/extracted"
+  mkdir -p "$fakebin" "$extracted/source"
+  printf 'postgres' >"$extracted/source/postgres.exe"
+  (cd "$extracted" && zip -q -r "$archive" source)
+  rm -rf "$extracted"; mkdir -p "$extracted"
+  cat >"$fakebin/powershell.exe" <<'EOF'
+#!/bin/bash
+set -euo pipefail
+[[ "$*" == *Expand-Archive* ]] || exit 71
+[[ "$*" == *"\$ErrorActionPreference = 'Stop';"* ]] || exit 72
+exec /usr/bin/unzip -q "${FAKE_ARCHIVE:?}" -d "${FAKE_DEST:?}"
+EOF
+  chmod +x "$fakebin/powershell.exe"
+  echo "== Scenario: Windows runner は unzip が無くても PostgreSQL の zip を展開する"
+  (FAKE_ARCHIVE="$archive" FAKE_DEST="$extracted" PATH="$fakebin" extract_zip "$archive" "$extracted")
+  [[ -f "$extracted/source/postgres.exe" ]] || die 'PowerShell で PostgreSQL の zip を展開できない'
   # Windows の checkout は LICENSE を CRLF にすることがあるが、配布物には Git の
   # blob と同じバイト列を入れる（package-artifacts は Linux で blob と比べる）。
   local checkout="$work/checkout" expected="$work/expected-LICENSE" actual="$work/actual-LICENSE"
@@ -394,9 +478,9 @@ self_test() {
   local fake="$work/ashiato-collector-windows.exe"
   printf 'fake' >"$fake"
   ASHIATO_BUILD_VERSION="0.4.0-dev.20261102" version="0.4.0-dev.20261102" archive_collector "$work/dev.zip" "$fake"
-  zipinfo -1 "$work/dev.zip" | grep -Fxq ashiato-collector-windows-dev.exe
+  zipinfo -1 "$work/dev.zip" | grep -Fx ashiato-collector-windows-dev.exe >/dev/null
   ASHIATO_BUILD_VERSION="0.4.0" version="0.4.0" archive_collector "$work/official.zip" "$work/ashiato-collector-windows.exe"
-  zipinfo -1 "$work/official.zip" | grep -Fxq ashiato-collector-windows.exe
+  zipinfo -1 "$work/official.zip" | grep -Fx ashiato-collector-windows.exe >/dev/null
 }
 
 # 重い --self-test とは別。組み立てはせず、VC ランタイムの写しと許諾の行だけを見る（CH28 D1）
@@ -433,8 +517,64 @@ self_test_vc_runtime() {
   echo "OK: VC ランタイムの自己試験"
 }
 
+self_test_zip_extraction() {
+  local work fake archive destination calls previous_path
+  # Git Bash では、同じ local 文で先に初期化した変数を後ろの初期値から参照できない。
+  # ここへ戻すと Windows の package-windows だけが止まるため、実装の形も自己試験する。
+  if declare -f extract_zip | grep -F 'local archive="$1" destination="$2" ps_archive="$archive" ps_destination="$destination"' >/dev/null; then
+    die 'zip 展開の引数と PowerShell 用の値を同じ local 文で初期化している'
+  fi
+  work="$(mktemp -d "${TMPDIR:-/tmp}/release-zip-extraction.XXXXXX")"
+  trap "rm -rf $(printf '%q' "$work")" EXIT
+  fake="$work/bin"; archive="$work/postgresql.zip"; destination="$work/extracted"; calls="$work/powershell-calls"
+  mkdir -p "$fake" "$destination"
+  : >"$archive"
+  cat >"$fake/powershell.exe" <<'EOF'
+#!/bin/bash
+printf '%s\n' "$*" >>"${ZIP_EXTRACTION_CALLS:?}"
+: >"${ZIP_EXTRACTION_DESTINATION:?}/from-powershell"
+EOF
+  chmod +x "$fake/powershell.exe"
+  previous_path="$PATH"
+  PATH="$fake" ZIP_EXTRACTION_CALLS="$calls" ZIP_EXTRACTION_DESTINATION="$destination" extract_zip "$archive" "$destination"
+  PATH="$previous_path"
+  [[ -f "$destination/from-powershell" ]] || die 'unzip が無いときに PowerShell で展開しない'
+  grep -Fq 'Expand-Archive' "$calls" || die 'PowerShell の zip 展開を呼ばない'
+  grep -Fq "$archive" "$calls" || die 'PowerShell の zip 展開に archive を渡さない'
+  grep -Fq "$destination" "$calls" || die 'PowerShell の zip 展開に展開先を渡さない'
+  echo 'OK: unzip が無いときの zip 展開の自己試験'
+}
+
 if [[ "${1:-}" == --self-test ]]; then self_test; exit 0; fi
+# 重い --self-test とは別。restic を stage に足す処理だけを、偽の restic の zip で見る（review R75）
+self_test_restic() {
+  local work stage sha
+  work="$(mktemp -d "${TMPDIR:-/tmp}/ashiato-restic-selftest.XXXXXX")"
+  trap "rm -rf $(printf '%q' "$work")" EXIT
+  mkdir -p "$work/src" "$work/stage"
+  # 本物の zip と同じ形（版つきの名前の 1 ファイル。review R96）
+  local inner; inner="restic_$(restic_lock_value version)_windows_amd64.exe"
+  printf 'fake restic' >"$work/src/$inner"
+  (cd "$work/src" && zip -q "$work/restic.zip" "$inner")
+  sha="$(sha256sum "$work/restic.zip" | awk '{print $1}')"
+  sed -e "s#^sha256_windows=.*#sha256_windows=$sha#" "$root/tools/release/restic.lock" >"$work/restic.lock"
+  printf 'base notices\n' >"$work/stage/THIRD-PARTY-NOTICES.txt"
+  echo '== Scenario: サーバの Windows の配布物は restic を持つ'
+  RESTIC_LOCK_FILE="$work/restic.lock" RESTIC_URL="file://$work/restic.zip" bundle_restic "$work/stage"
+  [[ -f "$work/stage/restic/restic.exe" ]] || die 'restic.exe を置いていない'
+  grep -Fxq '== restic' "$work/stage/THIRD-PARTY-NOTICES.txt" || die '許諾に restic の節が無い'
+  grep -Fxq "version: $(sed -n 's/^version=//p' "$root/tools/release/restic.lock")" "$work/stage/THIRD-PARTY-NOTICES.txt" || die '許諾の restic の版が lock と違う'
+  [[ -f "$work/stage/licenses/BSD-2-Clause.txt" ]] || die 'restic の許諾の全文が無い'
+  sed -i "s#^sha256_windows=.*#sha256_windows=$(printf '0%.0s' {1..64})#" "$work/restic.lock"
+  if (RESTIC_LOCK_FILE="$work/restic.lock" RESTIC_URL="file://$work/restic.zip" bundle_restic "$work/stage2") >/dev/null 2>&1; then
+    die '指紋の違う restic を足した'
+  fi
+  echo 'OK: restic の同梱の自己試験'
+}
+
 if [[ "${1:-}" == --self-test-vc-runtime ]]; then self_test_vc_runtime; exit 0; fi
+if [[ "${1:-}" == --self-test-restic ]]; then self_test_restic; exit 0; fi
+if [[ "${1:-}" == --self-test-zip-extraction ]]; then self_test_zip_extraction; exit 0; fi
 # 同梱する VC ランタイムの名前を 1 行 1 つで出す（check-artifacts.sh・draft.sh が並びを写さずに読む。code.md R8）
 if [[ "${1:-}" == --print-vc-runtime-dlls ]]; then printf '%s\n' "${vc_runtime_dlls[@]}"; exit 0; fi
 [[ $# == 2 ]] || usage

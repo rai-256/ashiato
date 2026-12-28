@@ -1,1 +1,7 @@
 # 旧名の移行の対応（renamed / removed / rewritten の説明だけを置く）
+# 本人の機器の commit de49710d1 の後に中身を変えた移行（ST64 D9。2026-12-14 本人が承認）。ST24 の e93517b5d が、
+# 当て直しても落ちないための守り（ビューが無いときだけ作る・印の列を持っていれば作り直さない）を足した。直しの移行は同じ commit の
+# 202612030900_withhold_mark。サーバは当てた移行を名前で記録し中身を照合しないので、本人の機器を更新しても起動は止まらない。
+# sha256 は認めた中身（e93517b5d の時点 = 今）。tools/check-released-migrations.sh はこれと違う書き換えを落とす
+rewritten 202609120943_version_and_ledger 202612030900_withhold_mark # sha256=cd6d261ccc1969acf7ea1694dc07c413d9be9c45157f6b14356a2dbaf6191b06 ST24 e93517b5d の当て直しの守り
+rewritten 202610300030_contract_version 202612030900_withhold_mark # sha256=7d55c7204046a1840acf3caba2966adef8332f8120e04fc650e20b478ce00ee9 ST24 e93517b5d の当て直しの守り

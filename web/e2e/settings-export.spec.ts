@@ -144,7 +144,7 @@ async function startExport(page: Page): Promise<void> {
 test("Scenario 9.2: 稼働状況のリンクから設定画面が開き、最初の節は「全記録の書き出し」", async ({ page }) => {
   await page.goto("/#/coverage");
   await page.reload();
-  await page.getByTestId("to-settings").click();
+  await page.getByRole("navigation", { name: "共通の行き先" }).getByRole("link", { name: "設定" }).click();
   await expect(page).toHaveURL(/#\/settings$/);
   // 「衛星と資格情報」の節が書き出しの節の前に入った（ST29 / design D12）ので、先頭の見出しでなく見出しの存在で見る
   await expect(page.getByTestId("export-section").locator("h2").first()).toHaveText("全記録の書き出し");
@@ -512,11 +512,13 @@ test("Scenario 9.5: 書き終えた後の操作できる要素にダウンロー
   await expect(page.getByTestId("export-progress")).toBeVisible({ timeout: 60_000 });
   await expect(page.getByTestId("export-progress")).toBeHidden({ timeout: 90_000 });
   await expect(page.getByTestId("export-last")).toContainText("ファイル:");
+  // バックアップの節（CH45）の「保存」は設定の保存で、書き出したファイルを受け取る操作ではない。
   const ops = await page.locator("a, button, [download]").evaluateAll((els) =>
     els.map((el) => ({
       text: (el.textContent ?? "").trim(),
       download: el.hasAttribute("download"),
       href: el.getAttribute("href") ?? "",
+      backupSetting: el.closest('[data-testid="backup-section"]') !== null,
     })),
   );
   expect(ops.length).toBeGreaterThan(0);
@@ -524,7 +526,9 @@ test("Scenario 9.5: 書き終えた後の操作できる要素にダウンロー
     expect(o.download, `download 属性: ${o.text}`).toBe(false);
     expect(o.href, `file: のリンク: ${o.text}`).not.toMatch(/^file:/i);
     expect(o.href, `ファイルへのリンク: ${o.text}`).not.toMatch(/\.zip$/i);
-    expect(o.text, `受け取る操作: ${o.text}`).not.toMatch(/ダウンロード|保存|download/i);
+    if (!o.backupSetting) {
+      expect(o.text, `受け取る操作: ${o.text}`).not.toMatch(/ダウンロード|保存|download/i);
+    }
   }
 });
 

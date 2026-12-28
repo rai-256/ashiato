@@ -334,9 +334,9 @@ self_test() {
   check "tools/verify-env.sh の段の並びが 片付け → reset_db → clear_blocking_network" $?
 
   echo "Scenario: CI の rust job は、片付けの self-test を走らせる"
-  ci_rust_runs | grep -qxE ' *- run: \./tools/docker-tidy\.sh --self-test *'
+  ci_rust_runs | grep -xE ' *- run: \./tools/docker-tidy\.sh --self-test *' >/dev/null
   check "ci.yml の rust job に --self-test の - run: 行がある" $?
-  ci_rust_runs | grep -qxE ' *- run: \./tools/docker-tidy\.sh --verify-env-check *'
+  ci_rust_runs | grep -xE ' *- run: \./tools/docker-tidy\.sh --verify-env-check *' >/dev/null
   check "ci.yml の rust job に --verify-env-check の - run: 行がある" $?
   return $fail
 }

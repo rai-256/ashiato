@@ -2,6 +2,13 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 //! Windows サービス入口だけを隔離する crate。サーバ本体の lint 境界を越えない。
 
+mod credential;
+pub use credential::{read_offsite_key, write_offsite_key};
+mod filesystem;
+pub use filesystem::{
+    create_secure_directory_tree, logical_drives, read_directory_security, DriveInfo,
+};
+
 use std::ffi::OsString;
 use std::sync::{Arc, OnceLock};
 use windows_service::service::{ServiceAccess, ServiceControl};

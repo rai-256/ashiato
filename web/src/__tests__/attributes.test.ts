@@ -14,6 +14,7 @@ import {
   newNonce,
   readIngestResponse,
   rejectionMessage,
+  rejectionProblem,
   UNREACHABLE_MESSAGE,
   validFromLabel,
   validFromOf,
@@ -167,7 +168,10 @@ describe("/ingest の応答の読み方", () => {
     const messages = kinds.map(rejectionMessage);
     expect(new Set(messages).size, "種別が違うのに同じ文が出ている").toBe(kinds.length);
     for (const m of messages) expect(m).not.toBe(UNREACHABLE_MESSAGE);
-    expect(rejectionMessage("id_reused")).toContain("id_reused");
+    // 知らない種別の名前は文に入れず、「詳しく」に置く（CH31 R32）
+    expect(rejectionMessage("id_reused")).not.toContain("id_reused");
+    expect(rejectionProblem("id_reused")).toEqual({ text: "受け付けられませんでした", why: "id_reused" });
+    expect(rejectionProblem("invalid_claim_value").why).toBeNull();
   });
 });
 

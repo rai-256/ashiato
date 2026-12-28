@@ -6,6 +6,8 @@ use std::{env, path::Path};
 const STAMP_SOURCES: &[&str] = &[
     "crates/collector-windows",
     "crates/build-stamp",
+    // 焼き込むラベルの公開鍵。commit していない鍵を焼き込んだら `.dirty` を付ける（ST64 review/code.md R20）
+    "tools/release/label-keys",
     "Cargo.toml",
     "Cargo.lock",
 ];
@@ -28,4 +30,6 @@ fn main() {
     ashiato_build_stamp::emit_rerun(&repo, STAMP_SOURCES);
     println!("cargo:rustc-env=ASHIATO_BUILD_STAMP={stamp}");
     println!("cargo:rustc-env=ASHIATO_VERSION={version}");
+    ashiato_build_stamp::emit_label_public_keys(&repo)
+        .unwrap_or_else(|error| panic!("ラベル公開鍵を読めない: {error}"));
 }

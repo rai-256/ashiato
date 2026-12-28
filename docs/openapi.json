@@ -207,6 +207,304 @@
         }
       }
     },
+    "/backup/drives": {
+      "get": {
+        "tags": [
+          "backup::settings"
+        ],
+        "operationId": "getBackupDrives",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/BackupDriveView"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "API の合言葉では通らない"
+          }
+        }
+      }
+    },
+    "/backup/leftovers/repos/{index}": {
+      "delete": {
+        "tags": [
+          "backup::settings"
+        ],
+        "operationId": "deleteBackupLeftoverRepository",
+        "parameters": [
+          {
+            "name": "index",
+            "in": "path",
+            "description": "表示したときの残存コピーの番号",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "repository",
+            "in": "query",
+            "description": "表示した元の保管庫。位置が変わっても別の行を外さないために照合する。",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          },
+          "400": {
+            "description": ""
+          },
+          "403": {
+            "description": "API の合言葉では通らない"
+          },
+          "404": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/backup/offsite/restore-trial": {
+      "post": {
+        "tags": [
+          "offsite::trial"
+        ],
+        "summary": "戻せるかの試しを始める。終わりは `GET /backup-status` の `restore_trial` で見る。",
+        "operationId": "startRestoreTrial",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RestoreTrialRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": ""
+          },
+          "400": {
+            "description": "鍵の形でない"
+          },
+          "401": {
+            "description": ""
+          },
+          "403": {
+            "description": "API の合言葉では通らない"
+          },
+          "409": {
+            "description": "拠点外が未設定・写しが無い・送っている最中か試している最中"
+          },
+          "415": {
+            "description": ""
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "offsite::trial"
+        ],
+        "summary": "走っている試しを取りやめる。",
+        "operationId": "cancelRestoreTrial",
+        "responses": {
+          "202": {
+            "description": ""
+          },
+          "401": {
+            "description": ""
+          },
+          "403": {
+            "description": "API の合言葉では通らない"
+          },
+          "409": {
+            "description": "試していない"
+          }
+        }
+      }
+    },
+    "/backup/offsite/send-now": {
+      "post": {
+        "tags": [
+          "backup::now"
+        ],
+        "operationId": "sendBackupNow",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "default": null
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": ""
+          },
+          "401": {
+            "description": ""
+          },
+          "403": {
+            "description": "API の合言葉では通らない"
+          },
+          "409": {
+            "description": ""
+          },
+          "415": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/backup/settings": {
+      "get": {
+        "tags": [
+          "backup::settings"
+        ],
+        "operationId": "getBackupSettings",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackupSettings"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "API の合言葉では通らない"
+          }
+        }
+      }
+    },
+    "/backup/settings/local": {
+      "put": {
+        "tags": [
+          "backup::settings"
+        ],
+        "operationId": "putBackupLocalSettings",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LocalSettingsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          },
+          "400": {
+            "description": ""
+          },
+          "403": {
+            "description": ""
+          },
+          "409": {
+            "description": ""
+          },
+          "415": {
+            "description": ""
+          },
+          "500": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/backup/settings/offsite": {
+      "put": {
+        "tags": [
+          "backup::settings"
+        ],
+        "operationId": "putBackupOffsiteSettings",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OffsiteSettingsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          },
+          "400": {
+            "description": ""
+          },
+          "403": {
+            "description": ""
+          },
+          "409": {
+            "description": ""
+          },
+          "415": {
+            "description": ""
+          },
+          "500": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/backup/take-now": {
+      "post": {
+        "tags": [
+          "backup::now"
+        ],
+        "operationId": "takeBackupNow",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "default": null
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": ""
+          },
+          "401": {
+            "description": ""
+          },
+          "403": {
+            "description": "API の合言葉では通らない"
+          },
+          "409": {
+            "description": ""
+          },
+          "415": {
+            "description": ""
+          }
+        }
+      }
+    },
     "/collector-setup": {
       "post": {
         "tags": [
@@ -1170,6 +1468,48 @@
           },
           "426": {
             "description": ""
+          }
+        }
+      }
+    },
+    "/media/originals-check": {
+      "get": {
+        "tags": [
+          "originals_check"
+        ],
+        "summary": "原本の確かめの結果。ファイルの名前を含むので、収集アプリと衛星には返さない（`collector_scope`）。",
+        "operationId": "check_get",
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "query",
+            "description": "利用者",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OriginalsCheckView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": ""
+          },
+          "401": {
+            "description": ""
+          },
+          "403": {
+            "description": "API の合言葉では通らない"
           }
         }
       }
@@ -2182,6 +2522,52 @@
         }
       }
     },
+    "/server-alerts": {
+      "get": {
+        "tags": [],
+        "operationId": "server_alerts_get",
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "device_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServerAlertsResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": ""
+          }
+        }
+      }
+    },
     "/session": {
       "get": {
         "tags": [
@@ -3115,6 +3501,53 @@
           }
         }
       },
+      "BackupDriveView": {
+        "type": "object",
+        "required": [
+          "name",
+          "filesystem",
+          "total_bytes",
+          "free_bytes",
+          "kind",
+          "selectable"
+        ],
+        "properties": {
+          "filesystem": {
+            "type": "string"
+          },
+          "free_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "kind": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "place": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "selectable": {
+            "type": "boolean"
+          },
+          "total_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
       "BackupPlace": {
         "type": "string",
         "description": "組の置き場。",
@@ -3144,11 +3577,44 @@
           }
         }
       },
+      "BackupSettings": {
+        "type": "object",
+        "required": [
+          "local",
+          "offsite",
+          "retained",
+          "settings_changeable"
+        ],
+        "properties": {
+          "controls_unreadable": {
+            "type": "boolean",
+            "description": "予定と入切の置き場（`controls.json`）を読めない。表示の値は既定で、保存し直すとその値で書き直す（D18）。"
+          },
+          "local": {
+            "$ref": "#/components/schemas/LocalSettings"
+          },
+          "offsite": {
+            "$ref": "#/components/schemas/OffsiteSettings"
+          },
+          "retained": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RetainedCopyView"
+            }
+          },
+          "settings_changeable": {
+            "type": "boolean"
+          }
+        }
+      },
       "BackupStatus": {
         "type": "object",
         "description": "状態の口の応答（欄と語は spec「バックアップの状態を、画面のログインが要る口とログで読める」）。",
         "required": [
-          "sets"
+          "local",
+          "sets",
+          "offsite",
+          "restore_trial"
         ],
         "properties": {
           "chosen_unavailable": {
@@ -3184,6 +3650,9 @@
               }
             ]
           },
+          "local": {
+            "$ref": "#/components/schemas/LocalBackupStatus"
+          },
           "missing_archive_copies": {
             "type": [
               "integer",
@@ -3192,6 +3661,14 @@
             "format": "int64",
             "description": "写しの無い書庫の確認待ちの数。数えられなければ空。",
             "minimum": 0
+          },
+          "offsite": {
+            "$ref": "#/components/schemas/OffsiteStatus",
+            "description": "拠点外へ送った状態。"
+          },
+          "restore_trial": {
+            "$ref": "#/components/schemas/RestoreTrialStatus",
+            "description": "戻せるかの試し（#610）。"
           },
           "retention_skipped": {
             "oneOf": [
@@ -5656,6 +6133,143 @@
           }
         }
       },
+      "LocalBackupStatus": {
+        "type": "object",
+        "required": [
+          "enabled",
+          "now_pending"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "last_retention_only": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/RetentionOnlyStatus"
+              }
+            ]
+          },
+          "next_due": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "now_pending": {
+            "type": "boolean"
+          },
+          "off_since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "schedule": {},
+          "taking": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        }
+      },
+      "LocalSettings": {
+        "type": "object",
+        "required": [
+          "enabled",
+          "frequency",
+          "hour",
+          "full_weekday",
+          "encrypt",
+          "place"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "encrypt": {
+            "type": "boolean"
+          },
+          "frequency": {
+            "type": "string"
+          },
+          "full_weekday": {
+            "type": "string"
+          },
+          "hour": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "off_since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "place": {
+            "type": "string"
+          }
+        }
+      },
+      "LocalSettingsRequest": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "encrypt": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "frequency": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "full_weekday": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "hour": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "password": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "place": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
       "LoginRequest": {
         "type": "object",
         "description": "`POST /session` の本文。",
@@ -5905,6 +6519,40 @@
           }
         }
       },
+      "MismatchView": {
+        "type": "object",
+        "description": "食い違い 1 件。",
+        "required": [
+          "problem",
+          "logical_source",
+          "captured_at",
+          "paths",
+          "found_at"
+        ],
+        "properties": {
+          "captured_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "found_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "logical_source": {
+            "type": "string"
+          },
+          "paths": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "あるはずの場所（原本の置き場からの相対。`<年>/<月>/<名前>`）。バックアップの組の `media` の下も同じ並び。\n受け取った後に名前か時刻の変わった記録の原本が無いときは、候補を全部並べる"
+          },
+          "problem": {
+            "$ref": "#/components/schemas/Problem"
+          }
+        }
+      },
       "MissingByReason": {
         "type": "object",
         "description": "原本の欠けの、理由ごとの件数。",
@@ -5973,6 +6621,307 @@
               "type": "string",
               "format": "uuid"
             }
+          }
+        }
+      },
+      "OffsiteFailure": {
+        "type": "object",
+        "required": [
+          "at",
+          "kind"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/OffsiteFailureKind"
+          }
+        }
+      },
+      "OffsiteFailureKind": {
+        "type": "string",
+        "enum": [
+          "not_configured",
+          "not_private_network",
+          "unreachable",
+          "auth_failed",
+          "repo_mismatch",
+          "repo_missing",
+          "no_space",
+          "send_failed",
+          "source_unreadable",
+          "verify_failed",
+          "prune_failed"
+        ]
+      },
+      "OffsitePruneSkipped": {
+        "type": "object",
+        "required": [
+          "at",
+          "reason"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "reason": {
+            "type": "string"
+          }
+        }
+      },
+      "OffsiteSending": {
+        "type": "object",
+        "required": [
+          "name",
+          "completed_parts"
+        ],
+        "properties": {
+          "completed_parts": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "OffsiteSent": {
+        "type": "object",
+        "required": [
+          "name",
+          "started_at",
+          "finished_at"
+        ],
+        "properties": {
+          "finished_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "name": {
+            "type": "string"
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "OffsiteSettings": {
+        "type": "object",
+        "required": [
+          "enabled",
+          "password_set"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "key_fingerprint": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "off_since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "password_set": {
+            "type": "boolean"
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "OffsiteSettingsRequest": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "login_password": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "守りの弱まる変更に打ち直す、画面のログインのパスワード。"
+          },
+          "password": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "rest-server のパスワード（空は変えない）。"
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "OffsiteStatus": {
+        "type": "object",
+        "required": [
+          "enabled",
+          "status",
+          "snapshots",
+          "repository_bytes",
+          "estimated_monthly_cost_yen",
+          "cost_over_limit",
+          "local_encryption"
+        ],
+        "properties": {
+          "cost_over_limit": {
+            "type": "boolean"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "estimated_monthly_cost_yen": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "key_fingerprint": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "last_failure": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/OffsiteFailure"
+              }
+            ]
+          },
+          "last_retention_only": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/RetentionOnlyStatus"
+              }
+            ]
+          },
+          "last_sent": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/OffsiteSent"
+              }
+            ]
+          },
+          "local_encryption": {
+            "type": "boolean"
+          },
+          "off_since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "prune_skipped": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/OffsitePruneSkipped"
+              }
+            ]
+          },
+          "repository_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "sending": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/OffsiteSending"
+              }
+            ]
+          },
+          "snapshots": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "status": {
+            "type": "string"
+          }
+        }
+      },
+      "OriginalsCheckView": {
+        "type": "object",
+        "required": [
+          "mismatch_count",
+          "mismatches"
+        ],
+        "properties": {
+          "checked": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "その回に確かめた原本の数",
+            "minimum": 0
+          },
+          "last_completed_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "最後に最後まで確かめた時刻。一度も無ければ `null`"
+          },
+          "mismatch_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "mismatches": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MismatchView"
+            },
+            "description": "食い違い（200 件まで）"
+          },
+          "place_unreadable_since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "原本の置き場ごと読めなくなった時刻"
           }
         }
       },
@@ -6361,6 +7310,14 @@
             "type": "string"
           }
         }
+      },
+      "Problem": {
+        "type": "string",
+        "enum": [
+          "missing",
+          "changed",
+          "unreadable"
+        ]
       },
       "PurgeCounts": {
         "type": "object",
@@ -6867,6 +7824,73 @@
           }
         }
       },
+      "RestoreTrialRequest": {
+        "type": "object",
+        "description": "試しの求め。鍵を持つので、`Serialize` は付けず、`Debug` にも字を出さない。",
+        "required": [
+          "key"
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "紙に書いた鍵。大文字と小文字、空白、`-` の違いは問わない。"
+          }
+        }
+      },
+      "RestoreTrialStatus": {
+        "type": "object",
+        "description": "状態の口に出す形。",
+        "required": [
+          "ready",
+          "due"
+        ],
+        "properties": {
+          "due": {
+            "type": "boolean",
+            "description": "試す時期が来ている。"
+          },
+          "last_failure": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/TrialFailure"
+              }
+            ]
+          },
+          "last_success": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/TrialSuccess"
+              }
+            ]
+          },
+          "next_due": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "次に促す時期。一度も戻せていなければ空。"
+          },
+          "ready": {
+            "type": "boolean",
+            "description": "試せる写しがある（拠点外を設定してあり、一度は送れた）。"
+          },
+          "running_since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "走っている試しの始まり。"
+          }
+        }
+      },
       "RestoredCounts": {
         "type": "object",
         "description": "戻した記録の種類別件数。",
@@ -6884,6 +7908,56 @@
             "type": "integer",
             "format": "int64",
             "minimum": 0
+          }
+        }
+      },
+      "RetainedCopyView": {
+        "type": "object",
+        "required": [
+          "place",
+          "repository"
+        ],
+        "properties": {
+          "notice": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "元の保管庫の行に添える、手で消す案内（保管庫の行だけ）。"
+          },
+          "place": {
+            "type": "string"
+          },
+          "repository": {
+            "type": "string"
+          },
+          "unreachable": {
+            "type": "boolean",
+            "description": "前の置き場に届かず、組が残っているかを確かめられない（置き場の行だけ）。"
+          }
+        }
+      },
+      "RetentionOnlyStatus": {
+        "type": "object",
+        "required": [
+          "at",
+          "deleted"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "deleted": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -7078,6 +8152,70 @@
             "format": "int64"
           }
         }
+      },
+      "ServerAlertItem": {
+        "type": "object",
+        "required": [
+          "alert_id",
+          "domain",
+          "kind",
+          "since"
+        ],
+        "properties": {
+          "alert_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "domain": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "last_success_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "since": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "ServerAlertsResponse": {
+        "type": "object",
+        "required": [
+          "status",
+          "judged_at"
+        ],
+        "properties": {
+          "alerts": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/ServerAlertItem"
+            }
+          },
+          "judged_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ServerAlertsStatus"
+          }
+        }
+      },
+      "ServerAlertsStatus": {
+        "type": "string",
+        "enum": [
+          "ready",
+          "pending"
+        ]
       },
       "SessionState": {
         "type": "object",
@@ -7598,6 +8736,83 @@
               "$ref": "#/components/schemas/TooLargeVideo"
             },
             "description": "画面のログインだけに返す（収集アプリの資格情報では空）"
+          }
+        }
+      },
+      "TrialFailure": {
+        "type": "object",
+        "description": "最後の、戻せなかった試し。その後に戻せたら消す。",
+        "required": [
+          "at",
+          "reason"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "free_bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "空きが足りないとき、いまの空き。",
+            "minimum": 0
+          },
+          "needed_bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "空きが足りないとき、要る空き（余白を含む）。",
+            "minimum": 0
+          },
+          "reason": {
+            "$ref": "#/components/schemas/TrialFailureReason"
+          }
+        }
+      },
+      "TrialFailureReason": {
+        "type": "string",
+        "description": "戻せなかった理由。",
+        "enum": [
+          "key_mismatch",
+          "unreachable",
+          "auth_failed",
+          "no_copy",
+          "damaged",
+          "no_space",
+          "interrupted",
+          "cancelled",
+          "failed"
+        ]
+      },
+      "TrialSuccess": {
+        "type": "object",
+        "description": "最後に戻せた試し。",
+        "required": [
+          "at",
+          "copy_taken_at",
+          "records"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "戻せると分かった時刻。"
+          },
+          "copy_taken_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "開いた写しを取った時刻。"
+          },
+          "records": {
+            "type": "integer",
+            "format": "int64",
+            "description": "開いた写しにあった記録の件数。",
+            "minimum": 0
           }
         }
       },

@@ -1,0 +1,32 @@
+{
+  "scenarios": [
+    {
+      "id": "CH45-web-backup-controls",
+      "story": "CH45",
+      "spec": "web/e2e/ch45-backup-controls.spec.ts",
+      "requires": [
+        "web/e2e/ch45-backup-controls.spec.ts",
+        "web/e2e/global-setup.ts",
+        "web/src/BackupPanel.tsx",
+        "web/src/ServerAlertBand.tsx"
+      ],
+      "note": "CH45（Web）: 設定画面のバックアップ節で拠点内・拠点外のタブ、予定・置き場・暗号化、保存時のパスワード確認、今すぐ取る、残っている写し、360 px 幅と切っている帯を、本物のブラウザの既存 E2E の全 Scenario で撮る。"
+    },
+    {
+      "id": "CH45-android-backup-off-notice",
+      "story": "CH45",
+      "platform": "android",
+      "spec": "tools/recording/ch45/Ch45RecordingTest.kt",
+      "test_class": "dev.ashiato.collector.Ch45RecordingTest",
+      "requires": [
+        "collector-android/app/src/main/kotlin/dev/ashiato/collector/ServerAlertNotice.kt",
+        "collector-android/app/src/main/kotlin/dev/ashiato/collector/ServerAlertNotifier.kt",
+        "tools/recording/ch45/Ch45RecordingTest.kt"
+      ],
+      "note": "CH45（Android）: 通知欄で、7日を超えて切っている拠点内のバックアップ → 拠点外へのバックアップの通知への差し替わり → 直ると消える、を本物の通知器で撮る。サーバが7日を数える判定は既存 Ch45OffNoticeTest が担保する。"
+    }
+  ],
+  "waive": {
+    "CH45": "Windows の変更は CH45 の server_alert_notice.rs における通知種別の判定だけで、Windows Sandbox からその通知器へ安全に異常を注入する録画用入口はない。収集アプリの起動・送信・Windows の通知基盤をこの gate 修正で増やさず、種別と音の判定は既存 Rust 単体試験で担保する。Web と Android はこのファイルのシナリオで撮る。"
+  }
+}

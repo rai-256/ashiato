@@ -1,0 +1,3 @@
+{"reason": "none",
+ "paths": ["crates/installer/**", "crates/updater/**", "crates/update-check/**", "tools/release/**", "openspec/specs/distribution/**", "openspec/changes/ch44-updater-no-state-read/**", "docs/changes/CH44.md", "docs/adr/**"],
+ "why": "インストーラが付ける ACL（更新係のアカウントが状態の置き場を読めるか）を変える change で、認可と秘密の置き場の守りに直接関わる。直し方も依頼の時点で決まっていない（更新係の読みを外して要るものを別の置き場で渡すか、正典の Scenario に理由つきの例外を足すか）—— 更新の仕組みが update フォルダに何を求めているかで結果が変わる。さらに既に入っている本番の PC の ACL を次の配布で直す道を作るので、本番の状態に手が入る。重くする理由（秘密・認可に関わる／何を作るかに不確実性がある）に当たるので、深掘りから通常の路で進める"}

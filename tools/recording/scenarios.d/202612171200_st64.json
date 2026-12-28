@@ -1,0 +1,5 @@
+{
+  "waive": {
+    "ST64": "Windows で変えたのは、ラベルの無い組み立てを正式版の上に入れる・起こすときに止める守りと、その断りの文言だけ。ふだんの画面と窓の流れは変わらない（録画の環境は試験の鍵の署名ファイルを置いた組み立てを起こすので、守りは通って何も見えない。tools/record-env.sh）。止まる側は、署名ファイルの無い組み立てを正式版の入った機械に入れる段が要り、網の切れた Sandbox では作れない。断りの文言と止まることは CI の install-windows（label-guard-install.sh）・collector-windows-runtime（st64_label_guard.rs）・owner-migration-windows が Scenario の印つきで毎回見る"
+  }
+}

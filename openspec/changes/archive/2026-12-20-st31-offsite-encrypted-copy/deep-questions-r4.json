@@ -1,0 +1,54 @@
+{
+  "format": 2,
+  "title": "ST31 の深掘り 第 4 回",
+  "subtitle": "Windows の実機確認を、完了の証跡としてどこで確かめるか",
+  "makes": "毎週の完全バックアップを暗号化して別の場所の機器へ送る。Windows のサービスとして、鍵・保管先・暗号化設定が実際に続けて動くことも確かめる。",
+  "note": "選んだら一番下の「回答をコピー」を押して、セッションに貼り戻してください。",
+  "questions": [
+    {
+      "id": "Q17",
+      "topic": "Windows の通し確認",
+      "kind": "open",
+      "question": "Windows の通し確認を、いつ完了の証跡にするか",
+      "decide": "PR の Windows CI が通った時点で完了とするか、本人の Windows 機での確認も完了前に必須にするか。",
+      "points": [
+        "いまの下流環境では Windows の資格情報ストア、ACL、サービスの起こし直しを実測できない。",
+        "Task 10.2 は Windows CI の install-windows job を予定しているが、この枝ではまだ実測が無い。",
+        "本人の別の場所の rest-server への到達は、Task 12.1 で物理確認として残っている。"
+      ],
+      "figure": {
+        "svg": "<svg viewBox=\"0 0 560 100\" role=\"img\" aria-label=\"Windows CI だけで確認する流れと、本人の機器でも確認する流れ\"><g font-size=\"12\" fill=\"var(--ink)\"><text x=\"0\" y=\"30\">CI で完了</text><text x=\"0\" y=\"75\">本人の機器でも確認</text></g><path d=\"M100 25 H500\" stroke=\"var(--ink)\" marker-end=\"url(#aa)\"/><path d=\"M150 70 H500\" stroke=\"var(--ink)\" marker-end=\"url(#aa)\"/><text x=\"190\" y=\"22\" font-size=\"12\" fill=\"var(--ink)\">Windows CI → 完了</text><text x=\"190\" y=\"67\" font-size=\"12\" fill=\"var(--ink)\">Windows CI → 本人の確認 → 完了</text></svg>",
+        "caption": "Windows の通し確認を置く場所"
+      },
+      "why": "Task 10.2 は Windows CI を前提にしているが、現時点では CI の実測が無い。どの証跡を完了の必須条件にするかは、検証計画の前提を変える判断である。",
+      "context": "本人の機器への到達と紙への鍵の書き写しは、どちらの案でも Task 12.1 の物理確認として残る。ここで決めるのは、Windows の自動通しを merge 前の必須証跡にするかである。",
+      "allow_free": true,
+      "family": {
+        "name": "実機と CI の確認範囲",
+        "siblings": [
+          {"case": "Windows の資格情報ストア・ACL・サービス再起動", "decided": "未決 Q17"},
+          {"case": "本人の別の場所の rest-server への到達", "decided": "Task 12.1 の物理確認待ち"},
+          {"case": "Linux の rest-server を使う自動試験", "decided": "Task 1・7・8・9・11 の検証で確認済み"}
+        ]
+      },
+      "upstream_miss": {
+        "stage": "premises",
+        "why": "Task 10.2 に CI で見ると書いたが、CI が未実測のときに merge 前にどの証跡を求めるかを前提として固定していなかった。",
+        "prevention": "実機依存の Task には、実機・CI・物理確認それぞれを完了条件にするかを検証コマンドの横に明記する。"
+      },
+      "options": [
+        {
+          "label": "Windows CI の緑を完了の証跡にする",
+          "recommended": true,
+          "gain": "資格情報ストア・ACL・サービス再起動を毎回自動で確かめられる。本人の機器での到達確認は Task 12.1 に分けられる。",
+          "cost": "CI が利用できない間は、この枝の完了を判断できない。"
+        },
+        {
+          "label": "本人の Windows 機での確認も merge 前に必須にする",
+          "gain": "本人の実際のサービスアカウントと私設網への到達まで、公開前に確認できる。",
+          "cost": "本人の操作待ちの間は、コードと Linux の自動試験が通っていても完了できない。"
+        }
+      ]
+    }
+  ]
+}

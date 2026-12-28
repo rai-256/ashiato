@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/server", "crates/collector-windows", "crates/build-stamp", "crates/winsvc", "crates/installer", "crates/update-check", "crates/updater"]
+members = ["crates/server", "crates/collector-windows", "crates/build-stamp", "crates/winsvc", "crates/installer", "crates/update-check", "crates/updater", "crates/offsite-key"]
 
 [workspace.package]
 version = "0.0.1"
@@ -9,6 +9,8 @@ license = "AGPL-3.0-only WITH AdditionRef-ashiato-play-services"
 
 [workspace.dependencies]
 anyhow = "1"
+base64 = "0.22"
+ring = "0.17"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 semver = "1"

@@ -1,0 +1,86 @@
+{
+  "format": 2,
+  "title": "CH21 の深掘り（settle・第 2 回。merge の前の判断し直しの材料が無くなった）",
+  "subtitle": "IMP-05（席がホストで動き、本人の .env に届きうる）を何で判断し直すか",
+  "makes": "確認バッチの準備で「使ってみる席」を画面・PC・携帯の相手ごとに呼び、見つけた違和感の候補を手元に残す。今回の 1 問は、merge の前に約束していた判断し直しの材料のこと。",
+  "note": [
+    "第 1〜3 回の合意で、IMP-05 は「受け入れて進める（merge の前に、実地の 1 回の journal を見て判断し直す）」と答えてもらいました。",
+    "その実地の 1 回（Task 12 と tools/tsukau/real-run.sh）は 12/11 に CH21 から外したので、見る journal が出ません。選んだら一番下の「回答をコピー」を押してください。"
+  ],
+  "questions": [
+    {
+      "id": "Q-S1",
+      "topic": "IMP-05 の判断し直しの材料",
+      "kind": "irreversible",
+      "loss": "exported",
+      "question": "IMP-05 を、実地の journal 無しで何を材料に判断し直すか",
+      "decide": "merge の前に手で 1 回席を回して journal を見るか、journal 無しで受け入れるか、席を呼ぶスイッチを既定で閉じてから merge するか。",
+      "points": [
+        "約束していた材料（real-run の journal）は、Task 12 を外したので出ない。",
+        "残るリスクは変わらない: merge すると次の確認バッチから席が呼ばれ、呼ぶかどうかを切り替えるスイッチが無い。",
+        "席はホストで動き、本人の .env や確認バッチの DB を読んでモデルに渡しうる。止めているのは案内の「触らない」だけ。"
+      ],
+      "figure": {
+        "svg": "<svg viewBox=\"0 0 560 150\" role=\"img\" aria-label=\"3 つの案と、merge までに要るもの・merge の後\"><g font-size=\"12\" fill=\"var(--ink)\"><text x=\"0\" y=\"28\">(1) 手で 1 回</text><text x=\"0\" y=\"78\">(2) journal 無し</text><text x=\"0\" y=\"128\">(3) スイッチを切る</text></g><rect x=\"120\" y=\"10\" width=\"430\" height=\"28\" rx=\"6\" fill=\"var(--pick-soft)\"/><text x=\"130\" y=\"29\" font-size=\"12\" fill=\"var(--pick)\">席を 1 回回し journal を見てから本人が決める</text><rect x=\"120\" y=\"60\" width=\"430\" height=\"28\" rx=\"6\" fill=\"var(--sunk)\"/><text x=\"130\" y=\"79\" font-size=\"12\" fill=\"var(--ink-2)\">いま受け入れて merge。次の確認バッチから席が回る</text><rect x=\"120\" y=\"110\" width=\"430\" height=\"28\" rx=\"6\" fill=\"var(--sunk)\"/><text x=\"130\" y=\"129\" font-size=\"12\" fill=\"var(--ink-2)\">スイッチを足してから merge。本人が開けるまで席は回らない</text></svg>",
+        "caption": "案ごとの merge までに要るものと、merge の後に席が回るか"
+      },
+      "why": "席が読んだもの（本人のパスワード・確認バッチの DB の記録）はモデルへの入力として外へ出て、取り消せない（exported）。merge した次の確認バッチから席が自動で呼ばれ、止めるスイッチが無いので、merge が最後の止めどころになる。\n\nfinal review（review/code.md R31）が、約束していた材料が無くなったことを見つけた。",
+      "context": "いまの記録: agreement.json の IMP-05 は release: recheck、判断し直すのは「CH21 の merge の前（下流の実地の 1 回 real-run の journal を見たとき）」。agreement の残るリスクの文は「実地の journal を見るのは観察で、以後も読まないことの根拠にはならない」とも書いている。\n\nCH21 にいまあるもの: 席の作業ツリーに .env を写さない（自己試験）、席の PATH に adb が無い（本物の claude -p で確かめた。Task 4.3）、本物の Sandbox（Task 8）と本物のエミュレータ（Task 10）で相手を立てて片付ける確かめ。どれも「席が作業ツリーの外を読まない」ことは確かめていない。\n\n案 (1) を選ぶと、次の settle が手で 1 回 /tsukau（画面の相手・10 分・20 万 token）を回し、journal から作業ツリーの外のパスを読んだ跡を抜き出して deep.md に書き、もう一度本人に「受け入れるか」を聞く（本人の答えがもう 1 回要る）。",
+      "family": {
+        "name": "外した Task 12（実地の 1 回）に乗っていた約束",
+        "siblings": [
+          {
+            "case": "IMP-05 の判断し直しの材料（real-run の journal）",
+            "decided": "未決 Q-S1"
+          },
+          {
+            "case": "完了の判定「処置まで本物で通す」（design D18・real-run.sh）",
+            "decided": "本人が 2026-12-11 に CH21 から外した（tasks.md の Task 12・docs/changes/CH21.md）"
+          },
+          {
+            "case": "手で呼ぶ席から adb を隠す鍵（seat_hide。harness2 #337）",
+            "decided": "本人が 2026-12-11 に外した。手で呼ぶ席は phone.sh だけを使う（design D32）"
+          },
+          {
+            "case": "確認バッチの処置（harness2 #338）",
+            "decided": "本人が 2026-12-11 に寝かせた（試用の候補を人間が手で処置した回がたまったら見直す）"
+          },
+          {
+            "case": "IMP-13（席がホストの adb で本人の実機に届きうる）",
+            "decided": "第 3 回の合意で release: ok（直した・確かめた結果に同意）。Task 12 に乗っていない"
+          }
+        ]
+      },
+      "upstream_miss": {
+        "stage": "spec",
+        "why": "12/11 に Task 12 を外したとき、tasks.md・design・CH21.md の完了の判定は直したが、agreement.json の recheck の due が Task 12 の成果（journal）を名指していることを突き合わせなかった。外す Task に乗る合意の約束を洗う検査がどの段にも無い。",
+        "prevention": "Task を外す・計画を直すときに、agreement.json の impacts の recheck.due と residual が名指す Task・台本の名前を grep で突き合わせ、当たれば本人に返す。"
+      },
+      "allow_free": true,
+      "options": [
+        {
+          "label": "merge の前に、手で 1 回席を回して journal を見てから判断する",
+          "gain": "約束していた材料（実地の journal）が手に入る。席が作業ツリーの外を読んだ跡があれば merge の前に分かる。",
+          "cost": "席を 1 回（10 分・20 万 token）回し、journal を見た後に本人の答えがもう 1 回要る（merge が 1 往復遅れる）。観察で、以後も読まない根拠にはならない。",
+          "recommended": true
+        },
+        {
+          "label": "journal 無しで、いま受け入れて merge する",
+          "gain": "本人はもう何も見ない。merge が遅れない。",
+          "irreversible": "席が本人の .env や確認バッチの DB を読んだとき、モデルへ渡った中身",
+          "harm": {
+            "when": "merge の後の確認バッチで、席が案内に反して作業ツリーの外（main の checkout の .env・確認バッチの DB）を読んだとき。",
+            "who": "モデルの提供元（Anthropic）に入力として渡る。公開はされない。",
+            "link": "本人のパスワードと、確認バッチの間に本人の携帯が送った記録（ライフログ）に結びつく。",
+            "unknown": "席が作業ツリーの外を読む見込みは測っていない（実地の 1 回が無くなったので、観察も無い）。"
+          }
+        },
+        {
+          "label": "確認バッチから席を呼ぶかどうかのスイッチを足し、既定は呼ばないにしてから merge する",
+          "gain": "merge しても、本人がスイッチを入れるまで席は回らない。判断し直しを merge から切り離せる。",
+          "cost": "仕様を直す（CH21 の spec と Task 5 の自己試験にスイッチを足す）。席を回したいときは本人が開ける手間が要る。スイッチを入れた後のリスクは (2) と同じ。"
+        }
+      ]
+    }
+  ]
+}

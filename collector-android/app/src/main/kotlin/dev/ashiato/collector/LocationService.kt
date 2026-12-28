@@ -197,6 +197,21 @@ open class LocationService : Service() {
         )
     }
 
+    /** サーバのバックアップ異常の問い合わせ。空きの問い合わせと同じ単一スレッドに積む（CH39 D6）。 */
+    private val serverAlertPoller: ServerAlertPoller by lazy {
+        ServerAlertPoller(
+            query = newServerAlertQuery(),
+            notice = ServerAlertNotice(getSharedPreferences(ServerAlertNotice.PREFS, MODE_PRIVATE)),
+            notifier = ServerAlertNotifier(this) { Log.w(TAG, it) },
+            deviceId = { deviceId },
+            storageLevel = { StorageNotice(getSharedPreferences(StorageNotice.PREFS, MODE_PRIVATE)).lastReadLevel() },
+            log = { Log.w(TAG, it) },
+            executor = outageExecutor,
+            canQuery = { destinationGate.maySend },
+            onOutcome = setupNotifier::observe,
+        )
+    }
+
     /** 手元で数える、サーバの件数にまだ入っていない送れない大きい動画（D16・D19（仮））。原本の置き場を開いた後に使う */
     private val localUnsavedVideos: LocalUnsavedVideos by lazy {
         LocalUnsavedVideos(mediaStore.originals, originalPipeline.missingOutbox)
@@ -374,6 +389,11 @@ open class LocationService : Service() {
         return StorageQuery { get(storageQueryString(Config.userId)) }
     }
 
+    private fun newServerAlertQuery(): ServerAlertQuery {
+        val get = newServerAlertGet()
+        return ServerAlertQuery { id -> get(serverAlertQueryString(id, Config.userId)) }
+    }
+
     /** `GET /media/storage` に問い合わせの文字列を付けて打つ口。**試験だけが差し替える**。 */
     protected open fun newStorageGet(): (String) -> Outcome =
         HttpTransport({ Config.baseUrl }, { Config.apiToken }, "/media/storage")::get
@@ -403,6 +423,9 @@ open class LocationService : Service() {
     /** `GET /outages` に問い合わせの文字列を付けて打つ口。**試験だけが差し替える**。 */
     protected open fun newOutageGet(): (String) -> Outcome =
         HttpTransport({ Config.baseUrl }, { Config.apiToken }, "/outages")::get
+
+    protected open fun newServerAlertGet(): (String) -> Outcome =
+        HttpTransport({ Config.baseUrl }, { Config.apiToken }, "/server-alerts")::get
 
     /** 送る契機の頭の確かめ（`GET /contract`。ST50 / D18（仮））。**試験だけが差し替える** */
     protected open fun newContractGet(): () -> Outcome =
@@ -1452,6 +1475,7 @@ open class LocationService : Service() {
             if (isLocation) {
                 outagePoller.poll()
                 storagePoller.poll()
+                serverAlertPoller.poll()
             }
             // **登録簿の想定間隔に合わせる**（tasks 7.1 / 本人の決定 C8）。ずらすと正常な運用が途絶に見える
             running.beater = newHeartbeatScheduler(running.cadence.logicalSource).also { scheduler ->
@@ -1461,6 +1485,7 @@ open class LocationService : Service() {
                     if (isLocation) {
                         outagePoller.poll()
                         storagePoller.poll()
+                        serverAlertPoller.poll()
                         // 健康データの権限の 6 時間ごとの見直し（ST11 / design D9）。生存信号は送らない。
                         // **生存信号の糸では回さない**（review/code.md R3）—— Health Connect の問い合わせが返らないと、
                         // 位置の生存信号と途切れの問い合わせが同じ糸で止まり、稼働状況に途絶として出る。
@@ -1565,6 +1590,7 @@ open class LocationService : Service() {
     override fun onDestroy() {
         outagePoller.shutdown()
         storagePoller.shutdown()
+        serverAlertPoller.shutdown()
         if (::mediaCapture.isInitialized) mediaCapture.close()
         if (::sources.isInitialized) {
             for (running in sources) {

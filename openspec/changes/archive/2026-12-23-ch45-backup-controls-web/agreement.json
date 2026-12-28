@@ -1,0 +1,36 @@
+{
+  "status": "accepted",
+  "digest": "a9097e4bf22b087db51948165148eb9cbcea24cab8365e91cef8e15c0919a7e8",
+  "head": "19e8804031e3cad6faab3b46f6e94aa79b69f79d",
+  "answers": "deep-answers-2.txt",
+  "picked": "合意する",
+  "notes": [],
+  "at": "2026-12-19T08:46:39Z",
+  "minor_accepted": [
+    {
+      "id": "IMP-01",
+      "severity": "medium",
+      "title": "「取れていない」で鳴った後に切ると、7 日の通知が鳴らないことがある"
+    },
+    {
+      "id": "IMP-02",
+      "severity": "low",
+      "title": "6 時間ごとにすると、30 日のあいだ残す組が 1 日あたり 4 つになる"
+    },
+    {
+      "id": "IMP-03",
+      "severity": "medium",
+      "title": "前の版へ戻すと、切っていたバックアップと送りが入った状態で動き出す"
+    },
+    {
+      "id": "IMP-04",
+      "severity": "low",
+      "title": "収集アプリが領域 offsite を読む作業が tasks に無い"
+    },
+    {
+      "id": "IMP-05",
+      "severity": "medium",
+      "title": "repair の後、拠点外は入れたまま黙って止まる"
+    }
+  ]
+}

@@ -34,6 +34,8 @@ import re, subprocess, sys
 ALLOWED = {
     # 種別・理由（自分で名付けた語。下位の文言を素通しさせない）
     "kind", "reason", "why", "failure", "error", "op", "sqlstate", "field",
+    # version: 起動を止めた組み立ての版。個人データではなく、どの配布物を止めたかの識別に必要（ST64 D6）。
+    "version",
     # 件数・所要時間・深さ
     "count", "sent", "accepted", "read", "dropped", "successors", "versions", "took_ms", "depth",
     # 1 時間に受け口が受け付けた件数と本文の上限で断った件数（CH35 D10（仮））。`records` のような一般の名前にしない

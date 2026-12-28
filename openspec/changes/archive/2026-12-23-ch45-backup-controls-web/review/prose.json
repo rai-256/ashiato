@@ -1,0 +1,37 @@
+{
+ "tool": "yomiyasu",
+ "version": "2.4.0",
+ "source": "prose.final.md",
+ "fields": 179,
+ "applied": [
+  "purpose",
+  "walkthroughs[W1].scene",
+  "points[schedule.2].text",
+  "points[onoff.11].text",
+  "points[now.2].text",
+  "points[now.5].text",
+  "points[place.1].text",
+  "points[screen.10].text",
+  "impact.findings[IMP-02].title"
+ ],
+ "kept": [
+  {
+   "field": "impact.scenarios[S1].result",
+   "why": [
+    "否定の言い方の数が変わった（1 → 2）"
+   ],
+   "old": "選択肢に無く、求めを作っても 400 で断られる。平日は既定の置き場へ取りにいく",
+   "new": "選択肢に無く、リクエストを作っても 400 で拒否される。平日は既定の置き場へ取りにいく"
+  },
+  {
+   "field": "impact.findings[IMP-01].text",
+   "why": [
+    "「」の中の語が変わった"
+   ],
+   "old": "取れていないで鳴った識別子のまま切ると、7 日を超えたときに鳴らすかが `backup_off_long` と `backup_stale` の重さの比べで決まるが、その順を仕様が決めていない",
+   "new": "「取れていない」で鳴った識別子のまま切ると、7 日を超えたときに鳴らすかが `backup_off_long` と `backup_stale` の重さを比べて決まるが、その順を仕様が決めていない"
+  }
+ ],
+ "missing": [],
+ "unknown": []
+}

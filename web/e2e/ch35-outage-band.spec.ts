@@ -87,6 +87,7 @@ async function open(page: Page, path: string): Promise<void> {
   await page.goto(`${OWN_BASE}${path}`);
   await page.getByLabel("合言葉").fill(OWN_PASSWORD);
   await page.getByRole("button", { name: "ログイン" }).click();
+  await expect(page.getByTestId("login")).toHaveCount(0);
   await expect(page.locator("h1")).toBeVisible();
 }
 

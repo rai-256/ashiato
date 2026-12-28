@@ -58,7 +58,7 @@ impl World {
     }
 
     /// 最初から登録されている AI（`ashiato.ai-external` など）の資格情報。
-    async fn builtin(&self, identifier: &str) -> Sat {
+    pub(crate) async fn builtin(&self, identifier: &str) -> Sat {
         let id: Uuid = sqlx::query_scalar("SELECT id FROM core.satellite WHERE identifier = $1")
             .bind(identifier)
             .fetch_one(&self.db.owner)

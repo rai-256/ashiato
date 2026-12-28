@@ -49,7 +49,7 @@ export function AchievementPanel({ data }: { data: Achievement }): React.ReactEl
         </p>
       )}
 
-      <table style={{ borderCollapse: "collapse", width: "100%" }}>
+      <table aria-label={m.title} style={{ borderCollapse: "collapse", width: "100%" }}>
         <thead>
           <tr style={{ color: tone(c.muted), textAlign: "left" }}>
             <th scope="col">{m.colSource}</th>
@@ -66,8 +66,8 @@ export function AchievementPanel({ data }: { data: Achievement }): React.ReactEl
               </th>
               <td data-testid={`achieved-${s.logical_source}`}>{s.achieved_days}</td>
               <td data-testid={`denominator-${s.logical_source}`}>{s.denominator}</td>
-              <td style={{ color: tone(c.muted) }}>
-                {s.collection_started_on === null ? m.notStarted : s.threshold.toFixed(2)}
+              <td data-testid={`threshold-${s.logical_source}`} style={{ color: tone(c.muted) }}>
+                {s.collection_started_on === null ? m.notStarted : s.denominator === 0 ? m.noTargetDays : Math.ceil(s.threshold)}
               </td>
             </tr>
           ))}

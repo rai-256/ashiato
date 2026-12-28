@@ -1,0 +1,324 @@
+name: runtime-nightly
+on:
+  schedule:
+    - cron: "0 16 * * *"
+  pull_request:
+    paths:
+      - tools/runtime-tests/**
+      - .github/workflows/runtime-nightly.yml
+  push:
+    branches:
+      - runtime-check/**
+permissions:
+  contents: read
+
+jobs:
+  volume-pc:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with: { persist-credentials: false }
+      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
+      - run: ./tools/ci-db-env.sh
+      # API の合言葉も job の中で乱数から作る（ci-db-env.sh は DB の合言葉だけを渡す。volume-pc.sh は無ければ走らない）
+      - name: API の合言葉を作る
+        shell: bash
+        run: |
+          token="$(openssl rand -hex 24)"
+          echo "::add-mask::$token"
+          echo "API_TOKEN=$token" >> "$GITHUB_ENV"
+      - run: docker compose up -d --wait db
+      - run: ./tools/db-roles.sh
+      - id: test
+        continue-on-error: true
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/runtime-volume-pc"
+          set +e
+          tools/runtime-tests/volume-pc.sh >"$RUNNER_TEMP/runtime-volume-pc/log" 2>&1
+          rc=$?
+          set -e
+          printf '%s\n' "$rc" >"$RUNNER_TEMP/runtime-volume-pc/rc"
+          tools/runtime-tests/report.sh stage "$RUNNER_TEMP/runtime-volume-pc/log" >"$RUNNER_TEMP/runtime-volume-pc/stage"
+          # 見出しと区切りの行が無いと表として描かれない（review/code.md R29）
+          { echo '| 試験 | rc |'; echo '| --- | --- |'; echo "| volume-pc | $rc |"; } >>"$GITHUB_STEP_SUMMARY"
+          echo >>"$GITHUB_STEP_SUMMARY"
+          tools/runtime-tests/xfail.sh list >>"$GITHUB_STEP_SUMMARY"
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: runtime-volume-pc
+          path: ${{ runner.temp }}/runtime-volume-pc
+      - if: always()
+        shell: bash
+        run: exit "$(cat "$RUNNER_TEMP/runtime-volume-pc/rc" 2>/dev/null || echo 2)"
+
+  # 本物の量（PHONE_UNSENT_ROWS）。送り切る待ちは 1 件 30 ミリ秒（290,000 件で 145 分。Ch46VolumeInstrumentedTest の
+  # deliveryWaitMs）で、組み立てとエミュレータの起動を足して上限を 180 分にする（design D20（仮）・review/code.md R2）
+  volume-android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with: { persist-credentials: false }
+      - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+          cache-dependency-path: |
+            collector-android/**/*.gradle.kts
+            collector-android/**/*.lockfile
+            collector-android/gradle/wrapper/gradle-wrapper.properties
+      - name: KVM を使えるようにする
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@c9c93e6ba9c4194322e114c40970d5983d9a07cc # v2.38.0
+        continue-on-error: true
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          disable-animations: true
+          disk-size: 6000M
+          working-directory: collector-android
+          script: >-
+            bash -c 'mkdir -p "$RUNNER_TEMP/runtime-volume-android"; set +e; ../tools/runtime-tests/volume-android.sh >"$RUNNER_TEMP/runtime-volume-android/log" 2>&1; rc=$?; set -e; printf "%s\n" "$rc" >"$RUNNER_TEMP/runtime-volume-android/rc"; ../tools/runtime-tests/report.sh stage "$RUNNER_TEMP/runtime-volume-android/log" >"$RUNNER_TEMP/runtime-volume-android/stage"; { echo "| 試験 | rc |"; echo "| --- | --- |"; echo "| volume-android | $rc |"; } >>"$GITHUB_STEP_SUMMARY"; echo >>"$GITHUB_STEP_SUMMARY"; ../tools/runtime-tests/xfail.sh list >>"$GITHUB_STEP_SUMMARY"'
+      - id: test
+        if: always()
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/runtime-volume-android"
+          if [[ ! -f "$RUNNER_TEMP/runtime-volume-android/rc" ]]; then
+            printf '2\n' >"$RUNNER_TEMP/runtime-volume-android/rc"
+          fi
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: runtime-volume-android
+          path: ${{ runner.temp }}/runtime-volume-android
+      - if: always()
+        shell: bash
+        run: exit "$(cat "$RUNNER_TEMP/runtime-volume-android/rc" 2>/dev/null || echo 2)"
+
+  # 判定まで届く件数（2,000 件）の携帯の試験。本物の量が起動の不具合（#553）で判定に届かない間も、CH33 の型
+  # （期限を過ぎた未送信を捨てる）を毎晩見る。2,000 件は今の版で MainActivity 経由の起動が通り、戻した版で落ちた件数
+  # （evidence/reverted.md の CH33）。送り切る待ちは 10 分（deliveryWaitMs の下限）（design D20（仮）・review/code.md R2）
+  volume-android-reach:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with: { persist-credentials: false }
+      - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+          cache-dependency-path: |
+            collector-android/**/*.gradle.kts
+            collector-android/**/*.lockfile
+            collector-android/gradle/wrapper/gradle-wrapper.properties
+      - name: KVM を使えるようにする
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@c9c93e6ba9c4194322e114c40970d5983d9a07cc # v2.38.0
+        continue-on-error: true
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          disable-animations: true
+          disk-size: 6000M
+          working-directory: collector-android
+          script: >-
+            bash -c 'mkdir -p "$RUNNER_TEMP/runtime-volume-android-reach"; set +e; ../tools/runtime-tests/volume-android.sh --rows 2000 >"$RUNNER_TEMP/runtime-volume-android-reach/log" 2>&1; rc=$?; set -e; printf "%s\n" "$rc" >"$RUNNER_TEMP/runtime-volume-android-reach/rc"; ../tools/runtime-tests/report.sh stage "$RUNNER_TEMP/runtime-volume-android-reach/log" >"$RUNNER_TEMP/runtime-volume-android-reach/stage"; { echo "| 試験 | rc |"; echo "| --- | --- |"; echo "| volume-android-reach | $rc |"; } >>"$GITHUB_STEP_SUMMARY"; echo >>"$GITHUB_STEP_SUMMARY"; ../tools/runtime-tests/xfail.sh list >>"$GITHUB_STEP_SUMMARY"'
+      - id: test
+        if: always()
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/runtime-volume-android-reach"
+          if [[ ! -f "$RUNNER_TEMP/runtime-volume-android-reach/rc" ]]; then
+            printf '2\n' >"$RUNNER_TEMP/runtime-volume-android-reach/rc"
+          fi
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: runtime-volume-android-reach
+          path: ${{ runner.temp }}/runtime-volume-android-reach
+      - if: always()
+        shell: bash
+        run: exit "$(cat "$RUNNER_TEMP/runtime-volume-android-reach/rc" 2>/dev/null || echo 2)"
+
+  crash-restart:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with: { persist-credentials: false }
+      - run: tools/release/windows-unzip.sh
+        shell: bash
+      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with: { node-version: "24" }
+      - name: 試験用 Windows 配布物をインストールし、DB とサーバを起こす
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          version=$(tools/release/version.sh source)
+          mkdir -p "$RUNNER_TEMP/runtime-package"
+          ASHIATO_BUILD_VERSION="$version" tools/release/package.sh windows "$RUNNER_TEMP/runtime-package" --test-build
+          ASHIATO_BUILD_VERSION="$version" tools/release/build.sh collector-windows "$RUNNER_TEMP/runtime-package"
+          server_zip=$(find "$RUNNER_TEMP/runtime-package" -maxdepth 1 -name 'ashiato-server-*.zip' -print -quit)
+          install_source="$RUNNER_TEMP/runtime-install-source"
+          # インストーラは --profile と --downloads の置き場が在ることを前提にする（受け口の ACL を掛ける。install-check.sh と同じ）
+          mkdir -p "$install_source" "$RUNNER_TEMP/runtime-profile" "$RUNNER_TEMP/runtime-downloads"
+          unzip -q "$server_zip" -d "$install_source"
+          printf '%s\n%s\n' 'runtime-nightly-password-20261220' 'runtime-nightly-password-20261220' |
+            "$install_source/ashiato-setup.exe" install \
+              --profile "$(cygpath -w "$RUNNER_TEMP/runtime-profile")" \
+              --downloads "$(cygpath -w "$RUNNER_TEMP/runtime-downloads")"
+          settings='C:/ProgramData/ashiato/settings/server.json'
+          database_url=$(jq -r .DATABASE_URL "$settings")
+          api_token=$(jq -r .API_TOKEN "$settings")
+          bind=$(jq -r .BIND "$settings")
+          echo "::add-mask::$api_token"
+          state_dir="$(cygpath -u 'C:/Users/runneradmin/AppData/Roaming/ashiato')"
+          state_dir_win="$(cygpath -w "$state_dir")"
+          backlog_template="$RUNNER_TEMP/runtime-backlog/template.jsonl"
+          mkdir -p "$state_dir" "$RUNNER_TEMP/runtime-backlog"
+          py=python3; command -v python3 >/dev/null 2>&1 || py=python
+          "$py" - >"$backlog_template" <<'PY'
+          import json, sys
+          for i in range(12):
+              print(json.dumps({
+                  "id": f"00000000-0000-4000-8000-{i + 1:012d}",
+                  "user_id": "00000000-0000-0000-0000-000000000000",
+                  "logical_source": "c02-window", "external_id": None,
+                  "device_id": "runtime-nightly", "origin": "collected",
+                  "event_time": f"2026-12-20T00:00:{i:02d}.000Z",
+                  "tz_offset_min": 540, "tz_id": "Asia/Tokyo", "schema_version": 1,
+                  "raw": "{\"runtime\":true}", "payload": {"runtime": True}
+              }, separators=(",", ":")))
+          PY
+          {
+            echo "ASHIATO_CRASH_RESTART_DATABASE_URL=$database_url"
+            echo "ASHIATO_CRASH_RESTART_PSQL=$(cygpath -u 'C:/Program Files/ashiato/pgsql/bin/psql.exe')"
+            echo "ASHIATO_CRASH_RESTART_STATE_DIR=$state_dir"
+            echo "ASHIATO_CRASH_RESTART_BACKLOG_TEMPLATE=$(cygpath -u "$backlog_template")"
+            echo 'ASHIATO_CRASH_RESTART_DEVICE_ID=runtime-nightly'
+            echo "ASHIATO_STATE_DIR=$state_dir_win"
+            echo 'ASHIATO_DEVICE_ID=runtime-nightly'
+            # 収集アプリは環境変数だけで組み立てる（--config-from-env と同じ。送り先は承認したものとして扱う）
+            echo 'ASHIATO_CONFIG_FROM_ENV=1'
+            echo "ASHIATO_BASE_URL=http://$bind"
+            echo "ASHIATO_API_TOKEN=$api_token"
+            echo 'ASHIATO_USER_ID=00000000-0000-0000-0000-000000000000'
+          } >> "$GITHUB_ENV"
+      - id: test
+        continue-on-error: true
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/runtime-crash-restart"
+          set +e
+          server_zip=$(find "$RUNNER_TEMP/runtime-package" -maxdepth 1 -name 'ashiato-server-*.zip' -print -quit)
+          collector_zip=$(find "$RUNNER_TEMP/runtime-package" -maxdepth 1 -name 'ashiato-collector-windows-*.zip' -print -quit)
+          # ログは artifact に入れない（job のログの伏せ字は artifact には効かない）。段の名前の 1 行だけを渡す
+          tools/runtime-tests/crash-restart.sh "$server_zip" "$collector_zip" 2>&1 | tee "$RUNNER_TEMP/crash-restart.log"
+          rc=${PIPESTATUS[0]}
+          set -e
+          printf '%s\n' "$rc" >"$RUNNER_TEMP/runtime-crash-restart/rc"
+          tools/runtime-tests/report.sh stage "$RUNNER_TEMP/crash-restart.log" >"$RUNNER_TEMP/runtime-crash-restart/stage"
+          # 見出しと区切りの行が無いと表として描かれない（review/code.md R29）
+          { echo '| 試験 | rc |'; echo '| --- | --- |'; echo "| crash-restart | $rc |"; } >>"$GITHUB_STEP_SUMMARY"
+          echo >>"$GITHUB_STEP_SUMMARY"
+          tools/runtime-tests/xfail.sh list >>"$GITHUB_STEP_SUMMARY"
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: runtime-crash-restart
+          path: ${{ runner.temp }}/runtime-crash-restart
+      - if: always()
+        shell: bash
+        run: exit "$(cat "$RUNNER_TEMP/runtime-crash-restart/rc" 2>/dev/null || echo 2)"
+
+  issues:
+    needs: [volume-pc, volume-android, volume-android-reach, crash-restart]
+    if: always() && github.event_name == 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with: { persist-credentials: false }
+      - name: volume-pc の結果を取得
+        if: always()
+        continue-on-error: true
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: runtime-volume-pc
+          path: ${{ runner.temp }}/runtime-results/volume-pc
+      - name: volume-android の結果を取得
+        if: always()
+        continue-on-error: true
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: runtime-volume-android
+          path: ${{ runner.temp }}/runtime-results/volume-android
+      - name: volume-android-reach の結果を取得
+        if: always()
+        continue-on-error: true
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: runtime-volume-android-reach
+          path: ${{ runner.temp }}/runtime-results/volume-android-reach
+      - name: crash-restart の結果を取得
+        if: always()
+        continue-on-error: true
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: runtime-crash-restart
+          path: ${{ runner.temp }}/runtime-results/crash-restart
+      - name: 失敗と未実行を issue にする
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VOLUME_PC_RESULT: ${{ needs.volume-pc.result }}
+          VOLUME_ANDROID_RESULT: ${{ needs.volume-android.result }}
+          VOLUME_ANDROID_REACH_RESULT: ${{ needs.volume-android-reach.result }}
+          CRASH_RESTART_RESULT: ${{ needs.crash-restart.result }}
+        run: |
+          set -Eeuo pipefail
+          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          # 1 つの試験の報告が落ちても残りの試験を報告し、最後に落とす（review/code.md R30）
+          report_rc=0
+          for spec in \
+            "volume-pc|$VOLUME_PC_RESULT|$RUNNER_TEMP/runtime-results/volume-pc/rc" \
+            "volume-android|$VOLUME_ANDROID_RESULT|$RUNNER_TEMP/runtime-results/volume-android/rc" \
+            "volume-android-reach|$VOLUME_ANDROID_REACH_RESULT|$RUNNER_TEMP/runtime-results/volume-android-reach/rc" \
+            "crash-restart|$CRASH_RESTART_RESULT|$RUNNER_TEMP/runtime-results/crash-restart/rc"; do
+            IFS='|' read -r name job_result rc_file <<<"$spec"
+            rc=2
+            [[ -f "$rc_file" ]] && rc=$(tr -d '[:space:]' <"$rc_file")
+            # 段の名前は各試験の job が artifact に書いた 1 行（review/code.md R6）。job が結果を残せなければその旨
+            stage="job が結果を残さなかった（$job_result）"
+            stage_file="${rc_file%/rc}/stage"
+            [[ -s "$stage_file" ]] && stage=$(head -n 1 "$stage_file")
+            if [[ "$rc" == 1 ]]; then
+              tools/runtime-tests/report.sh "$name" failed "$stage" "$url" || { echo "::error::$name の報告に失敗"; report_rc=1; }
+            elif [[ "$rc" == 2 || "$job_result" != success ]]; then
+              tools/runtime-tests/report.sh "$name" not-run "$stage" "$url" || { echo "::error::$name の報告に失敗"; report_rc=1; }
+            fi
+          done
+          exit "$report_rc"

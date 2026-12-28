@@ -3,20 +3,201 @@ pub mod backup_setup;
 pub mod commands;
 pub mod console;
 pub mod db;
+pub mod install_guard;
+pub mod label_keys;
 pub mod layout;
+pub mod offsite;
 pub mod password;
 pub mod secrets;
 pub mod state;
+pub mod status_role;
 pub mod update_plan;
+pub use ashiato_offsite_key::OffsiteKey;
 
 #[cfg(test)]
 mod tests {
     use super::commands::SetupCommand;
+    use super::install_guard::{self, InstalledMarkers};
     use super::update_plan::*;
-    use super::{commands, db, layout, password, secrets, state};
+    use super::{commands, db, label_keys, layout, password, secrets, state};
     use std::fs;
     use std::path::Path;
     use tempfile::TempDir;
+
+    fn st64_guard_markers() -> InstalledMarkers {
+        InstalledMarkers {
+            server_settings: false,
+            owner_settings: false,
+            pg_version: false,
+            server_executable: false,
+            collector_directory: false,
+        }
+    }
+
+    #[test]
+    fn st64_guard_server_settings_counts_as_installed() {
+        let mut markers = st64_guard_markers();
+        markers.server_settings = true;
+        assert!(install_guard::release_is_installed(markers));
+    }
+    #[test]
+    fn st64_guard_owner_settings_counts_as_installed() {
+        let mut markers = st64_guard_markers();
+        markers.owner_settings = true;
+        assert!(install_guard::release_is_installed(markers));
+    }
+    #[test]
+    fn st64_guard_pg_version_counts_as_installed() {
+        let mut markers = st64_guard_markers();
+        markers.pg_version = true;
+        assert!(install_guard::release_is_installed(markers));
+    }
+    #[test]
+    fn st64_guard_server_executable_counts_as_installed() {
+        let mut markers = st64_guard_markers();
+        markers.server_executable = true;
+        assert!(install_guard::release_is_installed(markers));
+    }
+    #[test]
+    fn st64_guard_collector_directory_counts_as_installed() {
+        let mut markers = st64_guard_markers();
+        markers.collector_directory = true;
+        assert!(install_guard::release_is_installed(markers));
+    }
+    #[test]
+    fn st64_guard_empty_pc_does_not_require_a_signature() {
+        assert!(!install_guard::release_is_installed(st64_guard_markers()));
+    }
+    #[test]
+    fn st64_guard_development_build_does_not_require_a_signature() {
+        let mut markers = st64_guard_markers();
+        markers.pg_version = true;
+        assert!(!install_guard::should_check(
+            "install",
+            "0.1.0-dev.20261214",
+            markers
+        ));
+    }
+    #[test]
+    fn st64_guard_install_requires_a_signature_on_a_release_pc() {
+        let mut markers = st64_guard_markers();
+        markers.pg_version = true;
+        assert!(install_guard::should_check("install", "0.1.0", markers));
+    }
+    // Scenario: 修復は、実行ファイルを置き換えうるので署名ファイルを確かめる
+    #[test]
+    fn st64_guard_repair_requires_a_signature_on_a_release_pc() {
+        let mut markers = st64_guard_markers();
+        markers.pg_version = true;
+        assert!(install_guard::should_check("repair", "0.1.0", markers));
+        assert!(!install_guard::should_check(
+            "repair",
+            "0.1.0-dev.20261214",
+            markers
+        ));
+    }
+    // 何も入っていない PC の install・repair でも、通る署名ファイルがあればプログラムの置き場へ並べる（review/code.md R40）。
+    // 開発版と、実行ファイルを置かないサブコマンドは並べない
+    #[test]
+    fn st64_guard_fresh_install_places_a_passing_signature() {
+        assert!(install_guard::places_label_on_fresh_install(
+            "install", "0.1.0"
+        ));
+        assert!(install_guard::places_label_on_fresh_install(
+            "repair", "0.1.0"
+        ));
+        assert!(!install_guard::places_label_on_fresh_install(
+            "install",
+            "0.1.0-dev.20261214"
+        ));
+        for command in ["password", "update-check", "rollback", "uninstall"] {
+            assert!(!install_guard::places_label_on_fresh_install(
+                command, "0.1.0"
+            ));
+        }
+    }
+    // Scenario: パスワード・更新の確認のサブコマンドは、署名ファイルを確かめない
+    #[test]
+    fn st64_guard_password_does_not_check_signature() {
+        let mut markers = st64_guard_markers();
+        markers.pg_version = true;
+        assert!(!install_guard::should_check("password", "0.1.0", markers));
+    }
+    #[test]
+    fn st64_guard_update_check_does_not_check_signature() {
+        let mut markers = st64_guard_markers();
+        markers.pg_version = true;
+        assert!(!install_guard::should_check(
+            "update-check",
+            "0.1.0",
+            markers
+        ));
+    }
+    #[test]
+    fn st64_guard_rollback_does_not_check_signature() {
+        let mut markers = st64_guard_markers();
+        markers.pg_version = true;
+        assert!(!install_guard::should_check("rollback", "0.1.0", markers));
+    }
+    #[test]
+    fn st64_guard_uninstall_does_not_check_signature() {
+        let mut markers = st64_guard_markers();
+        markers.pg_version = true;
+        assert!(!install_guard::should_check("uninstall", "0.1.0", markers));
+    }
+    // 読めない・無い・合わないのどれでも、断る文言は D5 の形（版・定型文・理由）（review/code.md R25）
+    #[test]
+    fn st64_guard_refusal_message_has_version_fixed_text_and_reason() {
+        assert_eq!(
+            install_guard::refusal_message("0.1.0", "ashiato-server.exe を読めない: 見つからない"),
+            "正式版 0.1.0 は入りませんでした。ラベルを一度も付けていない組み立ては、正式版の上に入れません。理由: ashiato-server.exe を読めない: 見つからない"
+        );
+    }
+    #[test]
+    fn st64_guard_searches_setup_directory_before_downloads() {
+        let candidates = install_guard::signature_candidates(
+            Path::new(r"C:\setup"),
+            Path::new(r"C:\Downloads"),
+            "0.1.0",
+        );
+        assert_eq!(
+            candidates[0].file_name().and_then(|name| name.to_str()),
+            Some("ashiato-label-0.1.0-build.sig")
+        );
+        assert_eq!(
+            candidates[1].file_name().and_then(|name| name.to_str()),
+            Some("ashiato-label-0.1.0-build.sig")
+        );
+        assert!(candidates[0]
+            .parent()
+            .is_some_and(|path| path.ends_with(r"C:\setup")));
+        assert!(candidates[1]
+            .parent()
+            .is_some_and(|path| path.ends_with(r"C:\Downloads")));
+    }
+
+    #[test]
+    fn st64_keys_empty_build_rejects_every_signature() {
+        // Scenario: 公開鍵の無い commit の配る組み立ても組める
+        let vectors: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../docs/contracts/label-sig-vectors.json"
+        ))
+        .expect("署名材料の JSON");
+        let case = &vectors["cases"][0];
+        assert_eq!(
+            label_keys::verify_label_signature_with_keys(
+                &[],
+                case["signature_file"]
+                    .as_str()
+                    .expect("署名ファイル")
+                    .as_bytes(),
+                case["number"].as_str().expect("番号"),
+                case["executable"].as_str().expect("実行ファイル"),
+                case["sha256"].as_str().expect("SHA-256"),
+            ),
+            Err(ashiato_update_check::LabelVerificationError::UntrustedKey)
+        );
+    }
 
     #[test]
     fn st58_plan_version_decision_distinguishes_rerun_update_and_other_channel() {
@@ -612,22 +793,57 @@ mod tests {
         );
     }
 
+    // Scenario: インストーラが更新の置き場に付ける権限は、更新係を名指さない
     #[test]
-    fn st58_update_directory_acl_names_updater_only_when_registered() {
-        // 未登録のサービス SID は icacls が名前解決できず 1332 で落ちる（初回のインストール）
-        let layout = layout::Layout::release();
-        let server = commands::service_sid(layout.server_service);
-        let updater = commands::service_sid(layout.updater_service);
-        let db = commands::service_sid(layout.db_service);
-        let without = commands::update_directory_acl_command(&layout, false).line();
-        assert!(without.contains(&server));
-        assert!(
-            without.contains(&format!("{db}:(OI)(CI)RX")),
-            "DB のサービスは更新の印を読める（仕様）"
-        );
-        assert!(!without.contains(&updater));
-        let with = commands::update_directory_acl_command(&layout, true).line();
-        assert!(with.contains(&server) && with.contains(&updater));
+    fn ch44_update_directory_acl_never_names_updater() {
+        for layout in [layout::Layout::release(), layout::Layout::development()] {
+            let updater = commands::service_sid(layout.updater_service);
+            let server = commands::service_sid(layout.server_service);
+            let db = commands::service_sid(layout.db_service);
+            let command = commands::update_directory_acl_command(&layout).line();
+            assert!(!command.contains(&updater), "{command}");
+            assert!(!command.contains(layout.updater_service), "{command}");
+            assert!(command.contains(&format!("{server}:(OI)(CI)RX")));
+            assert!(command.contains(&format!("{db}:(OI)(CI)RX")));
+            assert!(command.contains("*S-1-5-32-544:(OI)(CI)M"));
+            assert!(command.contains("*S-1-5-18:(OI)(CI)M"));
+        }
+    }
+
+    // Scenario: 更新係の項目を消す命令は、更新の置き場があり更新係が登録されているときだけ組まれる
+    #[test]
+    fn ch44_updater_cleanup_removes_only_updater_from_update_directory() {
+        for layout in [layout::Layout::release(), layout::Layout::development()] {
+            let updater = commands::service_sid(layout.updater_service);
+            let commands_list = commands::updater_cleanup_commands(&layout, true, true);
+            assert_eq!(commands_list.len(), 1);
+            let command = &commands_list[0];
+            assert_eq!(command.program, "icacls");
+            // 引数の全体を比べる。対象は更新の置き場 1 つ、`/T` 無し、名指す主体は更新係の SID だけ
+            assert_eq!(
+                command.args,
+                vec![
+                    format!(r"{}\update", layout.state_dir),
+                    "/remove:g".to_owned(),
+                    format!("*{updater}"),
+                    "/L".to_owned(),
+                ]
+            );
+            // 主体は SID で渡るので、サーバと DB は名前ではなく SID で不在を見る
+            let principals: Vec<_> = command
+                .args
+                .iter()
+                .filter(|a| a.starts_with("*S-1-5-"))
+                .collect();
+            assert_eq!(principals, vec![&format!("*{updater}")]);
+            for other in [layout.server_service, layout.db_service] {
+                let sid = commands::service_sid(other);
+                assert!(!command.args.iter().any(|a| a.contains(&sid)), "{other}");
+            }
+            assert!(commands::updater_cleanup_commands(&layout, false, true).is_empty());
+            assert!(commands::updater_cleanup_commands(&layout, true, false).is_empty());
+            assert!(commands::updater_cleanup_commands(&layout, false, false).is_empty());
+        }
     }
 
     #[test]
@@ -1035,7 +1251,8 @@ mod tests {
                 "ashiato-server.exe",
                 "ashiato-setup.exe",
                 "db-roles.sql",
-                "pgsql"
+                "pgsql",
+                "restic"
             ]
         );
     }
@@ -1472,7 +1689,7 @@ mod tests {
         all.push(commands::start_server_command(&release));
         let owner_path = commands::owner_settings_path(&release);
         all.push(commands::owner_settings_acl_command(&owner_path));
-        all.push(commands::owner_settings_owner_command(&owner_path));
+        all.push(commands::administrators_owner_command(&owner_path));
         let text = lines(&all);
         assert!(!settings.to_string().contains(&secrets.owner_password));
         for value in secrets.values() {
@@ -1577,7 +1794,7 @@ mod tests {
         }
         assert!(!acl.contains("S-1-5-21-"));
         assert_eq!(
-            commands::owner_settings_owner_command(&path).line(),
+            commands::administrators_owner_command(&path).line(),
             r"icacls C:\ProgramData\ashiato\settings\owner.json /setowner *S-1-5-32-544 /L"
         );
     }
@@ -1870,18 +2087,22 @@ mod tests {
     fn st55_repair_commands_close_temporary_entry() {
         let start = commands::repair_start_command(
             &layout::Layout::release(),
-            std::path::Path::new(r"C:\ProgramData\ashiato\settings\repair.pg_hba.conf"),
-            std::path::Path::new(r"C:\ProgramData\ashiato\settings\repair.pg_ident.conf"),
-            std::path::Path::new(r"C:\ProgramData\ashiato\settings\repair-db.log"),
+            std::path::Path::new(
+                r"C:\ProgramData\ashiato\settings\temporary-db\repair.pg_hba.conf",
+            ),
+            std::path::Path::new(
+                r"C:\ProgramData\ashiato\settings\temporary-db\repair.pg_ident.conf",
+            ),
+            std::path::Path::new(r"C:\ProgramData\ashiato\settings\temporary-db\repair-db.log"),
             49152,
         )
         .line();
         // 一時の起動はログを集める子を起こさず、上がった利用者が書ける置き場へ書く（logs\db は書けない。review R32）
-        assert!(start.contains(r"-l C:\ProgramData\ashiato\settings\repair-db.log"));
+        assert!(start.contains(r"-l C:\ProgramData\ashiato\settings\temporary-db\repair-db.log"));
         assert!(start.contains("-c logging_collector=off"));
         assert!(start.contains(r#"pg_ctl.exe" start"#) && start.contains("hba_file="));
         assert!(start.contains("-p 49152"));
-        assert!(start.contains("C:/ProgramData/ashiato/settings/repair.pg_hba.conf"));
+        assert!(start.contains("C:/ProgramData/ashiato/settings/temporary-db/repair.pg_hba.conf"));
         assert!(!start.contains("password") && !start.contains("token"));
         let hba = commands::repair_hba_contents();
         assert_eq!(hba.matches("sspi").count(), 1);
@@ -1941,10 +2162,66 @@ mod tests {
         );
         let grant = commands::temporary_write_acl_commands(&release, "S-1-5-21-admin");
         assert_eq!(grant.len(), 8);
-        for (commands, path) in grant
-            .chunks(4)
-            .zip(commands::temporary_write_paths(&release))
-        {
+        // 設定のフォルダには、書く間も走らせた利用者の項目を足さない（途中で止まると残る。issue #620）
+        let (settings, others) = grant.split_at(4);
+        assert!(!lines(settings).contains("S-1-5-21-admin"));
+        assert!(settings[0]
+            .line()
+            .contains("'S-1-5-32-544', 1245631, 1, 3)"));
+        assert_eq!(
+            settings[1].args,
+            [
+                "/F",
+                r"C:\ProgramData\ashiato\settings",
+                "/A",
+                "/R",
+                "/D",
+                "Y"
+            ]
+        );
+        assert!(settings[2].line().contains(&format!(
+            r"::Replace('C:\ProgramData\ashiato\settings', [string[]]@('{}','S-1-5-32-544','S-1-5-18'),",
+            commands::service_sid("ashiato-server")
+        )));
+        // 一時の DB は管理者の権限を落として動くので、秘密の無いフォルダにだけ利用者の項目を付ける
+        let temporary =
+            commands::temporary_database_directory_command(&release, "S-1-5-21-admin").line();
+        assert!(temporary.contains(r"'C:\ProgramData\ashiato\settings\temporary-db'"));
+        // 秘密のファイルは、作る時から管理者が持ち主（作ってから替えると、その間に割り込める）
+        let file = commands::create_admin_owned_file_command(Path::new(
+            r"C:\ProgramData\ashiato\settings\server.json.writing",
+        ))
+        .line();
+        assert!(file.contains(
+            r"::CreateFilePrivileged('C:\ProgramData\ashiato\settings\server.json.writing', 'O:BA')"
+        ));
+        let staging = commands::create_admin_only_directory_command(Path::new(
+            r"C:\ProgramData\ashiato\settings\.owner-staging-1",
+        ))
+        .line();
+        assert!(
+            staging.contains("O:BAD:P(A;OICI;0x1f01ff;;;S-1-5-32-544)(A;OICI;0x1f01ff;;;S-1-5-18)")
+        );
+        // フォルダは読みだけ。書けるのはログのファイルだけ
+        assert!(temporary.contains("(A;OICI;0x1200a9;;;S-1-5-21-admin)"));
+        assert_eq!(
+            commands::temporary_database_log_grant_command(
+                Path::new(r"C:\ProgramData\ashiato\settings\temporary-db\repair-db.log"),
+                "S-1-5-21-admin"
+            )
+            .args,
+            [
+                r"C:\ProgramData\ashiato\settings\temporary-db\repair-db.log",
+                "/grant",
+                "*S-1-5-21-admin:M",
+                "/L"
+            ]
+        );
+        for (commands, path) in others.chunks(4).zip(
+            commands::temporary_write_paths(&release)
+                .into_iter()
+                .skip(1),
+        ) {
             // 別管理者 B は所有者になっても `icacls /grant` を実行できなかった。最初の ACL 更新は
             // 同じプロセスが backup/restore 用のハンドルで既存 DACL に ACE を加える。この形なら
             // 特権を有効にした親から、通常のハンドルで開く子プロセスへ失敗を持ち込まない。
@@ -1983,9 +2260,14 @@ mod tests {
             assert_eq!(commands[3].args, ["/F", &path, "/A", "/R", "/D", "Y"]);
         }
         let remove = lines(&commands::remove_temporary_write_acl_commands(&release));
-        assert!(remove.contains("settings /reset"));
+        assert!(remove.contains(r"backups\pre-migrate /reset"));
         assert!(!remove.contains("S-1-5-21-admin"));
-        assert!(!remove.contains("S-1-5-32-544"));
+        // 設定のフォルダは、根（本人が読める）の形へ戻さない
+        assert!(!remove.contains(r"settings /reset"));
+        assert!(remove.contains(&format!(
+            r"::Replace('C:\ProgramData\ashiato\settings', [string[]]@('{}','S-1-5-32-544','S-1-5-18'),",
+            commands::service_sid("ashiato-server")
+        )));
     }
 
     #[test]

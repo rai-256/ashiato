@@ -18,7 +18,7 @@ login() {
     echo "web-login: POST /session が $status（204 でない）" >&2
     return 1
   fi
-  set_cookie=$(sed -n 's/^[Ss]et-[Cc]ookie: \([^;[:space:]]*\).*/\1/p' "$headers" | head -n 1)
+  set_cookie=$(sed -n 's/^[Ss]et-[Cc]ookie: \([^;[:space:]]*\).*/\1/p' "$headers" | awk -v n=1 'NR<=n')
   if [ -z "$set_cookie" ]; then
     rm -f "$payload" "$headers"
     echo "web-login: POST /session の応答に印（Set-Cookie）が無い" >&2

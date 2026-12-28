@@ -57,10 +57,17 @@ class StorageNotice(private val prefs: SharedPreferences) {
         prefs.edit().putString(SOUNDED, state.sounded.wire).putBoolean(SHOWN, state.shown).apply()
     }
 
+    fun saveLastReadLevel(level: StorageLevel) {
+        prefs.edit().putString(LAST_READ_LEVEL, level.wire).apply()
+    }
+
+    fun lastReadLevel(): StorageLevel? = StorageLevel.parse(prefs.getString(LAST_READ_LEVEL, null))
+
     companion object {
         const val PREFS = "storage_notice"
         private const val SOUNDED = "sounded"
         private const val SHOWN = "shown"
+        const val LAST_READ_LEVEL = "last_read_level"
 
         fun decide(state: StorageNoticeState, result: StorageResult): StorageNoticeDecision = when (result) {
             StorageResult.Unreachable -> StorageNoticeDecision(StorageNoticeAction.Nothing, state)

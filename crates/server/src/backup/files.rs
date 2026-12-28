@@ -16,6 +16,9 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
+use super::encryption::{
+    encrypt_file_with_stop, key_fingerprint, verify_encrypted_file, EncryptionKey, FileMark,
+};
 use super::plan::SetKind;
 use crate::service::StopSignal;
 
@@ -88,6 +91,9 @@ pub struct FilesStage<'a> {
     pub link: Linker,
     /// サーバが止まる知らせ。来たら途中でやめて失敗にする（code.md R23）。
     pub stop: &'a StopSignal,
+    pub encryption: Option<&'a EncryptionKey>,
+    /// 前の完全が暗号化されているときだけ共有を許す。
+    pub previous_full_fingerprint: Option<&'a str>,
 }
 
 /// 原本と書庫の写しを組に置き、目録の断片を返す。
@@ -180,7 +186,7 @@ fn copy_tree(
             continue;
         }
         let to = target.join(&entry.path);
-        if holds(&to, &entry, stage.stop)? {
+        if holds_encrypted(&to, &entry, stage.encryption, stage.stop)? {
             files.push(entry);
             continue;
         }
@@ -190,18 +196,29 @@ fn copy_tree(
             create_private_dirs(parent)?;
         }
         if let Some((dir, known)) = &shared {
-            let old = dir.join(&entry.path);
-            // 前の組の中で壊れたものは共有せず、元の置き場から写し直す
-            if known.get(entry.path.as_str()) == Some(&&entry)
-                && holds(&old, &entry, stage.stop)?
-                && (stage.link)(&old, &to).is_ok()
-            {
-                files.push(entry);
-                continue;
+            let same_encryption = stage.encryption.is_none()
+                && stage.previous_full_fingerprint.is_none()
+                || stage
+                    .encryption
+                    .zip(stage.previous_full_fingerprint)
+                    .is_some_and(|(key, fingerprint)| key_fingerprint(key) == fingerprint);
+            if same_encryption {
+                let old = dir.join(&entry.path);
+                // 前の組の中で壊れたものは共有せず、元の置き場から写し直す
+                if known.get(entry.path.as_str()) == Some(&&entry)
+                    && holds_encrypted(&old, &entry, stage.encryption, stage.stop)?
+                    && (stage.link)(&old, &to).is_ok()
+                {
+                    files.push(entry);
+                    continue;
+                }
             }
         }
         // 目録には実際に写した中身を載せる。歩いた後に消えたものは、この回には無い
-        if let Some((size, sha256)) = copy_if_present(&from, &to, stage.stop)? {
+        if let Some((size, sha256)) = match stage.encryption {
+            Some(key) => encrypt_if_present(&from, &to, key, stage.stop)?,
+            None => copy_if_present(&from, &to, stage.stop)?,
+        } {
             files.push(FileEntry {
                 size,
                 sha256,
@@ -226,6 +243,44 @@ fn copy_tree(
         added,
         removed,
     })
+}
+
+fn encrypt_if_present(
+    from: &Path,
+    to: &Path,
+    key: &EncryptionKey,
+    stop: &StopSignal,
+) -> io::Result<Option<(u64, String)>> {
+    match fs::symlink_metadata(from) {
+        Ok(metadata) if metadata.is_file() => {
+            encrypt_file_with_stop(from, to, key, || stop.is_requested()).map(Some)
+        }
+        Ok(_) => Ok(None),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+    .map(|mark| mark.map(|mark| (mark.size, mark.sha256)))
+}
+
+fn holds_encrypted(
+    path: &Path,
+    entry: &FileEntry,
+    key: Option<&EncryptionKey>,
+    stop: &StopSignal,
+) -> io::Result<bool> {
+    match key {
+        Some(key) => {
+            if !path.is_file() {
+                return Ok(false);
+            }
+            let expected = FileMark {
+                size: entry.size,
+                sha256: entry.sha256.clone(),
+            };
+            Ok(verify_encrypted_file(path, key, &expected, &mut || stop.is_requested()).is_ok())
+        }
+        None => holds(path, entry, stop),
+    }
 }
 
 /// 完全の回が新しく書く原本の大きさの見込み（D4）: 2 つの置き場のファイルのうち、前の完全の組にも

@@ -96,7 +96,7 @@ describe("1 日の一覧", () => {
     // 並びの順（滞在と移動が交互）
     const kinds = [...document.querySelectorAll("li[data-kind]")].map((li) => li.getAttribute("data-kind"));
     expect(kinds).toEqual(["stay", "move", "stay", "move", "stay", "move", "stay", "move", "stay"]);
-    expect(screen.getByTestId("criteria").textContent).toContain("この一覧は 半径 100 m / 10 分 で作った");
+    expect(screen.getByTestId("criteria").textContent).toContain("滞在は、半径 100 m の中に 10 分以上とどまった時間です");
     expect(screen.queryByTestId("row-criteria")).toBeNull();
   });
 
@@ -141,11 +141,11 @@ describe("1 日の一覧", () => {
     render(<Root />);
     await waitFor(() => expect(screen.getAllByTestId("row-stay")).toHaveLength(2));
     const top = screen.getByTestId("criteria").textContent ?? "";
-    expect(top).toContain("半径 50 m / 10 分");
-    expect(top).toContain("半径 100 m / 10 分");
+    expect(top).toContain("滞在は、半径 50 m の中に 10 分以上とどまった時間です");
+    expect(top).toContain("（一部の滞在は 半径 100 m・10 分で数えた）");
     const [first, second] = screen.getAllByTestId("row-stay");
     expect(within(first).queryByTestId("row-criteria")).toBeNull();
-    expect(within(second).getByTestId("row-criteria").textContent).toContain("半径 100 m / 10 分");
+    expect(within(second).getByTestId("row-criteria").textContent).toContain("半径 100 m・10 分");
   });
 
   // Scenario: 読み出しに失敗すると失敗と出る
@@ -288,6 +288,6 @@ describe("独立レビューで足したもの（review/code.md）", () => {
     render(<Root />);
     expect(screen.getByTestId("day-invalid")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "前の日" })).toBeNull();
-    expect(screen.getByRole("link", { name: "今日の一覧へ" }).getAttribute("href")).toBe("#/day/");
+    expect(screen.getByRole("navigation", { name: "共通の行き先" }).querySelector("a[href='#/day/']")).not.toBeNull();
   });
 });

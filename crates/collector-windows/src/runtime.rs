@@ -119,6 +119,8 @@ pub struct Runtime<'a> {
     clock_worker: Option<ClockWorker>,
     /// 途切れの問い合わせ係。**時計の測定の契機で 1 回呼ぶ**（ST14 / design D11）。通知を出せない構成では持たない
     outage: Option<OutagePoller>,
+    /// サーバの異常の一覧の問い合わせ係。時計の測定の契機で 1 回呼ぶ。
+    server_alert: Option<crate::server_alert_notice::ServerAlertPoller>,
     /// 「サーバを更新してください」の通知係（ST50 / design D5）。付けなければ通知は出ない
     contract_notice: Option<ContractNotice>,
     /// 送らずに残している大きな記録の知らせ係（CH34 / design D7（仮））。付けなければ通知は出ない（ログは出る）
@@ -364,6 +366,7 @@ impl<'a> Runtime<'a> {
             skew_trigger: ClockTrigger::Start,
             clock_worker: None,
             outage: None,
+            server_alert: None,
             contract_notice: None,
             too_large_notice: None,
             unsent_notice: None,
@@ -409,6 +412,13 @@ impl<'a> Runtime<'a> {
         self.outage = Some(poller);
     }
 
+    pub fn set_server_alert_poller(
+        &mut self,
+        poller: crate::server_alert_notice::ServerAlertPoller,
+    ) {
+        self.server_alert = Some(poller);
+    }
+
     /// 「サーバを更新してください」の通知係を付ける。**付けなければ通知は出ない**（収集は続く）。
     pub fn set_contract_notice(&mut self, notice: ContractNotice) {
         self.contract_notice = Some(notice);
@@ -432,6 +442,7 @@ impl<'a> Runtime<'a> {
         &mut self,
         toaster: Arc<T>,
         outage_query: Arc<dyn crate::outage_notice::OutageQuery>,
+        server_alert_query: Arc<dyn crate::server_alert_notice::ServerAlertQuery>,
         log: fn(String),
     ) where
         T: destination_gate::DestinationToaster
@@ -441,6 +452,7 @@ impl<'a> Runtime<'a> {
             + crate::channel_notice::ChannelToaster
             + crate::update_check::Toaster
             + crate::outage_notice::Toaster
+            + crate::server_alert_notice::ServerAlertToaster
             + 'static,
     {
         let state_dir = self.state_dir.clone();
@@ -459,8 +471,14 @@ impl<'a> Runtime<'a> {
         );
         self.set_outage_poller(OutagePoller::new(
             outage_query,
-            toaster,
+            toaster.clone(),
             crate::outage_notice::NoticeStore::new(&state_dir),
+            log,
+        ));
+        self.set_server_alert_poller(crate::server_alert_notice::ServerAlertPoller::new(
+            server_alert_query,
+            toaster,
+            crate::server_alert_notice::NoticeStore::new(&state_dir),
             log,
         ));
     }
@@ -827,6 +845,7 @@ impl<'a> Runtime<'a> {
         if self.clock_worker.is_none() && self.skew_schedule.due(mono) {
             self.skew_trigger = self.skew_schedule.begin(mono);
             self.poll_outages();
+            self.poll_server_alerts();
             self.clock_worker = Some(ClockWorker::spawn(
                 Arc::clone(&self.reference),
                 Arc::clone(&self.time_sync),
@@ -851,6 +870,18 @@ impl<'a> Runtime<'a> {
             return;
         }
         if let Some(poller) = self.outage.as_mut() {
+            poller.poll(&self.device_id);
+            #[cfg(test)]
+            poller.wait();
+        }
+    }
+
+    /// 時計の測定の契機でサーバの異常の一覧を問い合わせる。測り直しでは呼ばない。
+    fn poll_server_alerts(&mut self) {
+        if !self.destination_enabled || self.skew_trigger == ClockTrigger::Retry {
+            return;
+        }
+        if let Some(poller) = self.server_alert.as_mut() {
             poller.poll(&self.device_id);
             #[cfg(test)]
             poller.wait();
@@ -1458,12 +1489,32 @@ mod tests {
         static CAPTURED_LOGS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
     }
 
+    static CAPTURED_THREAD_LOGS: std::sync::OnceLock<std::sync::Mutex<Vec<String>>> =
+        std::sync::OnceLock::new();
+
     fn capture_log(line: String) {
         CAPTURED_LOGS.with(|logs| logs.borrow_mut().push(line));
     }
 
     fn take_captured_logs() -> Vec<String> {
         CAPTURED_LOGS.with(|logs| std::mem::take(&mut *logs.borrow_mut()))
+    }
+
+    fn capture_thread_log(line: String) {
+        CAPTURED_THREAD_LOGS
+            .get_or_init(|| std::sync::Mutex::new(Vec::new()))
+            .lock()
+            .unwrap()
+            .push(line);
+    }
+
+    fn take_captured_thread_logs() -> Vec<String> {
+        std::mem::take(
+            &mut *CAPTURED_THREAD_LOGS
+                .get_or_init(|| std::sync::Mutex::new(Vec::new()))
+                .lock()
+                .unwrap(),
+        )
     }
 
     fn t(sec: i64) -> DateTime<Utc> {
@@ -1929,6 +1980,14 @@ mod tests {
             Ok(())
         }
     }
+    impl crate::server_alert_notice::ServerAlertToaster for Ch35AllToaster {
+        fn show_backup(&self, xml: &str, _: bool) -> anyhow::Result<()> {
+            self.push("server-alert", xml)
+        }
+        fn dismiss_backup(&self) -> anyhow::Result<()> {
+            Ok(())
+        }
+    }
 
     /// 途切れの無いサーバ（本番の組み立ての途切れの問い合わせ係に渡す）。
     #[derive(Debug)]
@@ -1939,8 +1998,21 @@ mod tests {
         }
     }
 
+    #[derive(Debug)]
+    struct Ch39NoServerAlerts;
+    impl crate::server_alert_notice::ServerAlertQuery for Ch39NoServerAlerts {
+        fn fetch(&self, _: &str) -> crate::server_alert_notice::ServerAlertResult {
+            crate::server_alert_notice::ServerAlertResult::Ready(Vec::new())
+        }
+    }
+
     fn ch35_attach_production(rt: &mut Runtime, toasts: &Arc<Ch35AllToaster>) {
-        rt.attach_notices(toasts.clone(), Arc::new(Ch35NoOutage), |_| {});
+        rt.attach_notices(
+            toasts.clone(),
+            Arc::new(Ch35NoOutage),
+            Arc::new(Ch39NoServerAlerts),
+            |_| {},
+        );
     }
 
     /// 本番の組み立て（`main` が呼ぶ `attach_notices`）で、送れない通知（札 `unsent`）が出る
@@ -4083,6 +4155,186 @@ mod tests {
             1,
             "測り直しでは問い合わせない"
         );
+    }
+
+    #[derive(Debug, Default)]
+    struct Ch39ServerAlerts(std::sync::Mutex<Vec<String>>);
+
+    impl crate::server_alert_notice::ServerAlertQuery for Ch39ServerAlerts {
+        fn fetch(&self, device_id: &str) -> crate::server_alert_notice::ServerAlertResult {
+            self.0.lock().unwrap().push(device_id.to_owned());
+            crate::server_alert_notice::ServerAlertResult::Ready(vec![
+                crate::server_alert_notice::ServerAlert {
+                    alert_id: 39,
+                    domain: "backup".into(),
+                    kind: "backup_stale".into(),
+                    since: t(0),
+                    last_success_at: None,
+                },
+            ])
+        }
+    }
+
+    #[derive(Debug, Default)]
+    struct Ch39AlertToaster {
+        shown: std::sync::atomic::AtomicUsize,
+        fail: bool,
+    }
+
+    impl crate::server_alert_notice::ServerAlertToaster for Ch39AlertToaster {
+        fn show_backup(&self, _: &str, _: bool) -> anyhow::Result<()> {
+            self.shown
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            if self.fail {
+                anyhow::bail!("toast unavailable");
+            }
+            Ok(())
+        }
+        fn dismiss_backup(&self) -> anyhow::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn ch39_pc_poll_reads_server_alerts_once_per_clock_trigger() {
+        // Scenario: PC はサーバの異常の一覧を時計の測定の契機で 1 回読む
+        let (cfg, _tmp) = cfg();
+        let transport = AcceptAll::default();
+        let reference = FixedReference::new(t(0));
+        let mut rt = runtime(
+            &cfg,
+            Engine::new(Exclusions::default()),
+            &transport,
+            &reference,
+        );
+        let query = Arc::new(Ch39ServerAlerts::default());
+        let toaster = Arc::new(Ch39AlertToaster::default());
+        rt.set_server_alert_poller(crate::server_alert_notice::ServerAlertPoller::new(
+            query.clone(),
+            toaster,
+            crate::server_alert_notice::NoticeStore::new(&cfg.state_dir),
+            |_| {},
+        ));
+        let mut src = FakeSource::new("editor");
+        rt.start_at(&src, t(0), t(0));
+        run(&mut rt, &mut src, 0, 86_399, 10);
+        assert_eq!(query.0.lock().unwrap().as_slice(), &["dev-1"; 24]);
+    }
+
+    #[test]
+    fn ch39_pc_poll_does_not_read_server_alerts_on_clock_retry() {
+        let (cfg, _tmp) = cfg();
+        let transport = AcceptAll::default();
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let mut rt = runtime_with(
+            &cfg,
+            &transport,
+            Arc::new(BrokenReference {
+                panics: false,
+                calls,
+            }),
+        );
+        let query = Arc::new(Ch39ServerAlerts::default());
+        let toaster = Arc::new(Ch39AlertToaster {
+            fail: true,
+            ..Default::default()
+        });
+        rt.set_server_alert_poller(crate::server_alert_notice::ServerAlertPoller::new(
+            query.clone(),
+            toaster,
+            crate::server_alert_notice::NoticeStore::new(&cfg.state_dir),
+            |_| {},
+        ));
+        let mut src = FakeSource::new("editor");
+        rt.start_at(&src, t(0), t(0));
+        run(&mut rt, &mut src, 0, 3_000, 10);
+        assert_eq!(query.0.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn ch39_pc_poll_keeps_collecting_when_server_alert_notice_is_unavailable() {
+        // Scenario: サーバの異常の通知を出せなければ諦めたことがログに残る
+        // Scenario: サーバの異常の通知を出せなくても収集は止まらない
+        let (cfg, _tmp) = cfg();
+        let transport = AcceptAll::default();
+        let reference = FixedReference::new(t(0));
+        let mut rt = runtime(
+            &cfg,
+            Engine::new(Exclusions::default()),
+            &transport,
+            &reference,
+        );
+        let query = Arc::new(Ch39ServerAlerts::default());
+        let toaster = Arc::new(Ch39AlertToaster {
+            fail: true,
+            ..Default::default()
+        });
+        rt.set_server_alert_poller(crate::server_alert_notice::ServerAlertPoller::new(
+            query.clone(),
+            toaster,
+            crate::server_alert_notice::NoticeStore::new(&cfg.state_dir),
+            capture_thread_log,
+        ));
+        let mut src = FakeSource::new("editor");
+        let _ = take_captured_thread_logs();
+        rt.start_at(&src, t(0), t(0));
+        run(&mut rt, &mut src, 0, 3_600, 10);
+        assert!(!query.0.lock().unwrap().is_empty());
+        let logs = take_captured_thread_logs();
+        assert!(
+            logs.iter()
+                .any(|line| line.starts_with("kind=server_alert_notice_skipped ")),
+            "通知を諦めたログが無い: {logs:?}"
+        );
+        assert!(
+            !sent(&transport, "/ingest").is_empty(),
+            "記録の送信が続いていない"
+        );
+        assert!(
+            !sent(&transport, "/heartbeat").is_empty(),
+            "生存信号の送信が続いていない"
+        );
+    }
+
+    #[test]
+    fn ch39_pc_poll_does_not_query_while_destination_confirmation_is_pending() {
+        let (cfg, _tmp) = cfg();
+        destination_gate::Store::new(&cfg.state_dir)
+            .save(&destination_gate::State {
+                approved_url: Some("https://other.example".into()),
+                destination_notified_at: Some(t(0)),
+                ..Default::default()
+            })
+            .unwrap();
+        let transport = Unauthorized::default();
+        let reference = FixedReference::new(t(0));
+        let mut rt = runtime(
+            &cfg,
+            Engine::new(Exclusions::default()),
+            &transport,
+            &reference,
+        );
+        let query = Arc::new(Ch39ServerAlerts::default());
+        let toaster = Arc::new(Ch39AlertToaster::default());
+        rt.set_server_alert_poller(crate::server_alert_notice::ServerAlertPoller::new(
+            query.clone(),
+            toaster,
+            crate::server_alert_notice::NoticeStore::new(&cfg.state_dir),
+            |_| {},
+        ));
+        let mut src = FakeSource::new("editor");
+        rt.start_at(&src, t(0), t(0));
+        rt.tick_at(&mut src, t(1), t(1));
+        assert!(rt.pending().0 > 0, "確認待ちにする未送信の記録が無い");
+        rt.reload_config(&cfg).unwrap();
+        assert!(
+            !rt.destination_enabled,
+            "未送信を残した確認待ちで門が開いている"
+        );
+        query.0.lock().unwrap().clear();
+        rt.poll_server_alerts();
+        run(&mut rt, &mut src, 2, 3_600, 10);
+        assert_eq!(query.0.lock().unwrap().len(), 0);
     }
 
     /// 札ごとに数える偽の通知の口（送らない行の通知と、契約の版の通知）。

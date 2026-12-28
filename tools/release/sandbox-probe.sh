@@ -4,6 +4,8 @@ set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 [[ "${1:-}" == p19 ]] || { echo "使い方: $0 p19" >&2; exit 2; }
 result="${ASHIATO_SANDBOX_PROBE_RESULT:-$root/.superpowers/sdd/st55-task-3/p19-result.md}"
+# この probe は何も入っていない Sandbox で配る形のサーバだけを確かめる。
+# PC の収集アプリは、試験の鍵を別成果物から渡す録画・soak の経路で起こす（ST64 D8）。
 mkdir -p "$(dirname "$result")"
 if ! command -v powershell.exe >/dev/null 2>&1; then
   printf '%s\n' '# P19 probe' '' 'P16=UNAVAILABLE: Windows サンドボックスを起動できない。' 'P19=UNAVAILABLE: 確認は install-windows CI に委ねる。' >"$result"

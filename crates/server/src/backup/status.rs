@@ -14,11 +14,15 @@ use chrono::{DateTime, Utc};
 use serde::Serialize;
 use sqlx::PgPool;
 
+use super::alert::ManifestTimes;
 use super::files::tree_bytes;
-use super::plan::{SetKind, DEFAULT_MARK};
+use super::plan::{SetKind, SetName, DEFAULT_MARK};
 use super::run::{
-    place_of, set_folders, BackupConfig, LastFailure, ManifestStamp, PlaceAt, RetentionSkipped,
-    StatusRecord,
+    place_of, set_folders, taken_at_in_place, BackupConfig, LastFailure, ManifestStamp, PlaceAt,
+    RetentionOnly, RetentionSkipped, StatusRecord,
+};
+use crate::offsite::status::{
+    self as offsite_state, OffsiteFailure, OffsitePruneSkipped, OffsiteSending, OffsiteSent,
 };
 use crate::update_status::{read_bounded, ReadFileError};
 
@@ -41,6 +45,7 @@ pub(super) struct Counted {
 /// 状態の口の応答（欄と語は spec「バックアップの状態を、画面のログインが要る口とログで読める」）。
 #[derive(Debug, Default, Serialize, utoipa::ToSchema)]
 pub struct BackupStatus {
+    pub local: LocalBackupStatus,
     /// 最後に取れた組。
     pub last_success: Option<BackupSuccess>,
     /// 最後の失敗。
@@ -53,6 +58,89 @@ pub struct BackupStatus {
     pub missing_archive_copies: Option<u64>,
     /// 最後に選んだ置き場に届かなかった回。置き場を選んでいなければ空。
     pub chosen_unavailable: Option<BackupChosenUnavailable>,
+    /// 拠点外へ送った状態。
+    pub offsite: OffsiteStatus,
+    /// 戻せるかの試し（#610）。
+    pub restore_trial: crate::offsite::trial::RestoreTrialStatus,
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct OffsiteStatus {
+    pub enabled: bool,
+    pub off_since: Option<DateTime<Utc>>,
+    pub last_retention_only: Option<RetentionOnlyStatus>,
+    pub status: String,
+    pub last_sent: Option<OffsiteSent>,
+    pub sending: Option<OffsiteSending>,
+    pub last_failure: Option<OffsiteFailure>,
+    pub snapshots: u64,
+    pub repository_bytes: u64,
+    pub prune_skipped: Option<OffsitePruneSkipped>,
+    pub estimated_monthly_cost_yen: u64,
+    pub cost_over_limit: bool,
+    pub key_fingerprint: Option<String>,
+    pub local_encryption: bool,
+}
+
+impl Default for OffsiteStatus {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            off_since: None,
+            last_retention_only: None,
+            status: "not_configured".to_owned(),
+            last_sent: None,
+            sending: None,
+            last_failure: None,
+            snapshots: 0,
+            repository_bytes: 0,
+            prune_skipped: None,
+            estimated_monthly_cost_yen: 0,
+            cost_over_limit: false,
+            key_fingerprint: None,
+            local_encryption: false,
+        }
+    }
+}
+
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct LocalBackupStatus {
+    pub enabled: bool,
+    pub off_since: Option<DateTime<Utc>>,
+    pub schedule: Option<serde_json::Value>,
+    pub next_due: Option<DateTime<Utc>>,
+    pub taking: Option<DateTime<Utc>>,
+    pub now_pending: bool,
+    pub last_retention_only: Option<RetentionOnlyStatus>,
+}
+
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+pub struct RetentionOnlyStatus {
+    pub at: DateTime<Utc>,
+    pub deleted: u64,
+    pub reason: Option<String>,
+}
+
+fn retention_only(value: RetentionOnly) -> RetentionOnlyStatus {
+    RetentionOnlyStatus {
+        at: value.at,
+        deleted: value.deleted,
+        reason: value.reason.map(|reason| reason.as_str().to_owned()),
+    }
+}
+
+impl Default for LocalBackupStatus {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            off_since: None,
+            schedule: None,
+            next_due: None,
+            taking: None,
+            now_pending: false,
+            last_retention_only: None,
+        }
+    }
 }
 
 /// 最後に取れた組。
@@ -82,6 +170,11 @@ pub struct BackupSets {
     pub bytes: u64,
 }
 
+/// 設定を読み直しても、状態の口が持つ組の大きさの控えは引き継ぐ。
+pub(crate) fn retain_size_cache(config: &mut BackupConfig, previous: &BackupConfig) {
+    config.sizes = previous.sizes.clone();
+}
+
 /// 選んだ置き場に届かなかった回。
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct BackupChosenUnavailable {
@@ -90,28 +183,105 @@ pub struct BackupChosenUnavailable {
 
 #[utoipa::path(get, path = "/backup-status", operation_id = "getBackupStatus", responses((status = 200, description = "バックアップの状態", body = BackupStatus)))]
 pub async fn get(State(app): State<crate::App>) -> Json<BackupStatus> {
-    let Some(config) = app.backup.clone() else {
+    let Some(config) = super::settings::current_config(&app)
+        .await
+        .or_else(|| app.backup.clone())
+    else {
         return Json(BackupStatus::default());
     };
     let missing_archive_copies = missing_archive_copies(&app.pool).await;
     let mut sizes = config.sizes.clone().lock_owned().await;
-    let mut status = tokio::task::spawn_blocking(move || read_places(&config, &mut sizes))
-        .await
-        .unwrap_or_else(|_| {
-            tracing::warn!(
-                kind = "backup_status_unreadable",
-                "バックアップの状態を読めない"
-            );
-            BackupStatus::default()
-        });
+    let config_for_places = config.clone();
+    let mut status =
+        tokio::task::spawn_blocking(move || read_places(&config_for_places, &mut sizes))
+            .await
+            .unwrap_or_else(|_| {
+                tracing::warn!(
+                    kind = "backup_status_unreadable",
+                    "バックアップの状態を読めない"
+                );
+                BackupStatus::default()
+            });
     status.missing_archive_copies = missing_archive_copies;
+    let controls = super::controls::read_or_default(&config.controls_file()).ok();
+    let record = read_record(&config);
+    let progress = match &app.backup_state {
+        super::BackupState::Running(progress) => progress.lock().ok().and_then(|p| p.running_since),
+        _ => None,
+    };
+    let now = app.now();
+    let next_due = controls.as_ref().and_then(|controls| {
+        if !controls.local.enabled {
+            return None;
+        }
+        let due = super::plan::last_due(now, controls.schedule(), app.channel)?;
+        Some(due + chrono::TimeDelta::hours(controls.frequency.hours() as i64))
+    });
+    status.local = LocalBackupStatus {
+        enabled: controls.as_ref().is_none_or(|c| c.local.enabled),
+        off_since: controls.as_ref().and_then(|c| c.local.off_since),
+        schedule: controls
+            .as_ref()
+            .and_then(|c| serde_json::to_value(c.schedule()).ok()),
+        next_due,
+        taking: progress,
+        now_pending: app.backup_now.is_pending(),
+        last_retention_only: record.last_retention_only.map(retention_only),
+    };
+    status.offsite = read_offsite(Some(&config));
+    status.restore_trial = crate::offsite::trial::status(&config, &app.restore_trial, now);
     Json(status)
+}
+
+fn read_offsite(config: Option<&BackupConfig>) -> OffsiteStatus {
+    let Some(config) = config else {
+        return OffsiteStatus::default();
+    };
+    let root = config.state_dir.parent().unwrap_or(&config.state_dir);
+    let record = offsite_state::read(root);
+    let price = std::env::var("ASHIATO_OFFSITE_YEN_PER_GB_MONTH")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(0);
+    let monthly_cost_yen = record.monthly_cost_yen(price);
+    let cost_over_limit = record.cost_over_limit(price);
+    let status = match record.status.as_str() {
+        "not_configured" | "ok" | "failing" | "encrypt_key_missing" => record.status,
+        _ => "not_configured".to_owned(),
+    };
+    OffsiteStatus {
+        enabled: super::controls::read_or_default(&config.controls_file())
+            .map(|controls| controls.offsite.enabled)
+            .unwrap_or(true),
+        off_since: super::controls::read_or_default(&config.controls_file())
+            .ok()
+            .and_then(|controls| controls.offsite.off_since),
+        last_retention_only: record.last_retention_only.map(|at| RetentionOnlyStatus {
+            at,
+            deleted: record.last_retention_deleted,
+            reason: record.last_retention_reason,
+        }),
+        status,
+        last_sent: record.last_sent,
+        sending: record.sending,
+        last_failure: record.last_failure,
+        snapshots: record.snapshots,
+        repository_bytes: record.repository_bytes,
+        prune_skipped: record.prune_skipped,
+        estimated_monthly_cost_yen: monthly_cost_yen,
+        cost_over_limit,
+        key_fingerprint: record
+            .key_fingerprint
+            .or_else(|| offsite_state::read_fingerprint(root)),
+        local_encryption: config.local_encryption.is_some(),
+    }
 }
 
 /// 状態の記録と組の置き場から分かる欄。
 fn read_places(config: &BackupConfig, sizes: &mut HashMap<PathBuf, Counted>) -> BackupStatus {
     let record = read_record(config);
     BackupStatus {
+        local: LocalBackupStatus::default(),
         last_success: record.last_success.map(|last| BackupSuccess {
             at: last.at,
             kind: last.kind,
@@ -134,6 +304,8 @@ fn read_places(config: &BackupConfig, sizes: &mut HashMap<PathBuf, Counted>) -> 
             .chosen_unavailable
             .filter(|_| config.chosen.is_some())
             .map(|at| BackupChosenUnavailable { at }),
+        offsite: OffsiteStatus::default(),
+        restore_trial: Default::default(),
     }
 }
 
@@ -151,6 +323,39 @@ fn read_record(config: &BackupConfig) -> StatusRecord {
         );
         StatusRecord::default()
     })
+}
+
+/// 異常の判定用に、状態の記録が壊れていることを隠さず返す。
+pub(crate) fn read_record_for_alert(config: &BackupConfig) -> Result<Option<StatusRecord>, ()> {
+    match read_bounded(&config.status_file(), MAX_STATUS_JSON_BYTES) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map(Some).map_err(|_| ()),
+        Err(ReadFileError::Missing) => Ok(None),
+        Err(ReadFileError::Unreadable | ReadFileError::TooLarge) => Err(()),
+    }
+}
+
+/// 判定に使う、現在の印を持つ組の目録の最新時刻。
+pub(crate) fn manifest_times_for_alert(config: &BackupConfig) -> ManifestTimes {
+    let newest = |place: PlaceAt| {
+        // 組名は UTC 時刻順なので、新しい方から読む。壊れた目録や別の印の
+        // 組は飛ばし、現在の印で読める最初の組だけを採る。
+        let mut folders: Vec<_> = set_folders(&place.dir)
+            .ok()?
+            .into_iter()
+            .filter_map(|(dir, _)| {
+                let name = SetName::parse(dir.file_name()?.to_str()?)?;
+                Some((name, dir))
+            })
+            .collect();
+        folders.sort_unstable_by(|(left, _), (right, _)| right.as_str().cmp(left.as_str()));
+        folders
+            .into_iter()
+            .find_map(|(_, dir)| taken_at_in_place(&dir, &place.mark))
+    };
+    ManifestTimes {
+        default: newest(config.default_place()),
+        chosen: config.readable_chosen().and_then(newest),
+    }
 }
 
 /// 置き場の、今の印を持つ目録のある組の数と、そのファイルの大きさの和。
@@ -274,5 +479,64 @@ async fn missing_archive_copies(pool: &PgPool) -> Option<u64> {
             );
             None
         }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod settings_path_tests {
+    #![allow(clippy::unwrap_used, clippy::await_holding_lock)]
+
+    use axum::body::Body;
+    use axum::http::{header, Request, StatusCode};
+    use http_body_util::BodyExt as _;
+    use serde_json::Value;
+    use tower::ServiceExt as _;
+
+    use crate::st30_tests::run::Site;
+
+    /// `ASHIATO_SETTINGS_PATH` はプロセス全体の環境で、並走する別の試験（別のサーバ）の設定のファイルを
+    /// 指していることがある。状態の口は、起動した置き場と違う状態の置き場の設定で読まない（review/code.md R40）。
+    #[tokio::test]
+    async fn ch45_status_ignores_a_settings_file_of_another_state_dir() {
+        let _lock = crate::st55_tests::env_lock();
+        let _env = crate::st55_tests::EnvRestore::save(&["ASHIATO_SETTINGS_PATH"]);
+        let site = Site::new().await;
+        let other = Site::new().await;
+        let status_file = site.config().status_file();
+        std::fs::create_dir_all(status_file.parent().unwrap()).unwrap();
+        std::fs::write(
+            &status_file,
+            serde_json::json!({
+                "last_retention_only": {"at": "2026-11-30T02:00:00Z", "deleted": 3, "reason": null}
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let other_settings = other.path("settings/server.json");
+        std::fs::create_dir_all(other_settings.parent().unwrap()).unwrap();
+        std::fs::write(
+            &other_settings,
+            serde_json::to_string(&other.settings()).unwrap(),
+        )
+        .unwrap();
+        std::env::set_var("ASHIATO_SETTINGS_PATH", &other_settings);
+
+        let app = crate::App::for_test(site.pool.clone(), "test-token-0123456789abcdef")
+            .with_backup(Some(site.config()));
+        let cookie = crate::testdb::web_cookie(&app, app.web_password_for_test()).await;
+        let response = crate::router(app)
+            .oneshot(
+                Request::builder()
+                    .uri("/backup-status")
+                    .header(header::COOKIE, cookie)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        let status: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(status["local"]["last_retention_only"]["deleted"], 3);
     }
 }

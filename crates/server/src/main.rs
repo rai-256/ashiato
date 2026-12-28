@@ -42,6 +42,7 @@ fn main() -> anyhow::Result<()> {
             }
             Some("migrate") => ashiato_server::run_migrate().await,
             Some("update-history") => ashiato_server::run_update_history(args).await,
+            Some("last-received") => ashiato_server::run_last_received(args).await,
             // 予定を待たずに 1 回取る口は試験の組み立てだけ（ST30 / design D8）
             #[cfg(ashiato_test_build)]
             Some("backup") => ashiato_server::backup::run::run_command(args).await,
@@ -52,7 +53,13 @@ fn main() -> anyhow::Result<()> {
 
 /// 引数で選べる口（上の `match` と同じ並び）。試験の組み立てだけの口は、その組み立てでだけ挙げる。
 fn commands() -> Vec<&'static str> {
-    let mut names = vec!["service", "--version", "migrate", "update-history"];
+    let mut names = vec![
+        "service",
+        "--version",
+        "migrate",
+        "update-history",
+        "last-received",
+    ];
     if cfg!(ashiato_test_build) {
         names.push("backup");
     }
@@ -107,7 +114,13 @@ mod tests {
     #[test]
     fn st30_cli_unknown_argument_names_every_command() {
         let text = unknown_argument("bakup");
-        for name in ["service", "--version", "migrate", "update-history"] {
+        for name in [
+            "service",
+            "--version",
+            "migrate",
+            "update-history",
+            "last-received",
+        ] {
             assert!(text.contains(name), "{text}");
         }
         assert_eq!(text.contains("backup"), cfg!(ashiato_test_build), "{text}");

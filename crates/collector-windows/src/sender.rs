@@ -737,7 +737,8 @@ impl HttpOutageQuery {
     }
 
     /// 設定を保存し直したら、次の問い合わせから新しい送り先と資格情報を使う（D11。review/code.md R9）。
-    pub fn reload(&self, base_url: &str, token: &str) {
+    /// 外からは [`reload_queries`] で、サーバの異常の問い合わせと一緒に読み直す（CH39 review/code.md R9・R10）。
+    pub(crate) fn reload(&self, base_url: &str, token: &str) {
         *self
             .base_url
             .write()
@@ -789,6 +790,96 @@ impl crate::outage_notice::OutageQuery for HttpOutageQuery {
     }
 }
 
+/// サーバのバックアップ異常の問い合わせ（CH39）。200 以外は到達不能として扱う。
+pub struct HttpServerAlertQuery {
+    base_url: std::sync::RwLock<String>,
+    token: std::sync::RwLock<String>,
+    user_id: uuid::Uuid,
+    agent: ureq::Agent,
+}
+
+impl std::fmt::Debug for HttpServerAlertQuery {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HttpServerAlertQuery")
+            .field("base_url", &self.base_url())
+            .field("token", &"***")
+            .field("user_id", &self.user_id)
+            .finish()
+    }
+}
+
+impl HttpServerAlertQuery {
+    pub fn new(base_url: &str, token: &str, user_id: uuid::Uuid) -> Self {
+        let agent = crate::tls::agent_builder()
+            .http_status_as_error(false)
+            .timeout_global(Some(std::time::Duration::from_secs(10)))
+            .build()
+            .new_agent();
+        Self {
+            base_url: std::sync::RwLock::new(base_url.trim_end_matches('/').to_owned()),
+            token: std::sync::RwLock::new(token.to_owned()),
+            user_id,
+            agent,
+        }
+    }
+    /// 外からは [`reload_queries`] で読み直す（途切れの問い合わせだけを読み直して、こちらを忘れないため）。
+    pub(crate) fn reload(&self, base_url: &str, token: &str) {
+        *self
+            .base_url
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) =
+            base_url.trim_end_matches('/').to_owned();
+        *self
+            .token
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = token.to_owned();
+    }
+    pub fn base_url(&self) -> String {
+        self.base_url
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+}
+
+/// 設定の読み直しで、サーバへの問い合わせ（途切れ・サーバの異常）をまとめて新しい送り先と合言葉へ向ける。
+/// 片方だけを読み直すと、もう片方が前の送り先へ前の合言葉を送り続ける（CH39 review/code.md R9・R10）。
+/// 個々の `reload` は crate の外に出さず、`main` はここだけを呼ぶ。
+pub fn reload_queries(
+    outage: &HttpOutageQuery,
+    server_alert: &HttpServerAlertQuery,
+    base_url: &str,
+    token: &str,
+) {
+    outage.reload(base_url, token);
+    server_alert.reload(base_url, token);
+}
+
+impl crate::server_alert_notice::ServerAlertQuery for HttpServerAlertQuery {
+    fn fetch(&self, device_id: &str) -> crate::server_alert_notice::ServerAlertResult {
+        let token = self
+            .token
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        let sent = self
+            .agent
+            .get(&format!("{}/server-alerts", self.base_url()))
+            .query("device_id", device_id)
+            .query("user_id", self.user_id.to_string())
+            .header("authorization", &format!("Bearer {token}"))
+            .call();
+        let Ok(mut response) = sent else {
+            return crate::server_alert_notice::ServerAlertResult::Unreachable;
+        };
+        crate::server_alert_notice::parse_reply(&Reply {
+            status: response.status().as_u16(),
+            body: response.body_mut().read_to_string().unwrap_or_default(),
+            headers: Default::default(),
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]
@@ -805,6 +896,28 @@ mod tests {
         assert_eq!(query.base_url(), "https://b.example/api");
         assert_eq!(query.bearer(), "Bearer token-for-test-0123456789");
         assert!(!format!("{query:?}").contains("token-for-test-0123456789"));
+    }
+
+    /// 設定を読み直したら、サーバの異常の問い合わせも途切れの問い合わせと一緒に新しい送り先と合言葉を使う
+    /// （CH39 review/code.md R9・R10）。
+    #[test]
+    fn ch39_pc_poll_server_alert_query_follows_reloaded_destination() {
+        let outage = HttpOutageQuery::new("https://a.example/api", "token-a", uuid::Uuid::nil());
+        let alerts =
+            HttpServerAlertQuery::new("https://a.example/api", "token-a", uuid::Uuid::nil());
+        reload_queries(
+            &outage,
+            &alerts,
+            "https://b.example/api/",
+            "token-for-test-0123456789",
+        );
+        assert_eq!(outage.base_url(), "https://b.example/api");
+        assert_eq!(alerts.base_url(), "https://b.example/api");
+        assert_eq!(
+            *alerts.token.read().unwrap(),
+            "token-for-test-0123456789".to_owned()
+        );
+        assert!(!format!("{alerts:?}").contains("token-for-test-0123456789"));
     }
 
     /// 試験の最後まで `TempDir` を持つ（落ちても消える）。

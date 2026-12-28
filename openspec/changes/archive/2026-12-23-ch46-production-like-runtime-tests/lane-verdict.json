@@ -1,0 +1,64 @@
+{
+ "lane": "normal",
+ "reason": "none",
+ "declared": {
+  "reason": "none",
+  "paths": [
+   "tools/release/**",
+   "tools/runtime-tests/**",
+   "tools/*.sh",
+   "tools/workbox.json",
+   "tools/smoke.d/**",
+   "tools/seed.d/**",
+   ".github/workflows/**",
+   "crates/**/tests/**",
+   "crates/**/*_tests.rs",
+   "collector-android/app/src/androidTest/**",
+   "collector-android/app/src/test/**",
+   "docs/**/*.md",
+   "openspec/changes/ch46-production-like-runtime-tests/**"
+  ],
+  "why": "何を作るかに大きな不確実性がある（Windows Sandbox での導入から送信が届くまでの通し方、量を本番の DB の写しの統計からどう決めるか、強制終了の作り方と『届かない』の知らせの確かめ方、過去の不具合 7 件をどう戻して落とすか・戻せないものの代わりの作り方、CI・夜間・Windows で走らせる物への振り分けが、どれも複数の作り方で結果が変わる）。加えて本番の DB の写し（私的な記録）から統計を取るので記録が外へ出る見込みに関わり、配る物の台本（tools/release/**、risky）にも触れる。範囲と作り方を深掘りで決める必要がある。"
+ },
+ "at": "2026-12-18T14:18:36+00:00",
+ "config": "tools/lanes.json",
+ "entry": {
+  "ok": false,
+  "why": [
+   "申告が「当たらない」（何を作るかに大きな不確実性がある（Windows Sandbox での導入から送信が届くまでの通し方、量を本番の DB の写しの統計からどう決めるか、強制終了の作り方と『届かない』の知らせの確かめ方、過去の不具合 7 件をどう戻して落とすか・戻せないものの代わりの作り方、CI・夜間・Windows で走らせる物への振り分けが、どれも複数の作り方で結果が変わる）。加えて本番の DB の写し（私的な記録）から統計を取るので記録が外へ出る見込みに関わり、配る物の台本（tools/release/**、risky）にも触れる。範囲と作り方を深掘りで決める必要がある。）"
+  ],
+  "paths": [
+   "tools/release/**",
+   "tools/runtime-tests/**",
+   "tools/*.sh",
+   "tools/workbox.json",
+   "tools/smoke.d/**",
+   "tools/seed.d/**",
+   ".github/workflows/**",
+   "crates/**/tests/**",
+   "crates/**/*_tests.rs",
+   "collector-android/app/src/androidTest/**",
+   "collector-android/app/src/test/**",
+   "docs/**/*.md",
+   "openspec/changes/ch46-production-like-runtime-tests/**"
+  ],
+  "classes": [
+   "collector",
+   "docs",
+   "risky",
+   "tests",
+   "tooling"
+  ],
+  "code": [
+   "tools/release/**",
+   "openspec/changes/ch46-production-like-runtime-tests/**"
+  ]
+ },
+ "promoted": {
+  "stage": "entry",
+  "why": [
+   "申告が「当たらない」（何を作るかに大きな不確実性がある（Windows Sandbox での導入から送信が届くまでの通し方、量を本番の DB の写しの統計からどう決めるか、強制終了の作り方と『届かない』の知らせの確かめ方、過去の不具合 7 件をどう戻して落とすか・戻せないものの代わりの作り方、CI・夜間・Windows で走らせる物への振り分けが、どれも複数の作り方で結果が変わる）。加えて本番の DB の写し（私的な記録）から統計を取るので記録が外へ出る見込みに関わり、配る物の台本（tools/release/**、risky）にも触れる。範囲と作り方を深掘りで決める必要がある。）"
+  ],
+  "at": "2026-12-18T14:18:36+00:00"
+ }
+}

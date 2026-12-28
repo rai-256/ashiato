@@ -75,6 +75,7 @@ beforeEach(() => {
         });
       }
       if (url === "/api/outages") return Promise.resolve(json(200, { status: "warming_up", judged_at: "2026-10-08T03:00:00Z" }));
+      if (url === "/api/server-alerts") return Promise.resolve(json(200, { status: "pending", judged_at: "2026-10-08T03:00:00Z" }));
       if (url === "/api/update-status") return Promise.resolve(json(200, { state: "not_running", installed: "0.1.0", latest: null, found_at: null, checked_at: null, last_ok_at: null, reason: "not_running" }));
       if (url === "/api/satellites") return Promise.resolve(json(200, { pending_total: 0, satellites: [] }));
       if (url.startsWith("/api/stays")) return Promise.resolve(json(200, { date: "", criteria: [], entries: stayEntries }));
@@ -196,6 +197,45 @@ describe("押した瞬間に保存する", () => {
     press("valence-1");
     await sent(1);
     expect(posts[0].body.target).toEqual({ kind: "day", date: "2026-10-09" });
+  });
+});
+
+describe("離れる前の確認", () => {
+  // Scenario: 快–不快を押す前に書いたひとことがあると、移る前に確かめる
+  it("快–不快を押す前のひとことがあると、戻る前に画面内の確認を出す", async () => {
+    await open();
+    typeNote("まだ送っていない");
+    fireEvent.click(screen.getByRole("link", { name: /一覧へ戻る/ }));
+    expect(screen.getByRole("alertdialog")).toBeTruthy();
+    expect(screen.getByText("送っていない入力があります。移ると、この画面から消えます。捨てて移りますか")).toBeTruthy();
+  });
+
+  // Scenario: 送っていない入力が無ければ、すぐ移る
+  it("送っていない入力が無ければ、確認を出さずに移る", async () => {
+    await open();
+    fireEvent.click(screen.getByRole("link", { name: /一覧へ戻る/ }));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(window.location.hash).toBe("#/day/2026-10-08");
+  });
+
+  // Scenario: 上限を超えたひとことがあると、移る前に確かめる
+  it("上限を超えたひとことがあると、移る前に確認を出す", async () => {
+    await open();
+    typeNote("あ".repeat(2001));
+    fireEvent.click(screen.getByRole("link", { name: /一覧へ戻る/ }));
+    expect(screen.getByRole("alertdialog")).toBeTruthy();
+    expect(screen.getByRole("alertdialog").textContent).toContain("ひとこと");
+  });
+
+  // Scenario: 送り直しを待つ記録があると、移る前に確かめる
+  it("送り直しを待つ記録があると、移る前に確認を出す", async () => {
+    ingest = () => Promise.reject(new TypeError("network"));
+    await open();
+    press("valence-1");
+    await screen.findByTestId("feel-resend");
+    fireEvent.click(screen.getByRole("link", { name: /一覧へ戻る/ }));
+    expect(screen.getByRole("alertdialog")).toBeTruthy();
+    expect(screen.getByRole("alertdialog").textContent).toContain("送り直しを待つ記録");
   });
 });
 
@@ -352,6 +392,18 @@ describe("送れなかったとき", () => {
     expect(screen.getByTestId("valence-1").getAttribute("aria-pressed")).toBe("true");
     expect(screen.queryByTestId("feel-resend")).toBeNull();
   });
+
+  it("知らない種別は文に出さず、「詳しく」の中だけに出す", async () => {
+    ingest = () => json(400, [{ id: null, duplicate: false, accepted: false, error: "something_new" }]);
+    await open();
+    press("valence-1");
+    await screen.findByTestId("feel-notice-bad");
+    const status = screen.getByTestId("feel-notice");
+    expect(status.textContent).toContain("受け付けられませんでした");
+    expect(status.textContent).not.toContain("something_new");
+    expect(status.textContent).not.toContain("詳しく");
+    expect(screen.getByTestId("why-details").textContent).toContain("something_new");
+  });
 });
 
 describe("断られた理由の文", () => {
@@ -386,6 +438,17 @@ describe("ひとことの上限", () => {
     expect(posts).toHaveLength(0);
   });
 
+  it("保留した値を、ひとことを元に戻して欄を離れたときにも送る", async () => {
+    await open();
+    typeNote("あ".repeat(2001));
+    press("valence-1");
+    expect(posts).toHaveLength(0);
+    typeNote("");
+    fireEvent.blur(note());
+    await sent(1);
+    expect(scalesOf(0).map((s) => s.value)).toEqual([1]);
+  });
+
   // Scenario: 長すぎるひとことのまま押しても送らない
   it.each([
     ["快を押す", () => press("valence-1")],
@@ -406,6 +469,45 @@ describe("ひとことの上限", () => {
     if (name === "元気さを押す") expect(screen.getByTestId("energy-1").getAttribute("aria-pressed")).toBe("true");
     await act(() => Promise.resolve());
     expect(posts).toHaveLength(0);
+  });
+
+  it("保存済みの値で長すぎるひとことを直して送る間は、確認に値を含めない", async () => {
+    records = [rec(1)];
+    let release: (response: Response) => void = () => undefined;
+    ingest = () => new Promise<Response>((resolve) => { release = resolve; });
+    await open();
+    typeNote(EMOJI.repeat(2001));
+    fireEvent.blur(note());
+    typeNote("直したひとこと");
+    fireEvent.blur(note());
+    await act(async () => {});
+    fireEvent.click(screen.getByRole("link", { name: /一覧へ戻る/ }));
+    const dialog = screen.getByRole("alertdialog");
+    expect(dialog.textContent).toContain("ひとこと");
+    expect(dialog.textContent).not.toContain("快–不快と元気さの値");
+    await act(async () => release(accepted()));
+  });
+
+  it("送り直しを待つ値があるとき、長すぎるひとことを直して送る間も確認に値を残す", async () => {
+    ingest = () => Promise.reject(new TypeError("network"));
+    await open();
+    press("valence-1");
+    await screen.findByTestId("feel-resend");
+    typeNote(EMOJI.repeat(2001));
+    fireEvent.blur(note());
+    expect(screen.getByTestId("feel-resend")).toBeTruthy();
+
+    let release: (response: Response) => void = () => undefined;
+    ingest = () => new Promise<Response>((resolve) => { release = resolve; });
+    typeNote("直したひとこと");
+    fireEvent.blur(note());
+    await act(async () => {});
+    fireEvent.click(screen.getByRole("link", { name: /一覧へ戻る/ }));
+    const dialog = screen.getByRole("alertdialog");
+    expect(dialog.textContent).toContain("ひとこと");
+    expect(dialog.textContent).toContain("快–不快と元気さの値");
+    expect(dialog.textContent).toContain("送り直しを待つ記録");
+    await act(async () => release(accepted()));
   });
 });
 
@@ -506,6 +608,17 @@ describe("滞在の行は断られたら押された印を戻し、届かなか�
     await open();
     await screen.findByTestId("feel-stay-row");
   }
+
+  it("滞在の値の送信中に離れると、確認に未送信の値を添える", async () => {
+    let release: (response: Response) => void = () => undefined;
+    ingest = () => new Promise<Response>((resolve) => { release = resolve; });
+    await openStay();
+    press("stay-stay-1-1");
+    await act(async () => {});
+    fireEvent.click(screen.getByRole("link", { name: /一覧へ戻る/ }));
+    expect(screen.getByRole("alertdialog").textContent).toContain("快–不快と元気さの値");
+    await act(async () => release(accepted()));
+  });
 
   // Scenario: 滞在の行で断られた値は押された状態に残らない
   it("+1 の記録がある滞在の行の「とても不快」が断られると、断られた文が出て、+1 が押された状態に戻り -2 は押されていない", async () => {

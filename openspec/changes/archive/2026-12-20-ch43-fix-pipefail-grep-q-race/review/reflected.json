@@ -1,0 +1,14 @@
+[
+  {
+    "answers": "deep-answers-3.txt",
+    "ids": [
+      "Q5"
+    ],
+    "spec_digest": "3e8d9d3374084f5e9b5c9ccee210a76ca1d3ecbccf5ba894d9b23ba25fb873cf",
+    "other": "先に読み終える命令の書き換えの形を awk で最後まで読む形に決めた（D4 の表・D8・proposal の What Changes・tasks の Global Constraints・完了の判定 6 の install-windows での確かめ）、その形を確かめる自己試験の場合 6・7 と、spec の 2 つ目の Requirement とその Scenario 4 つ・proposal の Capabilities・完了の判定 1 の文を足した（D2 の場合の追加）、間接の形を範囲の外に置く文を proposal の「変えないもの」と Non-Goals に置いた（D7）、proposal の Impact の否定の形の一覧に install-check.sh:1392 を足した（D6 の「止めて本人に聞く」が指す行。Q2 の前から grep -q の否定の形で書き換えの対象だった行の挙げ漏れの直しで、Q2 の答えの写しではない）。ここまでは Q2 の写しの回のもの。Q5 の写しの回（2026-12-16）では、design D6 に R17 の処置の 3 行を足した（直す側の change は本人が操作盤で起こし CH43 の段からは起こさない・起こしたらその CH 番号を CH43.md の requires と D6・tasks 5.1 で名指す・それまで 5.1 は開けたままで update-check-install.sh:250 の赤を fix で直しに行かない）。Q5 の答えは誰が起こすかを言っておらず、この 3 行は答えの写しではない。そのほかの Q5 の差分 —— D6 の起きたことと本人の決定の節の残り、proposal の Impact の 1 文、tasks の Global Constraints の 1 項目と 5.1 の 3 行、CH43.md の完了の判定 6 の 1 文 —— は Q5 の答えの写しと CI の観測（run 49616288008）の記録だけ",
+    "other_decisions": [],
+    "reask": "答え以外の変更がある: 先に読み終える命令の書き換えの形を awk で最後まで読む形に決めた（D4 の表・D8・proposal の What Changes・tasks の Global Constraints・完了の判定 6 の install-windows での確かめ）、その形を確かめる自己試験の場合 6・7 と、spec の 2 つ目の Requirement とその Scenario 4 つ・proposal の Capabilities・完了の判定 1 の文を足した（D2 の場合の追加）、間接の形を範囲の外に置く文を proposal の「変えないもの」と Non-Goals に置いた（D7）、proposal の Impact の否定の形の一覧に install-check.sh:1392 を足した（D6 の「止めて本人に聞く」が指す行。Q2 の前から grep -q の否定の形で書き換えの対象だった行の挙げ漏れの直しで、Q2 の答えの写しではない）。ここまでは Q2 の写しの回のもの。Q5 の写しの回（2026-12-16）では、design D6 に R17 の処置の 3 行を足した（直す側の change は本人が操作盤で起こし CH43 の段からは起こさない・起こしたらその CH 番号を CH43.md の requires と D6・tasks 5.1 で名指す・それまで 5.1 は開けたままで update-check-install.sh:250 の赤を fix で直しに行かない）。Q5 の答えは誰が起こすかを言っておらず、この 3 行は答えの写しではない。そのほかの Q5 の差分 —— D6 の起きたことと本人の決定の節の残り、proposal の Impact の 1 文、tasks の Global Constraints の 1 項目と 5.1 の 3 行、CH43.md の完了の判定 6 の 1 文 —— は Q5 の答えの写しと CI の観測（run 49616288008）の記録だけ（どの決定に依るかが名指されていない。聞き直す）",
+    "visual": [],
+    "at": "2026-12-15T23:20:59Z"
+  }
+]

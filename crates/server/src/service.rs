@@ -267,16 +267,47 @@ pub fn replace_setting(key: &str, value: &str) -> Result<(), SettingsWriteError>
     let path = std::env::var_os("ASHIATO_SETTINGS_PATH")
         .map(std::path::PathBuf::from)
         .ok_or(SettingsWriteError::PathMissing)?;
-    replace_setting_at(&path, key, value)
+    let mut values = BTreeMap::new();
+    values.insert(key.to_owned(), value.to_owned());
+    replace_settings_at(&path, &values)
 }
 
 /// 指定した `server.json` の 1 つの秘密だけを書き戻す。
 pub fn replace_setting_at(path: &Path, key: &str, value: &str) -> Result<(), SettingsWriteError> {
-    if !matches!(key, "WEB_PASSWORD_VERIFIER" | "API_TOKEN") {
+    let mut values = BTreeMap::new();
+    values.insert(key.to_owned(), value.to_owned());
+    replace_settings_at(path, &values)
+}
+
+/// 指定した `server.json` の複数の設定を 1 回の原子的な置き換えで書く。
+/// 鍵の集合を先に検査し、書きかけのファイルを同じ名前へ残さない。
+pub fn replace_settings_at(
+    path: &Path,
+    replacements: &BTreeMap<String, String>,
+) -> Result<(), SettingsWriteError> {
+    const ALLOWED: &[&str] = &[
+        "WEB_PASSWORD_VERIFIER",
+        "API_TOKEN",
+        "ASHIATO_BACKUP_ENCRYPT",
+        "ASHIATO_BACKUP_CHOSEN_DIR",
+        "ASHIATO_BACKUP_CHOSEN_ID",
+        "ASHIATO_OFFSITE_URL",
+        "ASHIATO_OFFSITE_PASSWORD",
+    ];
+    if replacements
+        .keys()
+        .any(|key| !ALLOWED.iter().any(|allowed| allowed == key))
+    {
         return Err(SettingsWriteError::InvalidKey);
     }
     let mut settings = load_settings(path).map_err(SettingsWriteError::Read)?;
-    settings.0.insert(key.to_owned(), value.to_owned());
+    for (key, value) in replacements {
+        if value.is_empty() {
+            settings.0.remove(key);
+        } else {
+            settings.0.insert(key.clone(), value.clone());
+        }
+    }
     let temporary = path.with_file_name("server.json.writing");
     let bytes = serde_json::to_vec_pretty(&settings.0).map_err(|_| SettingsWriteError::Write)?;
     let write_result = (|| {
@@ -811,15 +842,16 @@ impl ServiceEnd {
 pub async fn run_service() -> anyhow::Result<()> {
     std::env::set_var("ASHIATO_SERVICE_MODE", "1");
     let settings = std::env::var_os("ASHIATO_SETTINGS_PATH");
-    let state = settings
+    let state_root = settings
         .as_deref()
         .map(Path::new)
         .and_then(Path::parent)
         .and_then(Path::parent)
-        .map_or_else(
-            || std::path::PathBuf::from("logs/server"),
-            |p| p.join("logs/server"),
-        );
+        .map(std::path::Path::to_path_buf);
+    let state = state_root.clone().map_or_else(
+        || std::path::PathBuf::from("logs/server"),
+        |p| p.join("logs/server"),
+    );
     let log = Arc::new(Mutex::new(ServerLog::new(
         state,
         log_day(chrono::Utc::now()),
@@ -829,6 +861,26 @@ pub async fn run_service() -> anyhow::Result<()> {
         .with_ansi(false)
         .with_env_filter("info")
         .init();
+    if let (Some(state_root), Some(settings_path)) = (state_root.as_deref(), settings.as_deref()) {
+        let settings_dir = Path::new(settings_path)
+            .parent()
+            .unwrap_or_else(|| Path::new("."));
+        if crate::offsite::key::load_or_import(state_root, settings_dir).is_err() {
+            tracing::error!(kind = "key_store", "拠点外の鍵を読み出せない");
+        }
+        match crate::offsite::target::consume_new_repository_request(state_root, settings_dir) {
+            Ok(Some(_)) => tracing::info!(
+                kind = "offsite_repository_receipt_removed",
+                "拠点外の保管庫の控えを外した"
+            ),
+            Ok(None) => {}
+            Err(error) => tracing::error!(
+                kind = "offsite_repository_request",
+                error = %error,
+                "拠点外の保管庫の控えを外せない"
+            ),
+        }
+    }
     let Ok(url) = std::env::var("DATABASE_URL") else {
         log_startup_refusal("database_url_missing");
         return Err(StartupRefused::new("database_url_missing").into());

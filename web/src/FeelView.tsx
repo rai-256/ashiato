@@ -25,10 +25,12 @@ import {
 } from "./feelings";
 import { Calendar, historyLine, keepFocus, ReminderSetting, ScaleRow, StayRows, type CalendarLoad, type StaysLoad } from "./FeelParts";
 import { msg } from "./messages";
+import { WhyDetails } from "./FailureDetails";
 import { FOCUS_ATTR, useFocusRule, useScheme } from "./scheme";
 import { controlStyle, inputStyle, linkButtonStyle, linkStyle, pageStyle, sectionStyle, titleStyle } from "./surface";
 import { clock, dateLabel, isDayView, shiftDay, type DayEntry } from "./stays";
-import { font, SCHEMES, SPACE, TYPE, tone } from "./tokens";
+import { DESTRUCTIVE_TARGET_PX, font, MIN_TARGET_PX, SCHEMES, SPACE, TYPE, tone } from "./tokens";
+import { useLeave, type LeaveAction } from "./leave";
 
 const m = msg("feel");
 
@@ -55,6 +57,8 @@ interface Pending {
 interface Notice {
   bad: boolean;
   text: string;
+  /** 知らない種別で断られたときの種別の名前。文には入れず「詳しく」を開いたときだけ出す（CH31 R32） */
+  why?: string;
 }
 
 const EMPTY_DAY: DayBucket = { latest: { before: null, after: null }, records: [] };
@@ -102,6 +106,22 @@ export function FeelView({ date }: { date: string | null }): React.ReactElement 
   const [notice, setNotice] = useState<Notice | null>(null);
   const [pending, setPending] = useState<Record<string, Pending>>({});
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [leaveAction, setLeaveAction] = useState<LeaveAction | null>(null);
+  const [inFlight, setInFlight] = useState(0);
+  const [valueInFlight, setValueInFlight] = useState(0);
+  const [stayValueInFlight, setStayValueInFlight] = useState(0);
+  const [noteInFlight, setNoteInFlight] = useState(0);
+  const leaveDialogRef = useRef<HTMLDivElement>(null);
+  const valueInFlightRef = useRef(0);
+  // 上限超過で保留した値は、欄を直して送るときにも値を含む。通常の保存済みの値とは分ける（R18）。
+  const heldValueRef = useRef(false);
+  /** `heldValueRef` と同じ印を描画にも使う（離れる確かめの一覧に値を出す。review/code.md R34） */
+  const [heldValue, setHeldValue] = useState(false);
+  const leaveCancelRef = useRef<HTMLButtonElement>(null);
+  const leaveDiscardRef = useRef<HTMLButtonElement>(null);
+  const dirtyRef = useRef(false);
+  const waitingForFlightRef = useRef(false);
+  const { registerLeaveGuard } = useLeave();
   /** 滞在の行で押した値（読み出した最新より優先する） */
   const [stayPicks, setStayPicks] = useState<Record<string, number>>({});
   const days = calendarDays(target);
@@ -112,6 +132,87 @@ export function FeelView({ date }: { date: string | null }): React.ReactElement 
    * 返ってきた 1 件がまだ最後に押したものかで、印・送り直し・ひとことの控えを動かすかを決める（review/code.md R10・R17・R18・R21）
    */
   const lastSent = useRef<Record<string, Pending>>({});
+  const dayTarget = { kind: "day", date: target } as const;
+  const phase = phaseOf(dayTarget, now);
+  const day = (load.at === "ok" ? load.value.days.find((d) => d.date === target)?.day : undefined) ?? EMPTY_DAY;
+  const latest: Feeling | null = day.latest[phase];
+  /** 最後に送ったひとこと。まだ送っていなければ開いたときに出したひとこと（spec (1)。review/code.md R33） */
+  const lastNote = sentNote.current ?? latest?.note ?? "";
+  const noteDirty = draft !== null && norm(draft) !== norm(lastNote);
+  const pendingKeys = Object.keys(pending);
+  const valueDirty = valueInFlight > 0 || stayValueInFlight > 0 || (pick?.v === null && pick?.e !== null) || heldValue;
+  const dirty = inFlight > 0 || valueDirty || pendingKeys.length > 0 || noteDirty;
+  dirtyRef.current = dirty;
+  const leaveParts = [
+    noteDirty || noteInFlight > 0 ? m.leavePart.note : null,
+    valueDirty || pendingKeys.length > 0 ? m.leavePart.value : null,
+    pendingKeys.length > 0 ? m.leavePart.pending : null,
+  ].filter((part): part is string => part !== null);
+  const askBeforeLeave = (action: LeaveAction): void => {
+    if (dirtyRef.current) {
+      waitingForFlightRef.current = inFlight > 0;
+      setLeaveAction(() => action);
+    }
+    else action();
+  };
+
+  useEffect(() => registerLeaveGuard((action) => {
+    if (dirtyRef.current) {
+      waitingForFlightRef.current = inFlight > 0;
+      setLeaveAction(() => action);
+    }
+    else action();
+  }), [inFlight, registerLeaveGuard]);
+  useEffect(() => {
+    if (leaveAction !== null) leaveCancelRef.current?.focus();
+  }, [leaveAction]);
+  useEffect(() => {
+    if (leaveAction === null) return;
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setLeaveAction(null);
+      }
+      if (event.key === "Tab") {
+        const first = leaveCancelRef.current;
+        const last = leaveDiscardRef.current;
+        if (first === null || last === null) return;
+        if (!leaveDialogRef.current?.contains(document.activeElement)) {
+          event.preventDefault();
+          first.focus();
+          return;
+        }
+        if (event.shiftKey && document.activeElement === first) {
+          event.preventDefault();
+          last.focus();
+        }
+        else if (!event.shiftKey && document.activeElement === last) {
+          event.preventDefault();
+          first.focus();
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [leaveAction]);
+  useEffect(() => {
+    dirtyRef.current = dirty;
+    if (!dirty) return;
+    const onBeforeUnload = (event: BeforeUnloadEvent): void => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [inFlight, pending, draft, pick]);
+  useEffect(() => {
+    if (leaveAction !== null && waitingForFlightRef.current && !dirtyRef.current) {
+      const action = leaveAction;
+      waitingForFlightRef.current = false;
+      setLeaveAction(null);
+      action();
+    }
+  }, [inFlight, pending, draft, pick, leaveAction]);
 
   /**
    * 主観の読み出しは、対象の日で終わる 30 日の 1 回だけ（design D8）。日の欄・暦・滞在の行の押された状態をその応答から出す。
@@ -169,12 +270,20 @@ export function FeelView({ date }: { date: string | null }): React.ReactElement 
     return { at: "ok", rows: stayRows(staysRaw.entries, feelingDays, target), hidden };
   }, [staysRaw, calendar, target]);
 
-  const goto = (to: string): void => {
-    window.location.hash = `#/feel/${to}`;
-  };
+  const goto = (to: string): void => askBeforeLeave(() => { window.location.hash = `#/feel/${to}`; });
 
   const title = (
-    <div style={{ display: "flex", alignItems: "center", gap: SPACE.rowX, marginBottom: SPACE.underTitle }}>
+    <>
+      <a
+        href={`#/day/${target}`}
+        data-testid="feel-back-to-day"
+        {...{ [FOCUS_ATTR]: "" }}
+        style={{ ...linkStyle(c), display: "inline-flex", alignItems: "center", minHeight: MIN_TARGET_PX, marginBottom: SPACE.rowGap }}
+        onClick={(event) => { if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.button !== 0) return; event.preventDefault(); askBeforeLeave(() => { window.location.hash = `#/day/${target}`; }); }}
+      >
+        {m.backToDay(Number(target.slice(5, 7)), Number(target.slice(8, 10)))}
+      </a>
+      <div style={{ display: "flex", alignItems: "center", gap: SPACE.rowX, marginBottom: SPACE.underTitle }}>
       <button
         type="button"
         aria-label={m.prevDay}
@@ -198,7 +307,8 @@ export function FeelView({ date }: { date: string | null }): React.ReactElement 
       >
         {m.nextMark}
       </button>
-    </div>
+      </div>
+    </>
   );
 
   if (load.at === "loading") {
@@ -210,23 +320,28 @@ export function FeelView({ date }: { date: string | null }): React.ReactElement 
     );
   }
 
-  const day = (load.at === "ok" ? load.value.days.find((d) => d.date === target)?.day : undefined) ?? EMPTY_DAY;
-  const dayTarget = { kind: "day", date: target } as const;
-  const phase = phaseOf(dayTarget, now);
   const otherPhase = phase === "before" ? "after" : "before";
-  const latest: Feeling | null = day.latest[phase];
   const other: Feeling | null = day.latest[otherPhase];
   const otherValence = scaleValue(other, "valence");
 
   const curV = pick?.v ?? scaleValue(latest, "valence");
   const curE = pick?.e ?? scaleValue(latest, "energy");
   const note = draft ?? latest?.note ?? "";
-  const lastNote = sentNote.current ?? latest?.note ?? "";
   const length = countNoteChars(note);
   const over = length > NOTE_MAX_CHARS;
 
+
   /** 組んだ原文を送る。結果は「保存した」「断られた」「届かなかった」の 3 つに分ける（ST19 の D9 と同じ読み方）。 */
-  const post = async (p: Pending, restoreNote: string | null, crossed = false): Promise<void> => {
+  const post = async (p: Pending, restoreNote: string | null, crossed = false, noteOnly = false, hasNoteChange = false): Promise<void> => {
+    const hasDayValue = p.key === "day" && !noteOnly;
+    const hasStayValue = p.stayRange !== undefined;
+    setInFlight((n) => n + 1);
+    if (hasDayValue) {
+      valueInFlightRef.current += 1;
+      setValueInFlight((n) => n + 1);
+    }
+    if (hasStayValue) setStayValueInFlight((n) => n + 1);
+    if (hasNoteChange) setNoteInFlight((n) => n + 1);
     setNotice(null);
     // 失敗したとき、ひとことの控えを送る前に戻すのは、日の欄の 1 件がまだ最後に押したものだけ。滞在の行は控えに触れない
     // （返事待ちの間に日の欄で送って受理されたひとことを、古い控えで上書きしない。R21）
@@ -266,7 +381,9 @@ export function FeelView({ date }: { date: string | null }): React.ReactElement 
         if (p.stayRange !== undefined && lastSent.current[p.key] === p)
           setStayPicks((picks) => Object.fromEntries(Object.entries(picks).filter(([k]) => k !== p.key)));
         const kind = outcome.kind;
+        const known = kind === "invalid_note" || kind === "invalid_feeling_target";
         setNotice({
+          ...(known ? {} : { why: kind }),
           bad: true,
           text:
             kind === "invalid_note"
@@ -276,7 +393,7 @@ export function FeelView({ date }: { date: string | null }): React.ReactElement 
                 : m.rejection.invalid_note(numberText(NOTE_MAX_CHARS))
               : kind === "invalid_feeling_target"
                 ? m.rejection.invalid_feeling_target
-                : m.rejectedOther(kind),
+                : m.rejectedOther,
         });
         return;
       }
@@ -286,28 +403,45 @@ export function FeelView({ date }: { date: string | null }): React.ReactElement 
       restore();
       setPending((all) => ({ ...all, [p.key]: p }));
       setNotice({ bad: true, text: m.unreachable });
+    } finally {
+      setInFlight((n) => n - 1);
+      if (hasDayValue) {
+        valueInFlightRef.current -= 1;
+        setValueInFlight((n) => n - 1);
+      }
+      if (hasStayValue) setStayValueInFlight((n) => n - 1);
+      if (hasNoteChange) setNoteInFlight((n) => n - 1);
     }
   };
 
   /** 新しい操作 = 新しい原文。前の原文は届いていないので 1 件も増えていない。 */
-  const submit = (v: number, e: number | null): void => {
+  const submit = (v: number, e: number | null, noteOnly = false): void => {
     const scales: Scale[] = [{ id: "valence", version: 1, value: v }];
     if (e !== null) scales.push({ id: "energy", version: 1, value: e });
     const at = new Date();
     const built = buildFeeling(dayTarget, scales, note, at);
     const previous = sentNote.current;
+    const hasNoteChange = norm(note) !== norm(lastNote);
     sentNote.current = note;
     // 押したときに画面が「前」を出していて、記入の日時では「後」なら知らせる。送り直しは原文を送るだけで判定しない（design D6）
     const crossed = phase === "before" && phaseOf(dayTarget, at) === "after";
     const sent: Pending = { key: "day", built, v, note, at };
     lastSent.current.day = sent;
-    void post(sent, previous, crossed);
+    heldValueRef.current = false;
+    setHeldValue(false);
+    void post(sent, previous, crossed, noteOnly, hasNoteChange);
   };
 
   /** 上限を超えている間は送らない。押した値もひとことも残す（切り詰めない）。 */
-  const hold = (v: number | null, e: number | null): void => {
-    if (v !== null || e !== null) setPick({ v, e });
-    setPending((all) => without(all, "day"));
+  const hold = (v: number | null, e: number | null, hasHeldValue = true): void => {
+    if (hasHeldValue && (v !== null || e !== null)) {
+      heldValueRef.current = true;
+      setHeldValue(true);
+      setPick({ v, e });
+    }
+    // ひとことだけが上限を超えた場合は、先に届かなかった値の送り直しを消さない。
+    // その値は欄を直して送る間も、離れる確認に残す（review/code.md R28）。
+    if (hasHeldValue) setPending((all) => without(all, "day"));
     setNotice({ bad: true, text: m.held(numberText(NOTE_MAX_CHARS)) });
   };
 
@@ -338,11 +472,15 @@ export function FeelView({ date }: { date: string | null }): React.ReactElement 
   };
   /** 欄を離れたとき・「ひとことを残す」を押したとき。最後に送ったひとことと違うときだけ送る。 */
   const keepNote = (): void => {
-    if (norm(note) === norm(lastNote)) return;
-    if (over) return hold(curV, curE);
+    // 上限超過中に押した値は、ひとことを元の文に戻しても保留されたまま。
+    // その場合はひとことに差が無くても、欄を離れた操作で値を送る（review/code.md R41）。
+    if (norm(note) === norm(lastNote) && !heldValueRef.current) return;
+    if (over) return hold(curV, curE, false);
     // 快–不快を押していなければ送らずに持っておき、押したときに一緒に送る
     if (curV === null) return;
-    submit(curV, curE);
+    // 値の返事待ちに欄を離れると、この送信も値を含む最新の原文になる。
+    // 確認には値も未送信として残す。
+    submit(curV, curE, valueInFlightRef.current === 0 && !heldValueRef.current);
   };
 
   const sectionFace = c.surface1;
@@ -376,6 +514,7 @@ export function FeelView({ date }: { date: string | null }): React.ReactElement 
           </p>
         )}
       </div>
+      {notice?.why !== undefined && <WhyDetails why={notice.why} />}
 
       <section style={sectionStyle(c, sectionFace)}>
         <ScaleRow
@@ -424,7 +563,7 @@ export function FeelView({ date }: { date: string | null }): React.ReactElement 
             {...{ [FOCUS_ATTR]: "" }}
             style={controlStyle(c)}
             onMouseDown={keepFocus}
-            onClick={keepNote}
+            onClick={() => keepNote()}
           >
             {m.keepNote}
           </button>
@@ -467,6 +606,42 @@ export function FeelView({ date }: { date: string | null }): React.ReactElement 
       <StayRows target={target} load={stays} picks={stayPicks} onPress={pressStay} />
       <Calendar dates={days} target={target} load={calendar} onPick={goto} />
       <ReminderSetting date={target} />
+      {leaveAction !== null && (
+        <div
+          ref={leaveDialogRef}
+          role="alertdialog"
+          data-testid="feel-leave-dialog"
+          aria-modal="true"
+          aria-labelledby="feel-leave-title"
+          style={{ marginTop: 16, padding: 12, border: `2px solid ${tone(c.muted)}`, borderRadius: 8, background: tone(c.surface2) }}
+        >
+          <p id="feel-leave-title" style={{ margin: "0 0 8px", fontWeight: 600 }}>{m.leaveTitle}</p>
+          <p style={{ margin: "0 0 12px" }}>{m.leaveDetail(leaveParts)}</p>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: SPACE.targetGap }}>
+            <button
+              type="button"
+              ref={leaveCancelRef}
+              data-testid="feel-leave-stay"
+              {...{ [FOCUS_ATTR]: "" }}
+              style={{ ...controlStyle(c), minWidth: MIN_TARGET_PX, minHeight: MIN_TARGET_PX }}
+              onClick={() => setLeaveAction(null)}
+              onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); setLeaveAction(null); } }}
+            >
+              {m.leaveStay}
+            </button>
+            <button
+              type="button"
+              ref={leaveDiscardRef}
+              data-testid="feel-leave-discard"
+              {...{ [FOCUS_ATTR]: "" }}
+              style={{ ...controlStyle(c), minWidth: DESTRUCTIVE_TARGET_PX, minHeight: DESTRUCTIVE_TARGET_PX }}
+              onClick={() => { const action = leaveAction; setLeaveAction(null); action(); }}
+            >
+              {m.leaveDiscard}
+            </button>
+          </div>
+        </div>
+      )}
     </main>
   );
 }

@@ -1,0 +1,75 @@
+{
+  "format": 2,
+  "title": "CH44 の深掘り",
+  "subtitle": "更新係のアカウントが状態の置き場の update フォルダを読めないようにする",
+  "makes": "インストーラが C:\\ProgramData\\ashiato\\update に付けている更新係の読みの項目を外し、既に入っている PC からも消す。いまは正典の「更新係は状態の置き場を読めない」に反している。",
+  "note": "調べて決めたこと: 更新係の項目は外す（正典に例外は足さない）。更新係のプログラムは C:\\ProgramData\\ashiato-updater だけを使い、update フォルダを一度も開かない（crates/updater・crates/update-check を確認。前提の表 premises.md）。update フォルダを読むのはインストーラとサーバだけで、サーバと DB のサービスの読みはそのまま残す。2 問とも後から変えられます。推奨のままでよければ触らずに「回答をコピー」を押してください。 範囲の外に置くもの: update フォルダの ACL は、状態の置き場の正典（本人が読める・管理者と SYSTEM 以外は書けない形）ともずれている（管理者と SYSTEM が書け、本人の読みが無い）。CH44 では直さず、更新係の項目だけを扱う。広げたいときは Q1 の自由記入に書いてください。",
+  "questions": [
+    {
+      "id": "Q1",
+      "topic": "既に入っている PC の直し方",
+      "kind": "open",
+      "question": "既に入っている PC の項目を、どのインストーラの実行で消すか",
+      "decide": "版を上げる更新だけで消すか、同じ版の走らせ直しでも消すか。",
+      "points": [
+        "いまの ACL の命令は、並べていない主体の項目を消さない。一覧から外すだけでは、既に付いた項目が残るので、消す命令を別に足す。",
+        "いま update フォルダの ACL を付け直すのは、初めてのインストールと版を上げる更新だけ。同じ版の走らせ直しは触れない。"
+      ],
+      "figure": {
+        "svg": "<svg viewBox=\"0 0 560 150\" role=\"img\" aria-label=\"インストーラの 3 つの走らせ方のうち、どれで更新係の項目が消えるか\"><g font-size=\"12\" fill=\"var(--ink)\"><text x=\"0\" y=\"30\">初めてのインストール</text><text x=\"0\" y=\"80\">版を上げる更新</text><text x=\"0\" y=\"130\">同じ版の走らせ直し</text></g><rect x=\"170\" y=\"12\" width=\"380\" height=\"28\" rx=\"6\" fill=\"var(--pick-soft)\"/><text x=\"180\" y=\"31\" font-size=\"12\" fill=\"var(--pick)\">どちらの案でも、項目をはじめから付けない</text><rect x=\"170\" y=\"62\" width=\"380\" height=\"28\" rx=\"6\" fill=\"var(--pick-soft)\"/><text x=\"180\" y=\"81\" font-size=\"12\" fill=\"var(--pick)\">どちらの案でも、付いていた項目を消す</text><rect x=\"170\" y=\"112\" width=\"380\" height=\"28\" rx=\"6\" fill=\"var(--sunk)\"/><text x=\"180\" y=\"131\" font-size=\"12\" fill=\"var(--ink-2)\">A: 消す ／ B: いまどおり触らない</text></svg>",
+        "caption": "どの走らせ方で項目が消えるか"
+      },
+      "why": "依頼の「どこまで」は「次の配布（setup の走らせ直しなど）で正しい形に直る道を作る」。本番の PC は 1 台で、次の版を配れば、版を上げる更新で直る。同じ版の走らせ直しでも直すかは、新しい版を出さずに直せる手段を持つかの違い。",
+      "context": "足すのは「更新係の項目を消す」命令 1 つだけで、サーバと DB の読みや、サービスが書いたファイルの ACL を付け直すことはしない。消す命令は、更新係のサービスが登録されているときだけかける（登録されていないサービスは、SID で指しても icacls が名前を引けずに落ちる。ST58 で実際に起きた。登録されていなければ、その項目で動くプロセスは無い）。update フォルダが無いとき（ST58 より前の版の状態の上で入れ直したときなど）は飛ばす。項目が無ければ何もしないので、何度走らせても結果は同じになるはず（下流で確かめる）。\n\n走らせ方の全部: 初めてのインストール（付けない）・版を上げる更新（消す）・同じ版の走らせ直し（A なら消す）・消した後の入れ直し（走らせ直しと同じ分岐なので A なら消す）・repair と rollback（update の ACL に触れない。消した項目は戻らない）・直す前の版のインストーラで更新したとき（古いコードがまた付ける。防げないので、直した版より前に戻さないことを install.md に書く）・開発版の置き場（C:\\ProgramData\\ashiato-dev\\update。同じ直しが当たる）。\n\n消すとその下のファイル（outcomes.jsonl など）が受け継いでいた項目も消えるはずだが、まだ確かめていない。下流で CI の Windows の icacls /T の判定で確かめる。",
+      "options": [
+        {
+          "label": "A. 版を上げる更新と、同じ版の走らせ直しの両方で消す",
+          "gain": "新しい版を出さなくても、いま入っている版のインストーラを走らせ直せば直る。",
+          "cost": "走らせ直しの手順に、ACL を触る命令が 1 つ増える。この命令が落ちると、走らせ直し全体が止まる。",
+          "recommended": true
+        },
+        {
+          "label": "B. 版を上げる更新だけで消す",
+          "gain": "走らせ直しの手順は今のまま変わらない。",
+          "cost": "次の版を配るまで、本番の PC に項目が残る。更新係を手で消して足し直した PC でも、版を上げるまで残る。"
+        }
+      ]
+    },
+    {
+      "id": "Q2",
+      "topic": "この change の中での確かめ方",
+      "kind": "open",
+      "question": "直ったことを、どの CI で確かめるか",
+      "decide": "判定の 1 行を CH44 でも CH43 と同じ字面に直すか、CH43 の CI の回し直しに任せるか。",
+      "points": [
+        "main の判定（update-check-install.sh）は、競合で違反を見逃す。CH44 の CI だけでは直す前も緑に見える。",
+        "CH43 のブランチは、この 1 行を grep -Fi … >/dev/null に直している。同じ字面にすれば、後から入る方の merge でぶつからない。"
+      ],
+      "figure": [
+        {
+          "svg": "<svg viewBox=\"0 0 560 90\" role=\"img\" aria-label=\"直す前の赤は CH43 の CI で出ており、CH44 の PR の CI で緑を見る\"><defs><marker id=\"aa\" viewBox=\"0 0 10 10\" refX=\"9\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\"><path d=\"M0,0 L10,5 L0,10 z\" fill=\"var(--pick)\"/></marker></defs><rect x=\"0\" y=\"25\" width=\"160\" height=\"40\" rx=\"6\" fill=\"var(--sunk)\"/><text x=\"10\" y=\"50\" font-size=\"12\" fill=\"var(--ink)\">CH43 の CI で赤（済み）</text><line x1=\"160\" y1=\"45\" x2=\"200\" y2=\"45\" stroke=\"var(--pick)\" stroke-width=\"2\" marker-end=\"url(#aa)\"/><rect x=\"205\" y=\"25\" width=\"160\" height=\"40\" rx=\"6\" fill=\"var(--sunk)\"/><text x=\"215\" y=\"50\" font-size=\"12\" fill=\"var(--ink)\">判定の 1 行を入れる</text><line x1=\"365\" y1=\"45\" x2=\"405\" y2=\"45\" stroke=\"var(--pick)\" stroke-width=\"2\" marker-end=\"url(#aa)\"/><rect x=\"410\" y=\"25\" width=\"150\" height=\"40\" rx=\"6\" fill=\"var(--pick-soft)\"/><text x=\"420\" y=\"50\" font-size=\"12\" fill=\"var(--pick)\">CH44 の CI で緑</text></svg>",
+          "caption": "A. 赤は CH43 の CI、緑は CH44 の CI で見る"
+        },
+        {
+          "svg": "<svg viewBox=\"0 0 560 90\" role=\"img\" aria-label=\"CH44 は緑のまま merge し、CH43 の CI の回し直しで初めて確かめる\"><defs><marker id=\"as\" viewBox=\"0 0 10 10\" refX=\"9\" refY=\"5\" markerWidth=\"6\" markerHeight=\"6\" orient=\"auto\"><path d=\"M0,0 L10,5 L0,10 z\" fill=\"var(--ink-2)\"/></marker></defs><rect x=\"0\" y=\"25\" width=\"160\" height=\"40\" rx=\"6\" fill=\"var(--sunk)\"/><text x=\"10\" y=\"50\" font-size=\"12\" fill=\"var(--ink)\">CH44 の CI は緑のまま</text><line x1=\"160\" y1=\"45\" x2=\"200\" y2=\"45\" stroke=\"var(--ink-2)\" stroke-width=\"2\" marker-end=\"url(#as)\"/><rect x=\"205\" y=\"25\" width=\"160\" height=\"40\" rx=\"6\" fill=\"var(--sunk)\"/><text x=\"215\" y=\"50\" font-size=\"12\" fill=\"var(--ink)\">CH44 を merge</text><line x1=\"365\" y1=\"45\" x2=\"405\" y2=\"45\" stroke=\"var(--ink-2)\" stroke-width=\"2\" marker-end=\"url(#as)\"/><rect x=\"410\" y=\"25\" width=\"150\" height=\"40\" rx=\"6\" fill=\"var(--sunk)\"/><text x=\"420\" y=\"50\" font-size=\"12\" fill=\"var(--ink)\">CH43 の CI で確かめる</text></svg>",
+          "caption": "B. CH43 の CI の回し直しに任せる"
+        }
+      ],
+      "why": "依頼の「どこまで」は「CH43 の判定（update-check-install.sh）で赤が消えることを確かめる」。本人の決定（CH43 の Q5）は「CH44 が main に入ったら CH43 の CI を回し直す」で、どちらの案でもこれは行う。",
+      "context": "A でも CH43 の他の行（ほかのスクリプトの直し・自己試験）は持ち込まない。触るのは update-check-install.sh の判定の 1 行だけ。\n\nA でも、CH44 の PR の中で直す前の赤をもう一度見ることはしない。下流は Task ごとに push せず、PR の CI は後の push で前の run を取り消すので、「判定の 1 行だけのコミット」の CI を走りきらせる手順が無い。直す前の赤は、同じ字面の判定が CH43 の PR #522 の CI（run 49616288008）の install-windows で出している（「状態の ACL に更新係がある」で落ちた）。CH44 の CI では、試験が先に update フォルダへ更新係の読みを付けた直後に同じ判定の形が項目を拾うことも見るので、判定が空振りしていないことも分かる。CH44 の PR の中でも赤を見たいときは、自由記入に書いてください（判定の 1 行だけを main に重ねた使い捨てのブランチで CI を 1 回走らせる手順を足します）。\n\nどちらの案でも、新しく入れた PC の判定だけでは「既に入っている PC が直る」ことは確かめられない（CI の前の版の zip も同じコミットから組むので、直した後は項目が一度も付かない）。そのため、CI が走らせる前に update フォルダへ更新係の読みを付けておき、版を上げる更新と（Q1 で A なら）同じ版の走らせ直しの後に、icacls /T で消えたことを見る試験を足す。正典には「既に付いていた項目が、更新と走らせ直しで消える」の Scenario を足す。",
+      "options": [
+        {
+          "label": "A. 判定の 1 行を CH43 と同じ字面で CH44 にも入れ、CH44 の CI で緑を見る（直す前の赤は CH43 の CI で出ている）",
+          "gain": "CH44 の PR の Windows の CI が、当てになる判定で緑になってから merge できる。直す前の赤は、同じ判定で CH43 の CI に出ている。",
+          "cost": "CH43 と同じ 1 行を 2 つの change が触る（同じ字面なので merge はぶつからない）。CH44 の PR の中では、直す前の赤をもう一度は見ない。",
+          "recommended": true
+        },
+        {
+          "label": "B. CH44 は単体の試験だけで、CH43 の CI の回し直しで確かめる",
+          "gain": "CH43 と触る行が重ならない。",
+          "cost": "Windows の CI は走るが、更新係の否定の判定は競合で当てにならないまま merge する。外れていたら CH43 がまた止まる。"
+        }
+      ]
+    }
+  ]
+}

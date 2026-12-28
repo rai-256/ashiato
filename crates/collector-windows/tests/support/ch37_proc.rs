@@ -62,6 +62,7 @@ pub struct Sandbox {
     pub exe: PathBuf,
     pub task: String,
     extra_env: Vec<(String, String)>,
+    label_pubkey: String,
     out_count: std::cell::Cell<u32>,
 }
 
@@ -73,15 +74,18 @@ impl Sandbox {
             .expect("使い捨ての置き場を作れない");
         // runner の短い名前（RUNNER~1）と OS が返す実行ファイルの道を揃える
         let root = normalize(&std::fs::canonicalize(tmp.path()).unwrap());
-        for dir in ["state", "appdata", "bin"] {
+        for dir in ["appdata", "bin"] {
             std::fs::create_dir_all(root.join(dir)).unwrap();
         }
+        std::fs::create_dir_all(root.join("appdata/ashiato/collector")).unwrap();
         let name = match channel() {
             Channel::Official => "ashiato-collector-windows.exe",
             Channel::Dev => "ashiato-collector-dev.exe",
         };
         let exe = root.join("bin").join(name);
         std::fs::copy(TEST_EXE, &exe).expect("試験の実行ファイルを写せない");
+        let (private, public, label_pubkey) = test_label_key(&root);
+        sign_executable(&exe, &private, &public);
         let unique = uuid::Uuid::new_v4().simple().to_string();
         Self {
             tmp,
@@ -89,6 +93,7 @@ impl Sandbox {
             exe,
             task: format!("ashiato-ch37-test-{}", &unique[..12]),
             extra_env: Vec::new(),
+            label_pubkey,
             out_count: std::cell::Cell::new(0),
         }
     }
@@ -99,7 +104,7 @@ impl Sandbox {
 
     /// `ASHIATO_STATE_DIR` に渡す根（開発版の置き場はこの中の `dev`）。
     pub fn state_root(&self) -> PathBuf {
-        self.root.join("state")
+        self.appdata().join("ashiato/collector")
     }
 
     /// 収集アプリが実際に使う置き場。
@@ -137,6 +142,7 @@ impl Sandbox {
             .env("APPDATA", self.appdata())
             .env("LOCALAPPDATA", self.appdata())
             .env("ASHIATO_COLLECTOR_TEST_TOAST_LOG", self.toast_log())
+            .env("ASHIATO_COLLECTOR_TEST_LABEL_PUBKEY", &self.label_pubkey)
             .env("ASHIATO_COLLECTOR_TEST_ALIVE_WATCH_MS", "2500")
             .env("ASHIATO_COLLECTOR_TEST_LOCK_WAIT_MS", "2500");
         for (k, v) in &self.extra_env {
@@ -156,6 +162,7 @@ impl Sandbox {
             .env("APPDATA", self.appdata())
             .env("LOCALAPPDATA", self.appdata())
             .env("ASHIATO_COLLECTOR_TEST_TOAST_LOG", self.toast_log())
+            .env("ASHIATO_COLLECTOR_TEST_LABEL_PUBKEY", &self.label_pubkey)
             .env("ASHIATO_COLLECTOR_TEST_ALIVE_WATCH_MS", "2500")
             .env("ASHIATO_COLLECTOR_TEST_LOCK_WAIT_MS", "2500");
         c
@@ -176,6 +183,10 @@ impl Sandbox {
             (
                 "ASHIATO_COLLECTOR_TEST_TOAST_LOG",
                 self.toast_log().display().to_string(),
+            ),
+            (
+                "ASHIATO_COLLECTOR_TEST_LABEL_PUBKEY",
+                self.label_pubkey.clone(),
             ),
         ]
     }
@@ -486,6 +497,79 @@ impl Sandbox {
     }
 }
 
+fn base64(bytes: &[u8]) -> String {
+    let file = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(file.path(), bytes).unwrap();
+    let output = Command::new("openssl")
+        .args(["base64", "-A", "-in"])
+        .arg(file.path())
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    String::from_utf8(output.stdout).unwrap()
+}
+
+pub fn test_label_key(root: &Path) -> (PathBuf, PathBuf, String) {
+    let private = root.join("st64-label-test-key.pem");
+    let public = root.join("st64-label-test-key.pub");
+    assert!(Command::new("openssl")
+        .args(["genpkey", "-algorithm", "Ed25519", "-out"])
+        .arg(&private)
+        .status()
+        .unwrap()
+        .success());
+    assert!(Command::new("openssl")
+        .args(["pkey", "-in"])
+        .arg(&private)
+        .args(["-pubout", "-out"])
+        .arg(&public)
+        .status()
+        .unwrap()
+        .success());
+    let public_bytes = ashiato_build_stamp::read_ed25519_public_key(&public).unwrap();
+    (private, public, base64(&public_bytes))
+}
+
+pub fn sign_executable(exe: &Path, private: &Path, public: &Path) {
+    use sha2::{Digest as _, Sha256};
+
+    let digest = format!("{:x}", Sha256::digest(std::fs::read(exe).unwrap()));
+    let fingerprint = format!(
+        "{:x}",
+        Sha256::digest(ashiato_build_stamp::read_ed25519_public_key(public).unwrap())
+    )[..16]
+        .to_owned();
+    let message = format!(
+        "ashiato-label 1\nnumber {}\ncommit {}\nsha256 {digest} ashiato-setup.exe\nsha256 {digest} ashiato-server.exe\nsha256 {digest} ashiato-updater.exe\nsha256 {digest} ashiato-collector-windows.exe\nkey {fingerprint}\n",
+        env!("ASHIATO_VERSION"),
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    );
+    let message_path = exe.with_file_name("st64-label-message");
+    let raw_signature = exe.with_file_name("st64-label-signature");
+    std::fs::write(&message_path, message.as_bytes()).unwrap();
+    assert!(Command::new("openssl")
+        .args(["pkeyutl", "-sign", "-rawin", "-inkey"])
+        .arg(private)
+        .args(["-in"])
+        .arg(&message_path)
+        .args(["-out"])
+        .arg(&raw_signature)
+        .status()
+        .unwrap()
+        .success());
+    std::fs::write(
+        exe.with_file_name(format!(
+            "ashiato-label-{}-build.sig",
+            env!("ASHIATO_VERSION")
+        )),
+        format!(
+            "{message}signature {}\n",
+            base64(&std::fs::read(raw_signature).unwrap())
+        ),
+    )
+    .unwrap();
+}
+
 impl Drop for Sandbox {
     fn drop(&mut self) {
         self.delete_task();
@@ -509,7 +593,9 @@ pub fn normalize(path: &Path) -> PathBuf {
 
 // ---- 更新の配布物を返す手元の受け手 -----------------------------------------
 
-/// 版 `version` の配布物（zip）を返す手元の受け手（ST58 の試験と同じ形。1 回目は版の一覧、2 回目は配布物）。
+/// 版 `version` の配布物（zip）と署名ファイルを返す手元の受け手（ST58 の試験と同じ形。版の一覧・配布物・署名ファイル）。
+/// 署名ファイルは公開リリースの別の配布物（`ashiato-label-<版>-build.sig`）として載せる —— 正式版の更新は
+/// それが無いと入れ替えない（ST64 review/code.md R14・R29）。
 pub struct ReleaseServer {
     pub url: String,
     stop: Arc<AtomicBool>,
@@ -517,11 +603,11 @@ pub struct ReleaseServer {
 }
 
 impl ReleaseServer {
-    pub fn start(version: &str, archive: Vec<u8>) -> Self {
+    pub fn start(version: &str, archive: Vec<u8>, signature: Vec<u8>) -> Self {
         use sha2::Digest as _;
         let digest = format!("sha256:{:x}", sha2::Sha256::digest(&archive));
         let releases = format!(
-            r#"[{{"tag_name":"v{version}","draft":false,"assets":[{{"name":"ashiato-collector-windows-{version}-x86_64.zip","browser_download_url":"https://github.com/rai-256/ashiato/releases/download/v{version}/asset.zip","digest":"{digest}"}}]}}]"#
+            r#"[{{"tag_name":"v{version}","draft":false,"assets":[{{"name":"ashiato-collector-windows-{version}-x86_64.zip","browser_download_url":"https://github.com/rai-256/ashiato/releases/download/v{version}/asset.zip","digest":"{digest}"}},{{"name":"ashiato-label-{version}-build.sig","browser_download_url":"https://github.com/rai-256/ashiato/releases/download/v{version}/label.sig"}}]}}]"#
         )
         .into_bytes();
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -544,6 +630,8 @@ impl ReleaseServer {
                 let first = head.lines().next().unwrap_or_default();
                 let body = if first.contains(".zip") {
                     &archive
+                } else if first.contains(".sig") {
+                    &signature
                 } else {
                     &releases
                 };
@@ -572,18 +660,24 @@ impl Drop for ReleaseServer {
     }
 }
 
-/// 配布物の zip（実行ファイル 1 つ）。**圧縮する** —— 受け取る側は本体を 10 MB までしか読まず、
+/// 配布物の zip。**圧縮する** —— 受け取る側は本体を 10 MB までしか読まず、
 /// 試験の組み立ての実行ファイルは圧縮しないと超える。
 pub fn zip_of(entry: &str, bytes: &[u8]) -> Vec<u8> {
+    zip_files(&[(entry, bytes)])
+}
+
+pub fn zip_files(entries: &[(&str, &[u8])]) -> Vec<u8> {
     let mut out = Vec::new();
     let mut zip = zip::ZipWriter::new(std::io::Cursor::new(&mut out));
-    zip.start_file(
-        entry,
-        zip::write::SimpleFileOptions::default()
-            .compression_method(zip::CompressionMethod::Deflated),
-    )
-    .unwrap();
-    zip.write_all(bytes).unwrap();
+    for (entry, bytes) in entries {
+        zip.start_file(
+            *entry,
+            zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Deflated),
+        )
+        .unwrap();
+        zip.write_all(bytes).unwrap();
+    }
     zip.finish().unwrap();
     out
 }

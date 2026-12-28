@@ -212,14 +212,11 @@ gh api --method DELETE repos/rai-256/ashiato/actions/artifacts/<artifact-id>
 
 ## 7. 本人の環境を移す
 
-★ 2026-11-03 訂正（`docs/requirements.md` FR-108 の ★ 2026-11-03 補足・整合の確認 `docs/audit/2026-11-03-native-postgres-consistency.md` の C3）。
-**本人の環境を切り替えるのは ST55（同梱の PostgreSQL のインストーラ）が済んでから、そのインストーラで入れて行う。** ST53 の後に Docker の DB のまま切り替えない —— Docker の DB の記録を配る形へ移す口はない。
+本人の環境の切り替えは、[本人の環境を新しい形へ移す手順](owner-migration.md) に従う（ST64）。ST55 の同梱 PostgreSQL のインストーラが済む前に Docker の DB から切り替えない。
 
-1. 新しい配布 zip を展開し、`ashiato-setup.exe` を実行してインストールします。
-2. 画面の合言葉を決め、画面にログインできることを確認します。
-3. 収集アプリを配った版のサーバへ接続する手順は ST56 から行います。いまの開発版の `API_TOKEN` と繋ぎ先は引き継ぎません。
+### PC の署名鍵を最初の本物のラベルより前に作る
 
-サーバを移した後、収集アプリの送り先や資格情報を設定し直すときは [収集アプリの設定手順](collector-setup.md) に従う。携帯と PC の両方に新しい設定の文字列を貼り、未送信の記録がある場合は送り先を変えた後に内容を確認してから送信する。
+最初の本物のラベルを付ける前に、本人が `tools/release/label-key.sh new` で PC 用の新しい Ed25519 鍵を作り、公開鍵を `tools/release/label-keys/<作った日>.pub` として先に main へ入れます。秘密鍵は `ASHIATO_LABEL_KEY` にだけ置き、配布物やログへ書きません。鍵を替えるときは新しい公開鍵を足してから古い公開鍵を外し、漏れたときは漏れた鍵を外す PR を入れます。前の鍵でラベルを付けた版はその鍵のまま確かめます。
 
 ## 7.5 本人の PC に入れる前と後（AI が行う。2026-12-06）
 
@@ -227,11 +224,12 @@ gh api --method DELETE repos/rai-256/ashiato/actions/artifacts/<artifact-id>
 
 **この版で変わったこと**（入れる前に。2026-12-08）: 前の版の commit から今の版の commit までに archive された change と Story の
 人間向けの説明（`openspec/changes/archive/*/explain.md`、無ければ `go.json` の目的と前後）から、本人向けの 1 ページを書く。
-change ごとに 1〜3 行（使っていて何が変わるか・うまくいかないときどうなるか）と、「確かめていないこと」を残す。
+harness3 の PR（枝 `h3/…`）はそこに無いので、PR 本文の「何が変わるか」と「確かめていない事」から写す。
+change と PR ごとに 1〜3 行（使っていて何が変わるか・うまくいかないときどうなるか）と、「確かめていないこと」を残す。
 値は**その版の説明と正典から**写し、並行の change や後の決定の値を混ぜない。置き場は `docs/observations/<日付>-<版>.md` の
 「この版で変わったこと」の節と、リリースの本文。本人は入れる前に読めるが、読むことも返事も必須ではない（使って驚いたら違和感）。
 
-**入れる前**: 本番の DB の手動の写しを取り、別の物理ドライブ（D:）に写してハッシュを突き合わせる（`docs/backup-restore.md`）。
+**入れる前**: 本人が画面の「今すぐ取る」で組を 1 つ取り、AI がその組を別の物理ドライブ（D:）に写してハッシュを突き合わせる（組から戻す手順は `docs/backup-restore.md`。AI の普段の権限では、記録を読める DB の接続を開けない）。
 携帯と PC の未送信の件数を見ておく（PC は `%LOCALAPPDATA%` の outbox、携帯は画面の稼働状況）。戻し方（`ashiato-setup.exe rollback`）を本人に示す。
 
 **入れた後**（入れた直後と、翌日に 1 回）:
@@ -251,10 +249,10 @@ change ごとに 1〜3 行（使っていて何が変わるか・うまくいか
 ### PostgreSQL の小さい版を上げる PR
 
 `tools/release/pgsql.lock` を変える PR では、CI の `package-windows` が更新の試験の古い側の zip を、
-PR が変える前の lock（base との分岐点の lock）で組みます。`install-windows` が、その古い側から
+PR が変える前の lock（base との分岐点の lock）で組みます。`install-windows-update-apply` が、その古い側から
 新しい側（PR の lock）への更新と、移行が落ちたときの古い側への戻しを Windows で通します。手で通す必要はありません。
 
-- PR では `install-windows` が緑で、`package-windows` の出力に `古い側 <前の版> → 新しい側 <今の版>` があることを見ます。
+- PR では `install-windows` と `install-windows-update-apply` が緑で、`package-windows` の出力に `古い側 <前の版> → 新しい側 <今の版>` があることを見ます。
 - 大きい版（major version）が前の lock と違う lock では、CI が古い側を組まずに落ちます（大きい版を上げる道は別の Story が扱います）。
 - 分岐点の lock が取れないときや、前の lock と中身が同じときも CI が落ちます。lock を変えない PR は今のまま組みます。
 - 判定と確かめは `tools/release/pgsql-prev-lock.sh` にあります（`--self-test` と `check-workflow` は `chain` の job が走らせます）。

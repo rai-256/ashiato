@@ -149,7 +149,7 @@ PY
       bad=1
     fi
   fi
-  if git diff -U0 "$mb" HEAD -- "$RECMD" | grep -qE '^\+\| `st'; then
+  if git diff -U0 "$mb" HEAD -- "$RECMD" | grep -E '^\+\| `st' >/dev/null; then
     echo "  NG $RECMD のシナリオの表に行を足した —— 説明は scenarios.d のシナリオの note に置く"
     bad=1
   fi

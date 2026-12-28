@@ -17,20 +17,44 @@ describe("達成の表示", () => {
       expect(screen.getByTestId(`achieved-${id}`).textContent).toBe(String(expected[i]));
       expect(screen.getByTestId(`denominator-${id}`).textContent).toBe("365");
     });
+    expect(screen.getByRole("columnheader", { name: "動いていた日" })).toBeTruthy();
+    expect(screen.getByRole("columnheader", { name: "対象の日" })).toBeTruthy();
+    expect(screen.getByRole("columnheader", { name: "必要な日（95 %）" })).toBeTruthy();
+    expect(screen.getByRole("table").getAttribute("aria-label")).toBe("収集が動いていた日数");
   });
 
-  it("5 本すべてが分母の 95 % 以上かどうかが出る", () => {
+  it("5 本すべてが対象の日の 95 % 以上かどうかが出る", () => {
     // 線は 346.75。340 が届かないので未達
     render(<AchievementPanel data={achievement()} />);
     expect(screen.getByTestId("verdict").getAttribute("data-verdict")).toBe("false");
-    expect(screen.getByTestId("verdict").textContent).toContain(
-      "分母の 95 % に届かないソースがある",
-    );
+    expect(screen.getByTestId("verdict").textContent).toContain("対象の日の 95 % に届かないソースがある");
     // 落ちたソースが分かる
     const failing = screen
       .getByTestId("achievement")
       .querySelector('[data-source="c02-browser-history"]');
     expect(failing?.getAttribute("data-met")).toBe("false");
+  });
+
+  it("必要な日はサーバの線を切り上げた整数で出る", () => {
+    render(
+      <AchievementPanel
+        data={achievement({
+          sources: achievement().sources.map((s, i) =>
+            i === 0 ? { ...s, denominator: 95, threshold: 90.25 } : { ...s, denominator: 20, threshold: 19 },
+          ),
+        })}
+      />,
+    );
+    expect(screen.getByTestId("threshold-c01-location").textContent).toBe("91");
+    expect(screen.getByTestId("threshold-c01-app-usage").textContent).toBe("19");
+  });
+
+  it("対象の日が 0 のソースの必要な日はダッシュで出る", () => {
+    const data = achievement();
+    data.sources[0] = { ...data.sources[0], denominator: 0, threshold: 0 };
+    render(<AchievementPanel data={data} />);
+    expect(screen.getByTestId("threshold-c01-location").textContent).toBe("—");
+    expect(screen.getByTestId("threshold-c01-location").textContent).not.toContain("0.00");
   });
 
   // Scenario: 全部の窓が閉じた日に確定する

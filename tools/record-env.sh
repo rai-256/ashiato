@@ -25,6 +25,7 @@ cmd="${1:-}"; WT="${2:-}"; STATE="${3:-}"
 [ -n "$cmd" ] && [ -d "$WT" ] && [ -d "$STATE" ] || { sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 PROJECT="ashiato2rec$(basename "$STATE" | sed 's/^state-//' | tr -dc '0-9a-f')"
 [ "$PROJECT" != ashiato2rec ] || { echo "error: <state> の名前から compose project を作れない: $STATE" >&2; exit 2; }
+# ST64: Sandbox の PC 収集アプリは、試験組み立ての鍵で起こす。
 
 free_port() { # $1 から上へ、WSL 側でも REC_AVOID_PORTS（Windows 側）でも待ち受けの無い番号
   local p=$1 avoid=" ${REC_AVOID_PORTS:-} "
@@ -40,7 +41,7 @@ free_port() { # $1 から上へ、WSL 側でも REC_AVOID_PORTS（Windows 側）
 archive_prepare() {
   local api="$1" uid admin shape status i
   uid="$ASHIATO_ARCHIVE_USER_ID"
-  admin="$(sed -n 's/^ *POSTGRES_USER: *//p' docker-compose.yml | head -1)"
+  admin="$(sed -n 's/^ *POSTGRES_USER: *//p' docker-compose.yml | awk -v n=1 'NR<=n')"
   q() { docker compose exec -T db psql -qtA -U "$admin" -d ashiato -c "$1" 2>/dev/null; }
   # 取り込み器の見回りの間隔を 1 秒にする（登録簿の値。環境変数では設定できない。ST13 / design D4）
   q "UPDATE core.source SET fetch_interval_sec = 1 WHERE logical_source = 's01-archive-inbox'" >/dev/null
@@ -119,8 +120,8 @@ EOF
     # 画面のログインも無い（実測 2026-10-03: ST05 の木に上の形を渡すと DB の認証で落ちた）。DB は loopback の専用 project。
     # 値はその木の docker-compose.yml から読む（この台本に字面で書かない。ST28 の tools/check-db-secret.sh）
     local old_user old_pw
-    old_user="$(sed -n 's/^ *POSTGRES_USER: *//p' docker-compose.yml | head -1)"
-    old_pw="$(sed -n 's/^ *POSTGRES_PASSWORD: *//p' docker-compose.yml | head -1)"
+    old_user="$(sed -n 's/^ *POSTGRES_USER: *//p' docker-compose.yml | awk -v n=1 'NR<=n')"
+    old_pw="$(sed -n 's/^ *POSTGRES_PASSWORD: *//p' docker-compose.yml | awk -v n=1 'NR<=n')"
     [ -n "$old_user" ] && [ -n "$old_pw" ] || { echo "error: docker-compose.yml から DB の利用者と合言葉を読めない" >&2; exit 1; }
     cat >.env <<EOF || exit 1
 COMPOSE_PROJECT_NAME=$PROJECT
@@ -204,7 +205,34 @@ EOF
             </dev/null) \
       && cp "$wb/target/release/ashiato-collector-windows.exe" "$STATE/windows-payload/" \
       && windows_ok=1
-    [ -n "$windows_ok" ] || echo "warn: PC の収集アプリのビルドが落ちた。Windows のシナリオは撮らない" >&2
+    if [ -z "$windows_ok" ]; then
+      echo "warn: PC の収集アプリのビルドが落ちた。Windows のシナリオは撮らない" >&2
+    else
+      # 配布物とは別の使い捨て鍵で、Sandbox に置く実行ファイルの横へ署名を置く。
+      # 注: 録画の収集アプリは C:\rec\out\state（正式版の置き場 %LOCALAPPDATA%\ashiato\collector でない）で起きるので、
+      # 今は起動の守り（D6（仮））がこの署名を確かめない。置き場を正式版へ移したときに要る用意として置く（review/code.md R29）
+      # 秘密鍵と署名材料の zip はこの up の一時置き場だけに置き、公開鍵は値だけ ready へ渡す。
+      if label_work="$(mktemp -d "${TMPDIR:-/tmp}/ashiato-record-label.XXXXXX")" \
+        && label_private="$("$WT/tools/release/label-key.sh" test "$label_work")" \
+        && label_version="$("$WT/tools/release/version.sh" source)" \
+        && mkdir -p "$label_work/server" "$label_work/collector" \
+        && cp "$WT/.rec-bin/ashiato-server" "$label_work/server/ashiato-server.exe" \
+        && cp "$WT/.rec-bin/ashiato-server" "$label_work/server/ashiato-setup.exe" \
+        && cp "$WT/.rec-bin/ashiato-server" "$label_work/server/ashiato-updater.exe" \
+        && cp "$STATE/windows-payload/ashiato-collector-windows.exe" "$label_work/collector/" \
+        && (cd "$label_work/server" && zip -q "$label_work/server.zip" *.exe) \
+        && (cd "$label_work/collector" && zip -q "$label_work/collector.zip" *.exe) \
+        && label_sig="$(cd "$label_work" && "$WT/tools/release/label-key.sh" sign "$label_private" "$label_version" "$(git -C "$WT" rev-parse HEAD)" "$label_work/server.zip" "$label_work/collector.zip")" \
+        && cp "$label_sig" "$STATE/windows-payload/" \
+        && collector_test_key="$(openssl pkey -pubin -in "$label_work/label-test-key.pub" -outform DER 2>/dev/null | tail -c 32 | base64 -w0)" \
+        && [ -n "$collector_test_key" ]; then
+        windows_ok=1
+      else
+        windows_ok=""
+        echo "warn: PC の収集アプリの試験鍵または署名の用意が落ちた。Windows のシナリオは撮らない" >&2
+      fi
+      rm -rf "${label_work:-}"
+    fi
   fi
 
   echo "== 起動: DB $db / API $api / 画面 $web（compose project $PROJECT）"
@@ -263,6 +291,7 @@ EOF
       echo "WINDOWS_ENV_ASHIATO_USER_ID=00000000-0000-0000-0000-000000000000"
       echo "WINDOWS_ENV_ASHIATO_DEVICE_ID=pc-rec"
       echo "WINDOWS_ENV_ASHIATO_STATE_DIR=C:\\rec\\out\\state"
+      echo "WINDOWS_ENV_ASHIATO_COLLECTOR_TEST_LABEL_PUBKEY=${collector_test_key:-}"
       echo "INFO_collector_windows_sha256=$(sha256sum "$STATE/windows-payload/ashiato-collector-windows.exe" | cut -d' ' -f1)"
     fi
   } >"$tmp" && mv "$tmp" "$STATE/ready"
@@ -278,9 +307,9 @@ down() {
     (cd "$WT" && docker compose -p "$PROJECT" down -v --remove-orphans) 2>&1 | tail -3
   fi
   local left=""
-  docker ps -aq --filter "label=com.docker.compose.project=$PROJECT" | grep -q . && left="$left container"
-  docker volume ls -q --filter "label=com.docker.compose.project=$PROJECT" | grep -q . && left="$left volume"
-  docker network ls -q --filter "label=com.docker.compose.project=$PROJECT" | grep -q . && left="$left network"
+  docker ps -aq --filter "label=com.docker.compose.project=$PROJECT" | grep . >/dev/null && left="$left container"
+  docker volume ls -q --filter "label=com.docker.compose.project=$PROJECT" | grep . >/dev/null && left="$left volume"
+  docker network ls -q --filter "label=com.docker.compose.project=$PROJECT" | grep . >/dev/null && left="$left network"
   local port
   local ports=""; ports="$(cat "$STATE/ports" 2>/dev/null)"
   for port in $ports; do

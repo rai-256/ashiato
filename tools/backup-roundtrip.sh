@@ -37,7 +37,7 @@ case "${1:-}" in
     [ $# -ge 2 ] || usage
     # 名前は空白を含む。引用せずに渡しても（tasks.md の絞った検証の形）、続く引数を 1 つの名前に繋ぐ
     shift; only="$*"
-    printf '%s\n' "${scenario_names[@]}" | grep -qxF -- "$only" || { echo "知らない Scenario: $only" >&2; usage; }
+    printf '%s\n' "${scenario_names[@]}" | grep -xF -- "$only" >/dev/null || { echo "知らない Scenario: $only" >&2; usage; }
     ;;
   *) usage ;;
 esac
@@ -105,7 +105,7 @@ run_db() {
     [ "$i" -lt 120 ] || { docker logs --tail 30 "$DB" >&2; die "DB が応えない"; }
     sleep 0.5
   done
-  DB_PORT="$(docker port "$DB" 5432/tcp | head -n 1)"; DB_PORT="${DB_PORT##*:}"
+  DB_PORT="$(docker port "$DB" 5432/tcp | awk -v n=1 'NR<=n')"; DB_PORT="${DB_PORT##*:}"
   export ASHIATO_PG_CONTAINER="$DB"
 }
 psql_db() { docker exec -i "$DB" psql -X -qtA -v ON_ERROR_STOP=1 -U ashiato -d ashiato "$@"; }
@@ -428,7 +428,7 @@ scenario_files_match() {
   stop_server; take --full
   start_server; send_original
   stop_server
-  gone="$(find "$S/copies" -type f | LC_ALL=C sort | head -n 1)"
+  gone="$(find "$S/copies" -type f | LC_ALL=C sort | awk -v n=1 'NR<=n')"
   rm "$gone"
   take; expect_kind incr
   start_server; send_original
@@ -450,7 +450,7 @@ scenario_removed_stays_removed() {
   local gone relative
   make_pending 2
   stop_server; take --full
-  gone="$(find "$S/copies" -type f | LC_ALL=C sort | head -n 1)"
+  gone="$(find "$S/copies" -type f | LC_ALL=C sort | awk -v n=1 'NR<=n')"
   relative="${gone#"$S/copies/"}"
   rm "$gone"
   take; expect_kind incr
@@ -484,7 +484,7 @@ scenario_missing_copy_in_status() {
   make_pending 2
   # DB を写した後・書庫の写しを写す前に、確認待ちの写しが 1 つ消える
   take_paused --full
-  gone="$(find "$S/copies" -type f | LC_ALL=C sort | head -n 1)"
+  gone="$(find "$S/copies" -type f | LC_ALL=C sort | awk -v n=1 'NR<=n')"
   rm "$gone"
   resume_backup
   stop_server

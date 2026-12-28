@@ -53,7 +53,7 @@ check_new_rules() {
   case "$stamp" in *[!0-9]*|"") return 0;; esac
   [ "$stamp" -ge "$NEW_RULES_FROM" ] || return 0
   local rc=0
-  txn="$(txn_statements "$f" | head -n1)"
+  txn="$(txn_statements "$f" | awk -v n=1 'NR<=n')"
   if [ -n "$txn" ]; then
     echo "  NG $f: 前進側が自分で取引の文（${txn}）を持つ。取引は適用する側（migrate）が持つ"
     rc=1

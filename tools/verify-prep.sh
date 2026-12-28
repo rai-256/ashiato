@@ -14,11 +14,19 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 tag="${1:?使い方: $0 <tag>}"
+shift
 out="dist/verify-$tag"
 # 回ごとの compose の project（design D13）。DB の容器と置き場が回ごとに分かれ、前の回の DB を新しい版が書き換えない
 project="ashiato-verify-$(printf '%s' "$tag" | tr 'A-Z' 'a-z' | tr -c 'a-z0-9\n-' '-')"
 mkdir -p "$out"
 note() { echo "  $*"; }
+
+# CH46 D6: 配る物を変えた PR の Sandbox 試験は、通常の準備より先に終えて
+# manifest の冒頭へ置く。試験の失敗・起動不能は確認バッチの準備を止めない。
+# PR の番号の読み方と行の作り方は部品にあり、その自己試験が確かめる（review/code.md R9）
+# shellcheck source=tools/runtime-tests/verify-prep-note.sh
+. tools/runtime-tests/verify-prep-note.sh
+sandbox_prs_note=$(sandbox_prs_note "$tag" "$@")
 
 # 確認バッチの作業ツリー（`<repo>-verify`。2026-10-14 から main の checkout と別）には `.env` が無い。
 # main の checkout の `.env` を写す —— 画面の合言葉と API の合言葉が、人間と端末が知っているもののまま。
@@ -97,7 +105,7 @@ dbq="COMPOSE_PROJECT_NAME=$project docker compose exec -T db psql -U ashiato -d 
 clock_sql="select coalesce(sum((payload->>'trigger'='retry')::int),0) as retry, coalesce(sum((payload->>'trigger'='hourly')::int),0) as hourly from core.event where logical_source='c01-clock' and payload->>'kind'='clock-skew' and event_time > now() - interval '7 days'"
 clock_note="数えていない（docker が無い、または数えられる DB が 1 つも無い）。run.sh の後に、この回の DB で数える: \`$dbq \"$clock_sql\"\`"
 if command -v docker >/dev/null; then
-  default_project="$(docker compose config 2>/dev/null | sed -n 's/^name: //p' | head -n1)"
+  default_project="$(docker compose config 2>/dev/null | sed -n 's/^name: //p' | awk -v n=1 'NR<=n')"
   n_retry=0 n_hourly=0 counted=()
   for p in $( { docker ps -a --filter label=com.docker.compose.service=db \
                   --format '{{.Label "com.docker.compose.project"}}' 2>/dev/null || true; } \
@@ -128,6 +136,8 @@ note "c01-clock: $clock_note"
 
 # ---- manifest.md（確認手順書の冒頭に載る。段落ごとに 1 つの note になる）
 cat > "$out/manifest.md" <<EOF
+$sandbox_prs_note
+
 起動: \`./dist/verify-$tag/run.sh\` —— DB → サーバ（release、ビルド済み）→ 画面（build 済み）→ 偽データ（SEED=normal|max|empty）。Ctrl-C で全部止まる。
 
 画面 \`http://127.0.0.1:5180\`（\`WEB_PORT\` で変えられる）/ API は \`.env\` の BIND（既定 \`127.0.0.1:18787\`）。port が使用中なら run.sh がその場で止まる。どの画面がどの URL かは \`docs/screens.md\`。
@@ -148,6 +158,106 @@ Android: $android_note。接続先は \`~/.gradle/gradle.properties\` の \`ashi
 
 成果物: \`$out/\`（ashiato-server / web / $( [ -n "$apk" ] && echo app-debug.apk || echo "APK なし" ) / run.sh）。ソースは verify ブランチの head。
 EOF
+
+# ---- 使ってみる席（CH21）
+# 席の呼び出しが落ちても・終わらなくても準備は続ける。上限は台本が出す
+# 内側の合計 9,360 秒に、作業ツリー・初期化・片付けの 600 秒を足す。
+# 監督役は後ろで起こして wait で待ち、準備に届いた TERM・INT・HUP を trap で
+# 前面の timeout へ渡す（timeout は監督役へ、監督役は新しい session の
+# verify-batch へ渡す）。外から準備だけが止められても、席と立てた相手を
+# 上限まで残さない（review/code.md R76）。timeout は --foreground で準備と
+# 同じ process group に置き、group へ送られた信号も直に受ける。
+# 席を呼ぶのは、準備を走らせる利用者のホームのスイッチが通常のファイルで、
+# 実体のパスがホームの下のその場所そのもののときだけ（既定は呼ばない。ファイルや
+# 途中のフォルダが symlink で確認バッチの木の中を指していれば、実体のパスが
+# ずれるので切。木の中の同じ名前のファイルや値は読まない。design D41（仮）・
+# review/code.md R73・R79）。`~/.local` などが dotfiles の管理による正当な
+# symlink でも同じく切になる（安全側。docs/testing.md §4.7 に書いた。R87）。
+seat_sw="$HOME/.local/state/ashiato2/tsukau/verify-batch.on"
+seat_sig=""
+seat_on=""
+if [[ -f "$seat_sw" && ! -L "$seat_sw" ]]; then
+  seat_home="$(realpath -e -- "$HOME" 2>/dev/null || true)"
+  seat_real="$(realpath -e -- "$seat_sw" 2>/dev/null || true)"
+  [[ -z "$seat_home" || "$seat_real" != "$seat_home/.local/state/ashiato2/tsukau/verify-batch.on" ]] || seat_on=1
+fi
+if [[ -z "$seat_on" ]]; then
+  seat_para="使ってみる席: 回さなかった（確認バッチから席を呼ぶスイッチが切ってある）"
+else
+  seat_out="$(mktemp)"
+  timeout --foreground -k "${TSUKAU_TEST_PREP_KILL_S:-60}" "${TSUKAU_TEST_PREP_LIMIT_S:-9960}" python3 - tools/tsukau/verify-batch.sh "$tag" >"$seat_out" <<'PY' &
+import ctypes
+import os
+import signal
+import subprocess
+import sys
+import time
+
+def die_when_parent_dies():
+    # timeout の KILL はこの監督役だけに届く。監督役が強制終了されたら、Linux に
+    # 直の子の verify-batch の強制終了を頼む。届くのは直の子だけで、その session の
+    # 孫（tsukau.py・env-hook.sh up・claude -p など）は残りうる。準備の外から KILL
+    # されたときの残りは受け入れる（review/code.md R77。上限で打ち切るときは、
+    # 下の stop_child と主処理が session ごと KILL する）。
+    ctypes.CDLL(None).prctl(1, signal.SIGKILL)
+
+child = subprocess.Popen(
+    sys.argv[1:], start_new_session=True, preexec_fn=die_when_parent_dies
+)
+
+stop = []  # [signum, KILL の期限]。最初の信号でだけ埋める
+
+def stop_child(signum, _frame):
+    # ハンドラの中では wait しない。主処理の child.wait() が非再入の
+    # _waitpid_lock を持ったまま割り込まれるので、ここで待つと子が終わって
+    # いても回収できない（final の R28）。TERM を送って期限を残し、主処理に戻す。
+    if stop:
+        return
+    # TERM の後に自分だけを終えると、timeout の KILL が子の session へ
+    # 届かない。cleanup に猶予を与え、外側より先に子の process group を
+    # KILL する。その間に監督役自体が死んだときの保険は直の子の強制終了だけ（上）。
+    kill_after_s = max(float(os.environ.get("TSUKAU_TEST_PREP_KILL_S", "60")) - 5, 0.1)
+    stop.extend([signum, time.monotonic() + kill_after_s])
+    try:
+        os.killpg(child.pid, signal.SIGTERM)
+    except ProcessLookupError:
+        pass
+
+signal.signal(signal.SIGTERM, stop_child)
+signal.signal(signal.SIGHUP, stop_child)
+signal.signal(signal.SIGINT, stop_child)
+# 期限つきの wait は lock を取れなければ待たずに戻るので、信号の後も回る
+while True:
+    try:
+        rc = child.wait(timeout=0.2)
+        break
+    except subprocess.TimeoutExpired:
+        if stop and time.monotonic() >= stop[1]:
+            try:
+                os.killpg(child.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            rc = child.wait()
+            break
+sys.exit(128 + stop[0] if stop else rc)
+PY
+  seat_pid=$!
+  trap 'seat_sig=15; kill -TERM "$seat_pid" 2>/dev/null || true' TERM
+  trap 'seat_sig=2; kill -INT "$seat_pid" 2>/dev/null || true' INT
+  trap 'seat_sig=1; kill -HUP "$seat_pid" 2>/dev/null || true' HUP
+  # trap の付いた信号で wait は先に戻る。監督役が片付けて終わるまで待ち直す
+  seat_rc=0; wait "$seat_pid" || seat_rc=$?
+  while kill -0 "$seat_pid" 2>/dev/null; do seat_rc=0; wait "$seat_pid" || seat_rc=$?; done
+  trap - TERM INT HUP
+  seat_para="$(cat "$seat_out")"; rm -f "$seat_out"
+  if [[ "$seat_rc" -ne 0 || -z "$seat_para" || -n "$seat_sig" ]]; then
+    seat_para="使ってみる席: 呼べなかった（\`tools/tsukau/verify-batch.sh\` が非 0 で終わったか、上限で打ち切った）"
+  fi
+fi
+printf '\n%s\n' "$seat_para" >> "$out/manifest.md"
+# 外から止められたら、席を片付けた後に準備も止まる
+[[ -z "$seat_sig" ]] || exit $((128 + seat_sig))
+# ---- 使ってみる席の終わり
 
 echo "== 出来た: $out/"
 ls -1 "$out"

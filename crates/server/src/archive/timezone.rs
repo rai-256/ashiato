@@ -22,8 +22,8 @@ pub fn from_timestamp(
     start_time_timezone_utc_offset_minutes: Option<i32>,
 ) -> anyhow::Result<SourceTimezone> {
     let parsed = chrono::DateTime::parse_from_rfc3339(value)?;
-    let offset = start_time_timezone_utc_offset_minutes
-        .unwrap_or_else(|| parsed.offset().local_minus_utc() / 60);
+    let offset =
+        start_time_timezone_utc_offset_minutes.unwrap_or(parsed.offset().local_minus_utc() / 60);
     Ok(from_offset(
         offset,
         start_time_timezone_utc_offset_minutes.is_some() || !value.ends_with('Z'),

@@ -1,0 +1,205 @@
+{
+  "format": 2,
+  "title": "ST27 の深掘り",
+  "subtitle": "AI に自分の記録を読ませて問いに答えさせる",
+  "makes": "いまは AI から記録を読む手段が無い。本体の外に「AI の衛星」を作り、AI がそれを通して衛星向けの API から記録を読めるようにする。本体に AI のための API は足さない。",
+  "note": "選んだら一番下の「回答をコピー」を押して、セッションに貼り戻してください。人間に聞くのは、AI が材料から決められなかったことだけです。推奨のままでよくても、問いごとに選んでください。",
+  "questions": [
+    {
+      "id": "Q1",
+      "topic": "AI の衛星の形と動く場所",
+      "kind": "open",
+      "question": "AI の衛星を、どんな形でどこに置くか",
+      "decide": "AI の衛星を PC で動く MCP のプログラムにするか、AI に本体の API を直に呼ばせるか。",
+      "points": [
+        "AI の衛星（AI と本体の間に立つ小さなプログラム）は、本体と同じく私設網の中に置く必要がある。",
+        "携帯の AI アプリは提供元のクラウドからつなぐので、公開されたインターネットに本体を出さない限り使えない。",
+        "どちらの形でも、本体の承認・「出さない」の印・読んだ記録の台帳は同じに効く。"
+      ],
+      "figure": [
+        {
+          "svg": "<svg viewBox=\"0 0 560 120\" role=\"img\" aria-label=\"A では AI のアプリが同じ PC の AI の衛星を起動し、衛星だけが資格情報を持って本体から読む\"><g font-size=\"12\" fill=\"var(--ink)\"><rect x=\"5\" y=\"40\" width=\"130\" height=\"40\" rx=\"6\" fill=\"var(--sunk)\"/><text x=\"18\" y=\"64\">AI のアプリ</text><rect x=\"210\" y=\"40\" width=\"150\" height=\"40\" rx=\"6\" fill=\"var(--pick-soft)\"/><text x=\"222\" y=\"58\">AI の衛星</text><text x=\"222\" y=\"73\" font-size=\"11\" fill=\"var(--ink-2)\">資格情報を持つ</text><rect x=\"430\" y=\"40\" width=\"125\" height=\"40\" rx=\"6\" fill=\"var(--sunk)\"/><text x=\"442\" y=\"58\">本体</text><text x=\"442\" y=\"73\" font-size=\"11\" fill=\"var(--ink-2)\">衛星向けの API</text></g><line x1=\"135\" y1=\"60\" x2=\"208\" y2=\"60\" stroke=\"var(--pick)\" stroke-width=\"2\" marker-end=\"url(#aa)\"/><line x1=\"360\" y1=\"60\" x2=\"428\" y2=\"60\" stroke=\"var(--pick)\" stroke-width=\"2\" marker-end=\"url(#aa)\"/><text x=\"140\" y=\"30\" font-size=\"11\" fill=\"var(--ink-2)\">道具を呼ぶ</text><text x=\"365\" y=\"30\" font-size=\"11\" fill=\"var(--ink-2)\">私設網の中</text><text x=\"5\" y=\"110\" font-size=\"11\" fill=\"var(--ink-2)\">自宅の PC（または私設網の中の PC）の上だけで完結する</text></svg>",
+          "caption": "A. PC で動く AI の衛星を通す"
+        },
+        {
+          "svg": "<svg viewBox=\"0 0 560 120\" role=\"img\" aria-label=\"B では AI のアプリが資格情報を受け取り、本体の API を直に呼ぶ\"><g font-size=\"12\" fill=\"var(--ink)\"><rect x=\"5\" y=\"40\" width=\"200\" height=\"40\" rx=\"6\" fill=\"var(--warn-bg)\" stroke=\"var(--warn-line)\"/><text x=\"18\" y=\"58\">AI のアプリ</text><text x=\"18\" y=\"73\" font-size=\"11\" fill=\"var(--warn)\">資格情報が会話に入る</text><rect x=\"430\" y=\"40\" width=\"125\" height=\"40\" rx=\"6\" fill=\"var(--sunk)\"/><text x=\"442\" y=\"58\">本体</text><text x=\"442\" y=\"73\" font-size=\"11\" fill=\"var(--ink-2)\">衛星向けの API</text></g><line x1=\"205\" y1=\"60\" x2=\"428\" y2=\"60\" stroke=\"var(--warn)\" stroke-width=\"2\" marker-end=\"url(#aw)\"/><text x=\"240\" y=\"50\" font-size=\"11\" fill=\"var(--ink-2)\">AI が HTTP を直に組み立てる</text><text x=\"5\" y=\"110\" font-size=\"11\" fill=\"var(--ink-2)\">外部 AI なら、資格情報の値も提供元に送られる</text></svg>",
+          "caption": "B. AI が本体の API を直に呼ぶ"
+        }
+      ],
+      "why": "ST27 の Story と CH48 の本人の決定（2026-12-20）は、AI をどうつなぐか（本体の外の衛星の形・どこで動くか・資格情報の渡し方）を本人が決めるとした。ここが決まると、作るもの・使える場面（PC だけか）・資格情報の扱いが決まる。\n\n携帯から使えないのは、Claude のクラウド経由のコネクタが Anthropic のクラウドから MCP のサーバへつなぐため（公式文書。premises P2）。本体を公開されたインターネットに出すのは、制約「外からは私設網の内側でのみ届く」に反するので案にしていない。",
+      "context": "A の場合、AI のアプリ（例: Claude Desktop）が設定ファイルに書いた AI の衛星を起動し、AI は衛星の「道具」（記録を読む・まとめる）を呼ぶ。資格情報は衛星だけが持ち、AI の会話には入らない。外部 AI とローカル AI は同じプログラムで、設定した資格情報で分かれる。\n\nB の場合、作るものはほぼ無い（AI への説明書だけ）が、シェルやHTTPを呼べる AI のアプリに限られ、1 年分の記録をまとめる処理も AI が毎回やることになる。\n\nどちらも本体（サーバ）に AI のための API は足さない（正典 satellite-platform。CH48）。\n\nA では、衛星の側で記録をまとめてから渡すので、AI に渡す量（本人の AI の利用枠を使う量）を小さく保てる。",
+      "before": {
+        "human": "どの使い方（PC だけで足りるか・作る手間と資格情報の扱いの釣り合い）を選ぶかは本人の使い方で決まり、Story と CH48 の本人の決定がこれを本人に残した",
+        "grounds": [
+          "scope",
+          "tradeoff"
+        ]
+      },
+      "multi": false,
+      "allow_free": true,
+      "options": [
+        {
+          "label": "A. PC で動く MCP のプログラムを作る",
+          "gain": "資格情報が AI の会話に入らない。1 年分の記録をまとめてから AI に渡せる。どの MCP 対応のアプリでも使える。",
+          "cost": "プログラムを 1 つ作って保つ。PC の AI アプリからしか使えない（携帯からは使えない）。",
+          "recommended": true
+        },
+        {
+          "label": "B. AI に本体の API を直に呼ばせる",
+          "gain": "作るものがほぼ無く、すぐ試せる。",
+          "cost": "資格情報が AI の会話に入る（外部 AI なら提供元に送られる）。大量の記録を AI が毎回自分でまとめる。"
+        }
+      ]
+    },
+    {
+      "id": "Q2",
+      "topic": "使っている AI のアプリ",
+      "kind": "open",
+      "question": "ふだん使う AI のアプリと、それを動かす機械は何か",
+      "decide": "AI の衛星を最初に動かして確かめる相手（外部 AI のアプリ・ローカル AI のアプリと、その PC）。",
+      "points": [
+        "外部 AI は提供元のクラウドで動く AI（例: Claude）。ローカル AI は自分の PC で動く AI（例: Ollama のモデル）。",
+        "Ollama だけでは MCP を使えず、Ollama のモデルを使える MCP 対応のアプリが別に要る（公式の README）。",
+        "答えに合わせて、確認バッチで動かして見る相手を決める。"
+      ],
+      "no_figure": "使っているアプリを挙げてもらう問いで、比べる流れが無い",
+      "why": "完了の判定は「本人が使う AI から AI の衛星を通して問い合わせる」こと。どの AI のアプリを使っているかは資料にも収集データにも無い。",
+      "context": "答えが分かるまでは、本体と同じ Windows の自宅 PC で Claude Desktop を外部 AI として使うものとして進める。ローカル AI は、MCP 対応のアプリなら同じ AI の衛星がそのまま使える。",
+      "before": {
+        "human": "使っている AI のアプリと機械は、本人しか知らない事実",
+        "grounds": [
+          "fact"
+        ],
+        "assume": "外部 AI は本体と同じ Windows の自宅 PC の Claude Desktop。ローカル AI はまだ使っていない"
+      },
+      "multi": true,
+      "allow_free": true,
+      "options": [
+        {
+          "label": "Claude Desktop（本体と同じ自宅 PC）",
+          "gain": "公式文書で、手元のプログラムを MCP として起動できると確かめてある。",
+          "cost": "なし（確かめる相手が決まるだけ）。",
+          "recommended": true
+        },
+        {
+          "label": "Claude Desktop（本体とは別の、私設網の中の PC）",
+          "gain": "ふだん使うノート PC などから使える。",
+          "cost": "その PC から本体へ私設網で届くことを、確認バッチで一緒に確かめる。"
+        },
+        {
+          "label": "ローカル AI も使う（アプリの名前を自由記述に）",
+          "gain": "主観や写真も読める AI（ローカル AI の承認）で 10 問を試せる。",
+          "cost": "そのアプリが MCP に対応しているかを確かめる手間が増える。"
+        }
+      ]
+    },
+    {
+      "id": "Q3",
+      "topic": "外部 AI に渡る記録",
+      "kind": "irreversible",
+      "loss": "exported",
+      "question": "外部 AI に、最初の承認の 8 種類をそのまま渡してよいか",
+      "decide": "外部 AI の資格情報を AI に設定するとき、最初の承認のまま使うか、稼働状況を外してから使うか。",
+      "points": [
+        "外部 AI に最初から承認されているのは 位置・滞在・場所・アプリの利用・ウィンドウ・閲覧履歴・健康・稼働状況。気持ちと写真は渡らない。",
+        "稼働状況には健康データのどの項目を許したかが入る。健康は今は記録が無いが、睡眠などの収集が入るとそのまま渡る。",
+        "AI に渡った記録は、AI の提供元に送られ、取り消しても戻らない。"
+      ],
+      "figure": {
+        "svg": "<svg viewBox=\"0 0 560 150\" role=\"img\" aria-label=\"外部 AI に最初から渡る 8 種類と、ローカル AI にだけ渡る種類、どちらにも渡らない人物\"><text x=\"0\" y=\"16\" font-size=\"12\" fill=\"var(--ink)\">外部 AI にも渡る（8 種類）</text><rect x=\"0\" y=\"24\" width=\"44\" height=\"24\" rx=\"5\" fill=\"var(--pick-soft)\"/><text x=\"8\" y=\"41\" font-size=\"12\" fill=\"var(--ink)\">位置</text><rect x=\"50\" y=\"24\" width=\"44\" height=\"24\" rx=\"5\" fill=\"var(--pick-soft)\"/><text x=\"58\" y=\"41\" font-size=\"12\" fill=\"var(--ink)\">滞在</text><rect x=\"100\" y=\"24\" width=\"44\" height=\"24\" rx=\"5\" fill=\"var(--pick-soft)\"/><text x=\"108\" y=\"41\" font-size=\"12\" fill=\"var(--ink)\">場所</text><rect x=\"150\" y=\"24\" width=\"100\" height=\"24\" rx=\"5\" fill=\"var(--pick-soft)\"/><text x=\"158\" y=\"41\" font-size=\"12\" fill=\"var(--ink)\">アプリの利用</text><rect x=\"256\" y=\"24\" width=\"86\" height=\"24\" rx=\"5\" fill=\"var(--pick-soft)\"/><text x=\"264\" y=\"41\" font-size=\"12\" fill=\"var(--ink)\">ウィンドウ</text><rect x=\"348\" y=\"24\" width=\"72\" height=\"24\" rx=\"5\" fill=\"var(--pick-soft)\"/><text x=\"356\" y=\"41\" font-size=\"12\" fill=\"var(--ink)\">閲覧履歴</text><rect x=\"426\" y=\"24\" width=\"44\" height=\"24\" rx=\"5\" fill=\"var(--pick-soft)\"/><text x=\"434\" y=\"41\" font-size=\"12\" fill=\"var(--ink)\">健康</text><rect x=\"476\" y=\"24\" width=\"72\" height=\"24\" rx=\"5\" fill=\"var(--warn-bg)\"/><text x=\"484\" y=\"41\" font-size=\"12\" fill=\"var(--ink)\">稼働状況</text><text x=\"0\" y=\"76\" font-size=\"12\" fill=\"var(--ink)\">ローカル AI にだけ渡る</text><rect x=\"0\" y=\"84\" width=\"107\" height=\"24\" rx=\"5\" fill=\"var(--sunk)\"/><text x=\"8\" y=\"101\" font-size=\"12\" fill=\"var(--ink-2)\">主観（気持ち）</text><rect x=\"113\" y=\"84\" width=\"81\" height=\"24\" rx=\"5\" fill=\"var(--sunk)\"/><text x=\"121\" y=\"101\" font-size=\"12\" fill=\"var(--ink-2)\">写真・動画</text><rect x=\"200\" y=\"84\" width=\"81\" height=\"24\" rx=\"5\" fill=\"var(--sunk)\"/><text x=\"208\" y=\"101\" font-size=\"12\" fill=\"var(--ink-2)\">写真の位置</text><rect x=\"287\" y=\"84\" width=\"133\" height=\"24\" rx=\"5\" fill=\"var(--sunk)\"/><text x=\"295\" y=\"101\" font-size=\"12\" fill=\"var(--ink-2)\">スクリーンショット</text><rect x=\"426\" y=\"84\" width=\"120\" height=\"24\" rx=\"5\" fill=\"var(--sunk)\"/><text x=\"434\" y=\"101\" font-size=\"12\" fill=\"var(--ink-2)\">検索・視聴の履歴</text><rect x=\"552\" y=\"84\" width=\"68\" height=\"24\" rx=\"5\" fill=\"var(--sunk)\"/><text x=\"560\" y=\"101\" font-size=\"12\" fill=\"var(--ink-2)\">個人属性</text><text x=\"0\" y=\"136\" font-size=\"12\" fill=\"var(--ink-2)\">どちらにも渡らない: 人物・未分類　（橙の「稼働状況」に健康データの許可の状態が入る）</text></svg>",
+        "caption": "外部 AI とローカル AI に最初から渡る種類"
+      },
+      "why": "どの種類を外部 AI に渡すかは、本人が要件で決めてある（PERM-3〜PERM-6。2026-09-12〜10-11。題名と URL・滞在・場所を緩い側に置いた本人の決定）。一方でブリーフの価値観 2 は「私的データを外へ出さない。便利さより先」で、ぶつかったときは価値観（ブリーフ）が正になる。外部 AI の資格情報を AI に設定した時点から記録が外へ出るので、出る中身を示して確かめる。\n\n稼働状況に健康データの許可の状態が入ることは、ST38 のときに「経路を作るときに確かめる」と申し送られた（docs/handoff/ST27.md の st11 R3・C5）。種類「健康」は、今は記録を入れる収集が無い（0 本）。睡眠・心拍などの取り込み（ST34）が入ると、改めて問われずに外部 AI へ渡る。\n\n外部 AI は主観（気持ち）を読めない。固定した 10 問はどれも主観を要する（要件の 10 問の表）ので、外部 AI だけでは、どの問いも気持ち抜きの答えになる。外部 AI に主観を渡したくなったら、設定画面の衛星の欄で本人が承認できる（この Story では最初の承認を変えない）。",
+      "context": "衛星向けの API は外部 AI の資格情報にもう開いている。外へ出るのは、本人が外部 AI の資格情報を発行して AI の衛星に設定し、AI に問いを投げたときから。承認は種類ごとにいつでも取り消せ、取り消した後は渡らない（それまでに渡った分は戻らない）。\n\n稼働状況には、ほかに時計のずれの記録と書庫の置き場の記録が入る。",
+      "before": {
+        "human": "記録を外部の AI の提供元へ送ることは、本人の決定があっても AI が決めない（外部への送信）",
+        "grounds": [
+          "constraint",
+          "irreversible"
+        ]
+      },
+      "multi": false,
+      "allow_free": true,
+      "options": [
+        {
+          "label": "最初の承認のまま渡す（8 種類）",
+          "gain": "要件の本人の決定（PERM-3）どおりで、外部 AI が場所・アプリ・閲覧から答えられる。",
+          "irreversible": "渡した記録（健康データの許可の状態を含む）は提供元から取り戻せない",
+          "harm": {
+            "when": "外部 AI に問いを投げるたび。期間の中の記録が提供元に送られる。",
+            "who": "AI の提供元（例: Anthropic）。",
+            "link": "滞在と位置は自宅や勤務先と、閲覧履歴とウィンドウの題名は関心や仕事の中身と結びつく。",
+            "unknown": "提供元が会話をどれだけ保存し、学習に使うかは、本人の契約と設定によるので確かめていない。"
+          },
+          "recommended": true
+        },
+        {
+          "label": "稼働状況と健康を外してから使い始める（6 種類）",
+          "gain": "健康データの許可の状態・時計のずれ・後から入る睡眠や心拍は外へ出ない。",
+          "irreversible": "残りの 6 種類で渡した記録は、同じく取り戻せない",
+          "harm": {
+            "when": "外部 AI に問いを投げるたび（稼働状況と健康を除く）。",
+            "who": "AI の提供元（例: Anthropic）。",
+            "link": "滞在と位置は自宅や勤務先と、閲覧履歴とウィンドウの題名は関心や仕事の中身と結びつく。",
+            "unknown": "提供元の保存と学習への利用は確かめていない。"
+          }
+        },
+        {
+          "label": "外部 AI はまだ使わない（ローカル AI だけ）",
+          "gain": "何も外へ出ない。",
+          "cost": "ローカル AI のアプリとモデルを用意するまで、AI に記録を読ませられない。答えの質はモデルによる。"
+        }
+      ]
+    },
+    {
+      "id": "Q4",
+      "topic": "ローカル AI の資格情報の取り違え",
+      "kind": "irreversible",
+      "loss": "exported",
+      "question": "ローカル AI の資格情報を、外のモデルに渡らないようどう守るか",
+      "decide": "AI の衛星をローカル AI として動かす条件を、本人の設定だけに任せるか、明示の切り替えを求めるか。",
+      "points": [
+        "ローカル AI の資格情報は、主観・写真・個人属性など 15 種類を読める。",
+        "それを外部の AI のアプリ（例: Claude Desktop）に設定すると、その 15 種類が提供元へ送られる。",
+        "AI の衛星からは、AI のアプリが使うモデルがどこで動いているかを確かめられない。"
+      ],
+      "no_figure": "設定の手順の違いで、図にすると要点の繰り返しになる",
+      "why": "外部 AI とローカル AI の違いは、本人がどちらの資格情報をどちらの AI に設定したかだけ（PERM-14）。取り違えると、ローカル AI にだけ承認した記録が外へ出て戻らない。AI の衛星を 2 つの AI で同じプログラムにする既定（defaults.md C2）はこの取り違えを止めないので、守り方を決める。",
+      "context": "どちらの案でも、本人がローカル AI の資格情報を外部の AI のアプリに設定し、切り替えも入れれば止められない。B は、うっかり（外部 AI のつもりで別の資格情報を貼る）を 1 段減らす。",
+      "before": {
+        "human": "記録を外部の提供元へ送りうる設定の守り方は、外部への送信に触れるので AI が決めない",
+        "grounds": [
+          "constraint",
+          "irreversible"
+        ]
+      },
+      "multi": false,
+      "allow_free": true,
+      "options": [
+        {
+          "label": "A. 本人の設定に任せる",
+          "gain": "設定の手間が増えない。",
+          "irreversible": "取り違えて渡した 15 種類の記録は取り戻せない",
+          "harm": {
+            "when": "ローカル AI の資格情報を、外部の AI のアプリの設定に貼ってしまったとき。",
+            "who": "AI の提供元。",
+            "link": "気持ち・写真（写っている人や場所）・個人属性と結びつく。",
+            "unknown": "取り違えがどれくらい起きるかは確かめていない。"
+          }
+        },
+        {
+          "label": "B. ローカル AI として動くには明示の切り替えを求める",
+          "gain": "ローカル AI の資格情報は、設定に「ローカル AI として動く」と明示したときだけ受け付け、外部 AI の設定に貼っただけでは読まない。",
+          "irreversible": "切り替えまで取り違えた場合、渡した記録は取り戻せない",
+          "harm": {
+            "when": "ローカル AI の資格情報と切り替えを両方、外部の AI のアプリに設定したとき。",
+            "who": "AI の提供元。",
+            "link": "気持ち・写真・個人属性と結びつく。",
+            "unknown": "AI の衛星が資格情報を見てどちらの衛星かを知るのは、本体の GET /satellite/v1/me による（試験では確かめていない）。"
+          },
+          "recommended": true
+        }
+      ]
+    }
+  ]
+}

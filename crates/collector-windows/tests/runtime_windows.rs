@@ -62,6 +62,117 @@ fn st58_update_notice_opens_the_update_window() {
 }
 
 #[test]
+fn st64_guard_does_not_allow_an_unlabeled_first_start() {
+    // Scenario: 何も入っていない PC で初めて起こしても、署名ファイルが無ければ収集を始めない
+    let (sandbox, out) = run_st64_unlabeled(&[]);
+    assert_guarded_runtime(&sandbox, &out);
+    assert_eq!(
+        std::fs::read(sandbox.state_dir().join("outbox.jsonl")).unwrap(),
+        b"pending-before-guard\n"
+    );
+}
+
+#[test]
+fn st64_guard_blocks_update_without_a_label() {
+    // Scenario: 署名ファイルが無ければ、入れ替えを始めない
+    let (sandbox, out) = run_st64_unlabeled(&["update"]);
+    assert_guarded_runtime(&sandbox, &out);
+    assert!(!sandbox
+        .appdata()
+        .join("ashiato/collector/update-alive.json")
+        .exists());
+}
+
+#[test]
+fn st64_guard_blocks_autostart_without_a_label() {
+    // Scenario: 署名ファイルが無ければ、自動起動のスクリプトを書かない
+    let (sandbox, out) = run_st64_unlabeled(&["--install-autostart"]);
+    assert_guarded_runtime(&sandbox, &out);
+    assert!(!sandbox
+        .appdata()
+        .join(r"Microsoft\Windows\Start Menu\Programs\Startup\ashiato-collector.cmd")
+        .exists());
+}
+
+#[test]
+fn st64_guard_applies_to_every_start_argument() {
+    // Scenario: どの起動の引数を付けても、署名ファイルの無い組み立ては止まる
+    for args in [
+        &[][..],
+        &["setup"][..],
+        &["update"][..],
+        &["update-check", "on"][..],
+        &["--install-autostart"][..],
+    ] {
+        let (sandbox, out) = run_st64_unlabeled(args);
+        assert_guarded_runtime(&sandbox, &out);
+        if args.is_empty() {
+            assert_eq!(sandbox.toasts().len(), 1);
+            assert!(sandbox.toasts()[0].contains("unlabeled_build"));
+        }
+        assert_eq!(
+            std::fs::read(sandbox.state_dir().join("outbox.jsonl")).unwrap(),
+            b"pending-before-guard\n"
+        );
+        assert_eq!(
+            std::fs::read(sandbox.state_dir().join("exclusions.json")).unwrap(),
+            b"exclusions-before-guard\n"
+        );
+    }
+}
+
+#[test]
+fn st64_guard_valid_signature_collects() {
+    // Scenario: 署名ファイルが通れば、いつもどおり収集を始める
+    // 横に試験の鍵の署名ファイルを置いた実行ファイル（Sandbox::new が署名する）を引数なしで起こし、
+    // 前景の窓の記録が未送信に積まれるまで見る（review/code.md R5）
+    let _g = desktop();
+    let sb = Sandbox::new();
+    let out = sb.run(&[]);
+    assert_eq!(out.code, Some(0), "{}", out.text);
+    assert!(!out.text.contains("unlabeled_build"), "{}", out.text);
+    switch_foreground_and_expect_a_record(&sb);
+    assert!(!sb.log().contains("unlabeled_build"));
+}
+
+fn run_st64_unlabeled(args: &[&str]) -> (ch37_proc::Sandbox, ch37_proc::Out) {
+    let sandbox = ch37_proc::Sandbox::new();
+    std::fs::remove_file(sandbox.exe.with_file_name(format!(
+        "ashiato-label-{}-build.sig",
+        env!("ASHIATO_VERSION")
+    )))
+    .unwrap();
+    let state = sandbox.state_dir();
+    std::fs::write(state.join("outbox.jsonl"), b"pending-before-guard\n").unwrap();
+    std::fs::write(state.join("exclusions.json"), b"exclusions-before-guard\n").unwrap();
+    // 公開鍵は Sandbox::new が作って command に渡した試験の鍵のまま（署名ファイルだけを消す）。
+    // 鍵をもう 1 組作り直さない（review/code.md R29）
+    let mut command = sandbox.command(args);
+    command
+        .env("ASHIATO_STATE_DIR", &state)
+        .env("LOCALAPPDATA", sandbox.appdata());
+    let out = sandbox.run_with(command, None, Duration::from_secs(30));
+    (sandbox, out)
+}
+
+fn assert_guarded_runtime(sandbox: &ch37_proc::Sandbox, out: &ch37_proc::Out) {
+    assert_eq!(out.code, Some(1), "{}", out.text);
+    assert!(
+        out.text.contains("kind=\"unlabeled_build\""),
+        "{}",
+        out.text
+    );
+    assert!(out.text.contains(env!("ASHIATO_VERSION")), "{}", out.text);
+    assert!(
+        out.text
+            .contains(ashiato_collector_windows::label_guard::UNLABELED_MESSAGE),
+        "{}",
+        out.text
+    );
+    assert!(sandbox.log().contains("unlabeled_build"));
+}
+
+#[test]
 fn st58_update_staged_directory_keeps_the_previous_executable_path() {
     // Scenario: PC は y で新しい版に入れ替え、前の版の実行ファイルを残す
     let dir = tempfile::tempdir().unwrap();
@@ -1533,7 +1644,13 @@ mod outage_toast {
     use ashiato_collector_windows::outage_notice::{
         NoticeStore, Outage, OutagePoller, OutageQuery, OutageResult, Reason,
     };
-    use ashiato_collector_windows::toast::{build_toast, WindowsToaster, GROUP, TAG};
+    use ashiato_collector_windows::server_alert_notice::{
+        toast_xml as server_alert_xml, NoticeStore as ServerAlertStore, ServerAlert,
+        ServerAlertPoller, ServerAlertQuery, ServerAlertResult, ServerAlertToaster,
+    };
+    use ashiato_collector_windows::toast::{
+        build_toast, build_toast_tagged, WindowsToaster, BACKUP_TAG, GROUP, TAG,
+    };
     use chrono::Utc;
     use windows::core::HSTRING;
     use windows::UI::Notifications::{ToastNotification, ToastNotificationManager};
@@ -1618,6 +1735,120 @@ mod outage_toast {
         // timing-ok: 前の問い合わせが完了したか観測できる口がなく、契機間の余裕として残す。
         std::thread::sleep(Duration::from_millis(500));
         poller.poll("dev-1");
+    }
+
+    /// `WindowsToaster` に渡ったサーバの異常の `sound` を控える（`SuppressPopup` は履歴から読み戻せないため）。
+    #[derive(Debug)]
+    struct RecordingBackup {
+        inner: WindowsToaster,
+        sounds: Arc<Mutex<Vec<bool>>>,
+    }
+
+    impl ServerAlertToaster for RecordingBackup {
+        fn show_backup(&self, xml: &str, sound: bool) -> anyhow::Result<()> {
+            self.sounds.lock().unwrap().push(sound);
+            self.inner.show_backup(xml, sound)
+        }
+
+        fn dismiss_backup(&self) -> anyhow::Result<()> {
+            self.inner.dismiss_backup()
+        }
+    }
+
+    #[derive(Debug)]
+    struct StaleBackup(ServerAlert);
+
+    impl ServerAlertQuery for StaleBackup {
+        fn fetch(&self, _device_id: &str) -> ServerAlertResult {
+            ServerAlertResult::Ready(vec![self.0.clone()])
+        }
+    }
+
+    fn stale_backup() -> ServerAlert {
+        ServerAlert {
+            alert_id: 1,
+            domain: "backup".into(),
+            kind: "backup_stale".into(),
+            since: Utc::now(),
+            last_success_at: Some(Utc::now()),
+        }
+    }
+
+    /// 本物の `toast.rs` を通す問い合わせ係。
+    fn backup_poller(state: &std::path::Path, sounds: &Arc<Mutex<Vec<bool>>>) -> ServerAlertPoller {
+        ServerAlertPoller::new(
+            Arc::new(StaleBackup(stale_backup())),
+            Arc::new(RecordingBackup {
+                inner: WindowsToaster::register_as(TEST_AUMID).unwrap(),
+                sounds: sounds.clone(),
+            }),
+            ServerAlertStore::new(state),
+            |_| {},
+        )
+    }
+
+    fn content(n: &ToastNotification) -> String {
+        n.Content().unwrap().GetXml().unwrap().to_string()
+    }
+
+    // Scenario: PC のサーバの異常の通知は途切れと別の札で Windows の通知に出る
+    #[test]
+    fn ch39_win_backup_toast_is_separate_from_outage() {
+        let _g = super::desktop();
+        let tmp = tempfile::TempDir::new().unwrap();
+        let toaster = WindowsToaster::register_as(TEST_AUMID).unwrap();
+        clear();
+        let outages = match location_outage() {
+            OutageResult::Ready(v) => v,
+            _ => unreachable!(),
+        };
+        Toaster::show(&toaster, &toast_xml(&outages, true), true).unwrap();
+
+        let sounds = Arc::new(Mutex::new(Vec::new()));
+        backup_poller(tmp.path(), &sounds).poll("dev-1");
+        let h = wait_history(|h| h.len() == 2);
+        let mut tags: Vec<String> = h.iter().map(|n| n.Tag().unwrap().to_string()).collect();
+        tags.sort();
+        assert_eq!(tags, vec![BACKUP_TAG.to_string(), TAG.to_string()]);
+        let backup: Vec<&ToastNotification> = h
+            .iter()
+            .filter(|n| n.Tag().unwrap() == BACKUP_TAG)
+            .collect();
+        assert_eq!(backup.len(), 1, "札 backup の通知は 1 件");
+        assert!(content(backup[0]).contains("バックアップが取れていません"));
+
+        clear();
+    }
+
+    // Scenario: PC のサーバの異常の音なしの差し替えは画面の端に出ない
+    #[test]
+    fn ch39_win_backup_toast_is_replaced_silently() {
+        let _g = super::desktop();
+        let tmp = tempfile::TempDir::new().unwrap();
+        clear();
+        let sounds = Arc::new(Mutex::new(Vec::new()));
+        let mut poller = backup_poller(tmp.path(), &sounds);
+        poller.poll("dev-1");
+        let h = wait_history(|h| h.len() == 1);
+        assert!(!content(&h[0]).contains("silent"), "初回は音つき");
+
+        // 次の契機: 同じ異常。前の問い合わせ（覚えの書き込みまで）が終わってから呼ぶ
+        // timing-ok: 前の問い合わせが完了したか観測できる口がなく、契機間の余裕として残す。
+        std::thread::sleep(Duration::from_millis(500));
+        poller.poll("dev-1");
+        let h = wait_history(|h| h.len() == 1 && content(&h[0]).contains("silent"));
+        assert_eq!(h[0].Tag().unwrap().to_string(), BACKUP_TAG);
+        assert_eq!(*sounds.lock().unwrap(), vec![true, false], "出した音の指定");
+        let silent = server_alert_xml(&[stale_backup()], false);
+        assert!(
+            build_toast_tagged(&silent, false, BACKUP_TAG)
+                .unwrap()
+                .SuppressPopup()
+                .unwrap(),
+            "音なしの差し替えは画面の端に出ない設定"
+        );
+
+        clear();
     }
 
     // Scenario: PC の途切れの通知は Windows の通知として出る
@@ -2237,6 +2468,7 @@ struct WatchRig {
     _desk: std::sync::MutexGuard<'static, ()>,
     root: tempfile::TempDir,
     exe: std::path::PathBuf,
+    label_pubkey: String,
     channel: ashiato_build_stamp::Channel,
     cfg: Config,
     script: std::path::PathBuf,
@@ -2260,6 +2492,8 @@ impl WatchRig {
             .join("ashiato-collector-windows.exe");
         std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
         std::fs::copy(env!("CARGO_BIN_EXE_ashiato-collector-windows"), &exe).unwrap();
+        let (private, public, label_pubkey) = ch37_proc::test_label_key(root.path());
+        ch37_proc::sign_executable(&exe, &private, &public);
         let state = root.path().join("state");
         let state_for_env = state.display().to_string();
         let cfg = Config::from_sources(
@@ -2281,6 +2515,7 @@ impl WatchRig {
             _desk: desk,
             root,
             exe,
+            label_pubkey,
             channel,
             cfg,
             script,
@@ -2299,6 +2534,7 @@ impl WatchRig {
             .arg("--install-autostart")
             .env("ASHIATO_STATE_DIR", self.root.path().join("state"))
             .env("ASHIATO_DEVICE_ID", WATCH_DEVICE)
+            .env("ASHIATO_COLLECTOR_TEST_LABEL_PUBKEY", self.label_pubkey())
             .env_remove("ASHIATO_CONFIG_FROM_ENV")
             .output()
             .unwrap();
@@ -2307,6 +2543,10 @@ impl WatchRig {
             "--install-autostart が失敗: {}",
             String::from_utf8_lossy(&out.stderr)
         );
+    }
+
+    fn label_pubkey(&self) -> String {
+        self.label_pubkey.clone()
     }
 
     fn configure(&self, url: &str) {
@@ -3318,10 +3558,21 @@ fn ch37_scheduled_start_on_a_never_used_directory_writes_nothing() {
     assert_eq!(before.1, after.1);
 }
 
-/// 試験の実行ファイルを入れた配布物（圧縮に時間が掛かるので 1 回だけ作る）。
-fn test_exe_archive(entry: &str) -> &'static Vec<u8> {
-    static ARCHIVE: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
-    ARCHIVE.get_or_init(|| ch37_proc::zip_of(entry, &std::fs::read(ch37_proc::TEST_EXE).unwrap()))
+/// 署名した試験の実行ファイルの配布物と、公開リリースに別に載せる署名ファイル。
+fn signed_test_exe_archive(sb: &ch37_proc::Sandbox, entry: &str) -> (Vec<u8>, Vec<u8>) {
+    let staged = sb.root().join("signed-update.exe");
+    std::fs::copy(ch37_proc::TEST_EXE, &staged).unwrap();
+    let private = sb.root().join("st64-label-test-key.pem");
+    let public = sb.root().join("st64-label-test-key.pub");
+    ch37_proc::sign_executable(&staged, &private, &public);
+    let signature_name = format!("ashiato-label-{}-build.sig", env!("ASHIATO_VERSION"));
+    let executable_bytes = std::fs::read(&staged).unwrap();
+    let signature_bytes = std::fs::read(staged.with_file_name(&signature_name)).unwrap();
+    let archive = ch37_proc::zip_files(&[
+        (entry, &executable_bytes),
+        (signature_name.as_str(), &signature_bytes),
+    ]);
+    (archive, signature_bytes)
 }
 
 /// 更新の試験の準備: 版 `0.4.0` で収集し、手元の受け手が版 `0.5.0` の配布物を返す。
@@ -3335,11 +3586,12 @@ fn update_setup(sb: &mut Sandbox, staged: Option<&[u8]>) -> ch37_proc::ReleaseSe
     )
     .unwrap();
     let entry = sb.exe.file_name().unwrap().to_string_lossy().into_owned();
-    let archive = match staged {
-        Some(bytes) => ch37_proc::zip_of(&entry, bytes),
-        None => test_exe_archive(&entry).clone(),
+    let (archive, signature) = match staged {
+        // 動き出さない版: 署名ファイルの中身は確かめられる前に終わる
+        Some(bytes) => (ch37_proc::zip_of(&entry, bytes), b"signature".to_vec()),
+        None => signed_test_exe_archive(sb, &entry),
     };
-    ch37_proc::ReleaseServer::start("0.5.0", archive)
+    ch37_proc::ReleaseServer::start("0.5.0", archive, signature)
 }
 
 fn update_command(sb: &Sandbox, server: &ch37_proc::ReleaseServer) -> std::process::Command {

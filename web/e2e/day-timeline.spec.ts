@@ -169,8 +169,9 @@ const measure24 = async (loc: Locator, what: string) => {
 test("稼働状況・マスタ管理への行き先は 24 px 以上", async ({ page }) => {
   await page.setViewportSize(PHONE);
   await openDay(page);
-  await measure24(page.getByRole("link", { name: "稼働状況" }), "稼働状況");
-  await measure24(page.getByRole("link", { name: "マスタ管理" }), "マスタ管理");
+  const nav = page.getByRole("navigation", { name: "共通の行き先" });
+  await measure24(nav.getByRole("link", { name: "稼働状況" }), "稼働状況");
+  await measure24(nav.getByRole("link", { name: "マスタ管理" }), "マスタ管理");
 });
 
 // Scenario: 開く操作と行き先は 24 px を下回らない
@@ -212,7 +213,7 @@ test("稼働状況への行き先で #/coverage になり、稼働状況の画�
   page,
 }) => {
   await openDay(page);
-  await page.getByRole("link", { name: "稼働状況" }).click();
+  await page.getByRole("navigation", { name: "共通の行き先" }).getByRole("link", { name: "稼働状況" }).click();
   await expect(page).toHaveURL(/#\/coverage$/);
   await expect(page.locator("[data-role=grid]").first()).toBeVisible();
 });
@@ -222,7 +223,7 @@ test("マスタ管理への行き先で #/master になり、マスタ管理の�
   page,
 }) => {
   await openDay(page);
-  await page.getByRole("link", { name: "マスタ管理" }).click();
+  await page.getByRole("navigation", { name: "共通の行き先" }).getByRole("link", { name: "マスタ管理" }).click();
   await expect(page).toHaveURL(/#\/master$/);
   await expect(page.getByTestId("master-view")).toBeVisible();
 });

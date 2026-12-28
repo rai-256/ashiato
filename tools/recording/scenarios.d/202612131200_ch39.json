@@ -1,0 +1,32 @@
+{
+  "scenarios": [
+    {
+      "id": "CH39-web-server-alert-band",
+      "story": "CH39",
+      "spec": "tools/recording/ch39/ch39-server-alert-band.rec.ts",
+      "requires": [
+        "web/e2e/ch39-server-alert-band.spec.ts",
+        "tools/recording/ch39/ch39-server-alert-band.rec.ts",
+        "web/e2e/global-setup.ts",
+        "web/src/ServerAlertBand.tsx"
+      ],
+      "note": "CH39（Web）: 日ごとの画面を開くと、サーバが返した「バックアップが取れていません」の帯と時刻が見出しの上に出る → 稼働状況を開いても同じ帯が見出しの上に出る。返す異常は共有の録画サーバでは作れないため、Task 10 の e2e と同じく応答だけを差し替える。"
+    },
+    {
+      "id": "CH39-android-server-alert-notice",
+      "story": "CH39",
+      "platform": "android",
+      "spec": "tools/recording/ch39/Ch39RecordingTest.kt",
+      "test_class": "dev.ashiato.collector.Ch39RecordingTest",
+      "requires": [
+        "collector-android/app/src/main/kotlin/dev/ashiato/collector/ServerAlertNotifier.kt",
+        "collector-android/app/src/main/kotlin/dev/ashiato/collector/ServerAlertNotice.kt",
+        "tools/recording/ch39/Ch39RecordingTest.kt"
+      ],
+      "note": "CH39（Android）: 通知欄で「バックアップが取れていません」（まだ一度も取れていない）→ 同じ札が音なしで「選んだ置き場にバックアップが届いていません」（既定の置き場には取れている）へ差し替わる → 直ると消える。通知の決め方と鳴らす条件は Ch39ServerAlertNoticeTest が持つ。"
+    }
+  ],
+  "waive": {
+    "CH39": "PC は Task 8.1（本物の Windows の通知履歴と音なしの差し替え）が未完である。この gate の修正で同 Task を実装することは依頼の範囲外なので、Windows の通知を録画していない。PC の見張りと通知の振る舞いは既存の Rust 単体試験で担保し、Task 8.1 を実装した変更で Windows Sandbox の録画を追加する。Web の帯と Android の通知はこのファイルのシナリオで撮る。"
+  }
+}

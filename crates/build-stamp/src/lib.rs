@@ -1,10 +1,146 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-ashiato-play-services
 //! 組み立ての印 `<版番号>+<commit>[.dirty][.debug]`（ST49 / design D5・D6）。S-01 と C-02 の `build.rs` が共有する。
 //!
-//! 依存は `std` だけ。git は `std::process::Command` で呼ぶ。
+//! git は `std::process::Command` で呼ぶ。
+use base64::Engine as _;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+
+/// Ed25519 の SPKI 公開鍵を PEM から読み取る。
+pub fn read_ed25519_public_key(path: &Path) -> Result<Vec<u8>, String> {
+    let text =
+        std::fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))?;
+    let mut lines = text.lines();
+    if lines.next() != Some("-----BEGIN PUBLIC KEY-----") {
+        return Err(format!("{}: PEM の開始行が違う", path.display()));
+    }
+    let mut body = String::new();
+    for line in &mut lines {
+        if line == "-----END PUBLIC KEY-----" {
+            if lines.next().is_some() {
+                return Err(format!("{}: PEM の末尾に余分な行がある", path.display()));
+            }
+            let der = base64::engine::general_purpose::STANDARD
+                .decode(body.as_bytes())
+                .map_err(|error| format!("{}: PEM の base64 が不正: {error}", path.display()))?;
+            const ED25519_SPKI_PREFIX: &[u8] = &[
+                0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00,
+            ];
+            if der.len() != ED25519_SPKI_PREFIX.len() + 32 || !der.starts_with(ED25519_SPKI_PREFIX)
+            {
+                return Err(format!(
+                    "{}: Ed25519 の SPKI 公開鍵ではない",
+                    path.display()
+                ));
+            }
+            return Ok(der[ED25519_SPKI_PREFIX.len()..].to_vec());
+        }
+        if line.is_empty() || !line.bytes().all(|byte| byte.is_ascii_graphic()) {
+            return Err(format!("{}: PEM の本文が不正", path.display()));
+        }
+        body.push_str(line);
+    }
+    Err(format!("{}: PEM の終了行が無い", path.display()))
+}
+
+/// 公開鍵置き場を読み、壊れた `.pub` は組み立てを止める。
+pub fn label_public_keys(key_dir: &Path) -> Result<Vec<Vec<u8>>, String> {
+    let mut keys = Vec::new();
+    let entries = match std::fs::read_dir(key_dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(keys),
+        Err(error) => return Err(format!("{}: {error}", key_dir.display())),
+    };
+    for entry in entries {
+        let entry = entry.map_err(|error| format!("{}: {error}", key_dir.display()))?;
+        let path = entry.path();
+        if path.extension().is_some_and(|extension| extension == "pub") {
+            keys.push(read_ed25519_public_key(&path)?);
+        }
+    }
+    keys.sort();
+    Ok(keys)
+}
+
+/// build.rs が rustc に渡すラベル公開鍵の一覧を hex で符号化する。
+pub fn encode_label_public_keys(keys: &[Vec<u8>]) -> String {
+    use std::fmt::Write as _;
+
+    keys.iter()
+        .map(|key| {
+            key.iter().fold(String::new(), |mut encoded, byte| {
+                let _ = write!(encoded, "{byte:02x}");
+                encoded
+            })
+        })
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+/// リポジトリのラベル公開鍵を読み、Cargo の環境変数へ焼き込む。
+pub fn emit_label_public_keys(repo: &Path) -> Result<(), String> {
+    let key_dir = repo.join("tools/release/label-keys");
+    let keys = label_public_keys(&key_dir)?;
+    let encoded = encode_label_public_keys(&keys);
+    let mut stdout = std::io::stdout().lock();
+    use std::io::Write as _;
+    writeln!(stdout, "cargo:rerun-if-changed={}", key_dir.display())
+        .map_err(|error| error.to_string())?;
+    writeln!(
+        stdout,
+        "cargo:rustc-env=ASHIATO_LABEL_PUBLIC_KEYS={encoded}"
+    )
+    .map_err(|error| error.to_string())?;
+    Ok(())
+}
+
+/// build.rs が焼き込んだ公開鍵の hex 一覧を復元する。
+pub fn decode_label_public_keys(encoded: Option<&str>) -> Vec<Vec<u8>> {
+    encoded
+        .unwrap_or_default()
+        .split(',')
+        .filter(|key| !key.is_empty())
+        .filter_map(|key| {
+            if key.len() != 64 || !key.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+                return None;
+            }
+            (0..32)
+                .map(|index| u8::from_str_radix(&key[index * 2..index * 2 + 2], 16).ok())
+                .collect()
+        })
+        .collect()
+}
+
+/// 試験組み立ての環境変数に渡された公開鍵（生の 32 バイト）を復元する。16 進 64 文字か base64 を受け取る。
+/// 台本は 16 進で渡す。Windows の Git Bash は、先頭の記号を飛ばして `/` から始まる値（base64 の `+/8p…` など）を
+/// 道とみなして書き換えてから Windows の実行ファイルへ渡すので、base64 だと鍵によって届かない（review/code.md R31）。
+pub fn decode_label_test_public_key(encoded: &str) -> Option<Vec<u8>> {
+    let encoded = encoded.trim();
+    let hex = decode_label_public_keys(Some(encoded));
+    if encoded.len() == 64 && hex.len() == 1 {
+        return hex.into_iter().next();
+    }
+    let key = base64::engine::general_purpose::STANDARD
+        .decode(encoded)
+        .ok()?;
+    (key.len() == 32).then_some(key)
+}
+
+/// 組み立てに焼き込んだ鍵へ、試験組み立てだけが受け取った鍵を足す。
+///
+/// 試験用の環境変数名は各実行ファイルで異なるため、値だけを渡す。
+/// 配る組み立てでは呼び出し側が `None` を渡す。
+pub fn trusted_label_public_keys(encoded: Option<&str>, test_key: Option<&str>) -> Vec<Vec<u8>> {
+    let mut keys = decode_label_public_keys(encoded);
+    if let Some(value) = test_key {
+        if let Some(key) = decode_label_test_public_key(value) {
+            keys.push(key);
+        }
+    }
+    keys.sort();
+    keys
+}
 
 /// 組み立ての commit を渡す環境変数（空でなければ `git` より先に使う）。
 pub const COMMIT_ENV: &str = "ASHIATO_BUILD_COMMIT";
@@ -284,6 +420,32 @@ mod tests {
     use super::*;
     use std::fs;
     use std::sync::Mutex;
+
+    // 試験の公開鍵は 16 進でも base64 でも同じ鍵になる。Git Bash が道として書き換える形の base64（`+/` で始まる）を
+    // 台本が渡さずに済むよう、16 進を受け取る（review/code.md R31。失敗した run の試験の鍵）
+    #[test]
+    fn st64_label_test_key_accepts_hex_and_base64() {
+        let base64 = "+/8p8coaIBbM/CyfkukB6r3Dcmb1b1yBdQZrkZwVHqI=";
+        let raw = base64::engine::general_purpose::STANDARD
+            .decode(base64)
+            .expect("試験の base64 は正しい");
+        let hex = raw.iter().fold(String::new(), |mut hex, byte| {
+            use std::fmt::Write as _;
+            let _ = write!(hex, "{byte:02x}");
+            hex
+        });
+        assert_eq!(decode_label_test_public_key(base64), Some(raw.clone()));
+        assert_eq!(decode_label_test_public_key(&hex), Some(raw.clone()));
+        assert_eq!(
+            decode_label_test_public_key(&format!(" {hex}\n")),
+            Some(raw)
+        );
+        assert_eq!(decode_label_test_public_key(&hex[..62]), None);
+        assert_eq!(
+            decode_label_test_public_key(&format!("{}zz", &hex[..62])),
+            None
+        );
+    }
 
     /// `ASHIATO_BUILD_COMMIT` はプロセス全体の状態なので、`stamp` を呼ぶ試験は直列にする。
     static ENV: Mutex<()> = Mutex::new(());

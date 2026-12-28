@@ -16,6 +16,7 @@ use axum::{
 use serde::{Deserialize, Serialize};
 use sqlx::postgres::PgPoolOptions;
 use sqlx::Connection as _;
+use std::io::Write as _;
 use tower_http::set_header::SetResponseHeaderLayer;
 
 /// この S-01 の組み立ての印 `<版番号>+<commit>[.dirty][.debug]`（ST49 / design D5）。
@@ -83,6 +84,20 @@ mod ch38_ledger_tests;
 mod ch38_place_periods_tests;
 #[cfg(test)]
 mod ch38_stay_places_tests;
+#[cfg(test)]
+mod ch39_api_tests;
+#[cfg(test)]
+mod ch39_backup_tests;
+#[cfg(test)]
+mod ch39_ledger_tests;
+#[cfg(test)]
+mod ch45_place_tests;
+#[cfg(test)]
+mod ch45_scenario_tests;
+#[cfg(test)]
+mod ch45_settings_tests;
+#[cfg(test)]
+mod ch48_ai_satellite_tests;
 #[cfg(test)]
 mod clock_tests;
 pub mod collector_scope;
@@ -202,6 +217,11 @@ pub mod migration_ledger;
 #[cfg(test)]
 mod migration_ledger_tests;
 pub mod net_guard;
+pub mod offsite;
+/// 受け取った原本が、置いた中身のまま残っているかの毎週の確かめ（#611）。
+pub mod originals_check;
+#[cfg(test)]
+mod originals_check_tests;
 /// 収集の途切れの判定（ST14 / design D1）。DB に触らない。
 pub mod outage;
 /// `GET /outages` と台帳を本物の DB で見る（ST14 Task 7）。
@@ -255,6 +275,7 @@ mod purge_visible_tests;
 /// 登録簿の本物の行を、全移行を当てた後の状態で見る（ST07 / design D2）。
 #[cfg(test)]
 mod registry_tests;
+pub mod rejected_item;
 /// 衛星の識別子と名前の形（ST29 / design D2 / D5 / D15）。DB に触らない。
 pub mod satellite;
 /// 衛星の求めの読み出しの記録（ST29 / design D4 / D8 / D9）。
@@ -287,6 +308,7 @@ mod satellite_routes_tests;
 pub mod scheduled;
 #[cfg(test)]
 mod scheduled_tests;
+pub mod server_alert_store;
 pub mod service;
 /// 登録簿の取り方・契機・取得の間隔（ST13）。
 #[cfg(test)]
@@ -295,8 +317,13 @@ mod source_acquisition_tests;
 pub mod sources;
 #[cfg(test)]
 mod sources_tests;
+pub mod spawn;
 #[cfg(test)]
-mod st30_tests;
+pub(crate) mod st30_tests;
+#[cfg(test)]
+mod st31_offsite_tests;
+#[cfg(test)]
+mod st31_tests;
 /// 承認・取り消し・見送るの口と、衛星の一覧の状態（ST38 / design D4・D5・D8・D13・D14・D18）。
 #[cfg(test)]
 mod st38_approve_tests;
@@ -362,6 +389,13 @@ mod st57_tests;
 mod st58_tests;
 #[cfg(test)]
 mod st59_tests;
+#[cfg(test)]
+mod st64_rejected_tests;
+#[cfg(test)]
+mod st64_tests;
+/// 本番の様子だけを見せる view の欄と権限（issue #620）。
+#[cfg(test)]
+mod status_views_tests;
 /// 位置から滞在を切り出す判定（ST16 / FR-76）。DB に触らない。
 pub mod stay;
 /// 滞在の作り直しと 1 日の並び（ST16 / FR-31 / FR-50）。
@@ -641,6 +675,236 @@ pub async fn run_update_history(mut args: impl Iterator<Item = String>) -> anyho
     }
 }
 
+/// `ashiato-server last-received`。所有者の loopback 接続で読むだけの診断口（ST64 / D10）。
+pub async fn run_last_received(mut args: impl Iterator<Item = String>) -> anyhow::Result<()> {
+    let mut now = chrono::Utc::now();
+    while let Some(arg) = args.next() {
+        anyhow::ensure!(
+            arg == "--now",
+            "last-received は --now <RFC3339> が必要です"
+        );
+        now = args.next().context("--now の値が必要です")?.parse()?;
+    }
+    let url = std::env::var("DATABASE_OWNER_URL").context("DATABASE_OWNER_URL が未設定")?;
+    anyhow::ensure!(net_guard::db_host_is_local(&url), "DB は loopback に限る");
+    let mut conn = sqlx::PgConnection::connect(&url).await?;
+    for value in last_received_report_conn(&mut conn, now).await? {
+        let mut stdout = std::io::stdout().lock();
+        writeln!(stdout, "{value}")?;
+    }
+    Ok(())
+}
+
+pub async fn last_received_report(
+    pool: &sqlx::PgPool,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Result<Vec<serde_json::Value>, sqlx::Error> {
+    let mut conn = pool.acquire().await?;
+    last_received_report_conn(&mut conn, now).await
+}
+
+/// `last_received_report_conn` が読む行の型（利用者・端末・出どころ・届いた時刻・作られた時刻）。
+type LastReceivedRow = (
+    uuid::Uuid,
+    Option<String>,
+    String,
+    chrono::DateTime<chrono::Utc>,
+    chrono::DateTime<chrono::Utc>,
+);
+/// 拒否の控えの端末・エンドポイント・理由ごとの行（件数と最も古い作成時刻つき）。
+type RejectedGroupRow = (
+    uuid::Uuid,
+    String,
+    String,
+    String,
+    i64,
+    Option<chrono::DateTime<chrono::Utc>>,
+);
+/// 端末ごとの拒否の控えの件数と最も古い作成時刻。
+type RejectedTotals =
+    std::collections::HashMap<(uuid::Uuid, String), (i64, Option<chrono::DateTime<chrono::Utc>>)>;
+
+/// 作られた時刻が今よりこれを越えて先の記録は、端末の時計が進んでいた間のもの。
+/// 判定の 1 件から除き、表の今からの分は `先` と出す（D25。判定と表で同じ値）。
+const CLOCK_AHEAD_ALLOWANCE: chrono::Duration = chrono::Duration::minutes(1);
+
+async fn last_received_report_conn(
+    conn: &mut sqlx::PgConnection,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Result<Vec<serde_json::Value>, sqlx::Error> {
+    let mut report = Vec::new();
+    let events: Vec<LastReceivedRow> = sqlx::query_as(
+        "SELECT user_id, device_id, logical_source, max(ingest_time), max(event_time)
+           FROM core.event
+          GROUP BY user_id, device_id, logical_source
+          ORDER BY user_id, device_id, logical_source",
+    )
+    .fetch_all(&mut *conn)
+    .await?;
+    for (user, device, source, received, created) in events {
+        // 1 分を越えて先に作られた記録は、0 に丸めずに `先` と出す（D25。判定から除く記録と同じ線）。
+        let minutes = if created - now > CLOCK_AHEAD_ALLOWANCE {
+            serde_json::json!("先")
+        } else {
+            serde_json::json!((now - created).num_minutes().max(0))
+        };
+        report.push(serde_json::json!({
+            "kind":"record", "user_id":user, "device_id":device,
+            "logical_source":source, "last_received_at":received,
+            "last_created_at":created, "minutes_ago":minutes
+        }));
+    }
+    let heartbeats: Vec<LastReceivedRow> = sqlx::query_as(
+        "SELECT user_id, device_id, logical_source, max(received_at), max(emitted_at)
+           FROM core.heartbeat GROUP BY user_id, device_id, logical_source
+           ORDER BY user_id, device_id NULLS FIRST, logical_source",
+    )
+    .fetch_all(&mut *conn)
+    .await?;
+    for (user, device, source, received, created) in heartbeats {
+        report.push(serde_json::json!({
+            "kind":"heartbeat", "user_id":user, "device_id":device,
+            "logical_source":source, "last_received_at":received,
+            "last_created_at":created
+        }));
+    }
+    // 端末の読めない控えと `id` の読めない控えは、どの端末の件数と判定にも入れない（D21（仮））。
+    // 端末ごとの件数・内訳に入れるのは、端末と `id` の両方が読める控えだけ（判定と同じ条件）。
+    let pending: Vec<RejectedGroupRow> = sqlx::query_as(
+        "SELECT user_id, device_id, endpoint, reason, count(*), min(device_created_at)
+           FROM core.rejected_item
+          WHERE device_id IS NOT NULL AND sent_id IS NOT NULL
+          GROUP BY user_id, device_id, endpoint, reason
+          ORDER BY user_id, device_id, endpoint, reason",
+    )
+    .fetch_all(&mut *conn)
+    .await?;
+    for (user, device, endpoint, reason, count, oldest) in pending {
+        report.push(serde_json::json!({
+            "kind":"rejected", "user_id":user, "device_id":device, "endpoint":endpoint,
+            "reason":reason, "count":count, "oldest_created_at":oldest
+        }));
+    }
+    let totals: RejectedTotals = sqlx::query_as::<
+        _,
+        (
+            uuid::Uuid,
+            String,
+            i64,
+            Option<chrono::DateTime<chrono::Utc>>,
+        ),
+    >(
+        "SELECT user_id, device_id, count(*), min(device_created_at)
+           FROM core.rejected_item
+          WHERE device_id IS NOT NULL AND sent_id IS NOT NULL
+          GROUP BY user_id, device_id",
+    )
+    .fetch_all(&mut *conn)
+    .await?
+    .into_iter()
+    .map(|(user, device, count, oldest)| ((user, device), (count, oldest)))
+    .collect();
+    let excluded: Vec<(uuid::Uuid, i64)> = sqlx::query_as(
+        "SELECT user_id, count(*) FROM core.rejected_item
+          WHERE device_id IS NULL OR sent_id IS NULL
+          GROUP BY user_id ORDER BY user_id",
+    )
+    .fetch_all(&mut *conn)
+    .await?;
+    for (user, count) in excluded {
+        report.push(serde_json::json!({
+            "kind":"判定に入れない控え", "user_id":user, "count":count
+        }));
+    }
+    for (user, device, status) in query_last_received_statuses(&mut *conn, now).await? {
+        let (count, oldest) = totals
+            .get(&(user, device.clone()))
+            .copied()
+            .unwrap_or((0, None));
+        report.push(serde_json::json!({
+            "kind":"rejected_total", "user_id":user, "device_id":device,
+            "count":count, "oldest_created_at":oldest
+        }));
+        report.push(serde_json::json!({
+            "kind":"status", "user_id":user, "device_id":device, "status":status
+        }));
+    }
+    Ok(report)
+}
+
+async fn query_last_received_statuses(
+    conn: &mut sqlx::PgConnection,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Result<Vec<(uuid::Uuid, String, &'static str)>, sqlx::Error> {
+    let blocked: std::collections::HashSet<(uuid::Uuid, String)> =
+        sqlx::query_as::<_, (uuid::Uuid, Option<String>)>(
+            "SELECT DISTINCT user_id, device_id FROM core.rejected_item
+              WHERE device_id IS NOT NULL AND sent_id IS NOT NULL",
+        )
+        .fetch_all(&mut *conn)
+        .await?
+        .into_iter()
+        .filter_map(|(user, device)| device.map(|device| (user, device)))
+        .collect();
+    let devices: Vec<(uuid::Uuid, String)> = sqlx::query_as(
+        "SELECT DISTINCT user_id, device_id FROM core.event
+          WHERE device_id IS NOT NULL
+         UNION
+         SELECT DISTINCT user_id, device_id FROM core.rejected_item
+          WHERE device_id IS NOT NULL AND sent_id IS NOT NULL
+         UNION
+         SELECT DISTINCT user_id, device_id FROM core.heartbeat
+          WHERE device_id IS NOT NULL
+         ORDER BY user_id, device_id",
+    )
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut statuses = Vec::with_capacity(devices.len());
+    for (user, device) in devices {
+        let position: Option<(chrono::DateTime<chrono::Utc>, chrono::DateTime<chrono::Utc>)> =
+            sqlx::query_as(
+                "SELECT event_time, ingest_time FROM core.event
+              WHERE user_id=$1 AND device_id=$2
+                AND logical_source IN ('c01-location','c01-location-fix')
+                AND event_time <= $3
+              ORDER BY event_time DESC, ingest_time DESC LIMIT 1",
+            )
+            .bind(user)
+            .bind(&device)
+            .bind(now + CLOCK_AHEAD_ALLOWANCE)
+            .fetch_optional(&mut *conn)
+            .await?;
+        let status = if blocked.contains(&(user, device.clone())) {
+            "まだ（断った記録が残っている）"
+        } else if let Some((created, received)) = position {
+            last_received_position_status(now, created, received)
+        } else {
+            "判定できない"
+        };
+        statuses.push((user, device, status));
+    }
+    Ok(statuses)
+}
+
+/// 位置の最も新しい記録から判定する（D10 の 3・4 と D25）。
+///
+/// 秒まで比べる（分の切り捨てで 10 分 59 秒前まで `追いついた` にしない。review/code.md R1）。
+/// 作られた時刻が今より 1 分を越えて先の記録は、呼ぶ前に除いてある（`query_last_received_statuses`）。
+/// その記録が届いた時刻も今から 10 分以内であることを求める（時計の進んだ端末が
+/// 送るのをやめた後に `追いついた` を出し続けない。review/code.md R2）。
+pub(crate) fn last_received_position_status(
+    now: chrono::DateTime<chrono::Utc>,
+    created: chrono::DateTime<chrono::Utc>,
+    received: chrono::DateTime<chrono::Utc>,
+) -> &'static str {
+    let window = chrono::Duration::minutes(10);
+    if now - created <= window && now - received <= window {
+        "追いついた"
+    } else {
+        "まだ"
+    }
+}
+
 /// 取り込み器の内部の App が持つ画面の合言葉。**HTTP に出さない**ので使われない（ログインの口を通らない）。
 #[cfg_attr(test, allow(dead_code))]
 const INTERNAL_WEB_PASSWORD: &str = "archive-internal-not-served";
@@ -684,10 +948,22 @@ pub struct App {
     exports: export::ExportJobs,
     /// 原本の置き場 D-02 の設定（ST09 / design D10）。
     media: media::MediaConfig,
+    /// 原本の毎週の確かめの結果（#611）。確かめの仕事と同じ実体。
+    originals_check: originals_check::OriginalsCheck,
     /// 原本とバックアップのドライブの空きの監視の設定（CH30 D7（仮））。測らない設定なら `None`。
     storage_watch: Option<storage_watch::WatchConfig>,
     /// 状態の口が読むバックアップの置き場の設定（ST30 / design D28（仮））。設定を読めなければ `None`。
     backup: Option<backup::run::BackupConfig>,
+    /// 予定の仕事が書くバックアップの様子（CH39 D4（仮））。
+    backup_state: backup::BackupState,
+    /// 夜の書き直しとバックアップが共有する錠。
+    pub(crate) maintenance: purge_compaction::MaintenanceLock,
+    /// 今すぐの要求を 1 つだけ待たせるゲート。
+    pub(crate) backup_now: backup::NowGate,
+    /// 予定の送りと今すぐ送るが共有する送り手。
+    pub(crate) backup_sender: backup::SenderSlot,
+    /// 戻せるかの試しを 1 つだけ走らせるゲート（#610）。
+    pub(crate) restore_trial: offsite::trial::TrialGate,
     /// 受け口が受け付けた件数の箱（1 時間ごとのログ。CH35 / design D10（仮））。
     tally: ingest_tally::IngestTally,
     /// S-01 が受け付ける契約の版（ST50 / design D4）。本番は定数のまま。設定や環境変数では変えられない。
@@ -746,8 +1022,14 @@ impl App {
             export: export::ExportConfig::from_env(),
             exports: export::ExportJobs::default(),
             media: media::MediaConfig::none(),
+            originals_check: originals_check::OriginalsCheck::default(),
             storage_watch: None,
             backup: None,
+            backup_state: backup::BackupState::Off,
+            maintenance: purge_compaction::MaintenanceLock::default(),
+            backup_now: backup::NowGate::default(),
+            backup_sender: std::sync::Arc::new(std::sync::Mutex::new(None)),
+            restore_trial: offsite::trial::TrialGate::default(),
             tally: ingest_tally::IngestTally::default(),
             contract_version: contract_version::CONTRACT_VERSION,
             satellite_versions: satellite_api::ApiVersions::embedded(),
@@ -791,6 +1073,14 @@ impl App {
         Self { media, ..self }
     }
 
+    /// 原本の確かめの結果を差し替えた複製（起動処理と試験）。
+    pub fn with_originals_check(self, originals_check: originals_check::OriginalsCheck) -> Self {
+        Self {
+            originals_check,
+            ..self
+        }
+    }
+
     /// 空きの監視の設定を差し替えた複製（`GET /media/storage` が測る先と記録の場所。起動の環境変数と試験）。
     pub fn with_storage_watch(self, storage_watch: Option<storage_watch::WatchConfig>) -> Self {
         Self {
@@ -808,6 +1098,21 @@ impl App {
     /// 状態の口が読むバックアップの設定を差し替えた複製（起動の環境変数と試験）。
     pub fn with_backup(self, backup: Option<backup::run::BackupConfig>) -> Self {
         Self { backup, ..self }
+    }
+
+    pub(crate) fn with_backup_sender(self, backup_sender: backup::SenderSlot) -> Self {
+        Self {
+            backup_sender,
+            ..self
+        }
+    }
+
+    /// 予定の仕事の状態を差し替える（起動処理と試験）。
+    pub fn with_backup_state(self, backup_state: backup::BackupState) -> Self {
+        Self {
+            backup_state,
+            ..self
+        }
     }
 
     /// 途切れを判定しない間を差し替えた複製。**起動の環境変数 `OUTAGE_WARMUP_SEC` だけが使う**。
@@ -1481,7 +1786,7 @@ pub async fn store_one(
 
 async fn store_with(app: &App, request: IngestRequest) -> anyhow::Result<StoreOutcome> {
     let pool = &app.pool;
-    let result = ingest_request(app, request, Writer::Internal, Settle::Later)
+    let result = ingest_request(app, request, Writer::Internal, Settle::Later, None)
         .await
         .map_err(|(_, message)| anyhow::anyhow!(message))?;
     match (result.id, result.duplicate, result.error) {
@@ -1672,10 +1977,27 @@ async fn ingest_one(
         Err(_) => {
             // **元のエラーを載せない。** serde の文言は受け取った値を含むことがある（design D5）
             tracing::warn!(kind = "malformed", "解釈できない項目を断った");
-            return Ok(IngestResult::rejected(sent_id, IngestError::Malformed));
+            let result = IngestResult::rejected(sent_id, IngestError::Malformed);
+            // 控えるのは収集アプリの API キーで届いた拒否だけ（画面のログインは控えない。spec record-envelope）
+            if writer == Writer::Collector {
+                rejected_item::track(&app.pool, "ingest", item, false, Some("malformed"))
+                    .await
+                    .map_err(|e| internal_at("rejected_item.ingest", e))?;
+            }
+            return Ok(result);
         }
     };
-    ingest_request(app, req, writer, Settle::InTx).await
+    let result = ingest_request(app, req, writer, Settle::InTx, Some(item)).await?;
+    if !result.accepted && writer == Writer::Collector {
+        let reason = result
+            .error
+            .and_then(|e| serde_json::to_value(e).ok())
+            .and_then(|v| v.as_str().map(str::to_owned));
+        rejected_item::track(&app.pool, "ingest", item, false, reason.as_deref())
+            .await
+            .map_err(|e| internal_at("rejected_item.ingest", e))?;
+    }
+    Ok(result)
 }
 
 /// 記録を書く側の種類（ST49 / D9）。部品の版を、どの列に入れるかを決める。
@@ -1738,6 +2060,7 @@ async fn ingest_request(
     mut req: IngestRequest,
     writer: Writer,
     settle: Settle,
+    rejected_item_value: Option<&serde_json::Value>,
 ) -> Result<IngestResult, (StatusCode, String)> {
     // 終わりの時刻はマイクロ秒に切り捨てた値を、比べる値にも格納する値にもする（ST41 / D7）
     req.truncate_end_to_micros();
@@ -1857,6 +2180,14 @@ async fn ingest_request(
     // 登録簿に無いソースは受け付けない。API を変えずにソースを増やすので（FR-61）、
     // 増やす操作は「登録簿へ 1 行 INSERT」だけになる。
     // **併せて外部識別子の粒度を読む**（深掘り Q13 / Q18）。
+    // NUL を持つ名前は PostgreSQL の text に渡せず問い合わせが落ちる（500 で束の全体が止まる）。登録簿の名前は
+    // NUL を持たないので、問い合わせずに登録簿に無いソースとして断る（review/code.md R37）
+    if req.logical_source.contains('\0') {
+        return Ok(IngestResult::rejected(
+            Some(req.id),
+            IngestError::UnknownSource,
+        ));
+    }
     let known: Option<(String, String)> = sqlx::query_as(
         "SELECT logical_source, external_id_kind FROM core.source WHERE logical_source = $1",
     )
@@ -2233,13 +2564,11 @@ async fn ingest_request(
     // 位置の記録か（基準を読む）は 1 回だけ求め、後着の片付けと印で分け合う（ST24 / code.md R14）。
     // 書庫の格納（`Settle::Later`）では求めない —— 後着の片付けも時間帯の印も、格納の直後に書庫の見回り
     // （`mark_archive_arrivals`）がまとめて付ける（design D20（仮）の書庫の置き場）。1 件ごとに基準を読み錠を取らない（code.md R20）
-    let located = if row.is_some() && settle == Settle::InTx {
-        stay_store::is_located_arrival(&mut tx, &req)
+    let located = row.is_some()
+        && settle == Settle::InTx
+        && stay_store::is_located_arrival(&mut tx, &req)
             .await
-            .map_err(|e| internal_at("ingest.located", e))?
-    } else {
-        false
-    };
+            .map_err(|e| internal_at("ingest.located", e))?;
     if row.is_some() && settle == Settle::InTx {
         stay_store::settle_arrival(&mut tx, &req, located)
             .await
@@ -2306,6 +2635,16 @@ async fn ingest_request(
         withhold::inherit_feeling_mark(&mut tx, req.user_id, req.id, &f.target)
             .await
             .map_err(|e| internal_at("ingest.feeling_withhold", e))?;
+    }
+
+    if let Some(item) = rejected_item_value {
+        // Accepted ingest and its rejected-item cleanup share the same transaction.
+        // A cleanup failure therefore rolls the event back instead of returning 500
+        // after the event has already been committed.
+        let accepted = row.is_some() || folded.is_some() || blocked_by_deleted.is_some();
+        rejected_item::track_in_tx(&mut tx, "ingest", item, accepted, None)
+            .await
+            .map_err(|e| internal_at("rejected_item.ingest", e))?;
     }
 
     // **門はここで落ちる**（design D4）。制約トリガは `DEFERRABLE INITIALLY DEFERRED` で、
@@ -2626,16 +2965,46 @@ pub(crate) async fn ingest_route(
     let gate = contract_version::ItemGate::new(&app, &caller, &INGEST_FIELDS);
     let mut results = Vec::with_capacity(items.len());
     for item in &items {
-        results.push(match gate.check(item) {
-            Some(refusal) => IngestResult::rejected(
-                contract_version::sent_id(item),
-                match refusal {
-                    contract_version::ItemRefusal::UnknownField => IngestError::UnknownField,
-                    contract_version::ItemRefusal::ContractUnsupported => {
-                        IngestError::ContractUnsupported
-                    }
-                },
-            ),
+        let gate_refusal = gate.check(item);
+        results.push(match gate_refusal {
+            Some(refusal) => {
+                let result = IngestResult::rejected(
+                    contract_version::sent_id(item),
+                    match refusal {
+                        contract_version::ItemRefusal::UnknownField => IngestError::UnknownField,
+                        contract_version::ItemRefusal::ContractUnsupported => {
+                            IngestError::ContractUnsupported
+                        }
+                    },
+                );
+                if writer == Writer::Collector {
+                    let mut tx = app
+                        .pool
+                        .begin()
+                        .await
+                        .map_err(|e| internal_at("rejected_item.ingest.begin", e))?;
+                    rejected_item::track_in_tx(
+                        &mut tx,
+                        "ingest",
+                        item,
+                        result.accepted,
+                        result
+                            .error
+                            .and_then(|e| {
+                                serde_json::to_value(e)
+                                    .ok()
+                                    .and_then(|v| v.as_str().map(str::to_owned))
+                            })
+                            .as_deref(),
+                    )
+                    .await
+                    .map_err(|e| internal_at("rejected_item.ingest", e))?;
+                    tx.commit()
+                        .await
+                        .map_err(|e| internal_at("rejected_item.ingest.commit", e))?;
+                }
+                result
+            }
             None => ingest_one(&app, item, writer).await?,
         });
     }
@@ -3879,6 +4248,10 @@ async fn heartbeat_one(
     .await
     .map_err(|e| internal_at("heartbeat.started_on", e))?;
 
+    crate::rejected_item::track_in_tx(&mut tx, "heartbeat", item, true, None)
+        .await
+        .map_err(|e| internal_at("rejected_item.heartbeat", e))?;
+
     tx.commit()
         .await
         .map_err(|e| internal_at("heartbeat.commit", e))?;
@@ -3958,6 +4331,7 @@ pub(crate) async fn heartbeat_post_route(
     if items.is_empty() {
         return Ok((StatusCode::BAD_REQUEST, Json(Vec::new())));
     }
+    let writer = Writer::of(caller);
     let gate = contract_version::ItemGate::new(&app, &caller, &HEARTBEAT_FIELDS);
     let mut results = Vec::with_capacity(items.len());
     for item in &items {
@@ -3975,6 +4349,17 @@ pub(crate) async fn heartbeat_post_route(
             },
             None => heartbeat_one(&app, item).await?,
         });
+        let result = results.last().expect("直前に結果を追加");
+        let reason = result.error.and_then(|e| {
+            serde_json::to_value(e)
+                .ok()
+                .and_then(|v| v.as_str().map(str::to_owned))
+        });
+        if !result.accepted && writer == Writer::Collector {
+            crate::rejected_item::track(&app.pool, "heartbeat", item, false, reason.as_deref())
+                .await
+                .map_err(|e| crate::internal_at("rejected_item.heartbeat", e))?;
+        }
     }
     let code = if results.iter().any(|r| r.accepted) {
         StatusCode::OK
@@ -4268,6 +4653,232 @@ pub struct OutagesResponse {
     /// `status = ready` のときだけ。表示名の昇順（同じなら論理ソース名）
     #[serde(skip_serializing_if = "Option::is_none")]
     pub outages: Option<Vec<OutageItem>>,
+}
+
+#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ServerAlertsStatus {
+    Ready,
+    Pending,
+}
+
+#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct ServerAlertItem {
+    pub alert_id: i64,
+    pub domain: String,
+    pub kind: String,
+    pub since: chrono::DateTime<chrono::Utc>,
+    pub last_success_at: Option<chrono::DateTime<chrono::Utc>>,
+}
+
+#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct ServerAlertsResponse {
+    pub status: ServerAlertsStatus,
+    pub judged_at: chrono::DateTime<chrono::Utc>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub alerts: Option<Vec<ServerAlertItem>>,
+}
+
+#[derive(Debug, Deserialize, utoipa::IntoParams)]
+pub struct ServerAlertsQuery {
+    pub user_id: Option<uuid::Uuid>,
+    pub device_id: Option<String>,
+}
+
+#[utoipa::path(get, path = "/server-alerts", params(ServerAlertsQuery),
+    responses((status = 200, body = ServerAlertsResponse), (status = 401)))]
+pub async fn server_alerts_get(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Query(q): Query<ServerAlertsQuery>,
+) -> Result<Json<ServerAlertsResponse>, (StatusCode, String)> {
+    authorize(&app, &headers).await?;
+    let now = app.now();
+    let user = q.user_id.unwrap_or_default();
+    let backup = backup::settings::current_config(&app)
+        .await
+        .or_else(|| app.backup.clone());
+    let chosen = backup
+        .as_ref()
+        .and_then(|config| config.chosen_mark())
+        .map(|mark| backup::alert::Chosen::Selected {
+            mark: mark.to_owned(),
+        })
+        .unwrap_or(backup::alert::Chosen::NotSelected);
+
+    let progress = match &app.backup_state {
+        backup::BackupState::Running(progress) => progress.lock().ok().map(|p| p.clone()),
+        _ => None,
+    };
+    let initial = backup::alert::judge(
+        &app.backup_state,
+        Ok(None),
+        backup::alert::ManifestTimes {
+            default: None,
+            chosen: None,
+        },
+        progress.as_ref(),
+        chosen.clone(),
+        now,
+    );
+    if matches!(initial, backup::alert::Judged::Pending) {
+        return Ok(Json(ServerAlertsResponse {
+            status: ServerAlertsStatus::Pending,
+            judged_at: now,
+            alerts: None,
+        }));
+    }
+
+    let (record, manifests) = if let Some(config) = backup.clone() {
+        tokio::task::spawn_blocking(move || {
+            (
+                backup::status::read_record_for_alert(&config),
+                backup::status::manifest_times_for_alert(&config),
+            )
+        })
+        .await
+        .map_err(|_| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "internal error".to_owned(),
+            )
+        })?
+    } else {
+        (
+            Ok(None),
+            backup::alert::ManifestTimes {
+                default: None,
+                chosen: None,
+            },
+        )
+    };
+    let controls = backup
+        .as_ref()
+        .map(|config| {
+            backup::controls::read_or_default(&config.controls_file()).map(|controls| {
+                backup::alert::AlertControls {
+                    local_enabled: controls.local.enabled,
+                    local_off_since: controls.local.off_since,
+                    local_enabled_since: controls.local.enabled_since,
+                    offsite_enabled: controls.offsite.enabled,
+                    offsite_off_since: controls.offsite.off_since,
+                    offsite_configured: config.offsite.configuration_status() == "ok",
+                    offsite_last_success_at: crate::offsite::status::read(
+                        &config.offsite.state_dir,
+                    )
+                    .last_sent
+                    .map(|sent| sent.finished_at),
+                }
+            })
+        })
+        .unwrap_or(Ok(backup::alert::AlertControls::default()));
+    let mut judged = backup::alert::judge_with_controls(
+        &app.backup_state,
+        match &record {
+            Ok(Some(record)) => Ok(Some(record)),
+            Ok(None) => Ok(None),
+            Err(()) => Err(()),
+        },
+        manifests,
+        progress.as_ref(),
+        chosen.clone(),
+        now,
+        controls.map_err(|_| ()),
+    );
+    let mut alerts = Vec::new();
+    let has_backup = judged.iter().any(|alert| {
+        matches!(
+            alert.kind,
+            backup::alert::BackupAlertKind::Stale
+                | backup::alert::BackupAlertKind::ChosenUnavailable
+                | backup::alert::BackupAlertKind::Unreadable
+                | backup::alert::BackupAlertKind::LocalOff
+                | backup::alert::BackupAlertKind::LocalOffLong
+        )
+    });
+    // 戻せるかを試す時期（#610）。バックアップの異常とは別の領域にして、並べて出す
+    let trial = match (&app.backup_state, backup) {
+        (backup::BackupState::Off, _) | (_, None) => None,
+        (_, Some(config)) => {
+            tokio::task::spawn_blocking(move || offsite::trial::alert(&config, now))
+                .await
+                .map_err(|_| {
+                    (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "internal error".to_owned(),
+                    )
+                })?
+        }
+    };
+    judged.extend(
+        trial.map(|(since, last_success_at)| backup::alert::BackupAlert {
+            kind: backup::alert::BackupAlertKind::RestoreTrialDue,
+            since: Some(since),
+            last_success_at,
+        }),
+    );
+    let has_trial = trial.is_some();
+    let has_offsite = judged.iter().any(|alert| {
+        matches!(
+            alert.kind,
+            backup::alert::BackupAlertKind::OffsiteOff
+                | backup::alert::BackupAlertKind::OffsiteOffLong
+                | backup::alert::BackupAlertKind::OffsiteNoSource
+        )
+    });
+    for (domain, present) in [
+        ("backup", has_backup),
+        ("offsite", has_offsite),
+        ("restore_trial", has_trial),
+    ] {
+        if !present {
+            alerts.extend(
+                server_alert_store::close_domain(
+                    &app.pool,
+                    user,
+                    now,
+                    q.device_id.as_deref(),
+                    domain,
+                )
+                .await
+                .map_err(|e| internal_at("server_alerts.judge", e))?,
+            );
+        }
+    }
+    for alert in judged {
+        alerts.extend(
+            server_alert_store::judge_and_record(
+                &app.pool,
+                user,
+                now,
+                q.device_id.as_deref(),
+                backup::alert::Judged::Ready(Some(alert)),
+            )
+            .await
+            .map_err(|e| internal_at("server_alerts.judge", e))?,
+        );
+    }
+    alerts.extend(
+        originals_check::alerts(&app, user, now, q.device_id.as_deref())
+            .await
+            .map_err(|e| internal_at("server_alerts.originals", e))?,
+    );
+    Ok(Json(ServerAlertsResponse {
+        status: ServerAlertsStatus::Ready,
+        judged_at: now,
+        alerts: Some(
+            alerts
+                .into_iter()
+                .map(|alert| ServerAlertItem {
+                    last_success_at: alert.last_success_at,
+                    alert_id: alert.alert_id,
+                    domain: alert.domain,
+                    kind: alert.kind,
+                    since: alert.since,
+                })
+                .collect(),
+        ),
+    }))
 }
 
 /// 収集が途切れているソースと、端末に返したことの台帳（ST14 / design D5・D6・D7）。
@@ -4826,6 +5437,7 @@ fn api_router(app: App) -> Router {
         .route("/media/missing", post(media_missing::missing_post_route))
         .route("/media/summary", get(media_summary::summary_get))
         .route("/media/storage", get(storage_watch::storage_get))
+        .route("/media/originals-check", get(originals_check::check_get))
         // この経路だけ本文の上限が 1 GiB（ほかの経路の 2 MB は変えない。design D10）
         .route(
             "/media/originals/{sha256}",
@@ -4838,6 +5450,7 @@ fn api_router(app: App) -> Router {
         .route("/coverage/achievement", get(achievement_get))
         .route("/archives/status", get(archives_status_get))
         .route("/outages", get(outages_get))
+        .route("/server-alerts", get(server_alerts_get))
         .route("/sources", get(sources_get))
         .route("/stays", get(stays_get))
         .route("/day", get(day_get))
@@ -4910,6 +5523,23 @@ fn api_router(app: App) -> Router {
         .route("/web-password", post(web_session::web_password_post))
         .route("/update-status", get(update_status::get))
         .route("/backup-status", get(backup::status::get))
+        .route("/backup/settings", get(backup::settings::get))
+        .route("/backup/drives", get(backup::settings::get_drives))
+        .route("/backup/settings/local", put(backup::settings::put_local))
+        .route(
+            "/backup/settings/offsite",
+            put(backup::settings::put_offsite),
+        )
+        .route(
+            "/backup/leftovers/repos/{index}",
+            delete(backup::settings::delete_leftover_repo),
+        )
+        .route("/backup/take-now", post(backup::now::take_now))
+        .route("/backup/offsite/send-now", post(backup::now::send_now))
+        .route(
+            "/backup/offsite/restore-trial",
+            post(offsite::trial::start).delete(offsite::trial::cancel),
+        )
         // 衛星向けの口（ST42）。契約は `satellite_api::SatelliteApiDoc` が持ち、内部の口の契約に載せない
         .route(
             "/satellite/v1/me",
@@ -5247,25 +5877,49 @@ pub(crate) async fn run_inner() -> anyhow::Result<()> {
     let settings = std::env::vars_os()
         .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
         .collect();
-    drop(backup::start(
+    let backup_started = backup::start(
         state.pool.clone(),
         server_channel,
         &settings,
-        maintenance,
+        maintenance.clone(),
         std::sync::Arc::new(chrono::Utc::now),
-    ));
+    );
     // 状態の口は切っていても読める。設定を読めないことは `backup::start` がログに残す
     let backup_config = backup::run::BackupConfig::from_values(server_channel, &settings);
     // 原本とバックアップの置き場のドライブの空きを、起動時と 1 日 1 回測って残す（CH30 D7（仮））
-    let watch = storage_watch::from_settings(server_channel, &settings, media_dir, &backup_config);
+    let watch =
+        storage_watch::from_settings(server_channel, &settings, media_dir.clone(), &backup_config);
     let backup_config = backup_config.ok();
+    // 受け取った原本が残っているかを毎週確かめる（#611）。拠点内のバックアップを切っていても走る
+    let originals_state_file = originals_check::state_file(server_channel, &settings);
+    let originals_check = originals_check::OriginalsCheck::load(originals_state_file.as_deref());
+    drop(originals_check::spawn(originals_check::Checker {
+        pool: state.pool.clone(),
+        media_dir,
+        state: originals_check.clone(),
+        state_file: originals_state_file,
+        schedule: originals_check::schedule_of(backup_config.clone()),
+        maintenance: maintenance.clone(),
+        clock: std::sync::Arc::new(chrono::Utc::now),
+        booted_at: chrono::Utc::now(),
+    }));
     if let Some(watch) = &watch {
         drop(storage_watch::spawn(
             watch.clone(),
             std::sync::Arc::new(chrono::Utc::now),
         ));
     }
-    let state = state.with_backup(backup_config).with_storage_watch(watch);
+    let backup_sender = backup_started.sender_slot();
+    let mut state = state
+        .with_backup_state(backup_started.into_state())
+        .with_backup(backup_config)
+        .with_backup_sender(backup_sender)
+        .with_storage_watch(watch)
+        .with_originals_check(originals_check);
+    state.maintenance = maintenance;
+    if let Some(config) = &state.backup {
+        offsite::trial::spawn_recovery(&state.restore_trial, config, chrono::Utc::now());
+    }
     // 1 時間ごとの受け付けた件数の行（要求が無い時間も書く。CH35 D10（仮））。`run` が終わると止まる
     let _tally_job = ingest_tally::spawn_hourly(state.tally.clone());
     let mut app = router(state);
@@ -5335,11 +5989,13 @@ pub(crate) async fn run_inner() -> anyhow::Result<()> {
         media_missing::missing_post,
         media_summary::summary_get,
         storage_watch::storage_get,
+        originals_check::check_get,
         events,
         coverage_get,
         achievement_get,
         archives_status_get,
         outages_get,
+        server_alerts_get,
         sources_get,
         stays_get,
         day_get,
@@ -5382,7 +6038,16 @@ pub(crate) async fn run_inner() -> anyhow::Result<()> {
         places_get,
         place_candidates_get,
         update_status::get,
-        backup::status::get
+        backup::status::get,
+        backup::settings::get,
+        backup::settings::get_drives,
+        backup::settings::put_local,
+        backup::settings::put_offsite,
+        backup::settings::delete_leftover_repo,
+        backup::now::take_now,
+        backup::now::send_now,
+        offsite::trial::start,
+        offsite::trial::cancel
     ),
     components(schemas(
         IngestResult,
@@ -5411,6 +6076,9 @@ pub(crate) async fn run_inner() -> anyhow::Result<()> {
         storage_watch::TooLargeVideos,
         storage_watch::TooLargeVideo,
         storage_watch::Level,
+        originals_check::OriginalsCheckView,
+        originals_check::MismatchView,
+        originals_check::Problem,
         coverage::SourceCoverage,
         coverage::DayCell,
         coverage::Interval,
@@ -5421,6 +6089,9 @@ pub(crate) async fn run_inner() -> anyhow::Result<()> {
         coverage::Subject,
         coverage::Achievement,
         OutagesResponse,
+        ServerAlertsResponse,
+        ServerAlertItem,
+        ServerAlertsStatus,
         sources::SourcesResponse,
         sources::SourceRow,
         sources::DeviceNotice,
@@ -5541,10 +6212,24 @@ pub(crate) async fn run_inner() -> anyhow::Result<()> {
         places::PlaceStays,
         update_status::UpdateStatus,
         backup::status::BackupStatus,
+        backup::status::LocalBackupStatus,
         backup::status::BackupSuccess,
         backup::status::BackupPlace,
         backup::status::BackupSets,
         backup::status::BackupChosenUnavailable,
+        backup::status::OffsiteStatus,
+        offsite::trial::RestoreTrialStatus,
+        offsite::trial::RestoreTrialRequest,
+        backup::settings::BackupSettings,
+        backup::settings::LocalSettings,
+        backup::settings::OffsiteSettings,
+        backup::settings::LocalSettingsRequest,
+        backup::settings::OffsiteSettingsRequest,
+        offsite::status::OffsiteFailureKind,
+        offsite::status::OffsiteFailure,
+        offsite::status::OffsiteSent,
+        offsite::status::OffsiteSending,
+        offsite::status::OffsitePruneSkipped,
         backup::plan::SetKind,
         backup::plan::RetentionSkip,
         backup::run::FailureReason,

@@ -28,6 +28,8 @@ pub const SETUP_TAG: &str = "setup";
 pub const AUTH_TAG: &str = "auth";
 pub const UNREACHABLE_TAG: &str = "unreachable";
 pub const DESTINATION_TAG: &str = "destination";
+/// サーバのバックアップ異常の通知（CH39 / design D7）。
+pub const BACKUP_TAG: &str = "backup";
 /// 系統の違いの通知（契約の版の通知とは別）。
 pub const CHANNEL_TAG: &str = "channel";
 /// 送らずに PC に残している大きな記録の通知（ほかの札と分ける。CH34 / design D7（仮））。
@@ -249,6 +251,16 @@ impl Toaster for WindowsToaster {
 
     fn dismiss(&self) -> anyhow::Result<()> {
         self.dismiss_tagged(TAG)
+    }
+}
+
+impl crate::server_alert_notice::ServerAlertToaster for WindowsToaster {
+    fn show_backup(&self, xml: &str, sound: bool) -> anyhow::Result<()> {
+        self.show_tagged(xml, sound, BACKUP_TAG)
+    }
+
+    fn dismiss_backup(&self) -> anyhow::Result<()> {
+        self.dismiss_tagged(BACKUP_TAG)
     }
 }
 

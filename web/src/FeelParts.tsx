@@ -179,7 +179,7 @@ export function StayRows({
                     {opened === row.id && (
                       <ul data-testid="feel-stay-history" style={{ margin: "4px 0 0", paddingLeft: 18 }}>
                         {row.records.map((r) => (
-                          <li key={r.id} data-testid="feel-stay-history-row">
+                          <li key={r.id} data-testid="feel-stay-history-row" data-user-content>
                             {historyLine(r)}
                           </li>
                         ))}
