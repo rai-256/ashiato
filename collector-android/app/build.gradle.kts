@@ -489,6 +489,14 @@ configurations.matching { it.name == "detekt" }.configureEach {
 
 dependencies {
     detektPlugins("io.gitlab.arturbosch.detekt:detekt-formatting:1.23.8")
+    // 勧告 GHSA-cggx-vw4r-j93f（1.85 で直った）の下限。Robolectric（単体試験）と Kotlin のプラグインが古い版を連れてくる。
+    // どちらも配る物には入らない。両方が 1.85 以上を連れてくるようになったら消す（../build.gradle.kts にも同じ下限がある）
+    constraints {
+        testImplementation("org.bouncycastle:bcprov-jdk18on:1.87")
+        listOf("bcprov", "bcpkix", "bcutil", "bcpg").forEach {
+            "kotlinBouncyCastleConfiguration"("org.bouncycastle:$it-jdk18on:1.87")
+        }
+    }
     implementation("androidx.core:core-ktx:1.17.0")
     // 健康データの権限の読み口と求める口（ST11 design D3）。読み取り（ReadRecordsRequest）は呼ばない
     implementation("androidx.health.connect:connect-client:1.1.0")

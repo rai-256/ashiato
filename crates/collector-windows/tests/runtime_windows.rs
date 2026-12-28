@@ -1750,6 +1750,10 @@ mod outage_toast {
             self.inner.show_backup(xml, sound)
         }
 
+        fn update_backup(&self, xml: &str) -> anyhow::Result<()> {
+            self.inner.update_backup(xml)
+        }
+
         fn dismiss_backup(&self) -> anyhow::Result<()> {
             self.inner.dismiss_backup()
         }
@@ -1771,6 +1775,7 @@ mod outage_toast {
             kind: "backup_stale".into(),
             since: Utc::now(),
             last_success_at: Some(Utc::now()),
+            trial_standing: None,
         }
     }
 
@@ -1818,6 +1823,33 @@ mod outage_toast {
         assert!(content(backup[0]).contains("バックアップが取れていません"));
 
         clear();
+    }
+
+    // Scenario: 本人が払った試す時期の通知は、文が変わっても戻さない
+    #[test]
+    fn restore_trial_win_toast_is_updated_only_while_it_is_listed() {
+        let _g = super::desktop();
+        let toaster = WindowsToaster::register_as(TEST_AUMID).unwrap();
+        clear();
+        let xml = |standing: &str| {
+            let mut alert = stale_backup();
+            alert.domain = "restore_trial".into();
+            alert.kind = "restore_trial_due".into();
+            alert.last_success_at = None;
+            alert.trial_standing = Some(standing.into());
+            server_alert_xml(&[alert], false)
+        };
+        toaster.show_backup(&xml("never"), true).unwrap();
+        wait_history(|h| h.len() == 1 && content(&h[0]).contains("まだ一度も試していません"));
+        toaster.update_backup(&xml("failed")).unwrap();
+        wait_history(|h| h.len() == 1 && content(&h[0]).contains("まだ戻せていません"));
+
+        clear();
+        wait_history(<[ToastNotification]>::is_empty);
+        toaster.update_backup(&xml("replaced")).unwrap();
+        // timing-ok: 「出ない」ことは待って見るほかに観測できる口がない。
+        std::thread::sleep(Duration::from_secs(2));
+        assert!(history().is_empty(), "払った通知が戻った");
     }
 
     // Scenario: PC のサーバの異常の音なしの差し替えは画面の端に出ない

@@ -1810,6 +1810,8 @@ EOF
   echo 'OK: backup-install の自己試験'
 }
 
+# 読み込まれたとき（restore-install.sh）は、道具だけを渡す
+[[ "${BASH_SOURCE[0]}" == "$0" ]] || return 0
 [[ "${1:-}" == --list && $# == 1 ]] && { list_scenarios; exit 0; }
 [[ "${1:-}" == --self-test && $# == 1 ]] && { self_test; exit 0; }
 [[ "${1:-}" == --leave-offsite-key && $# == 2 ]] && { leave_offsite_key "$2"; exit 0; }

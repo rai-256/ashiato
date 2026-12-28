@@ -99,8 +99,9 @@ jobs:
             echo "satellite=false" >> "$GITHUB_OUTPUT"
           fi
           has '^(collector-android/|tools/android|tools/check-gradle-locks\.sh$)|^\.github/' && echo "android=true" >> "$GITHUB_OUTPUT" || echo "android=false" >> "$GITHUB_OUTPUT"
+          # 手で戻す手順書と台本は、書いてある命令のまま install-windows-restore が打つ
           # 移行と画面もサーバの zip に入る（build.rs が migrations を埋め込み、画面を同梱する）ので、Windows の通しを走らせる（review R46）
-          has '^(crates/|Cargo\.)|^\.github/|^tools/release/|^tools/db-roles\.|^migrations/|^web/|^docs/satellite-api/versions\.json$' && echo "windows=true" >> "$GITHUB_OUTPUT" || echo "windows=false" >> "$GITHUB_OUTPUT"
+          has '^(crates/|Cargo\.)|^\.github/|^tools/release/|^tools/db-roles\.|^migrations/|^web/|^docs/satellite-api/versions\.json$|^docs/backup-restore\.md$|^tools/backup-restore-files\.sh$' && echo "windows=true" >> "$GITHUB_OUTPUT" || echo "windows=false" >> "$GITHUB_OUTPUT"
           # 組み立ての印の作り方（ST49 / design D5・D6）。触ったときだけ本物の組み立てで印を見る（review/code.md R23）
           has '^(crates/build-stamp/|crates/server/build\.rs|crates/collector-windows/build\.rs|collector-android/app/build\.gradle\.kts|web/build-stamp\.ts|web/vite\.config\.ts|tools/release/|tools/check-build-stamp\.sh|Cargo\.)|^\.github/' && echo "stamp=true" >> "$GITHUB_OUTPUT" || echo "stamp=false" >> "$GITHUB_OUTPUT"
           echo "--- 判定 ---"; cat "$GITHUB_OUTPUT"
@@ -230,6 +231,7 @@ jobs:
       - run: ./tools/release/update-apply-install.sh --self-test
       # ST30: Windows のバックアップの実地の確かめ（backup-install.sh）の論理。実地は install-windows
       - run: ./tools/release/backup-install.sh --self-test
+      - run: ./tools/release/restore-install.sh --self-test
       - run: ./tools/release/soak-install.sh --self-test
       - run: ./tools/check-boundaries.sh
       - run: ./tools/check-openapi.sh
@@ -1086,6 +1088,29 @@ jobs:
       - run: test -s C:/ProgramData/ashiato/offsite/key.json
         shell: bash
 
+  # 手で戻す手順（docs/backup-restore.md）を、書いてある命令のまま Windows で最初から最後まで通す（issue #627）。
+  # PC を空へ戻してから始めるので、ほかの試験の段と別の runner で同時に走らせる
+  install-windows-restore:
+    timeout-minutes: 60
+    needs: [changes, package-windows]
+    if: needs.changes.outputs.windows == 'true'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with: { persist-credentials: false }
+      - run: tools/release/windows-unzip.sh
+        shell: bash
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with: { pattern: package-windows-*, path: package }
+      - run: tools/release/update-check-install.sh --block-outbound
+        shell: bash
+      - shell: bash
+        run: |
+          tools/release/restore-install.sh package/package-windows-test-new/ashiato-server-*.zip | tee "$RUNNER_TEMP/restore-install.log"
+          tools/release/restore-install.sh --list | sort -u > "$RUNNER_TEMP/restore-scenarios.expected"
+          tr -d '\r' < "$RUNNER_TEMP/restore-install.log" | sed -n 's/^== Scenario: //p' | sort -u > "$RUNNER_TEMP/restore-scenarios.actual"
+          diff "$RUNNER_TEMP/restore-scenarios.expected" "$RUNNER_TEMP/restore-scenarios.actual"
+
   package-artifacts:
     needs: [changes, package-linux, package-windows]
     if: needs.changes.outputs.code == 'true'
@@ -1206,7 +1231,7 @@ jobs:
   # always() が無いと、前の job が落ちたときにこの job も飛ばされ、GitHub は「飛ばした＝通った」と数える
   required:
     if: always()
-    needs: [changes, vulns, rust, collector-windows, build-stamp, collector-windows-runtime, web, e2e, android, android-instrumented, android-tests-ran, smoke, package-linux, package-windows, owner-migration-windows, install-windows, install-windows-update-apply, package-artifacts, chain]
+    needs: [changes, vulns, rust, collector-windows, build-stamp, collector-windows-runtime, web, e2e, android, android-instrumented, android-tests-ran, smoke, package-linux, package-windows, owner-migration-windows, install-windows, install-windows-update-apply, install-windows-restore, package-artifacts, chain]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

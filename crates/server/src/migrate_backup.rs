@@ -119,27 +119,13 @@ pub fn backup_before_migrate(
     if std::env::var("ASHIATO_SERVER_TEST_MIGRATE_FAIL").as_deref() == Ok("during-backup") {
         std::process::exit(1);
     }
-    let mut cmd = crate::spawn::command(crate::spawn::Executable::PgDump, &cfg.pg_dump)?;
-    cmd.args([
-        "--no-password",
-        "--format=custom",
-        "--host",
-        &t.host,
-        "--port",
-        &t.port.to_string(),
-    ])
-    .args(["--username", &t.user, "--dbname", &t.database, "--file"])
-    .arg(&part)
-    .env_remove("PGPASSWORD");
-    if let Some(p) = &t.password {
-        cmd.env("PGPASSWORD", p);
-    }
-    let out = cmd.output().with_context(|| {
-        format!(
-            "{} を起動できない（PG_DUMP で場所を指すか、使い捨ての DB なら MIGRATE_BACKUP=off）",
-            cfg.pg_dump.display()
-        )
-    })?;
+    let out = match run_dump(cfg, &t, &part) {
+        Ok(out) => out,
+        Err(e) => {
+            let _ = std::fs::remove_file(&part); // 起動できなかった時も、作っておいた空のファイルを残さない
+            return Err(e);
+        }
+    };
     if !out.status.success() || !non_empty(&part) {
         let _ = std::fs::remove_file(&part); // 途中の退避を残さない（退避があると読み違える）
         let why = String::from_utf8_lossy(&out.stderr);
@@ -156,6 +142,35 @@ pub fn backup_before_migrate(
     std::fs::rename(&part, &file)
         .with_context(|| format!("退避の名前を変えられない: {}", file.display()))?;
     Ok(Some(file))
+}
+
+/// 退避の道具を起こして終わるまで待つ。起動できなければ Err。
+fn run_dump(
+    cfg: &BackupConfig,
+    t: &DumpTarget,
+    part: &Path,
+) -> anyhow::Result<std::process::Output> {
+    let mut cmd = crate::spawn::command(crate::spawn::Executable::PgDump, &cfg.pg_dump)?;
+    cmd.args([
+        "--no-password",
+        "--format=custom",
+        "--host",
+        &t.host,
+        "--port",
+        &t.port.to_string(),
+    ])
+    .args(["--username", &t.user, "--dbname", &t.database, "--file"])
+    .arg(part)
+    .env_remove("PGPASSWORD");
+    if let Some(p) = &t.password {
+        cmd.env("PGPASSWORD", p);
+    }
+    cmd.output().with_context(|| {
+        format!(
+            "{} を起動できない（PG_DUMP で場所を指すか、使い捨ての DB なら MIGRATE_BACKUP=off）",
+            cfg.pg_dump.display()
+        )
+    })
 }
 
 /// 置き場を本人だけが入れる形で作る（unix は 0700。既にあれば狭める）。Windows は利用者のプロファイルの ACL に従う。
