@@ -680,6 +680,7 @@ pub async fn gather(
         };
         let mut stripped = strip::strip(&input, std::mem::take(&mut event.payload), &hit);
         if over_stops.contains(&event.id) {
+            event.end_time = None;
             strip::drop_stay_span(&mut stripped);
         }
         if let Some(text) = strip::residual(&input, &stripped.value) {

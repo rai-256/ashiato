@@ -362,9 +362,11 @@ async fn feelings_do_not_tell_when_a_paused_stay_began() {
     // 1 ページに収まらない数を、止めた時間の中と、再開した時刻ちょうどに置く
     sqlx::query(
         "INSERT INTO core.event
-           (id, user_id, logical_source, origin, event_time, tz_offset_min, tz_id, schema_version, content_hash, raw, payload)
-         SELECT gen_random_uuid(), $1, 's01-feeling', 'authored', x.at, 540, 'Asia/Tokyo', 1, gen_random_uuid()::text, '{}',
-                jsonb_build_object('note', x.note, 'target', jsonb_build_object('kind', x.kind, 'start', x.at, 'end', x.at))
+           (id, user_id, logical_source, origin, event_time, tz_offset_min, tz_id, end_time, end_tz_offset_min, end_tz_id,
+            schema_version, content_hash, raw, payload)
+         SELECT gen_random_uuid(), $1, 's01-feeling', 'authored', x.at, 540, 'Asia/Tokyo', x.at, 540, 'Asia/Tokyo', 1, gen_random_uuid()::text, '{}',
+                jsonb_build_object('note', x.note, 'target', CASE x.kind WHEN 'day' THEN jsonb_build_object('kind', x.kind)
+                    ELSE jsonb_build_object('kind', x.kind, 'start', x.at, 'end', x.at) END)
            FROM (SELECT $2 + n * interval '1 second' AS at, 'in' AS note, 'stay' AS kind FROM generate_series(0, 1000) n
                  UNION ALL VALUES ($3, 'out', 'stay'), ($2 + interval '1 hour', 'other', 'day')) x",
     )
@@ -388,9 +390,16 @@ async fn feelings_do_not_tell_when_a_paused_stay_began() {
                 .unwrap()
                 .iter()
                 .map(|r| {
+                    // 終わりの時刻も、止めた時間の中の物は渡さない
+                    let at = t(r["event_time"].as_str().unwrap());
+                    if at == t("2027-06-09T15:00:00Z") {
+                        assert_eq!(r["end_time"], json!(null));
+                    } else {
+                        assert!(r["end_time"].is_string());
+                    }
                     (
                         r["payload"]["note"].as_str().unwrap().to_owned(),
-                        t(r["event_time"].as_str().unwrap()),
+                        at,
                         r["id"].as_str().unwrap().to_owned(),
                     )
                 })

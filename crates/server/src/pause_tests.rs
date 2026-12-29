@@ -2544,34 +2544,44 @@ async fn the_last_day_of_an_archive_skips_hidden_records() {
         requests.push(serde_json::from_value::<IngestRequest>(item.clone()).unwrap());
         outcomes.push(b.archive(source, at, json!({"url": n.to_string()})).await);
     }
-    let ledger: i64 = sqlx::query_scalar(
-        "INSERT INTO core.archive_ledger (user_id, sha256, parser_version, file_name, discovered_at, finished_at, outcome, unreadable_count)
-         VALUES ($1, $2, '1', 'a.zip', now(), now(), 'read', 0) RETURNING id",
-    )
-    .bind(b.user)
-    .bind(media_tests::sha_of(b.user.as_bytes()))
-    .fetch_one(&b.app.pool)
-    .await
-    .unwrap();
+    // 1 冊目は 6/8 まで、後で作られた 2 冊目は残りを運ぶ
+    let made = [noon(), noon() + h(48)];
     let mut conn = b.app.pool.acquire().await.unwrap();
-    crate::archive::worker::record_ledger_sources(&mut conn, ledger, &requests, &outcomes)
+    for (made, part) in made.into_iter().zip([0..1, 1..3]) {
+        let ledger: i64 = sqlx::query_scalar(
+            "INSERT INTO core.archive_ledger (user_id, sha256, parser_version, created_at, outcome)
+             VALUES ($1, $2, '1', $3, 'read') RETURNING id",
+        )
+        .bind(b.user)
+        .bind(media_tests::sha_of(made.to_string().as_bytes()))
+        .bind(made)
+        .fetch_one(&mut *conn)
         .await
         .unwrap();
+        let (requests, outcomes) = (&requests[part.clone()], &outcomes[part]);
+        crate::archive::worker::record_ledger_sources(&mut conn, ledger, requests, outcomes)
+            .await
+            .unwrap();
+    }
     let late = b.at(noon() + h(72));
     let last = || async {
         let status = late.view("/archives/status?x=1").await;
         let sources = status["sources"].as_array().unwrap();
         let row = sources.iter().find(|s| s["logical_source"] == source);
-        row.unwrap()["last_event_on"].clone()
+        let row = row.unwrap();
+        (
+            row["last_event_on"].clone(),
+            row["last_archive_created_at"].clone(),
+        )
     };
-    assert_eq!(last().await, "2027-06-11");
+    assert_eq!(last().await, (json!("2027-06-11"), json!(made[1])));
     let pause = Uuid::new_v4();
     let mut start = late.phone_op(pause, "start", noon());
     start["kinds"] = json!(["pc_browser"]);
     start["end_at"] = json!(noon() + h(30));
     assert_eq!(late.op(false, start).await["accepted"], true);
-    assert_eq!(last().await, "2027-06-08");
+    assert_eq!(last().await, (json!("2027-06-08"), json!(made[0])));
     let resume = late.phone_op(pause, "resume", noon() + h(12));
     assert_eq!(late.op(false, resume).await["accepted"], true);
-    assert_eq!(last().await, "2027-06-11");
+    assert_eq!(last().await, (json!("2027-06-11"), json!(made[1])));
 }

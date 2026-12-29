@@ -4572,12 +4572,13 @@ pub async fn archives_status_for(
     reading: Option<archive::worker::Reading>,
 ) -> Result<ArchivesStatus, sqlx::Error> {
     let rows: Vec<ArchiveStatusRow> = sqlx::query_as(
-        // 最終日の記録を、止めた時間なので後から隠した時は、隠していない中でいちばん新しい記録の時刻にする
+        // 最終日の記録を、止めた時間なので後から隠した時は、隠していない中でいちばん新しい記録の時刻にする。
+        // その記録をどの書庫が運んだかは残していないので、作られた時刻は、隠していない最終日を持つ書庫から先に選ぶ
         "SELECT s.logical_source, MAX(ls.max_event_at) AS max_event_at,
                 -- **最終日を運んだ書庫だけを見る**（D11）。絞らないと、そのソースの
                 -- 記録を 1 件も運んでいない書庫の作られた時刻が、1 件も入っていない
                 -- ソースに付く（最終日は無いのに「いつまでの書庫か」だけ出る）。
-                (array_agg(l.created_at ORDER BY ls.max_event_at DESC, l.created_at DESC)
+                (array_agg(l.created_at ORDER BY ls.max_event_at DESC, ls.hidden, l.created_at DESC)
                    FILTER (WHERE ls.max_event_at IS NOT NULL))[1] AS archive_created_at
            FROM core.source s
            LEFT JOIN core.archive_ledger l ON l.user_id = $1 AND l.outcome = 'read'
@@ -4587,7 +4588,8 @@ pub async fn archives_status_for(
                                    WHERE e.user_id = $1 AND e.logical_source = r.logical_source
                                      AND e.event_time < r.max_event_at AND e.deleted_by IS DISTINCT FROM $2
                                    ORDER BY e.event_time DESC LIMIT 1)
-                            ELSE r.max_event_at END AS max_event_at
+                            ELSE r.max_event_at END AS max_event_at,
+                       last.hidden
                   FROM core.archive_ledger_source r
                  CROSS JOIN LATERAL (
                        SELECT coalesce(bool_and(e.deleted_by IS NOT DISTINCT FROM $2), false) AS hidden
