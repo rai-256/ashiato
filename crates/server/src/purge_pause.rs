@@ -235,10 +235,14 @@ pub(crate) async fn beside(
         }
         let rows = scope.hidden(conn, (s, u)).await?;
         // まだ終わっていないかもしれない停止は、隠れている記録のある所まで（これから届く分を先に消さない）
+        // 今より先の時刻の記録は、消すが、時間を延ばす根拠にしない
         let upto = if scope.any_after(conn, u).await? {
             Some(u - TICK)
         } else {
-            rows.iter().map(|(_, t)| (*t).min(u - TICK)).max()
+            rows.iter()
+                .map(|(_, t)| (*t).min(u - TICK))
+                .filter(|t| *t <= now)
+                .max()
         };
         if let Some(upto) = upto {
             reach &= s - at < gap;
@@ -254,8 +258,8 @@ pub(crate) async fn beside(
                     out.erased.1 = out.erased.1.max(to);
                 }
             }
-            out.take((s, u), upto, rows);
         }
+        out.take((s, u), upto.unwrap_or(s), rows);
         at = u;
     }
 

@@ -807,7 +807,7 @@ pub(crate) async fn rebuild_day_in(
 /// 本人が消した滞在のある利用者に、遅れて届いた位置の印を付ける（ST33 design D6）。
 ///
 /// `rebuild_day` と同じ順（transaction → 錠 → 基準）で、`mark_late_arrivals` を `rebuild_day` と同じ並びで 1 回呼ぶだけ
-/// （判定は書き写さない）。範囲は本人が消した滞在の最小の始まりの日（`Asia/Tokyo`）の始まり〜（最大の終わり＋1 マイクロ秒）。
+/// （判定は書き写さない）。範囲は本人が消した時間帯（続けて消した止めた時間を含む）の最小の始まりの日（`Asia/Tokyo`）の始まり〜（最大の終わり＋1 マイクロ秒）。
 /// 下端を日の始まりにするのは、消した滞在より前に始まって消した時間にかかる書庫の区間を候補に入れるため
 /// （`rebuild_day` が 1 日の範囲を渡すのと同じ）。上端を足すのは `mark_late_arrivals` が終わりを含まないため。
 /// 本人が消した滞在が無ければ何もしない。何度呼んでも印と台帳の行は増えない。
@@ -817,7 +817,7 @@ pub async fn mark_late_for_user(pool: &PgPool, user: uuid::Uuid) -> sqlx::Result
     let c = ensure_criteria(&mut tx, user).await?;
     let span: (Option<DateTime<Utc>>, Option<DateTime<Utc>>) = sqlx::query_as(&format!(
         "SELECT min(s.start_at), max(s.end_at)
-           FROM core.stay_erased s
+           FROM {ERASED_LATE} s
           WHERE s.user_id = $1
             AND {erased}",
         erased = user_erased_stay_sql("s", 2)

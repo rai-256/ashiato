@@ -671,7 +671,7 @@ const ja = {
     purgeLoading: "消える件数を数えています…",
     purgeFailed: "消える件数を数えられませんでした。何も消していません。",
     purgeRefused: "消せませんでした。何も消していません。もう一度お試しください。",
-    purgeChanged: "件数が変わりました。数え直した件数です。",
+    purgeChanged: "件数か止めた時間が変わりました。数え直した確認です。",
     purgeLabel: "本文ごと消す確認",
     purgeRange: (range: string): string => `${range} の本文を消します。戻せません。`,
     /** 隣り合う止めた時間に隠れていて、一緒に消える位置の記録（件数は `purgeCounts` に入っている） */

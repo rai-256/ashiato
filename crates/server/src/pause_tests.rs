@@ -1841,6 +1841,13 @@ async fn purging_either_side_takes_the_paused_middle() {
         let mut rest = rest;
         rest.push(other);
         rest.sort();
+        // 書庫の印付けの前に書き出しても、止めた時間へ届いた書庫の位置は見えない
+        let place = json!({"lat": 35.0, "lon": 139.0});
+        late.archive("c03-legacy-location", minute(24), place).await;
+        crate::stay_store::mark_late_for_user(&b.app.pool, b.user)
+            .await
+            .unwrap();
+        assert_eq!(b.live("c03-legacy-location").await.len(), 0);
         // その日を作り直しても変わらない（止めた時間の終わりちょうどの位置も、もう片方の滞在の分）
         crate::stay_store::rebuild_day(&b.app.pool, b.user, crate::stay_store::jst_date(noon()))
             .await
@@ -2215,8 +2222,9 @@ async fn purging_beside_an_open_pause_leaves_later_records() {
     let b = Bench::new().await;
     b.dwell(noon(), 1, 40, 35.0).await;
     let late = b.at(minute(40));
-    // 時計の進んだ端末の 1 件は、停止がもう過ぎたことの印にならない
+    // 時計の進んだ端末の記録は、停止がもう過ぎたことの印にも、時間を延ばす根拠にもならない
     late.location(noon() + h(30)).await;
+    late.location(noon() + h(5)).await;
     let pause = late.late_stop("location", minute(20), noon() + h(9)).await;
     b.erase_all().await;
     late.purge(b.erased_stays().await[0]).await;
@@ -2225,6 +2233,20 @@ async fn purging_beside_an_open_pause_leaves_later_records() {
     later.late_resume(pause, minute(45)).await;
     assert!(is_stored(&later.location(minute(50)).await));
     assert_eq!(b.live("c01-location").await, [minute(50), noon() + h(30)]);
+}
+
+/// 止めた時間に、今より先の時刻の記録だけが隠れている時も、その記録は消す。
+#[tokio::test]
+async fn purging_takes_a_future_record_hidden_alone() {
+    let b = Bench::new().await;
+    b.dwell(noon(), 1, 20, 35.0).await;
+    let late = b.at(minute(25));
+    late.location(noon() + h(5)).await;
+    late.late_stop("location", minute(20), noon() + h(9)).await;
+    b.erase_all().await;
+    let preview = late.purge(b.erased_stays().await[0]).await;
+    assert_eq!(preview["pauses"][0]["records"], 1);
+    assert_eq!(b.bodies("c01-location").await.len(), 0);
 }
 
 /// 多くの記録を隠す・戻すのも、過ぎた停止が多い時の取り込みも、数に比例を超えて遅くならない。
