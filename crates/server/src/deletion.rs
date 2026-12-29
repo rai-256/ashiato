@@ -5,6 +5,7 @@ use chrono::{DateTime, NaiveDate, Utc};
 use sqlx::{PgPool, Postgres, Transaction};
 use std::collections::HashSet;
 
+use crate::purge_pause::{self, PurgePause};
 use crate::{archive, stay, stay_store};
 
 /// 消す操作が成立しなかった理由。404 に畳む 2 種類は、ログの要否だけが違う。
@@ -621,6 +622,10 @@ pub struct PurgeScope {
     pub counts: PurgeCounts,
     /// 指定した滞在の時間と重なる、一覧に出ている滞在の数（design D7。`counts` の外。端が触れるだけは数えない）
     pub visible_overlaps: u32,
+    /// 隣り合う止めた時間と、そこで一緒に本文が消える記録の数（`counts` に入っている。issue #612）
+    pub pauses: Vec<PurgePause>,
+    /// 本文を消した時間帯として残す時間。滞在の時間と、続けて消す隣の止めた時間
+    erased: (DateTime<Utc>, DateTime<Utc>),
     members: Vec<Member>,
     versions: Vec<VersionRow>,
 }
@@ -648,6 +653,7 @@ struct ScopeEventRow {
 ///
 /// 1. 指定した滞在（本人が「消した」にしたもの） 2. それを原因として消えた記録（削除の台帳の原因で引く）
 /// 3. 時間が重なる滞在のうち作り直しの印のもの（端が触れるだけは入れない。本人が別に消したものと印の無いものは入れない）
+///    （止めた時間の分も含む）
 /// 4. 1〜3 の前の版すべて。どの組にも入らない論理ソースが混ざっていたら `UnknownSource`。
 pub async fn purge_scope(
     tx: &mut Transaction<'_, Postgres>,
@@ -689,6 +695,8 @@ pub async fn purge_scope(
         already_purged: stay.raw.is_empty(),
         counts: PurgeCounts::default(),
         visible_overlaps: 0,
+        pauses: Vec::new(),
+        erased: (start, end),
         members: Vec::new(),
         versions: Vec::new(),
     };
@@ -719,20 +727,25 @@ pub async fn purge_scope(
         return Err(PurgeError::NotErased);
     }
 
+    // 隣り合う止めた時間に隠れていた位置も、この滞在の分として消す
+    let beside = purge_pause::beside(&mut *tx, scope.user_id, stay_id, (start, end)).await?;
+    scope.erased = beside.erased;
+    scope.pauses = beside.pauses;
+
     scope.members.push(Member {
         id: stay_id,
         logical_source: stay::SOURCE.to_owned(),
         group: Group::Stay,
-        span: Some((start, end)),
+        span: Some(scope.erased),
         swallowed: false,
     });
 
-    // 2: この滞在を原因として消えた記録（原因ごとの最新の行が erase で、いまも同じ印で消えているもの）
+    // 2: この滞在を原因として消えた記録（原因ごとの最新の行が erase で、いまも同じ印で消えているもの）と、止めた時間の分
     let caused: Vec<ScopeEventRow> = sqlx::query_as(
         "SELECT e.id, e.logical_source, e.event_time, e.payload
            FROM core.event e
           WHERE e.user_id = $1 AND e.id <> $2 AND e.raw <> '' AND e.deleted_at IS NOT NULL
-            AND EXISTS (
+            AND (e.id = ANY($3) OR EXISTS (
               SELECT 1 FROM core.deletion_ledger d
                WHERE d.event_id = e.id AND d.cause_event_id = $2 AND d.action = 'erase'
                  AND e.deleted_by IS NOT DISTINCT FROM d.mark
@@ -740,11 +753,12 @@ pub async fn purge_scope(
                    SELECT max(last.seq) FROM core.deletion_ledger last
                     WHERE last.event_id = e.id AND last.cause_event_id = d.cause_event_id
                  )
-            )
+            ))
           ORDER BY e.id",
     )
     .bind(scope.user_id)
     .bind(stay_id)
+    .bind(beside.ids.into_iter().collect::<Vec<_>>())
     .fetch_all(&mut **tx)
     .await?;
 
@@ -792,15 +806,16 @@ pub async fn purge_scope(
            JOIN core.event e ON e.id = v.id
           WHERE v.user_id = $1 AND v.id <> $2 AND NOT v.purged
             AND v.deleted_by IN ($3, $4)
-            AND v.start_at < $6 AND $5 < v.end_at
+            AND EXISTS (SELECT 1 FROM unnest($5::timestamptz[], $6::timestamptz[]) AS t(s, u)
+                         WHERE v.start_at < t.u AND t.s < v.end_at)
           ORDER BY e.id",
     )
     .bind(scope.user_id)
     .bind(stay_id)
     .bind(stay_store::ABSORBED)
     .bind(stay_store::ERASED_RANGE)
-    .bind(start)
-    .bind(end)
+    .bind(beside.spans.iter().map(|(s, _)| *s).collect::<Vec<_>>())
+    .bind(beside.spans.iter().map(|(_, u)| *u).collect::<Vec<_>>())
     .fetch_all(&mut **tx)
     .await?;
     for row in swallowed {
@@ -1007,8 +1022,8 @@ async fn purge_using_span_scope(
     .bind(operation_id)
     .bind(user_id)
     .bind(stay_id)
-    .bind(scope.start)
-    .bind(scope.end)
+    .bind(scope.erased.0)
+    .bind(scope.erased.1)
     .bind(scope.counts.stays as i32)
     .bind(scope.counts.locations as i32)
     .bind(scope.counts.archive_locations as i32)

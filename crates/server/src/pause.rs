@@ -573,7 +573,7 @@ const OPEN_CAUSE: &str =
 ///
 /// **`NOT EXISTS` で書かない。** 結合に組み替えられ、台帳をまとめて書いた直後（統計がまだ無い）は件数の 2 乗の総当たりになる
 /// （3 万件で 60 秒を超えた）。`DISTINCT ON` を持つ問い合わせの値は組み替えられず、1 件ごとに索引で引く。
-fn no_open_cause(event: &str, only: &str) -> String {
+pub(crate) fn no_open_cause(event: &str, only: &str) -> String {
     format!(
         "(SELECT count(*) FROM (
              SELECT DISTINCT ON (d.cause_event_id) d.action FROM core.deletion_ledger d
@@ -582,7 +582,7 @@ fn no_open_cause(event: &str, only: &str) -> String {
     )
 }
 /// 停止を原因とする行か（`$1` は利用者）。
-const BY_PAUSE: &str =
+pub(crate) const BY_PAUSE: &str =
     "d.cause_event_id IN (SELECT pause_id FROM core.pause_op WHERE user_id = $1 AND action = 'start')";
 
 /// 停止の指定が後から届いた分: もう入っていた記録を隠し、止めないことになった記録を戻す。

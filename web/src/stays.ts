@@ -193,6 +193,8 @@ export interface PurgePreview {
   purged: boolean;
   /** 時間が重なる一覧に出ている滞在の数（消えない。確認の一文に使う） */
   visible_overlaps?: number;
+  /** 隣り合う止めた時間と、そこで一緒に消える記録の数（`counts` に入っている） */
+  pauses: { start: string; end: string; records: number }[];
 }
 
 const COUNT_KEYS = ["stays", "locations", "archive_locations", "archive_items", "versions"] as const;
@@ -218,6 +220,12 @@ export function isPurgePreview(v: unknown): v is PurgePreview {
     Array.isArray(o.remains) &&
     o.remains.every((r) => typeof r === "string") &&
     typeof o.purged === "boolean" &&
-    (o.visible_overlaps === undefined || typeof o.visible_overlaps === "number")
+    (o.visible_overlaps === undefined || typeof o.visible_overlaps === "number") &&
+    Array.isArray(o.pauses) &&
+    o.pauses.every((p: unknown) => {
+      if (typeof p !== "object" || p === null) return false;
+      const x = p as Record<string, unknown>;
+      return typeof x.start === "string" && typeof x.end === "string" && typeof x.records === "number";
+    })
   );
 }

@@ -268,6 +268,7 @@ mod purge_late_tests;
 /// 1 日の並びの入れ子の項目と、後から本文を消した件数の足し込みを本物の DB で見る（CH08 Task 5 / design D6）。
 #[cfg(test)]
 mod purge_nested_day_tests;
+mod purge_pause;
 /// 起動時の手当て（本文ごと消した後に作り直しで隠れた重なる滞在の本文を消す）を本物の DB で見る（CH08 Task 2 / design D5）。
 #[cfg(test)]
 mod purge_remedy_tests;
@@ -3393,6 +3394,8 @@ pub struct PurgePreview {
     /// 指定した滞在の時間と重なる、一覧に出ている滞在の数。`counts` の外（本文は消えない。消す口は比べない。design D7）
     visible_overlaps: u32,
     range: PurgeRange,
+    /// 隣り合う止めた時間と、そこに隠れていて一緒に本文が消える記録の数（`counts` に入っている）。無ければ空
+    pauses: Vec<purge_pause::PurgePause>,
     /// 範囲の記録が入っている可能性のある、残している書庫の写しの数（design D10）
     copies: u32,
     /// 本文ごと消しても消えずに残るもの（いつも 4 つすべて）
@@ -3486,6 +3489,7 @@ pub async fn stays_purge_preview_get(
             start: scope.start,
             end: scope.end,
         },
+        pauses: scope.pauses,
         copies,
         remains: PURGE_REMAINS.to_vec(),
         purged: scope.already_purged,
@@ -6255,6 +6259,7 @@ pub(crate) async fn run_inner() -> anyhow::Result<()> {
         RestoreResponse,
         RestoredCounts,
         deletion::PurgeCounts,
+        purge_pause::PurgePause,
         PurgePreview,
         PurgeRemain,
         PurgeRange,

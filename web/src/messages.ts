@@ -674,6 +674,8 @@ const ja = {
     purgeChanged: "件数が変わりました。数え直した件数です。",
     purgeLabel: "本文ごと消す確認",
     purgeRange: (range: string): string => `${range} の本文を消します。戻せません。`,
+    /** 隣り合う止めた時間に隠れていて、一緒に消える位置の記録（件数は `purgeCounts` に入っている） */
+    purgePause: (range: string, n: number): string => `止めた時間 ${range} に隠れていた位置の記録 ${n} 件も一緒に消えます。戻せません。`,
     purgeCounts: (c: { stays: number; locations: number; archive_locations: number; archive_items: number; versions: number }): string =>
       `消えるもの: 滞在 ${c.stays} 件・位置 ${c.locations} 件・書庫の位置 ${c.archive_locations} 件・書庫の項目 ${c.archive_items} 件（前の版 ${c.versions} 件）。`,
     /** 消えずに残るもの（確認の `remains` の名前を引く。D16） */

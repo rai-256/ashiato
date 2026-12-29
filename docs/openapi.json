@@ -7755,6 +7755,33 @@
           }
         }
       },
+      "PurgePause": {
+        "type": "object",
+        "description": "一緒に消す止めた時間 1 つ。",
+        "required": [
+          "start",
+          "end",
+          "records"
+        ],
+        "properties": {
+          "end": {
+            "type": "string",
+            "format": "date-time",
+            "description": "止めた時間の終わり"
+          },
+          "records": {
+            "type": "integer",
+            "format": "int32",
+            "description": "この時間に隠れていて、一緒に本文が消える記録の数（`counts` に入っている）",
+            "minimum": 0
+          },
+          "start": {
+            "type": "string",
+            "format": "date-time",
+            "description": "止めた時間の始まり"
+          }
+        }
+      },
       "PurgePreview": {
         "type": "object",
         "description": "`GET /stays/purge/preview` の応答（design D1）。記録の値は含めない。",
@@ -7762,6 +7789,7 @@
           "counts",
           "visible_overlaps",
           "range",
+          "pauses",
           "copies",
           "remains",
           "purged"
@@ -7775,6 +7803,13 @@
           },
           "counts": {
             "$ref": "#/components/schemas/PurgeCounts"
+          },
+          "pauses": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PurgePause"
+            },
+            "description": "隣り合う止めた時間と、そこに隠れていて一緒に本文が消える記録の数（`counts` に入っている）。無ければ空"
           },
           "purged": {
             "type": "boolean",
