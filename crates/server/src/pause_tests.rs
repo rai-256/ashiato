@@ -1202,38 +1202,45 @@ async fn stays_follow_the_edges_of_a_pause() {
     assert_eq!(tail().await, (json!("no-record"), min(24)));
 }
 
-/// 停止より先に消してあった滞在を戻しても、止めた時間をまたいだ形では見えない。戻した日を作り直せない時は隠れる。
+/// 停止より先に消してあった滞在を戻しても、止めた時間をまたいだ形では見えない。その日を作り直せない時は、何も戻さずに断る。
 #[tokio::test]
 async fn a_restored_stay_does_not_span_the_pause() {
     let min = |n: i64| noon() + Duration::minutes(n);
-    for (fails, want) in [
-        (false, vec![(min(0), min(19)), (min(25), min(59))]),
-        (true, vec![]),
-    ] {
-        let good = Bench::new().await;
-        // 戻した事を確定した後の作り直しは、いつも失敗する
-        let b = Bench {
-            app: App {
-                stays: crate::StayRebuilder::from_fn(|_, _, _| {
-                    Box::pin(async { anyhow::bail!("確定の後の作り直しは走らない") })
-                }),
-                ..good.app.clone()
-            },
-            cookie: good.cookie.clone(),
-            ..good
-        };
-        good.hour_at_one_place().await;
-        b.erase_all().await;
-        let pause = Uuid::new_v4();
-        b.late(pause, "start").await;
-        b.late(pause, "resume").await;
-        assert!(b.stays().await.is_empty());
-        crate::stay_store::FAIL_REBUILD_IN.with(|f| f.set(fails));
-        b.restore_all().await;
-        crate::stay_store::FAIL_REBUILD_IN.with(|f| f.set(false));
-        assert_eq!(b.stays().await, want);
-        assert_eq!(b.live("c01-location").await.len(), 55);
-    }
+    let good = Bench::new().await;
+    // 戻した事を確定した後の作り直しは、いつも失敗する
+    let b = Bench {
+        app: App {
+            stays: crate::StayRebuilder::from_fn(|_, _, _| {
+                Box::pin(async { anyhow::bail!("確定の後の作り直しは走らない") })
+            }),
+            ..good.app.clone()
+        },
+        cookie: good.cookie.clone(),
+        ..good
+    };
+    good.hour_at_one_place().await;
+    b.erase_all().await;
+    let pause = Uuid::new_v4();
+    b.late(pause, "start").await;
+    b.late(pause, "resume").await;
+    let stay: Uuid = sqlx::query_scalar(
+        "SELECT id FROM core.event WHERE user_id = $1 AND logical_source = 's01-stay' AND deleted_by = 'user'",
+    )
+    .bind(b.user)
+    .fetch_one(&b.app.pool)
+    .await
+    .unwrap();
+    crate::stay_store::FAIL_REBUILD_IN.with(|f| f.set(true));
+    let body = json!({"stay_ids": [stay], "user_id": b.user});
+    let (code, _) = b.send(true, Method::POST, "/stays/restore", body).await;
+    crate::stay_store::FAIL_REBUILD_IN.with(|f| f.set(false));
+    assert_eq!(code, StatusCode::SERVICE_UNAVAILABLE);
+    assert!(b.stays().await.is_empty());
+    assert_eq!(b.live("c01-location").await.len(), 0);
+
+    b.restore(stay).await;
+    assert_eq!(b.stays().await, [(min(0), min(19)), (min(25), min(59))]);
+    assert_eq!(b.live("c01-location").await.len(), 55);
 }
 
 /// ほかの種類だけを止めた時は、滞在は分かれない。

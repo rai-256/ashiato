@@ -99,7 +99,7 @@ impl EraseOutcome {
 pub struct RestoreOutcome {
     pub stays: u64,
     pub locations: u64,
-    /// commit の後に呼び出し側が作り直す日。本文ごと消した時間帯と重なる戻しは commit の前に作り直し済みで、空になる。
+    /// commit の後に呼び出し側が作り直す日。本文ごと消した時間帯か、位置を止めた時間と重なる戻しは commit の前に作り直し済みで、空になる。
     pub rebuild_days: Vec<(uuid::Uuid, NaiveDate)>,
 }
 
@@ -293,7 +293,10 @@ pub async fn restore(
     .fetch_all(&mut *tx)
     .await?;
 
-    if !overlapping.is_empty() {
+    // 位置を止めた時間にかかる滞在も、確定の前に作り直す。確定の後に回すと、作り直せなかった時に、
+    // 止めた時間をまたいだ滞在が見えたまま残る（作り直せなければ、何も戻さずに断る）
+    let over_stops = stay_store::over_stops(&mut tx, &users, &starts, &ends).await?;
+    if !overlapping.is_empty() || over_stops {
         // 戻した結果が一覧に残るかを、同じまとまりの中で作り直して確かめる（CH08 design D4）。
         for (user, day) in &rebuild_days {
             stay_store::rebuild_day_in(&mut tx, *user, *day)
@@ -308,15 +311,6 @@ pub async fn restore(
         .await?;
         if usize::try_from(kept).ok() != Some(overlapping.len()) {
             return Err(RestoreError::NotRestorable);
-        }
-        rebuild_days.clear();
-    } else if stay_store::over_stops(&mut tx, &users, &starts, &ends).await? {
-        // 位置を止めた時間にかかる滞在は、確定の前に作り直す。確定の後に回すと、作り直せなかった時に、
-        // 止めた時間をまたいだ滞在が見えたまま残る
-        for (user, day) in &rebuild_days {
-            stay_store::rebuild_paused_day(&mut tx, *user, *day)
-                .await
-                .map_err(RestoreError::RebuildFailed)?;
         }
         rebuild_days.clear();
     }
