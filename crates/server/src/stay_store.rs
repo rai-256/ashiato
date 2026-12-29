@@ -888,6 +888,26 @@ where
     .await
 }
 
+/// 渡した滞在（利用者・始まり・終わり）のどれかが、位置を止めた時間にかかるか。
+pub(crate) async fn over_stops(
+    conn: &mut sqlx::PgConnection,
+    users: &[uuid::Uuid],
+    starts: &[DateTime<Utc>],
+    ends: &[DateTime<Utc>],
+) -> sqlx::Result<bool> {
+    for ((user, start), end) in users.iter().zip(starts).zip(ends) {
+        let sources = location_sources(&mut *conn, *user).await?;
+        let until = *end + Duration::microseconds(1);
+        if !load_stops(&mut *conn, *user, &sources, *start, until)
+            .await?
+            .is_empty()
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// 滞在の元になる位置の論理ソースと、書庫の位置の論理ソース。
 pub(crate) async fn location_sources(
     conn: &mut sqlx::PgConnection,
@@ -914,7 +934,7 @@ pub(crate) async fn rebuild_sources(
     Ok(sources)
 }
 
-/// 停止の操作で位置を隠した・戻した日を、**操作と同じまとまりの中で**作り直す。作り直せたら真。
+/// 停止の操作で滞在が変わりうる日（と、止めた時間にかかる滞在を本人が戻した日）を、**操作と同じまとまりの中で**作り直す。作り直せたら真。
 ///
 /// 作り直せなくても操作は止めない（止める方を優先する）。その日の滞在のうち、位置を止めた時間に重なる物を、吸収と同じ印で隠す
 /// （行も番号も残るので、次にその日を作り直せた時に、同じ番号で戻る）。`Err` は DB の失敗で、操作ごと巻き戻る。
@@ -936,7 +956,7 @@ pub(crate) async fn rebuild_paused_day(
                 op = "pause",
                 %day,
                 failure = %failure_kind(&e),
-                "停止の操作で滞在を作り直せず、止めた時間に重なる滞在を隠した（その日の位置が次に届くか、手の作り直しで戻る）"
+                "滞在を作り直せず、止めた時間に重なる滞在を隠した（その日の位置が次に届くか、手の作り直しで戻る）"
             );
         }
     }
@@ -1690,7 +1710,7 @@ pub enum EntryKind {
     Stay,
     /// 滞在と滞在の間（位置の記録はある）
     Move,
-    /// 位置の記録が無い時間（隣り合う記録の間隔が「記録が無い」とみなす間隔以上）
+    /// 位置の記録が無い時間（隣り合う記録の間隔が「記録が無い」とみなす間隔以上か、間に位置を止めた時間がある）
     NoRecord,
     /// 本人が消した滞在を含む時間
     Erased,

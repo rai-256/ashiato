@@ -310,6 +310,15 @@ pub async fn restore(
             return Err(RestoreError::NotRestorable);
         }
         rebuild_days.clear();
+    } else if stay_store::over_stops(&mut tx, &users, &starts, &ends).await? {
+        // 位置を止めた時間にかかる滞在は、確定の前に作り直す。確定の後に回すと、作り直せなかった時に、
+        // 止めた時間をまたいだ滞在が見えたまま残る
+        for (user, day) in &rebuild_days {
+            stay_store::rebuild_paused_day(&mut tx, *user, *day)
+                .await
+                .map_err(RestoreError::RebuildFailed)?;
+        }
+        rebuild_days.clear();
     }
     tx.commit().await?;
 

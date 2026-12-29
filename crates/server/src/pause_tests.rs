@@ -1136,10 +1136,121 @@ async fn stays_never_span_a_pause() {
     }
 }
 
+/// 延ばした分・日付の境目・端末の進んだ時計・いま止めている間でも、滞在は止めた時間をまたがない。
+#[tokio::test]
+async fn stays_follow_the_edges_of_a_pause() {
+    let min = |n: i64| noon() + Duration::minutes(n);
+    // 延ばす。延ばした分で隠れる位置は無い
+    let b = Bench::new().await;
+    for n in (0..20).chain(28..60) {
+        assert!(is_stored(&b.location(min(n)).await));
+    }
+    assert_eq!(b.stays().await, [(min(0), min(59))]);
+    let late = b.at(noon() + h(10));
+    let pause = Uuid::new_v4();
+    let mut start = late.phone_op(pause, "start", min(20));
+    start["kinds"] = json!(["location"]);
+    start["end_at"] = json!(min(24));
+    let mut extend = late.phone_op(pause, "extend", min(22));
+    extend["end_at"] = json!(min(28));
+    for op in [start, extend] {
+        assert_eq!(late.op(false, op).await["accepted"], true);
+        assert_eq!(b.stays().await, [(min(0), min(19)), (min(28), min(59))]);
+    }
+
+    // 日本時間の 0 時ちょうどから 5 分
+    let b = Bench::new().await;
+    let night = |n: i64| noon() + h(12) + Duration::minutes(n);
+    for n in -30..30 {
+        assert!(is_stored(&b.location(night(n)).await));
+    }
+    let late = b.at(noon() + h(24));
+    let mut start = late.phone_op(Uuid::new_v4(), "start", night(0));
+    start["kinds"] = json!(["location"]);
+    start["end_at"] = json!(night(5));
+    assert_eq!(late.op(false, start).await["accepted"], true);
+    assert_eq!(
+        b.stays().await,
+        [(night(-30), night(-1)), (night(5), night(29))]
+    );
+
+    // 端末の時計がサーバより 30 分進んでいて、止めた時間も位置も「先の時刻」にある
+    let b = Bench::new().await;
+    b.hour_at_one_place().await;
+    let mut start = b.phone_op(Uuid::new_v4(), "start", min(20) + Duration::seconds(10));
+    start["sent_at"] = json!(min(30));
+    start["kinds"] = json!(["location"]);
+    start["end_at"] = json!(min(20) + Duration::seconds(40));
+    assert_eq!(b.op(false, start).await["accepted"], true);
+    assert_eq!(b.stays().await, [(min(0), min(20)), (min(21), min(59))]);
+
+    // いま止めている間の、今日の並びの終わり
+    let b = Bench::new().await;
+    for n in 0..20 {
+        assert!(is_stored(&b.location(min(n)).await));
+    }
+    let tail = || async {
+        let day = crate::stay_store::jst_date(noon());
+        let view = crate::stay_store::day_view(&b.app.pool, b.user, day, min(24))
+            .await
+            .unwrap();
+        let last = view.entries.last().unwrap().clone();
+        (json!(last.kind), last.end)
+    };
+    assert_eq!(tail().await, (json!("stay"), min(19)));
+    b.stop(&["location"], Some(min(20)), min(50)).await;
+    assert_eq!(tail().await, (json!("no-record"), min(24)));
+}
+
+/// 停止より先に消してあった滞在を戻しても、止めた時間をまたいだ形では見えない。戻した日を作り直せない時は隠れる。
+#[tokio::test]
+async fn a_restored_stay_does_not_span_the_pause() {
+    let min = |n: i64| noon() + Duration::minutes(n);
+    for (fails, want) in [
+        (false, vec![(min(0), min(19)), (min(25), min(59))]),
+        (true, vec![]),
+    ] {
+        let good = Bench::new().await;
+        // 戻した事を確定した後の作り直しは、いつも失敗する
+        let b = Bench {
+            app: App {
+                stays: crate::StayRebuilder::from_fn(|_, _, _| {
+                    Box::pin(async { anyhow::bail!("確定の後の作り直しは走らない") })
+                }),
+                ..good.app.clone()
+            },
+            cookie: good.cookie.clone(),
+            ..good
+        };
+        good.hour_at_one_place().await;
+        b.erase_all().await;
+        let pause = Uuid::new_v4();
+        b.late(pause, "start").await;
+        b.late(pause, "resume").await;
+        assert!(b.stays().await.is_empty());
+        crate::stay_store::FAIL_REBUILD_IN.with(|f| f.set(fails));
+        b.restore_all().await;
+        crate::stay_store::FAIL_REBUILD_IN.with(|f| f.set(false));
+        assert_eq!(b.stays().await, want);
+        assert_eq!(b.live("c01-location").await.len(), 55);
+    }
+}
+
 /// ほかの種類だけを止めた時は、滞在は分かれない。
 #[tokio::test]
 async fn pausing_other_kinds_does_not_split_stays() {
     let b = Bench::new().await;
+    // 本人が選んで止めたのではない、端末が言う停止も、滞在を分けない（今までどおり、位置の間隔で見る）
+    sqlx::query(
+        "INSERT INTO core.coverage_span (id, user_id, logical_source, kind, started_at, ended_at)
+         VALUES (gen_random_uuid(), $1, 'c01-location', 'stopped', $2, $3)",
+    )
+    .bind(b.user)
+    .bind(noon() + Duration::minutes(40))
+    .bind(noon() + Duration::minutes(45))
+    .execute(&b.app.pool)
+    .await
+    .unwrap();
     b.stop(
         &["media", "app_usage", "pc_window", "pc_browser"],
         Some(noon() + Duration::minutes(20)),

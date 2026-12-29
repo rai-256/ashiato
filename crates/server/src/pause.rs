@@ -1018,7 +1018,8 @@ async fn op_one(
             .chain(&gone)
             .filter(|(source, _, _)| places.contains(source))
             .flat_map(|(_, s, e)| [*s, *e])
-            .filter(|edge| *edge <= now)
+            // 端末の時計が進んでいる分までは、先の時刻も見る（ずれの分だけ先の位置が、もう届いている）
+            .filter(|edge| *edge <= now + DEVICE_CLOCK_TOLERANCE)
             .map(stay_store::jst_date),
     );
     // 隠した・戻した位置の日の滞在も、**同じまとまりの中で**作り直す。確定の後に回すと、直後に止まった時に、記録と滞在が
