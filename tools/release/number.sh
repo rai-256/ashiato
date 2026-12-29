@@ -400,6 +400,7 @@ EOF
 
   echo "== Scenario: 番号の印を作る手順は、印を作る要求だけを出す"
   out=$(run_tag build "$number" "$c_b" 2>&1) || { echo "$out"; return 1; }
+  ! grep -qF "$(sed -n 2p "$deploy")" <<<"$out" || { echo "鍵の中身が出力に出た"; return 1; }
   [[ "$(git -C "$bare" rev-parse "refs/tags/build-$number")" == "$c_b" ]] || { echo "印が C を指さない"; return 1; }
   [[ "$(cat "$pushes")" == "refs/tags/build-$number" ]] || { echo "印の要求だけでない"; cat "$pushes"; return 1; }
   : >"$pushes"; : >"$ssh_log"
@@ -519,6 +520,12 @@ EOF
   jq '.isDraft = true' "$state/release.json" >"$state/r.new"; mv "$state/r.new" "$state/release.json"
   [[ "$(run_gh "$ns" complete "$number" "$c_b")" == complete=yes ]] || { echo "下書きに戻すと揃っていると読まない"; return 1; }
   no_writes || return 1
+
+  echo "== 手元に同じ名前の印が別の commit を指して残っていても、配布元には渡した commit で作る"
+  git -C "$d" tag build-0.2.9 "$c_a"
+  run_tag build 0.2.9 "$c_b" >/dev/null 2>&1 || return 1
+  [[ "$(git -C "$bare" rev-parse refs/tags/build-0.2.9)" == "$c_b" ]] || { echo "手元の印の commit で作った"; return 1; }
+  git -C "$d" tag -d build-0.2.9 >/dev/null; git -C "$bare" tag -d build-0.2.9 >/dev/null
 
   echo "== Scenario: 番号を付けても main の commit は増えない"
   # 製品に触れる merge を足した木で、判定（version.sh number）→ 印 → 置くを走らせ、main は前と同じ

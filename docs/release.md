@@ -99,22 +99,22 @@ tools/release/check-guards.sh agent-credential --repo rai-256/ashiato
 
 ### 3.2 ルールセットと Environment `release`
 
-- 印を作る鍵（書き込み用のデプロイ鍵）: 印 `v*` と `build-*` を作れるのは、この 1 本だけにする。秘密鍵は、枝 `main` からしか使えない Environment `number` の Secret `ASHIATO_TAG_KEY` だけに置く（リポジトリ全体の Secret と別の Environment には置かない）。鍵が渡るのは、印を 1 つ作るだけの job（`number.yml` の `tag`・`label.yml` の `record`）だけ。**Environment を先に作る**（枝を絞った後に鍵を置くため）。承認者は付けない（付けると、番号が付くたびに承認が要る）。鍵が無い間は、番号付けが `tag` の job で止まり、番号は付かない
+- 印を作る鍵（書き込み用のデプロイ鍵）: 印 `v*` と `build-*` を作れるのは、この 1 本だけにする。秘密鍵は、枝 `main` からしか使えない Environment `number` の Secret `ASHIATO_TAG_KEY` だけに置く（リポジトリ全体の Secret と別の Environment には置かない）。鍵が渡るのは、印を 1 つ作るだけの job（`number.yml` の `tag`・`label.yml` の `record`）だけ。**Environment を先に作る**（枝を絞った後に鍵を置くため）。承認者は付けない（付けると、番号が付くたびに承認が要る）。鍵が無い間は、番号付けが `tag` の job で止まり、番号は付かない。鍵を置いた後、止まった run を「Re-run all jobs」で走らせ直せば付く（後の commit に先に番号が付いていれば、中身はその番号に入っているので、番号を付けずに終わる）
 
   ```bash
   # 1. Environment number を作り、枝 main だけに絞る
   gh api -X PUT repos/rai-256/ashiato/environments/number --input - <<<'{"deployment_branch_policy":{"protected_branches":false,"custom_branch_policies":true}}'
   gh api -X POST repos/rai-256/ashiato/environments/number/deployment-branch-policies -f name=main -f type=branch
-  # 2. 鍵の対を作り、公開鍵を書き込みできるデプロイ鍵に、秘密鍵を Environment number に置いて、手元の写しを消す
+  # 2. 鍵の対を作り、秘密鍵を Environment number に置き、公開鍵を画面に出して、手元の写しを消す
   key_dir=$(mktemp -d)
   ssh-keygen -q -t ed25519 -N '' -C ashiato-tags -f "$key_dir/key"
-  gh repo deploy-key add "$key_dir/key.pub" --repo rai-256/ashiato --title ashiato-tags --allow-write
-  gh secret set ASHIATO_TAG_KEY --repo rai-256/ashiato --env number <"$key_dir/key"
-  rm -rf "$key_dir"
+  gh secret set ASHIATO_TAG_KEY --repo rai-256/ashiato --env number <"$key_dir/key" && cat "$key_dir/key.pub" && rm -rf "$key_dir"
   ```
 
+  出た公開鍵の 1 行を、画面（Settings → Deploy keys → Add deploy key）で「Allow write access」に印を付けて足す。`gh repo deploy-key add` は使わない（gh の認証を取り消すと、gh で足した鍵も消えて番号付けが止まる）。途中で落ちたら、残った `$key_dir` を消して 2 からやり直す
+
   鍵を替えるときは、先に古いデプロイ鍵を消し、同じ 2 で作り直す（書き込みできる鍵を 2 本にしない）。GitHub がホスト鍵を替えると印の push が止まるので、公式の文書の指紋と見比べて `number.sh` の値を PR で替える
-- ルールセット: 印 `v*` と `build-*` に、2 つに分けて入れる。作成を拒むルール（`creation` だけ）は、例外を「Deploy keys」だけにする。削除と付け替えを拒むルール（`deletion` と、`update` か `non_fast_forward`）には、例外を付けない。1 つに合わせると、例外が削除と付け替えにも効く。入れた後に 1 本マージし、その番号が付く事を見てから、その番号を配る。開発版の印 `nightly` は毎回付け替えるので対象にしない
+- ルールセット: 印 `v*` と `build-*` に、2 つに分けて入れる。作成を拒むルール（`creation` だけ）は、例外を「Deploy keys」だけにする。削除と付け替えを拒むルール（`deletion` と、`update` か `non_fast_forward`）には、例外を付けない。1 つに合わせると、例外が削除と付け替えにも効く。2 つがそろうまで、ラベルの操作は守りの確かめで止まる。入れた後に 1 本マージし、その番号が付く事を見てから、その番号を配る。開発版の印 `nightly` は毎回付け替えるので対象にしない
 - Environment `release`: 承認者は本人。管理者が飛ばせない設定にし、自分の承認を禁じない。**配る対象は枝 `main` だけ**（旧い印 `v*` ではない）。`nightly` Environment は今のまま枝 `main` だけ
 - 枝 `main` のルール: 配布の台本と CI の設定（`.github/CODEOWNERS` に並べた場所）の変更に、本人の承認を必須にする。GitHub では PR を出した人は自分の PR を承認できないので、エージェントの PR を本人と別の名義で出すようにした後（§3.1）に入れる。`.github/CODEOWNERS` が main に入った後、Settings → Rules → Rulesets の main のルールの「Require a pull request before merging」で、「Require review from Code Owners」「Dismiss stale pull request approvals when new commits are pushed」「Require approval of the most recent reviewable push」を入れる（2 つ目は、承認の後に足された commit を、承認し直すまで入れないため）。「Required approvals」の数は今のまま変えない（並べた場所に触れない PR の扱いを変えない）。入れた後、並べた場所に触れる PR が本人の承認の前にはマージできないことと、触れない PR が今までどおりマージできることを、画面で 1 本ずつ見る。触れない PR まで止まるなら、「Require approval of the most recent reviewable push」だけを外す（「Dismiss stale…」は残す）
 - 枝 `main` のルール（同じ画面）: 「Require status checks to pass」の中の「Require branches to be up to date before merging」に印を付ける。必須の検査 `required` はそのまま。別々に緑だった PR どうしを合わせた物が、検査されないまま main に入るのを止めるため。main が進んだ後の古い PR が、更新するまで入れられないと画面に出ることを見る
@@ -125,17 +125,17 @@ tools/release/check-guards.sh environments --repo rai-256/ashiato
 tools/release/check-guards.sh approvals --repo rai-256/ashiato
 ```
 
-どれかが `rc=0` でなければ鍵を置かず、公開しない。承認するときは、`label.yml` の判定の要約（§4）を見る。
+どれかが `rc=0` でなければ署名の鍵（§3.4）を置かず、公開しない。承認するときは、`label.yml` の判定の要約（§4）を見る。
 
 ### 3.3 `check-guards.sh owner`
 
-ルールセットの例外の一覧は workflow の token では返らないので、本人が管理者の資格情報で手元から走らせる。見るのは次の 3 つ: `v*`・`build-*` の規則がそろい、例外があるのは作成だけを拒む規則で、それがデプロイ鍵だけであること。書き込みできるデプロイ鍵が 1 本だけであること。鍵 `ASHIATO_TAG_KEY` が Environment `number` だけにあること。
+ルールセットの例外の一覧は workflow の token では返らないので、本人が管理者の資格情報で手元から走らせる。見るのは次の 3 つ: `v*`・`build-*` の規則がそろい、例外があるのは作成だけを拒む規則で、それがデプロイ鍵だけであること。書き込みできるデプロイ鍵が 1 本だけであること。鍵 `ASHIATO_TAG_KEY` が、枝 `main` だけに絞った Environment `number` だけにあること。枝のルールの例外にデプロイ鍵がいないことも見る（いると、この鍵で枝も変えられる）。
 
 ```bash
 tools/release/check-guards.sh owner --repo rai-256/ashiato
 ```
 
-`rc=0` でなければ鍵を置かない。走らせた後は、エージェントの資格情報へ戻す。
+`rc=0` でなければ署名の鍵（§3.4）を置かない。走らせた後は、エージェントの資格情報へ戻す。
 
 ### 3.4 鍵
 

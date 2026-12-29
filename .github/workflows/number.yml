@@ -13,18 +13,22 @@ on:
     types: [completed]
     branches: [main]
 # 番号付けは 1 本ずつ。判定（number）と印（tag）は別の job なので、間に次の run の判定が入らないよう、組は workflow の単位に置く。
-# 待てるのは 1 本で、組み立ての間に条件に合う run が 2 本来れば、新しい方が待つ（古い方の中身は、新しい方の番号に入る）。
+# 待っている番号付けは捨てずに順に流す（queue: max）。1 本だけ待つ既定だと、CI が遅れて終わった古い commit の run が、
+# 待っている新しい commit の run を取り消し、新しい方の中身がどの番号にも入らないまま残る。
 # 下の if で飛ばす run は、待っている番号付けの席を取らないよう、run ごとの別の組に入れる（review/spec.md R1）
 concurrency:
   group: ${{ github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository && 'number' || format('number-skip-{0}', github.run_id) }}
   cancel-in-progress: false
+  queue: max
 permissions:
   contents: read
+# どの job にも上限を置く（1 本が固まると、後の番号付けが全部待つ。組み立ては実測で長くて約 33 分）
 jobs:
   number:
     # 番号を決め、下書きが揃っているかを見て、古い下書きを消す。下書きを読むのにも書き込みの権限が要る
     if: github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     permissions:
       contents: write
     outputs:
@@ -87,6 +91,7 @@ jobs:
     needs: [number, tag]
     if: needs.number.outputs.number != '' && needs.number.outputs.complete != 'yes' && needs.number.outputs.complete != 'pruned'
     runs-on: ubuntu-24.04
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -119,6 +124,7 @@ jobs:
     needs: [number, tag]
     if: needs.number.outputs.number != '' && needs.number.outputs.complete != 'yes' && needs.number.outputs.complete != 'pruned'
     runs-on: windows-latest
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -148,6 +154,7 @@ jobs:
     needs: [number, build-linux, build-windows]
     if: needs.number.outputs.number != '' && needs.number.outputs.complete != 'yes' && needs.number.outputs.complete != 'pruned'
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     permissions:
       contents: write
     steps:

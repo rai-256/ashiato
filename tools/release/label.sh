@@ -446,17 +446,19 @@ check_placed() {
   gh release download "$tag" --dir "$placed" >/dev/null || die "$tag に置いた配布物を取り寄せ直せない。公開しない"
   mapfile -t names < <(tr ' ' '\n' <<<"$expected" | cut -d: -f2-)
   [[ "$(ls -A "$placed" | sort)" == "$(printf '%s\n' "${names[@]}" | sort)" ]] || die "$tag に置いた配布物の名前が、決めた物と違う。公開しない: $(ls -A "$placed" | tr '\n' ' ')"
-  got=$(placed_line "$placed" "${names[@]}")
-  [[ "$got" == "$expected" ]] || die "$tag に置いた配布物の中身が、照らした物と違う。公開しない"
+  for name in "${names[@]}"; do
+    got=$(placed_line "$placed" "$name")
+    [[ " $expected " == *" $got "* ]] || die "$tag に置いた $name が、照らした物と違う。公開しない"
+  done
 }
 
-# 走らせ直した run（2 回目から）は、後から起こしたラベルの操作が 1 つでも終わっていれば止まる。
+# 走らせ直した run（2 回目から）は、後から起こしたラベルの操作が 1 つでも終わっていれば止まる（終わった後に走らせ直されている物も、終わった物に数える）。
 # job だけを走らせ直すと承認は取り直されないので、古い承認で、後の操作（別の番号へ動かす・取り下げ）を巻き戻さないため
 check_not_superseded() {
   [[ "${GITHUB_RUN_ATTEMPT:-1}" != 1 ]] || return 0
   local newer
   [[ "${GITHUB_RUN_NUMBER:-}" =~ ^[0-9]+$ && -n "${GH_REPO:-}" ]] || die "走らせ直した run の番号が読めない。何もしない"
-  newer=$(gh api "repos/$GH_REPO/actions/workflows/label.yml/runs?per_page=100" | jq --argjson n "$GITHUB_RUN_NUMBER" '[.workflow_runs[] | select(.run_number > $n and .status == "completed")] | length') \
+  newer=$(gh api "repos/$GH_REPO/actions/workflows/label.yml/runs?per_page=100" | jq --argjson n "$GITHUB_RUN_NUMBER" '[.workflow_runs[] | select(.run_number > $n and (.status == "completed" or (.run_attempt // 1) > 1))] | length') \
     || die "ラベルの操作の run の一覧を読めない。何もしない"
   [[ "$newer" == 0 ]] || die "この run より後に起こしたラベルの操作が終わっている。古い承認では書かない。label.yml を新しく起こす"
 }
@@ -598,7 +600,6 @@ publish() {
   local -a names=() held=() move_labels=()
   case "$label" in official | beta) ;; *) die "ラベルは official か beta: $label" ;; esac
   check_number "$number"
-  [[ "${ASHIATO_LABELS_OPEN:-}" == 1 ]] || die "変数 ASHIATO_LABELS_OPEN が開いていない（1 でない）。何も書かない"
   [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || die "承認の後の段が渡す番号の commit が無いか形が違う。公開しない"
   # 決めた 5 つの名前（4 つの配布物と署名ファイル）が、この順で、SHA-256 つきで渡っているか
   mapfile -t names < <(public_names "$number"; label_signature_name "$number")
@@ -611,7 +612,7 @@ publish() {
     "$ROOT/tools/release/check-guards.sh" "$name" "${repo_args[@]+"${repo_args[@]}"}" >/dev/null \
       || die "公開の前の守りの確かめに落ちた: $name。何も書かない"
   done
-  # 判定をもう一度。この段だけを後から走らせ直しても、移行・契約・脆弱性・番号の順を、書く時の main と配布元に照らす
+  # 判定をもう一度（変数 ASHIATO_LABELS_OPEN もここで見る）。この段だけを後から走らせ直しても、移行・契約・脆弱性・番号の順を、書く時の main と配布元に照らす
   ( plan move "$label" "$number" )
   [[ "$(remote_ref_commit "refs/tags/build-$number")" == "$commit" ]] || die "番号の印 build-$number が、承認した commit $commit を指していない。公開しない"
   # タグの無いまま公開すると、GitHub が別の形のタグを作ろうとする。必ず記録のタグを見てから公開する
@@ -1272,6 +1273,8 @@ EOF
   publish_refuses '一覧を読めない' || return 1
   echo '{"workflow_runs":[{"run_number":8,"status":"completed"},{"run_number":7,"status":"in_progress"}]}' >"$runs_file"
   publish_refuses '古い承認では書かない' || return 1
+  echo '{"workflow_runs":[{"run_number":8,"status":"queued","run_attempt":2},{"run_number":7,"status":"in_progress"}]}' >"$runs_file"
+  publish_refuses '古い承認では書かない' || return 1
   if out=$(run_sign beta 0.2.5); then echo "$out"; echo "古い承認の走らせ直しで署名の段が通った"; return 1; fi
   grep -q '古い承認では書かない' <<<"$out" || { echo "$out"; return 1; }
   printf 'commit=%s\nplaced=%s\n' "$commit_ok" "$placed_ok" >"$gh_output"
@@ -1291,7 +1294,7 @@ EOF
     case "$case_name" in content) printf x >>"$placed_file" ;; extra) printf x >"$state/assets/v0.2.5/extra.exe" ;; missing) rm "$placed_file" ;; esac
     : >"$calls"
     if out=$(run_publish official 0.2.5); then echo "$out"; echo "変わった配布物（$case_name）にラベルを足した"; return 1; fi
-    grep -Eq '(照らした|決めた)物と違う。公開しない' <<<"$out" || { echo "$out"; return 1; }
+    grep -Eq '(照らした|決めた)物と違う。公開しない|に置いた ashiato-server-0.2.5-build-linux-x86_64.tar.gz が、照らした物と違う' <<<"$out" || { echo "$out"; return 1; }
     ! grep -q '^release edit' "$calls" && [[ "$(label_line 0.2.5)" == "ashiato-labels: beta" && "$(rel_field 0.2.5 .isDraft)" == false && "$(rel_field 0.2.5 .isPrerelease)" == true ]] || { cat "$calls"; return 1; }
   done
 

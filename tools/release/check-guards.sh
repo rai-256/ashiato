@@ -5,14 +5,14 @@ root="${CHECK_GUARDS_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
 die() { echo "NG: $*" >&2; return 1; }
 repo="${GITHUB_REPOSITORY:-rai-256/ashiato2}"
 
-# ルールセットの全部の詳細を 1 つの JSON の並びで返す
+# 有効なルールセットの詳細を 1 つの JSON の並びで返す（既定は印の物。all なら枝の物も）
 ruleset_details() {
-  local list id ids detail all=""
+  local want="${1:-tag}" list id ids detail all=""
   list="$(gh api "repos/$repo/rulesets?per_page=100" 2>/dev/null)" || { die 'ルールセットの一覧を読めない'; return 1; }
   ids="$(python3 -I -c 'import json,sys
 for r in json.load(sys.stdin):
-    if r.get("target") == "tag" and r.get("enforcement") == "active":
-        print(r["id"])' <<<"$list")" || { die 'ルールセットの一覧の形が違う'; return 1; }
+    if (sys.argv[1] == "all" or r.get("target") == "tag") and r.get("enforcement") == "active":
+        print(r["id"])' "$want" <<<"$list")" || { die 'ルールセットの一覧の形が違う'; return 1; }
   for id in $ids; do
     detail="$(gh api "repos/$repo/rulesets/$id" 2>/dev/null)" || { die "ルールセット $id を読めない"; return 1; }
     all+="${all:+,}$detail"
@@ -40,7 +40,8 @@ for pat in PATTERNS:
 
 # rules と owner が使う、ルールセットの読み方。covers は印の全部に当たるか、touches は一部にでも当たりうるか
 RULESET_LIB='import json, re, sys
-ACTIVE = [r for r in json.load(sys.stdin) if r.get("target") == "tag" and r.get("enforcement") == "active"]
+DETAILS = json.load(sys.stdin)
+ACTIVE = [r for r in DETAILS if r.get("target") == "tag" and r.get("enforcement") == "active"]
 PATTERNS = ("refs/tags/v*", "refs/tags/build-*")
 def names(r, key): return ((r.get("conditions") or {}).get("ref_name") or {}).get(key) or []
 def hits(given, pat):
@@ -53,18 +54,23 @@ def kinds(r): return {rule.get("type", "") for rule in r.get("rules") or []}
 '
 
 # 本人が管理者の資格情報で手元から走らせる（D13）。印を作れるのが、Environment number に置いた 1 本のデプロイ鍵だけである事を見る:
-# 1. v* と build-* の規則がそろい、例外があるのは「作成」だけを拒むルールで、その例外はデプロイ鍵だけ。削除・付け替えのルールには例外が無い
+# 1. v* と build-* の規則がそろい、例外があるのは「作成」だけを拒むルールで、その例外はデプロイ鍵だけ。削除・付け替えのルールには例外が無い。
+#    枝（main など）のルールの例外にもデプロイ鍵がいない（いると、この鍵で枝も変えられる）
 # 2. 書き込みできるデプロイ鍵は 1 本だけ（ルールの例外は、鍵の 1 本ずつでなくデプロイ鍵の全部に効く）
-# 3. 鍵 ASHIATO_TAG_KEY は Environment number だけにあり、repo 全体の Secret と別の Environment には無い
+# 3. 鍵 ASHIATO_TAG_KEY は、枝 main だけに絞った Environment number だけにあり、repo 全体の Secret と別の Environment には無い
 owner() {
   local details keys envs names name bad="" found
   rules || return 1
-  details="$(ruleset_details)" || return 1
+  environments || return 1
+  details="$(ruleset_details all)" || return 1
   bad="$(python3 -I -c "$RULESET_LIB"'
-for r in ACTIVE:
-    if not touches(r): continue
+for r in DETAILS:
     rid, types = r.get("id"), kinds(r)
-    if "bypass_actors" not in r:
+    if r.get("target") != "tag":
+        if any(a.get("actor_type") == "DeployKey" for a in r.get("bypass_actors") or []): print("ルールセット %s: 印でないルールの例外にデプロイ鍵がいる" % rid)
+        continue
+    if not touches(r): continue
+    if r.get("bypass_actors") is None:
         print("ルールセット %s: 例外の一覧が読めない（管理者の資格情報で走らせる）" % rid); continue
     actors = r.get("bypass_actors") or []
     for a in actors:
@@ -277,6 +283,8 @@ import yaml
 doc = yaml.safe_load(open(sys.argv[1], encoding="utf-8")) or {}
 on = doc.get(True, doc.get("on"))
 events = on if isinstance(on, dict) else {name: None for name in ([on] if isinstance(on, str) else on or [])}
+if not events: sys.exit(1)  # 起き方が読めない
+events = {str(name).lower(): value for name, value in events.items()}
 push = events.get("push") or {}
 by_push = "push" in events and ("tags" in push or "tags-ignore" in push or not ("branches" in push or "branches-ignore" in push))
 sys.exit(1 if by_push or "create" in events else 0)
@@ -326,6 +334,9 @@ for path in map(Path, sys.argv[1:]):
     doc = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     jobs = doc.get("jobs") or {}
     if path.name in JOBS:
+        # workflow の単位の env と defaults は、決まった形の job の中身も変える（殻が先に読むファイル・作業フォルダ・git の設定）
+        for key in set(map(str, doc)) - {"name", "run-name", "True", "on", "concurrency", "permissions", "jobs"}:
+            bad.append("%s の workflow の単位に、決まった形に無い %s がある" % (path.name, key))
         if list(jobs) != JOBS[path.name]: bad.append("%s の job の並びが決まった形でない: %s" % (path.name, "・".join(jobs)))
         # 書く権限の token を作業木に残す checkout を置かない
         for name, job in jobs.items():
@@ -339,12 +350,16 @@ for path in map(Path, sys.argv[1:]):
         if (path.name, where) in KEY_JOBS: continue
         for text in strings(part):
             if "ASHIATO_TAG_KEY" in text.upper(): bad.append("%s の %s が印を作る鍵を参照する" % (path.name, where))
-            for expr in re.findall(r"\$\{\{(.*?)\}\}", text, re.S):
-                if re.search(r"\bsecrets\b(?!\s*(?:\.\s*[A-Za-z_]|\[\s*'))", expr, re.I): bad.append("%s の %s が secrets を名前なしで渡す" % (path.name, where))
+            # 式の中の secrets は、secrets.<名前> の形だけを許す
+            if "${{" in text and re.search(r"\bsecrets\b(?!\.[A-Za-z_])", text, re.I): bad.append("%s の %s が secrets を名前なしで渡す" % (path.name, where))
         if where == "job の外": continue
+        # 別の repo の workflow の中身は、ここから見えない
+        if "uses" in part and not str(part["uses"]).startswith("./"): bad.append("%s の %s が別の repo の workflow を呼ぶ" % (path.name, where))
+        if str(part.get("secrets", "")).strip().lower() == "inherit": bad.append("%s の %s が secrets の全部を渡す" % (path.name, where))
         env = part.get("environment")
+        if isinstance(env, dict) and not set(env) <= {"name", "url"}: bad.append("%s の %s の Environment の書き方が読めない" % (path.name, where))
         env = str((env.get("name") if isinstance(env, dict) else env) or "")
-        if env.lower() == "number" or "${{" in env: bad.append("%s の %s が Environment number を使うか、Environment の名前を式で決める" % (path.name, where))
+        if env.strip().lower() == "number" or "${{" in env: bad.append("%s の %s が Environment number を使うか、Environment の名前を式で決める" % (path.name, where))
 print("\n".join(dict.fromkeys(bad)))
 sys.exit(bool(bad))
 PY
@@ -361,8 +376,9 @@ label_script_order() {
     sed -n "$((approval + 1))p" <<<"$body" | grep -F 'check-guards.sh" "$name"' >/dev/null || { die "label.sh の $fn の守りの確かめの反復が check-guards.sh を呼ばない"; return 1; }
     first_bad="$(grep -nE 'sign-apk\.sh|gh release (create|upload|edit)|edit_label_line|git -C .* (tag|push) ' <<<"$body" | awk -v n=1 'NR<=n' | cut -d: -f1)"
     [[ -z "$first_bad" || "$approval" -lt "$first_bad" ]] || { die "label.sh の $fn が、承認者の確かめより前に署名か書き込みをする"; return 1; }
+    [[ "$fn" == retract ]] || grep -qxF '  check_not_superseded' <<<"$body" || { die "label.sh の $fn が、走らせ直しの古い承認を止めない"; return 1; }
     # 承認の後の段は下書きに置くまで。記録のタグ・公開・ラベルの行は後の job が書く
-    if [[ "$fn" == apply ]] && grep -E 'git -C .* (tag|push) |gh release edit|edit_label_line|number\.sh' <<<"$body" >/dev/null; then die 'label.sh の apply が、記録のタグか公開かラベルの行を書く'; return 1; fi
+    if [[ "$fn" == apply ]] && grep -E 'git -C .* (tag|push) |gh release edit|gh api|edit_label_line|number\.sh|^ *publish ' <<<"$body" >/dev/null; then die 'label.sh の apply が、記録のタグか公開かラベルの行を書く'; return 1; fi
     # 公開の段は、番号の印と記録のタグが承認した commit を指す事を見てから書く
     if [[ "$fn" == publish ]]; then
       local seen
@@ -643,7 +659,8 @@ def body(path):
         if not inside and not line.lstrip().startswith("#"): out.append((no, line))
         if inside and line == "}": inside = False
     return out
-todo, seen, bad = ["tools/release/label.sh"], set(), []
+# number.sh は印を作る鍵を持つ
+todo, seen, bad = ["tools/release/label.sh", "tools/release/number.sh"], set(), []
 while todo:
     path = todo.pop()
     if path in seen: continue
@@ -691,7 +708,12 @@ number_workflow() {
   # 判定と印を作る job の間に次の run の判定が入らないよう、組は workflow の単位に 1 つだけ置く。
   # 上の if で飛ばす run は、待っている番号付けの席を取らないよう、run ごとの別の組に入れる。取り消す設定は持たない
   [[ "$(awk '/^concurrency:$/{f=1; next} f && /^[^ ]/{exit} f' "$file")" == "  group: \${{ github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository && 'number' || format('number-skip-{0}', github.run_id) }}
-  cancel-in-progress: false" ]] || { die '同時に走らせない組が、番号付けの条件に合う run だけを 1 本ずつ流す決まった形でない'; return 1; }
+  cancel-in-progress: false
+  queue: max" ]] || { die '同時に走らせない組が、番号付けの条件に合う run だけを 1 本ずつ流す決まった形でない'; return 1; }
+  local limited
+  for limited in number tag build-linux build-windows place; do
+    job_block "$file" "$limited" | grep -E '^    timeout-minutes: [0-9]+$' >/dev/null || { die "$limited の job に時間の上限が無い（固まると、後の番号付けが全部待つ）"; return 1; }
+  done
   if grep -qE '^ +concurrency:' "$file"; then die '同時に走らせない組が job の単位にある'; return 1; fi
   if grep -q 'cancel-in-progress: true' "$file"; then die '番号付けが走っているものを取り消す'; return 1; fi
   # 書く権限は判定の job（下書きを読み、古い下書きを消す）と置く job だけ。workflow の既定は読むだけ
@@ -951,7 +973,8 @@ EOF
     printf '{"total_count":3,"environments":[{"name":"release"},{"name":"nightly"},{"name":"number"}]}\n' >"$o/environments.json"
     printf '{"total_count":1,"secrets":[{"name":"ASHIATO_TAG_KEY"}]}\n' >"$o/env-number.json"
   }
-  run_owner() { env -u GITHUB_REF_NAME GH_RULESETS_DIR="$work/rulesets-two" GH_OWNER_DIR="$work/owner" PATH="$work:$PATH" "$0" owner --repo fake/repo >"$work/out" 2>&1; }
+  printf '{"branch_policies":[{"type":"branch","name":"main"}]}\n' >"$work/main-only.json"
+  run_owner() { env -u GITHUB_REF_NAME GH_RULESETS_DIR="$work/rulesets-two" GH_OWNER_DIR="$work/owner" GH_ENV_RELEASE_JSON="$work/main-only.json" GH_ENV_NIGHTLY_JSON="$work/main-only.json" GH_ENV_NUMBER_JSON="${OWNER_NUMBER_JSON:-$work/main-only.json}" PATH="$work:$PATH" "$0" owner --repo fake/repo >"$work/out" 2>&1; }
   owner_refuses() { # <出力に含む語>
     if run_owner; then die "本人の確かめが通した: $1"; fi
     grep -q -- "$1" "$work/out" || die "本人の確かめが別の理由で落ちた（$1）: $(cat "$work/out")"
@@ -974,6 +997,13 @@ EOF
   two_rulesets "$deploy" '' "$create" '[{"type":"deletion"}]'; owner_refuses '付け替えを拒む規則が無い'
   # 例外の一覧が返らない資格情報
   two_rulesets "$deploy" ''; sed -i 's/,"bypass_actors":.*/}/' "$work/rulesets-two/8.json"; owner_refuses '例外の一覧が読めない'
+  two_rulesets "$deploy" ''; sed -i 's/"bypass_actors":\[\]/"bypass_actors":null/' "$work/rulesets-two/8.json"; owner_refuses '例外の一覧が読めない'
+  # 枝のルールの例外にデプロイ鍵がいる
+  two_rulesets "$deploy" ''; sed -i 's/\]$/,{"id":9,"target":"branch","enforcement":"active"}]/' "$work/rulesets-two/list.json"
+  printf '{"id":9,"target":"branch","enforcement":"active","conditions":{"ref_name":{"include":["~DEFAULT_BRANCH"],"exclude":[]}},"rules":[{"type":"pull_request"}],"bypass_actors":[%s]}\n' "$deploy" >"$work/rulesets-two/9.json"
+  owner_refuses '印でないルールの例外にデプロイ鍵がいる'
+  printf '{"branch_policies":[]}\n' >"$work/any-branch.json"
+  two_rulesets "$deploy" ''; OWNER_NUMBER_JSON="$work/any-branch.json" owner_refuses 'number Environment の対象が branch main だけでない'
   echo "== Scenario: 書き込みできるデプロイ鍵が 1 本でなければ、本人の確かめが落ちる"
   two_rulesets "$deploy" ''
   owner_world; printf '[{"id":1,"read_only":false},{"id":2,"read_only":false}]\n' >"$work/owner/keys.json"; owner_refuses '1 本でない: 2 本'
@@ -1152,7 +1182,7 @@ EOF
   if CHECK_GUARDS_ROOT="$fake_root" "$0" workflows >/dev/null 2>&1; then die 'on.push.tags を持つ workflow を通した'; fi
   # デプロイ鍵の push は workflow を起こすので、枝を絞らない push と create も落とす
   local on_form
-  for on_form in 'on: push' 'on: [pull_request, push]' 'on:\n  push:\n    paths: [web/**]' 'on:\n  push:' 'on: create' 'on:\n  create:'; do
+  for on_form in 'on: push' 'on: [pull_request, push]' 'on:\n  push:\n    paths: [web/**]' 'on:\n  push:' 'on: create' 'on:\n  create:' 'on:\n  Push:' '"On": push'; do
     printf "name: x\n$on_form\njobs: {}\n" >"$fake_root/.github/workflows/x.yml"
     if out=$(CHECK_GUARDS_ROOT="$fake_root" "$0" workflows 2>&1); then die "印の push で起きる workflow を通した: $on_form"; fi
     grep -q 'Git タグの push で起きる' <<<"$out" || die "印の push で起きる workflow を別の理由で落とした: $out"
@@ -1217,6 +1247,7 @@ EOF
   script_mutant no-placed-check -e '/^  check_placed /d'
   script_mutant placed-check-only-draft -e 's/^  check_placed .*/  if [[ "$(jq -r .isDraft <<<"$rel")" == true ]]; then &; fi/'
   script_mutant label-before-placed -e 's/^  check_placed .*/  edit_label_line "$release_tag" "$label" add\n&/'
+  script_mutant stale-approval -e '/^  check_not_superseded$/d'
   script_mutant publish-no-plan -e '/^publish() {/,/^}/{/^  ( plan move /d}'
   echo "== Scenario: 承認の後の段は記録のタグも公開もせず、公開の段は 2 つの印の指す commit を見てから公開する"
   script_mutant apply-pushes-tag -e 's/^  placed=\$(placed_line .*/&\n  git -C "$ROOT" push -q "$REMOTE" "refs\/tags\/$release_tag"/'
@@ -1379,7 +1410,6 @@ EOF
   number_mutant not-ci -e 's/^    workflows: \[ci\]/    workflows: [nightly]/'
   # 3 つの条件を || で結んだ if（code.md R21）
   number_mutant or-if -e "s/'push' \&\& github.event.workflow_run.conclusion/'push' || github.event.workflow_run.conclusion/"
-  echo "== Scenario: 番号付けの workflow は、前の組み立てを使い回さず、書く権限をその job にだけ持つ"
   echo "== Scenario: 印を作る鍵は、印を 1 つ作るだけの job にだけ渡る"
   number_mutant tag-other-ref -e '/^  tag:$/,/^  build-linux:$/s/github.workflow_sha/github.event.workflow_run.head_sha/'
   number_mutant tag-second-step -e '/^          ASHIATO_TAG_KEY: /a\      - shell: bash\n        run: tools/release/build.sh linux'
@@ -1397,6 +1427,11 @@ EOF
   number_mutant key-in-build -e '/^  build-linux:$/a\    env: { K: "${{ secrets[\x27ASHIATO_TAG_KEY\x27] }}" }'
   number_mutant environment-in-build -e '/^  build-linux:$/a\    environment: Number'
   number_mutant environment-by-expression -e '/^  place:$/a\    environment: "${{ github.event.workflow_run.head_branch }}"'
+  # workflow の単位の設定は、決まった形の job の中身も変える
+  number_mutant workflow-directory -e 's/^jobs:$/defaults: { run: { shell: bash, working-directory: web } }\n&/'
+  number_mutant workflow-env -e 's/^jobs:$/env: { ASHIATO_NUMBER_REMOTE: web }\n&/'
+  label_mutant workflow-directory -e 's/^jobs:$/defaults: { run: { working-directory: web } }\n&/'
+  label_mutant workflow-bash-env -e 's/^jobs:$/env: { BASH_ENV: web\/x.sh }\n&/'
   number_mutant extra-job -e '$a\  more:\n    runs-on: ubuntu-24.04\n    steps: []'
   number_mutant number-persist -e '0,/persist-credentials: false/s//persist-credentials: true/'
   label_mutant record-other-ref -e '/^  record:$/,/^  publish:$/s/github.workflow_sha/github.ref/'
@@ -1410,7 +1445,8 @@ EOF
   label_mutant publish-always -e '/^  publish:$/,$s/^    if: .*/    if: always()/'
   label_mutant publish-unchecked -e '/^          ASHIATO_LABEL_PLACED: /d'
   # ほかの workflow からの参照と、名前を隠して渡す形
-  for planted in 'env:\n  K: ${{ secrets.ASHIATO_TAG_KEY }}' 'env:\n  K: ${{ format("{0}", secrets) }}' 'jobs:\n  x:\n    runs-on: ubuntu-24.04\n    environment: number\n    steps: []'; do
+  for planted in 'env:\n  K: ${{ secrets.ASHIATO_TAG_KEY }}' 'env:\n  K: ${{ format("{0}", secrets) }}' "env:\n  K: \"\${{ format('}}{0}', join(secrets.*, ' ')) }}\"" 'jobs:\n  x:\n    uses: o/r/.github/workflows/w.yml@main' \
+      'jobs:\n  x:\n    uses: ./.github/workflows/w.yml\n    secrets: "inherit"' 'jobs:\n  x:\n    runs-on: ubuntu-24.04\n    environment: "number "\n    steps: []' 'jobs:\n  x:\n    runs-on: ubuntu-24.04\n    environment: number\n    steps: []'; do
     printf 'name: x\non: workflow_dispatch\n%b\n' "$planted" >"$fake_root/.github/workflows/x.yml"
     if out=$(CHECK_GUARDS_ROOT="$fake_root" "$0" workflows 2>&1); then die "別の workflow が印を作る鍵を参照するのを通した: $planted"; fi
     grep -q '印を作る鍵の渡し方' <<<"$out" || die "別の workflow の鍵の参照を別の理由で落とした: $out"
@@ -1421,7 +1457,7 @@ EOF
   sed '/^export -n ASHIATO_TAG_KEY$/d' "$root/tools/release/number.sh" >"$tool_file"
   if CHECK_GUARDS_ROOT="$fake_root" "$0" workflows >/dev/null 2>&1; then die '鍵を子の処理へ渡す偽の number.sh を通した'; fi
   cp "$root/tools/release/number.sh" "$tool_file"
-  echo "== Scenario: 番号付けの workflow は、書く権限を決まった job にだけ持つ"
+  echo "== Scenario: 番号付けの workflow は、前の組み立てを使い回さず、書く権限をその job にだけ持つ"
   number_mutant write-in-build -e '/^  build-linux:/,/^  build-windows:/s/^    runs-on: ubuntu-24.04/    runs-on: ubuntu-24.04\n    permissions:\n      contents: write/'
   number_mutant no-write-in-place -e '/^  place:/,$s/contents: write/contents: read/'
   number_mutant cache-restore -e 's#^      - uses: actions/setup-node@\(.*\)v6$#      - uses: actions/cache@x\n      - uses: actions/setup-node@\1v6#'
@@ -1465,7 +1501,7 @@ EOF
   number_mutant build-if-complete-is-no -e "/^  build-linux:/,/^    runs-on/s/needs.number.outputs.complete != 'yes' \&\& needs.number.outputs.complete != 'pruned'/needs.number.outputs.complete == 'no'/"
   number_mutant place-if-only-yes -e "/^  place:/,/^    runs-on/s/ \&\& needs.number.outputs.complete != 'pruned'//"
   echo "== Scenario: 番号付けは、CI と別の、取り消さない 1 本ずつの流れにある"
-  number_mutant no-concurrency -e '/^concurrency:/,/^  cancel-in-progress: false/d'
+  number_mutant no-concurrency -e '/^concurrency:/,/^  queue: max$/d'
   number_mutant cancel -e 's/cancel-in-progress: false/cancel-in-progress: true/'
   echo "== Scenario: 番号付けは、終わった run の commit を全部の履歴で取り出す"
   number_mutant shallow-number -e '/^  number:/,/^  tag:/s/fetch-depth: 0/fetch-depth: 1/'
@@ -1473,10 +1509,12 @@ EOF
   number_mutant main-head -e '/^  build-linux:/,/^  build-windows:/{/^          ref: /d}'
   echo "== Scenario: 番号付けを起こさない run は、待っている番号付けを取り消さない"
   # 条件を見ずに全部の run を同じ組に入れた形・条件を 1 つ外した形・判定の job だけの組に戻した形（印を作る job の前に次の判定が入る）
+  number_mutant drops-waiting -e '/^  queue: max$/d'
+  number_mutant no-time-limit -e '/^  build-linux:$/,/^  build-windows:$/{/^    timeout-minutes: /d}'
   number_mutant one-group -e 's/^  group: .*/  group: number/'
   number_mutant group-loose -e "/^  group: /s/github.event.workflow_run.conclusion == 'success' \&\& //"
   number_mutant group-shared-skip -e "/^  group: /s/format('number-skip-{0}', github.run_id)/'number-skip'/"
-  number_mutant group-in-job -e '/^concurrency:/,/^  cancel-in-progress: false/d' -e '/^  number:$/a\    concurrency:\n      group: number\n      cancel-in-progress: false'
+  number_mutant group-in-job -e '/^concurrency:/,/^  queue: max$/d' -e '/^  number:$/a\    concurrency:\n      group: number\n      cancel-in-progress: false'
   # 配る手順の文書（docs/release.md）が、最初の公開の前の設定をこの順で持つ
   echo "== Scenario: 配る手順の文書は、最初の公開の前の設定と順を持つ"
   local doc="${CHECK_GUARDS_ROOT:-$(cd "$(dirname "$0")/../.." && pwd)}/docs/release.md" swapped
