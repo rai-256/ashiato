@@ -1,0 +1,36 @@
+name: attest
+# 番号の組み立て（number.yml）の配布物に、出どころの証明（GitHub の artifact attestations）を付ける。
+# 照らすのは tools/release/label.sh の verify_origin（ラベルの判定と、承認の後の署名の前）。
+# 証明を作れる権限（id-token・attestations の書き）を持つので、checkout も run も持たず、リポジトリのコードを走らせない。
+# 配布物は下書きのリリースでなく、終わった run の成果物から直に取り寄せる。
+on:
+  workflow_run:
+    workflows: [number]
+    types: [completed]
+permissions: {}
+jobs:
+  attest:
+    # 同じ名前（number）の workflow はほかの枝にも置けるので、名前でなく、起こした event とファイルの場所で見る
+    # （workflow_run で起きる run は、main にあるファイルの定義だけで走る）。
+    # number.yml が途中で落ちた run も、できた成果物には証明を付ける（同じ番号の走らせ直しは、欠けた物だけを足すため）
+    if: github.event.workflow_run.event == 'workflow_run' && github.event.workflow_run.path == '.github/workflows/number.yml' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.conclusion != 'skipped'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: number-*
+          path: built
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+      # 番号の付かなかった run は成果物を持たない。何も付けずに終える
+      - if: hashFiles('built/**') != ''
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: built/**/*
+          predicate-type: https://github.com/rai-256/ashiato/number-build/v1
+          predicate: ${{ format('{{"number_run_title":{0},"number_run_id":{1}}}', toJSON(github.event.workflow_run.display_title), toJSON(github.event.workflow_run.id)) }}

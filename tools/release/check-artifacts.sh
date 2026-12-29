@@ -8,6 +8,8 @@ quiet_build() {
   "$@" >"$log" 2>&1 || { tail -n 40 "$log" >&2; return 1; }
 }
 . "$root/tools/release/android-tools.sh"
+# 正式版とベータ版の APK の署名を照らす照合番号のファイル。環境変数では替えられない（自己試験だけが、この変数を関数の中で差し替える）
+official_cert_file="$root/tools/release/official-cert.sha256"
 usage() { echo "使い方: $0 <置き場> [--channel <release|beta|nightly>] [--allow-debug-key] [--expect-version <版番号>] [--asset-version <名前の版>] [--expect-commit <commit>] [--expect-license <ファイル>] | check <置き場> [...] | label-verify <署名ファイル> <公開鍵> <サーバの zip> <PC の収集アプリの zip> | apk-same <署名した APK> <署名していない APK> | apk-version --expect-version <版番号> <apk...> | apk-build <版番号> | apk-label <apk> | apk-manifest <apk> | --self-test | --self-test-android" >&2; exit 2; }
 
 label_verify() {
@@ -167,7 +169,7 @@ check_artifact_files() {
   fi
   # 部品の置き場を取り違えると（Windows のバックスラッシュの置き場で dirname が . になる等）、
   # すべての部品に木の LICENSE が入る。部品の本文がすべて木の LICENSE を含む一覧は落とす
-  if ! python3 -c '
+  if ! python3 -I -c '
 import re, sys
 license=open(sys.argv[1], encoding="utf-8").read().strip()
 notices=sys.stdin.read()
@@ -441,7 +443,9 @@ check_artifacts() {
       local signer
       signer="$(android_tool apksigner)" || die "apksigner が無い"
       cert="$(apk_cert_sha256 "$signer" "$apk")"
-      [[ -n "${ASHIATO_EXPECT_CERT_SHA256:-}" && "$cert" == "$ASHIATO_EXPECT_CERT_SHA256" ]] || die "APK の署名の指紋が期待値と違う"
+      local expect_cert
+      expect_cert="$(official_cert_sha256 "$official_cert_file")" || die "正式な証明書の照合番号のファイル official-cert.sha256 が無いか形が違い、APK の署名の指紋を照らせない"
+      [[ "$cert" == "$expect_cert" ]] || die "APK の署名の指紋が照合番号のファイルと違う"
     fi
   fi
   # 番号の置き場（D2（仮））: 署名していない APK があれば、debug の鍵の APK と同じ組み立てで、署名を持たないことを見る
@@ -933,15 +937,28 @@ self_test() {
   signer="$(android_tool apksigner)" || die 'apksigner が見つからない'
   cert="$(apk_cert_sha256 "$signer" "$release_out/ashiato-collector-$v.apk")"
   [[ -n "$cert" ]] || die '署名の指紋を読めない'
-  if ! output=$(ASHIATO_EXPECT_CERT_SHA256="$cert" check_artifacts "$release_out" --expect-version "$v" 2>&1); then
+  local official_cert_file="$work/official-cert.sha256"  # check_artifacts はこの関数の値を見る
+  printf '%s\n' "$cert" >"$official_cert_file"
+  if ! output=$(check_artifacts "$release_out" --expect-version "$v" 2>&1); then
     echo "$output"
     return 1
   fi
-  if output=$(ASHIATO_EXPECT_CERT_SHA256=0000 check_artifacts "$release_out" --expect-version "$v" 2>&1); then return 1; fi
-  grep -Fq '署名の指紋' <<<"$output" || { echo "$output"; return 1; }
+  echo "== 照合番号のファイルが無い・空・別の番号なら、配布物の検査が落ちる"
+  # 正しい番号を環境変数で渡しても、ファイルの代わりにはならない
+  local bad_cert
+  for bad_cert in missing empty other; do
+    case "$bad_cert" in
+      missing) rm -f "$official_cert_file" ;;
+      empty) : >"$official_cert_file" ;;
+      other) printf '%064d\n' 0 >"$official_cert_file" ;;
+    esac
+    if output=$(ASHIATO_EXPECT_CERT_SHA256="$cert" check_artifacts "$release_out" --expect-version "$v" 2>&1); then echo "照合番号のファイルが $bad_cert なのに通した"; return 1; fi
+    grep -Fq '署名の指紋' <<<"$output" || { echo "$output"; return 1; }
+  done
+  printf '%s\n' "$cert" >"$official_cert_file"
   echo "== Scenario: 署名していない APK は、公開する置き場にあれば検査が落ちる"
   cp "$release_out/ashiato-collector-$v.apk" "$release_out/ashiato-collector-$v-unsigned.apk"
-  if output=$(ASHIATO_EXPECT_CERT_SHA256="$cert" check_artifacts "$release_out" --expect-version "$v" 2>&1); then return 1; fi
+  if output=$(check_artifacts "$release_out" --expect-version "$v" 2>&1); then return 1; fi
   grep -Fq '署名していない APK は下書きの置き場にだけ置く' <<<"$output" || { echo "$output"; return 1; }
   rm -f "$release_out/ashiato-collector-$v-unsigned.apk"
   # apk-version --expect-version は APK の版を渡した版番号と比べる（code_verify R25）
@@ -1033,14 +1050,19 @@ self_test() {
   official_b64="$(base64 -w0 "$official_key")"
   official_cert="$(keytool -J-Duser.language=en -J-Duser.country=US -list -v -keystore "$official_key" -storepass "$key_password" 2>/dev/null | sed -n 's/^\s*SHA256: //p' | tr -d ':' | tr 'A-F' 'a-f' | awk -v n=1 'NR<=n')"
   [[ -n "$official_cert" ]] || die '使い捨ての正式な鍵の指紋を読めない'
+  # 署名の台本は自分の木の照合番号を読むので、使い捨ての鍵の番号を置いた写しの木で走らせる
+  local sign_tree="$work/sign-tree/tools/release"
+  mkdir -p "$sign_tree"
+  cp "$root/tools/release/sign-apk.sh" "$root/tools/release/android-tools.sh" "$sign_tree/"
+  printf '%s\n' "$official_cert" | tee "$sign_tree/official-cert.sha256" >"$official_cert_file"
   cp "$num/ashiato-server-$nb-linux-x86_64.tar.gz" "$num/ashiato-server-$nb-windows-x86_64.zip" "$num/ashiato-collector-windows-$nb-x86_64.zip" "$lab/"
-  ASHIATO_EXPECT_CERT_SHA256="$official_cert" ASHIATO_SIGNING_KEYSTORE_B64="$official_b64" ASHIATO_SIGNING_STORE_PASSWORD="$key_password" \
+  ASHIATO_SIGNING_KEYSTORE_B64="$official_b64" ASHIATO_SIGNING_STORE_PASSWORD="$key_password" \
     ASHIATO_SIGNING_KEY_ALIAS=ashiato-official ASHIATO_SIGNING_KEY_PASSWORD="$key_password" \
-    "$root/tools/release/sign-apk.sh" "$unsigned" official "$lab/ashiato-collector-$nb.apk" >/dev/null
+    "$sign_tree/sign-apk.sh" "$unsigned" official "$lab/ashiato-collector-$nb.apk" >/dev/null
   echo "== Scenario: 番号の組み立ての名前の 4 つは、ラベルを付けるときの配布物の検査を通る"
   local label_channel
   for label_channel in beta release; do
-    ASHIATO_EXPECT_CERT_SHA256="$official_cert" check_artifacts "$lab" --channel "$label_channel" --expect-version "$n" --asset-version "$nb" --expect-commit "$ncommit" >/dev/null \
+    check_artifacts "$lab" --channel "$label_channel" --expect-version "$n" --asset-version "$nb" --expect-commit "$ncommit" >/dev/null \
       || { echo "$label_channel の検査が落ちた"; return 1; }
   done
   for name in "ashiato-server-$nb-linux-x86_64.tar.gz" "ashiato-server-$nb-windows-x86_64.zip" \
@@ -1057,16 +1079,16 @@ self_test() {
     ! grep -Fq "v$n" <<<"$label_source" || die "$name の SOURCE.txt に v$n の文字がある"
   done
   # 組み立てた commit と違う期待する commit は落ちる（--channel release|beta の鍵の検査より前に SOURCE.txt で落ちる）
-  if output=$(ASHIATO_EXPECT_CERT_SHA256="$official_cert" check_artifacts "$lab" --channel release --expect-version "$n" --asset-version "$nb" --expect-commit 2222222222222222222222222222222222222222 2>&1); then return 1; fi
+  if output=$(check_artifacts "$lab" --channel release --expect-version "$n" --asset-version "$nb" --expect-commit 2222222222222222222222222222222222222222 2>&1); then return 1; fi
   grep -Fq '期待する commit' <<<"$output" || { echo "$output"; return 1; }
   # 携帯の APK が debug の鍵なら、ラベルの検査は落ちる
   cp "$signed" "$lab/ashiato-collector-$nb.apk"
-  if output=$(ASHIATO_EXPECT_CERT_SHA256="$official_cert" check_artifacts "$lab" --channel release --expect-version "$n" --asset-version "$nb" --expect-commit "$ncommit" 2>&1); then return 1; fi
+  if output=$(check_artifacts "$lab" --channel release --expect-version "$n" --asset-version "$nb" --expect-commit "$ncommit" 2>&1); then return 1; fi
   grep -Fq '署名の指紋' <<<"$output" || { echo "$output"; return 1; }
   # 署名した APK は、署名していない APK と署名のファイル以外の項目が同じ。1 つ変えると落ちる
-  ASHIATO_EXPECT_CERT_SHA256="$official_cert" ASHIATO_SIGNING_KEYSTORE_B64="$official_b64" ASHIATO_SIGNING_STORE_PASSWORD="$key_password" \
+  ASHIATO_SIGNING_KEYSTORE_B64="$official_b64" ASHIATO_SIGNING_STORE_PASSWORD="$key_password" \
     ASHIATO_SIGNING_KEY_ALIAS=ashiato-official ASHIATO_SIGNING_KEY_PASSWORD="$key_password" \
-    "$root/tools/release/sign-apk.sh" "$unsigned" official "$lab/ashiato-collector-$nb.apk" >/dev/null
+    "$sign_tree/sign-apk.sh" "$unsigned" official "$lab/ashiato-collector-$nb.apk" >/dev/null
   "$0" apk-same "$lab/ashiato-collector-$nb.apk" "$unsigned" >/dev/null || { echo 'apk-same が同じ APK を落とした'; return 1; }
   local changed="$work/changed.apk" extra="$work/extra-entry"
   cp "$lab/ashiato-collector-$nb.apk" "$changed"
