@@ -107,8 +107,10 @@ test("止めた時間の隣の滞在を本文ごと消す確認に、止めた�
     await expect(paused).toContainText(`${clockOf(at(15))} – ${clockOf(at(18))} に隠れていた位置の記録 3 件`);
     expect(await mine("erased"), "断られたのに消えた").toHaveLength(1);
 
-    await dialog.getByRole("button", { name: "やめる" }).click();
+    // 出し直した確認のとおりなら消える
+    await dialog.getByRole("button", { name: "本文ごと消す" }).click();
     await expect(page.getByRole("alertdialog")).toHaveCount(0);
+    await expect(page.getByTestId("row-purged").filter({ hasText: `${clockOf(at(0))} – ${clockOf(at(14))}` })).toBeVisible();
   } finally {
     // 止めた時間を残さない（始まりの時刻の再開は、停止を無くす）
     await phoneOp(request, pause, "resume", at(15));
