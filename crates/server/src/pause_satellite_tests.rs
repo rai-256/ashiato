@@ -7,11 +7,16 @@ use axum::http::{header, Method, Request, StatusCode};
 use chrono::{DateTime, Duration, Utc};
 use serde_json::{json, Value};
 use tower::ServiceExt as _;
+use utoipa::OpenApi as _;
 use uuid::Uuid;
 
-use crate::router;
+use crate::ch38_stay_places_tests::{bulk_stays, register};
+use crate::purge_tests::{purge_now, scene_erase, scene_stay};
+use crate::satellite_api::SatelliteApiDoc;
 use crate::satellite_authn_tests::body_string;
+use crate::satellite_routes_tests::{operations_of, request};
 use crate::st45_read_tests::{ids, json_of, uri, Sat, World, TOKEN};
+use crate::{router, IngestRequest, StoreOutcome};
 
 const ROLLUP: &str = "c01-app-usage-rollup";
 
@@ -432,4 +437,295 @@ async fn feelings_do_not_tell_when_a_paused_stay_began() {
     assert_eq!(names(read(s, e + h(1), None).await.0), ["other", "out"]);
     assert_eq!(read(day, day + h(1), None).await.0.len(), 1000);
     assert!(read(day - h(24), day, None).await.0.is_empty());
+}
+
+// ------------------------------------------------------------------ 衛星が呼べる口の全部
+
+impl Bench {
+    /// 全部の種類を承認し、続きのページが要る数の見える記録を、止める日と離れた日に置く。
+    async fn with_every_kind() -> Self {
+        let b = Self::new().await;
+        for kind in b.kinds().await {
+            if kind != "app-usage" {
+                b.w.approve(&b.sat, &kind).await;
+            }
+        }
+        register(&b.w, "場所", 35.0, 139.0).await;
+        b.w.events("c01-location", "2027-06-01T00:00:00Z", 1001)
+            .await;
+        bulk_stays(&b.w, "2027-06-02T00:00:00Z", 1001).await;
+        b
+    }
+
+    async fn kinds(&self) -> Vec<String> {
+        sqlx::query_scalar("SELECT name FROM core.data_kind ORDER BY id")
+            .fetch_all(&self.w.db.owner)
+            .await
+            .unwrap()
+    }
+
+    async fn call(&self, method: &Method, path: &str) -> Value {
+        let req = request(method, path, Some(&self.sat.bearer));
+        let res = router(self.w.app.clone()).oneshot(req).await.unwrap();
+        let status = res.status().as_u16();
+        let body = body_string(res).await;
+        json!({"status": status, "body": serde_json::from_str::<Value>(&body).unwrap_or(json!(body))})
+    }
+
+    /// 続きのページを最後まで読む。
+    async fn pages(&self, path: String) -> Vec<Value> {
+        let mut got = vec![self.call(&Method::GET, &path).await];
+        while let Some(cursor) = got.last().unwrap()["body"]["next_cursor"].as_str() {
+            let next = format!("{path}&cursor={cursor}");
+            got.push(self.call(&Method::GET, &next).await);
+        }
+        got
+    }
+
+    /// 衛星が呼べる口の全部の答え。期間を取る口は、年の全部と、`day`（日本時間）の 1 日で読む。
+    async fn every_answer(&self, day: &str) -> Vec<(String, Vec<Value>)> {
+        let start = t(&format!("{day}T00:00:00+09:00"));
+        let z = |x: DateTime<Utc>| x.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+        let spans = [
+            (z(t("2027-01-01T00:00:00Z")), z(t("2028-01-01T00:00:00Z"))),
+            (z(start), z(start + h(24))),
+        ];
+        let mut out = Vec::new();
+        for (method, path) in operations_of(&SatelliteApiDoc::openapi()) {
+            let mut calls = Vec::new();
+            match path.as_str() {
+                "/satellite/v1/records" => {
+                    for kind in self.kinds().await {
+                        for (from, to) in &spans {
+                            calls.push(uri(&kind, from, to));
+                        }
+                    }
+                }
+                "/satellite/v1/stay-places" => {
+                    for (from, to) in &spans {
+                        calls.push(format!("{path}?from={from}&to={to}"));
+                    }
+                }
+                "/satellite/v1/me"
+                | "/satellite/v1/declaration"
+                | "/satellite/v1/place-periods" => {
+                    calls.push(path);
+                }
+                other => panic!("衛星の口 {other} が増えた。ここでも読む"),
+            }
+            for call in calls {
+                let got = if method == Method::GET {
+                    self.pages(call.clone()).await
+                } else {
+                    vec![self.call(&method, &call).await]
+                };
+                out.push((format!("{method} {call}"), got));
+            }
+        }
+        // 契約の外の道と、資格情報の要らない口。ほかの口は衛星を 403 で断る（`satellite_routes_tests`）
+        for path in ["/satellite/v1/x", "/healthz"] {
+            out.push((path.to_owned(), self.pages(path.to_owned()).await));
+        }
+        out
+    }
+
+    /// 書庫の項目を 1 件入れる。
+    async fn archived(
+        &self,
+        source: &str,
+        at: DateTime<Utc>,
+        payload: Value,
+    ) -> (IngestRequest, StoreOutcome) {
+        let req: IngestRequest = serde_json::from_value(
+            json!({"id": Uuid::new_v4(), "user_id": Uuid::nil(), "logical_source": source, "external_id": null,
+                   "device_id": "s01-c03", "origin": "collected", "event_time": at, "tz_offset_min": 540,
+                   "tz_id": "Asia/Tokyo", "schema_version": 1, "raw": payload.to_string(), "payload": payload}),
+        )
+        .unwrap();
+        let outcome = crate::store_one(&self.w.app.pool, req.clone())
+            .await
+            .unwrap();
+        (req, outcome)
+    }
+
+    /// 停止で見えなくした記録の数。
+    async fn hidden(&self) -> i64 {
+        sqlx::query_scalar("SELECT count(*) FROM core.event WHERE deleted_by = 'user:pause'")
+            .fetch_one(&self.w.db.owner)
+            .await
+            .unwrap()
+    }
+}
+
+/// 口の全部が答えていて、続きのページも読んでいる。
+fn assert_reads(answers: &[(String, Vec<Value>)]) {
+    for (call, pages) in answers {
+        let want = match call.as_str() {
+            "/satellite/v1/x" => 404,
+            // 欄だけの種類は、種類として読めない
+            c if c.contains("kind=photo-location&") => 400,
+            _ => 200,
+        };
+        assert_eq!(pages[0]["status"], want, "{call}: {}", pages[0]);
+    }
+    let paged = answers.iter().filter(|(_, pages)| pages.len() > 1);
+    assert_eq!(paged.count(), 3, "続きのページを読んでいない");
+}
+
+const DAY: &str = "2027-06-10";
+
+/// 同じ項目を持つ書庫を 2 つ読んだ後に停止が届いても、衛星が呼べるどの口の答えも、初めから無かった時と同じ。
+#[tokio::test]
+async fn nothing_from_two_archives_reaches_the_satellite_after_a_pause() {
+    let b = Bench::with_every_kind().await;
+    let never = b.every_answer(DAY).await;
+    assert_reads(&never);
+
+    let (s, e) = stop();
+    for name in ["a", "b"] {
+        let started: DateTime<Utc> = sqlx::query_scalar("SELECT clock_timestamp()")
+            .fetch_one(&b.w.db.owner)
+            .await
+            .unwrap();
+        let mut requests = Vec::new();
+        let mut outcomes = Vec::new();
+        for n in 1..=2 {
+            for source in ["c03-timeline-route", "c03-chrome-history"] {
+                let body = json!({"n": n, "lat": 35.0, "lon": 139.0});
+                let (request, outcome) = b.archived(source, s + h(n), body).await;
+                requests.push(request);
+                outcomes.push(outcome);
+            }
+        }
+        let ledger: i64 = sqlx::query_scalar(
+            "INSERT INTO core.archive_ledger (user_id, sha256, parser_version, outcome, started_at)
+             VALUES ($1, repeat($2, 64), '1', 'read', $3) RETURNING id",
+        )
+        .bind(Uuid::nil())
+        .bind(name)
+        .bind(started)
+        .fetch_one(&b.w.db.owner)
+        .await
+        .unwrap();
+        let mut conn = b.w.db.owner.acquire().await.unwrap();
+        crate::archive::worker::record_ledger_sources(&mut conn, ledger, &requests, &outcomes)
+            .await
+            .unwrap();
+    }
+    assert_ne!(b.every_answer(DAY).await, never);
+
+    b.pause("location", (s, e)).await;
+    b.pause("pc_browser", (s, e)).await;
+    assert_eq!(b.hidden().await, 4);
+    assert_eq!(b.every_answer(DAY).await, never);
+}
+
+/// 本人が本文ごと消した書庫の訪問と移動に、後から停止がかかっても、衛星が呼べるどの口の答えも、初めから無かった時と同じ。
+#[tokio::test]
+async fn nothing_from_erased_archive_records_reaches_the_satellite_after_a_pause() {
+    let b = Bench::with_every_kind().await;
+    let never = b.every_answer(DAY).await;
+    assert_reads(&never);
+
+    let (s, e) = stop();
+    // どれも停止より前に始まり、停止の中で終わる
+    let (from, to) = (s - h(1), s + h(1));
+    for source in ["c03-timeline-visit", "c03-timeline-move"] {
+        b.archived(
+            source,
+            from,
+            json!({"end_time": to, "lat": 35.0, "lon": 139.0}),
+        )
+        .await;
+    }
+    let owner = &b.w.db.owner;
+    let stay = scene_stay(owner, Uuid::nil(), &from.to_rfc3339(), &to.to_rfc3339()).await;
+    assert_ne!(b.every_answer(DAY).await, never);
+    scene_erase(owner, stay).await;
+    purge_now(owner, stay).await;
+    let emptied: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM core.event WHERE raw = '' AND logical_source LIKE 'c03-timeline-%'",
+    )
+    .fetch_one(owner)
+    .await
+    .unwrap();
+    assert_eq!(emptied, 2);
+    assert_eq!(b.every_answer(DAY).await, never);
+
+    b.pause("location", (s, e)).await;
+    assert_eq!(b.every_answer(DAY).await, never);
+}
+
+/// 停止で見えなくした記録が、後の更新で止めた時間の外の日へ動いたら、衛星に渡るのは動いた後の 1 件だけ。元の日と時刻はどの口にも無い。
+#[tokio::test]
+async fn only_the_moved_record_reaches_the_satellite_after_a_pause() {
+    let b = Bench::with_every_kind().await;
+    let never = b.every_answer(DAY).await;
+    assert_reads(&never);
+
+    let (s, e) = stop();
+    let first = s + h(1);
+    let moved = s + h(24);
+    let visit = |at: DateTime<Utc>| {
+        let payload =
+            json!({"kind": "visit", "at": at, "url": "https://example.com/", "title": "x"});
+        json!({"id": Uuid::new_v4(), "user_id": Uuid::nil(), "logical_source": "c02-browser-history",
+               "external_id": "moved", "device_id": "pc-01", "origin": "collected", "event_time": at,
+               "tz_offset_min": 540, "tz_id": "Asia/Tokyo", "schema_version": 1,
+               "raw": payload.to_string(), "payload": payload})
+    };
+    b.post("/ingest", visit(first)).await;
+    assert_ne!(b.every_answer(DAY).await, never);
+    b.pause("pc_browser", (s, e)).await;
+    assert_eq!(b.hidden().await, 1);
+    assert_eq!(b.every_answer(DAY).await, never);
+
+    b.post("/ingest", visit(moved)).await;
+    let mut now = b.every_answer(DAY).await;
+    let mut shown = Vec::new();
+    for (call, pages) in &mut now {
+        if call.contains("kind=browser-history&") {
+            shown.append(pages[0]["body"]["records"].as_array_mut().unwrap());
+        }
+    }
+    // 年の全部で読んだ時の 1 件だけ。元の日で読んでも出ない
+    assert_eq!(shown.len(), 1);
+    assert_eq!(t(shown[0]["event_time"].as_str().unwrap()), moved);
+    for old in [DAY, &first.timestamp().to_string()] {
+        assert!(!shown[0].to_string().contains(old), "{}", shown[0]);
+    }
+    // その 1 件のほかは、初めから無かった時と同じ
+    assert_eq!(now, never);
+}
+
+/// もう届かないと決めた書庫のソースの、最後の記録が停止で見えなくなっても、衛星が呼べるどの口の答えも、初めから無かった時と同じ。
+#[tokio::test]
+async fn nothing_from_a_retired_source_reaches_the_satellite_after_a_pause() {
+    let b = Bench::with_every_kind().await;
+    let never = b.every_answer(DAY).await;
+    assert_reads(&never);
+
+    let (s, e) = stop();
+    let last = s + h(1);
+    let end = last.timestamp_millis().to_string();
+    let place = json!({"lat": 35.0, "lon": 139.0});
+    b.archived("c03-legacy-location", last, place).await;
+    for source in ["c03-legacy-visit", "c03-legacy-activity"] {
+        b.archived(source, last, json!({"end_time": end})).await;
+    }
+    crate::archive::worker::retire_legacy_sources(&b.w.db.owner, last)
+        .await
+        .unwrap();
+    let retired: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM core.source WHERE logical_source LIKE 'c03-legacy-%' AND retired_on = '2027-06-11'",
+    )
+    .fetch_one(&b.w.db.owner)
+    .await
+    .unwrap();
+    assert_eq!(retired, 3);
+    assert_ne!(b.every_answer(DAY).await, never);
+
+    b.pause("location", (s, e)).await;
+    assert_eq!(b.hidden().await, 3);
+    assert_eq!(b.every_answer(DAY).await, never);
 }
