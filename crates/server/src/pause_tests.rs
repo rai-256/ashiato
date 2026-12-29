@@ -2862,12 +2862,16 @@ async fn the_latest_archive_counts_hidden_records_as_paused() {
     let other = json!({"url": "other", "archive_sha256": "x", "parser_version": "1"});
     b.ingest(b.record(source, noon() + h(2), other)).await;
     // 台帳を書く前に消えていた分（読んでいる途中に停止が届いた・本人が消していた滞在に入った）も、入った件数から移す
-    sqlx::query("UPDATE core.event SET deleted_at = ingest_time, deleted_by = 'user:cascade' WHERE user_id = $1 AND event_time = $2")
-        .bind(b.user)
-        .bind(noon() + h(3))
-        .execute(&b.app.pool)
-        .await
-        .unwrap();
+    b.erased_by_owner(source, noon() + h(3), noon() + h(3))
+        .await;
+    sqlx::query(
+        "UPDATE core.event SET deleted_at = ingest_time WHERE user_id = $1 AND event_time = $2",
+    )
+    .bind(b.user)
+    .bind(noon() + h(3))
+    .execute(&b.app.pool)
+    .await
+    .unwrap();
     assert_eq!(read().await, (4, 1, 0));
     let pause = late
         .late_stop("pc_browser", noon() + h(1), noon() + h(4))
@@ -2875,14 +2879,40 @@ async fn the_latest_archive_counts_hidden_records_as_paused() {
     assert_eq!(read().await, (1, 1, 3));
     late.late_resume(pause, noon() + h(2)).await;
     assert_eq!(read().await, (3, 1, 1));
+    // 全部が見えなくなれば、先に入っていた 1 件は「重複」から引く
+    let all = late
+        .late_stop("pc_browser", noon() - h(1), noon() + h(5))
+        .await;
+    assert_eq!(read().await, (0, 0, 5));
+    late.late_resume(all, noon() - Duration::minutes(30)).await;
+    assert_eq!(read().await, (3, 1, 1));
+    // ほかの利用者が同じ書庫を置いていても、その記録は数えない
+    sqlx::query(
+        "INSERT INTO core.event (id, user_id, logical_source, origin, event_time, tz_offset_min, tz_id, schema_version,
+                                 content_hash, raw, payload, deleted_at, deleted_by)
+         SELECT gen_random_uuid(), $2, logical_source, origin, event_time, tz_offset_min, tz_id, schema_version,
+                content_hash, raw, payload, now(), 'user:pause' FROM core.event WHERE user_id = $1",
+    )
+    .bind(b.user)
+    .bind(Uuid::new_v4())
+    .execute(&b.app.pool)
+    .await
+    .unwrap();
+    assert_eq!(read().await, (3, 1, 1));
+    // 新しい版が読まなくなった項目
+    b.ingest(item(9, "1")).await;
 
     // 新しい版で読み直した時: 前の版で入った分は「重複」、新しく入った分は「入った」
     put("2", (0..7).map(|n| item(n, "2")).collect()).await;
     let (inserted, duplicate, _) = read().await;
-    assert_eq!((inserted, duplicate), (2, 4));
+    // 本人が消していた 1 件は、どちらにも数えない
+    assert_eq!((inserted, duplicate), (2, 3));
     late.late_stop("pc_browser", noon() + h(3), noon() + h(6))
         .await;
-    assert_eq!(read().await, (1, 2, 4));
+    assert_eq!(read().await, (1, 2, 3));
+    // 読まなかった項目まで見えなくなっても、件数は 0 より小さくならない
+    late.late_stop("pc_browser", noon(), noon() + h(10)).await;
+    assert_eq!(read().await, (0, 0, 6));
 }
 
 /// 答えに数えない分の判定は、本人が先に消していた記録を、停止の規則（`core.pause_hits`）を全部の停止に当てた時と同じに分ける。
@@ -2891,10 +2921,15 @@ async fn the_latest_archive_counts_hidden_records_as_paused() {
 async fn erased_records_are_judged_by_the_pause_rule() {
     let b = Bench::new().await;
     let min = |n: i64| noon() + Duration::minutes(n);
-    let kinds = ["location", "app_usage", "pc_window"];
-    for (from, to) in [(60, 120), (180, 240)] {
-        b.stop(&kinds, Some(min(from)), min(to)).await;
-    }
+    // PC のウィンドウは 1 回だけ止める（ほかの種類の停止と取り違えない事も見る）
+    b.stop(
+        &["location", "app_usage", "pc_window"],
+        Some(min(60)),
+        min(120),
+    )
+    .await;
+    b.stop(&["location", "app_usage"], Some(min(180)), min(240))
+        .await;
     sqlx::query(
         "INSERT INTO core.event (id, user_id, logical_source, origin, event_time, tz_offset_min, tz_id, schema_version,
                                  content_hash, raw, payload, deleted_at, deleted_by)
@@ -2992,5 +3027,87 @@ async fn a_future_record_inside_a_pause_is_not_the_last_record() {
             .await
             .unwrap();
         assert_eq!(last().await, before, "{by}");
+    }
+}
+
+/// 停止で隠した印のある記録は、写しの停止が見つからなくても数えない。本人が消しただけの記録は、停止が無ければ数える。
+#[tokio::test]
+async fn the_mark_of_a_pause_is_enough() {
+    let b = Bench::new().await;
+    for (at, by) in [
+        ("2027-06-10T12:00:00+09:00", "user:pause"),
+        ("2027-06-10T13:00:00+09:00", "user:cascade"),
+    ] {
+        testdb::put_event(&b.app.pool, b.user, "c01-location", at).await;
+        sqlx::query("UPDATE core.event SET deleted_at = now(), deleted_by = $2 WHERE user_id = $1 AND deleted_at IS NULL")
+            .bind(b.user)
+            .bind(by)
+            .execute(&b.app.pool)
+            .await
+            .unwrap();
+    }
+    let short = crate::pause::taken_out_sql_for(&b.app.pool, Some(b.user), "e")
+        .await
+        .unwrap();
+    for sql in [crate::pause::taken_out_sql("e"), short] {
+        let out: Vec<bool> = sqlx::query_scalar(&format!(
+            "SELECT {sql} FROM core.event e WHERE e.user_id = $1 ORDER BY e.event_time"
+        ))
+        .bind(b.user)
+        .fetch_all(&b.app.pool)
+        .await
+        .unwrap();
+        assert_eq!(out, [true, false], "{sql}");
+    }
+}
+
+/// 収集を始めた日は、自分の記録と生存信号だけで見直す。記録の日を始まりにしないソース（写真・アプリ利用の集計）は動かさない。
+#[tokio::test]
+async fn the_first_day_is_judged_by_own_records_and_only_where_records_decide() {
+    let db = testdb::isolated().await;
+    let pool = db.pool().await;
+    let (me, other) = (Uuid::new_v4(), Uuid::new_v4());
+    sqlx::query("UPDATE core.source SET registered_at = '2027-06-01T00:00:00+09:00'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let sources = ["c01-location", "c01-photo", "c01-app-usage-rollup"];
+    for source in sources {
+        testdb::put_event(&pool, me, source, "2027-06-11T12:00:00+09:00").await;
+        sqlx::query("UPDATE core.event SET deleted_at = now(), deleted_by = 'user:pause' WHERE deleted_at IS NULL")
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+    for source in sources {
+        testdb::put_event(&pool, me, source, "2027-06-14T12:00:00+09:00").await;
+        testdb::set_started_on(&pool, source, "2027-06-11").await;
+    }
+    let first = |source: &'static str, user: Option<Uuid>| {
+        let pool = &pool;
+        async move {
+            let sql = format!(
+                "SELECT {}::text FROM core.source s WHERE s.logical_source = $2",
+                crate::coverage::started_on_sql("s", "$1")
+            );
+            let day: Option<String> = sqlx::query_scalar(&sql)
+                .bind(user)
+                .bind(source)
+                .fetch_one(pool)
+                .await
+                .unwrap();
+            day.unwrap()
+        }
+    };
+    let place = "c01-location";
+    assert_eq!(first(place, Some(me)).await, "2027-06-14");
+    testdb::put_event(&pool, other, place, "2027-06-13T12:00:00+09:00").await;
+    assert_eq!(first(place, Some(me)).await, "2027-06-14");
+    assert_eq!(first(place, None).await, "2027-06-13");
+    testdb::put_heartbeat(&pool, other, place, "2027-06-12T12:00:00+09:00", true).await;
+    assert_eq!(first(place, Some(me)).await, "2027-06-14");
+    assert_eq!(first(place, None).await, "2027-06-12");
+    for source in ["c01-photo", "c01-app-usage-rollup"] {
+        assert_eq!(first(source, Some(me)).await, "2027-06-11", "{source}");
     }
 }
