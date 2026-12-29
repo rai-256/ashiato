@@ -11,6 +11,7 @@ import json
 import re
 import subprocess
 import sys
+from pathlib import Path
 
 REPO = "rai-256/ashiato"
 SEEN = re.compile(r"レビューが見た commit[*\s]*[:：][*\s`]*([0-9a-f]{7,40})")
@@ -60,10 +61,10 @@ def squash(text: str) -> str:
     return re.sub(r"\s", "", text)
 
 
-def scenarios(text: str) -> dict[str, tuple[str, str]]:
-    """正典 1 つの受け入れ条件（`#### Scenario:`）。空白を除いた名前 → (名前, 空白を除いた中身)。"""
-    blocks = re.split(r"(?m)^(?=#{1,4} )", text)
-    return {squash(m[1]): (m[1].strip(), squash(b)) for b in blocks if (m := re.match(r"#### Scenario:[ \t]*(.+)", b))}
+def scenarios(specs: dict[str, str]) -> dict[tuple[str, str], tuple[str, str]]:
+    """正典の受け入れ条件（`#### Scenario:`）。(ファイル, 空白を除いた名前) → (名前, 空白を除いた中身)。同じ名前が 2 つの正典にある。"""
+    return {(path, squash(m[1])): (m[1].strip(), squash(b)) for path, text in specs.items()
+            for b in re.split(r"(?m)^(?=#{1,4} )", text) if (m := re.match(r"#### Scenario:[ \t]*(.+)", b))}
 
 
 def marks(lines: str) -> set[str]:
@@ -72,40 +73,37 @@ def marks(lines: str) -> set[str]:
     return {squash(n) for n in names} | {squash(re.split("[\"']", n)[0]) for n in names}
 
 
-def criteria(before: list[str], after: list[str], marked: set[str]) -> str:
-    """変えた正典の、前と後を比べる。印があるかだけを言う。試験が中身を見ているかは、読まないと分からない。"""
-    old = {k: v for t in before for k, v in scenarios(t).items()}
-    new = {k: v for t in after for k, v in scenarios(t).items()}
+def criteria(before: dict[str, str], after: dict[str, str], marked_before: set[str], marked: set[str]) -> str:
+    """場面の増減と、印の無い物。印は試験でない行の物も数えるので、試験があるか・中身を見ているかは、読まないと分からない。"""
+    old, new = scenarios(before), scenarios(after)
     added = [k for k in new if k not in old]
     changed = [k for k in new if k in old and new[k][1] != old[k][1]]
     gone = [old[k][0] for k in old if k not in new]
-    if not (added or changed or gone):
-        return "変えていない"
-    bare = [new[k][0] for k in added + changed if k not in marked]
-    return (f"足した {len(added)}・変えた {len(changed)}・消した {len(gone)}"
-            + (f"（消した: {'、'.join(gone)}）" if gone else "") + "。"
-            + (f"**同じ名前の印のある試験が無い: {'、'.join(bare)}**" if bare else "残る全部に、同じ名前の印がある（中身を見ているかは別）" if added or changed else ""))
+    bare = [new[k][0] for k in new if k[1] not in marked and (k in added or k in changed or k[1] in marked_before)]
+    size = f"足した {len(added)}・変えた {len(changed)}・消した {len(gone)}" if added or changed or gone else "場面は変えていない"
+    return size + (f"（消した: {'、'.join(gone)}）" if gone else "") + "。" + (
+        f"**同じ名前の印が無い: {'、'.join(bare)}**" if bare else "足した・変えた物の全部に、同じ名前の印がある（中身を見ているかは別）" if added or changed else "")
 
 
 def git(*args: str, ok: tuple[int, ...] = (0,)) -> str:
-    out = subprocess.run(["git", *args], capture_output=True, text=True)
+    out = subprocess.run(["git", "-C", str(Path(__file__).resolve().parent.parent), *args], capture_output=True, text=True)
     if out.returncode not in ok:
         raise subprocess.CalledProcessError(out.returncode, args, stderr=out.stderr)
     return out.stdout
 
 
-def pr_criteria(files: list[dict], base: str, head: str) -> str:
-    specs = [f for f in files if re.match(r"openspec/specs/.+/spec\.md$", f["filename"])]
-    if not specs:
-        return "変えていない"
+def pr_criteria(base: str, head: str) -> str:
+    def at(commit: str) -> tuple[dict[str, str], set[str]]:
+        paths = [p for p in git("ls-tree", "-r", "--name-only", commit, "openspec/specs/").splitlines() if p.endswith("/spec.md")]
+        found = git("grep", "-hF", "Scenario:", commit, "--", "crates", "web", "tools", "collector-android", ok=(0, 1))
+        return {p: git("show", f"{commit}:{p}") for p in paths}, marks(found)
+
     try:
         git("fetch", "-q", "--no-tags", "origin", base, head)
-        before = [git("show", f"{base}:{f.get('previous_filename') or f['filename']}") for f in specs if f["status"] != "added"]
-        after = [git("show", f"{head}:{f['filename']}") for f in specs if f["status"] != "removed"]
-        found = git("grep", "-hF", "Scenario:", head, "--", "crates", "web", "tools", "collector-android", ok=(0, 1))
+        (before, marked_before), (after, marked) = at(base), at(head)
     except subprocess.CalledProcessError as e:
         return f"**見られない**（git: {(e.stderr or '').strip()[:120]}）"
-    return criteria(before, after, marks(found))
+    return criteria(before, after, marked_before, marked)
 
 
 def ci(runs: list[dict]) -> str:
@@ -154,7 +152,7 @@ def report(number: str) -> str:
         f"- CI: {ci(runs)}",
         f"- 変更の量: {sizes(files)}",
         f"- 行を消すか書き換えた試験と検査: {cut_checks(files)}",
-        f"- 受け入れ条件: {pr_criteria(files, base, head)}",
+        f"- 受け入れ条件: {pr_criteria(base, head)}",
         f"- レビューの後の変更: {after_review(pr['body'], head, lambda a, b: pages(f'compare/{a}...{b}')[0])}"])
 
 
@@ -186,10 +184,12 @@ def self_test() -> None:
 
     one = "### R\n#### Scenario: 前から ある\n- **THEN** 0 件\n"
     two = one.replace("0 件", "5 件") + "#### Scenario: 足した\n- **THEN** 出る\n\n### 次\n"
-    assert criteria([one], [one], set()) == "変えていない"
-    assert criteria([one], [two], marks('// Scenario: 前からある\necho "== Scenario: 足した"')).startswith("足した 1・変えた 1・消した 0。残る全部")
-    assert criteria([one], [two], marks("// Scenario: 足したもの")).endswith("印のある試験が無い: 足した、前から ある**")
-    assert criteria([one], [], set()) == "足した 0・変えた 0・消した 1（消した: 前から ある）。"
+    both = marks('// Scenario: 前からある\necho "== Scenario: 足した"')
+    assert criteria({"a": one}, {"a": one}, set(), set()) == "場面は変えていない。"      # 前から印が無い物は出さない
+    assert criteria({"a": one}, {"a": two}, both, both).startswith("足した 1・変えた 1・消した 0。足した・変えた物の全部")
+    assert criteria({"a": one}, {"a": two}, both, marks("// Scenario: 足したもの")).endswith("印が無い: 前から ある、足した**")
+    assert criteria({"a": one}, {"a": one}, both, set()).endswith("印が無い: 前から ある**")      # 印だけを消した
+    assert criteria({"a": one, "b": one}, {"a": one}, both, both) == "足した 0・変えた 0・消した 1（消した: 前から ある）。"
 
     def gone(_a: str, _b: str) -> dict:
         raise subprocess.CalledProcessError(1, "gh")
