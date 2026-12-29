@@ -41,6 +41,7 @@ pub mod launcher;
 pub mod marker;
 pub mod outage_notice;
 pub mod outbox;
+pub mod pause;
 #[cfg(windows)]
 pub mod platform;
 pub mod runtime;

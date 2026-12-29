@@ -578,6 +578,15 @@ open class MainActivity : Activity() {
         }
         if (notice != null) column.addView(TextView(this).apply { text = notice.line })
         if (setupRow) {
+            for (line in PauseText.stopped(PauseStore.of(this).views(), System.currentTimeMillis())) {
+                column.addView(TextView(this).apply { text = "Ⅱ $line" })
+            }
+            column.addView(
+                Button(this).apply {
+                    text = PauseActivity.TITLE
+                    setOnClickListener { startActivity(Intent(this@MainActivity, PauseActivity::class.java)) }
+                }
+            )
             if (setupNeeded) column.addView(TextView(this).apply { text = SETUP_LINE })
             column.addView(
                 Button(this).apply {

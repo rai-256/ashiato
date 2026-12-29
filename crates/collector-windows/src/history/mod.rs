@@ -9,4 +9,5 @@ pub mod contract;
 pub mod fetch;
 pub mod ledger;
 pub mod locate;
+pub mod not_stored;
 pub mod read;

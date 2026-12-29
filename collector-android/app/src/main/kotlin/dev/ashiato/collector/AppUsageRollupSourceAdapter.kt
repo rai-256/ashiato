@@ -252,12 +252,33 @@ class AppUsageRollupSourceAdapter(
     /** いま取得できる状態か。**本物の判定は tasks 5.2** —— ここは口を埋めるだけ */
     private val capabilityOf: (Context) -> Capability,
     private val log: (String) -> Unit = {},
+    /** 止める時間の控え（issue #612） */
+    private val pauses: PauseStore? = null,
 ) : CollectionSource {
     override val logicalSource: String = SourceCadence.APP_USAGE_ROLLUP.logicalSource
 
     override val intervalMs: Long = SourceCadence.APP_USAGE_ROLLUP.intervalMs
 
     override fun capability(context: Context): Capability = capabilityOf(context)
+
+    /** 直前の [collect] で積んだ全件が置き場に書けたか */
+    private var allPersisted = false
+
+    /** 読み切った停止の始まり。起動し直すと忘れるが、もう一度読むだけ（積んだ箱は台帳が止める） */
+    private var finished: Instant? = null
+
+    /**
+     * 止め始めまでの箱を読み切る。日ごとの箱も約 10 日で消えるので、それより長く止めると、
+     * 前の契機（6 時間ごと）の後に確定した前の日の合計を、再開してからでは取れない。
+     */
+    @Synchronized
+    override fun finishBefore(since: Instant, now: Instant) {
+        if (finished == since && pauses?.rereadFrom(PauseReread.USAGE_ROLLUPS) == null) return
+        val end = minOf(since, now)
+        val read = collect(CollectionWindow(end, end))
+        // 携帯の時計が遅れていて、止め始めがまだ先に見えるうちは、読み切った事にしない
+        if (read is CollectionResult.Collected && allPersisted && end == since) finished = since
+    }
 
     /**
      * その契機ぶんを取り込む。
@@ -269,7 +290,9 @@ class AppUsageRollupSourceAdapter(
     override fun collect(window: CollectionWindow): CollectionResult {
         val at = window.end
         val done = progressStore.load()
-        val pending = ROLLUP_IMPORT_ORDER.filter { it !in done }
+        // 止めていない事になった時間があれば、飛ばした箱を拾うために全部の粒度を読み直す
+        val reread = pauses?.rereadFrom(PauseReread.USAGE_ROLLUPS)
+        val pending = ROLLUP_IMPORT_ORDER.filter { reread != null || it !in done }
         // 初回が済んでいれば日ごとだけ（spec）。済んでいなければ**残りを続きから**
         val targets = pending.ifEmpty { listOf(ROLLUP_ONGOING_GRANULARITY) }
         // 地域も利用者も**1 契機につき 1 度だけ**読む（同じ契機の記録で食い違わせない）
@@ -282,6 +305,9 @@ class AppUsageRollupSourceAdapter(
         val enqueued = mutableListOf<IngestRequest>()
         val imported = done.toMutableSet()
         var unreadable: String? = null
+        // 送ったが S-01 が入れなかった箱は、台帳にあっても積み直す
+        val unstored = pauses?.unstored().orEmpty()
+        val again = HashMap<String, String>()
         var persisted = 0
         var skipped = 0
         var notImported = 0
@@ -296,14 +322,16 @@ class AppUsageRollupSourceAdapter(
                     // **その粒度で積むべき全件が置き場に書けたか**（再レビュー round 3）。
                     // 0 件なら真のまま（書くものが無いだけ）
                     var allStored = true
-                    for (rollup in read.rollups) {
-                        val record = rollup.toIngestRequest(
-                            newId(), user, deviceId, collectedIn, granularity, labels.label(rollup.packageName),
-                        )
+                    // 止めた時間の箱は積まない。**台帳にも入れない**（止めていない事になったら積む）
+                    val made = read.rollups.asSequence().map {
+                        val label = labels.label(it.packageName)
+                        it to it.toIngestRequest(newId(), user, deviceId, collectedIn, granularity, label)
+                    }.filterNot { (_, record) -> pauses?.hits(record) == true }
+                    for ((rollup, record) in made) {
                         // **既に積んだ原文は積み直さない**（独立レビュー R3）。
                         // 育っている途中の箱は原文が変わるので、そのときは別の 1 件として積む
                         val print = rollupFingerprint(record.raw)
-                        if (seen.containsKey(print)) {
+                        if (seen.containsKey(print) && print !in unstored) {
                             skipped++
                             continue
                         }
@@ -317,6 +345,7 @@ class AppUsageRollupSourceAdapter(
                         // **黙って永久に消えるほうを選ばない。**
                         if (outbox.add(record)) {
                             seen[print] = rollup.lastAt
+                            unstored[print]?.let { again[print] = it }
                             persisted++
                         } else {
                             allStored = false
@@ -345,6 +374,11 @@ class AppUsageRollupSourceAdapter(
         }
         // **取れた分の印は、途中で止まっても残す**（spec「次の契機で取り込んでいない粒度から再開する」）
         if (imported != done) progressStore.save(imported)
+        if (reread != null && unreadable == null && enqueued.size == persisted) {
+            pauses?.rereadDone(PauseReread.USAGE_ROLLUPS, reread)
+        }
+        pauses?.stored(again)
+        allPersisted = persisted == enqueued.size
         // **台帳が動いたときだけ書く。** 動く道は「書けた分を足した」と「忘れる幅で落とした」の 2 つだけ
         val pruned = pruneRollupSeen(seen, at)
         if (persisted > 0 || pruned.size != seenBefore) seenStore.save(pruned)

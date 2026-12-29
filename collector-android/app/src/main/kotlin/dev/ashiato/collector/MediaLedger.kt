@@ -41,6 +41,10 @@ data class LedgerEntry(
     val source: String,
     val trashed: Boolean,
     @SerialName("raw_digest") val rawDigest: String,
+    /** 出来事の時刻（マイクロ秒）。止めた時間の物かを、ファイルを開かずに見直す（issue #612）。前の版の行には無い */
+    @SerialName("event_us") val eventUs: Long? = null,
+    /** 止めた時間の物なので、この中身の記録を積んでいない。止めていない事になったら積む */
+    val withheld: Boolean = false,
 )
 
 /** 置き場ごとの読み進めた印（design D2 の `cursor.json`）。 */
@@ -144,9 +148,9 @@ class HashIndex {
         byHash[entry.sha256]?.removeAll { it.volume == volume && it.entry.mediaId == entry.mediaId }
     }
 
-    /** その番号の行とは別の、同じハッシュの行 */
-    fun twinOf(sha: String, volume: String, mediaId: Long): Slot? =
-        byHash[sha].orEmpty().firstOrNull { !(it.volume == volume && it.entry.mediaId == mediaId) }
+    /** その番号の行とは別の、同じハッシュの行。[usable] は、記録が S-01 に見えている行か */
+    fun twinOf(sha: String, volume: String, mediaId: Long, usable: (LedgerEntry) -> Boolean = { true }): Slot? =
+        byHash[sha].orEmpty().firstOrNull { !(it.volume == volume && it.entry.mediaId == mediaId) && usable(it.entry) }
 
     /** 条件に合う行を 1 つでも持つハッシュ */
     fun hashesWhere(test: (Slot) -> Boolean): Set<String> =
