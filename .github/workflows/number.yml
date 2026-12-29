@@ -1,6 +1,7 @@
 name: number
 # main の push で CI が成功した run の commit に番号の印 build-<番号> を付け、番号で組んだ配布物を下書きのリリースへ置く（ST61 D10・D12）。
 # 判定は tools/release/version.sh number、印と置くのは tools/release/number.sh。YAML には論理を書かない。
+# 印を作るのは tag の job だけ。書き込み用のデプロイ鍵（Environment number の ASHIATO_TAG_KEY）はこの job だけが持ち、判定・組み立て・置く job には渡さない。
 # 配布物の名前の版は <番号>-build（ASHIATO_ASSET_VERSION）。組み立ての印の版番号は <番号> のまま（ST62 D6）。
 # 配布物の出どころの証明は、この run が終わった後に attest.yml が付ける。run の題（run-name）の commit は GitHub が event から書く値で、
 # attest.yml が証明に写し、label.sh が番号の commit と照らす。題の形を変えるときは 3 か所をそろえる。
@@ -11,15 +12,18 @@ on:
     workflows: [ci]
     types: [completed]
     branches: [main]
+# 番号付けは 1 本ずつ。判定（number）と印（tag）は別の job なので、間に次の run の判定が入らないよう、組は workflow の単位に置く。
+# 待てるのは 1 本で、組み立ての間に条件に合う run が 2 本来れば、新しい方が待つ（古い方の中身は、新しい方の番号に入る）。
+# 下の if で飛ばす run は、待っている番号付けの席を取らないよう、run ごとの別の組に入れる（review/spec.md R1）
+concurrency:
+  group: ${{ github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository && 'number' || format('number-skip-{0}', github.run_id) }}
+  cancel-in-progress: false
 permissions:
   contents: read
 jobs:
   number:
-    # 同時に走らせない組はこの job に置く（workflow に置くと、条件で飛ばす run が待ちの席を取る。review/spec.md R1）
+    # 番号を決め、下書きが揃っているかを見て、古い下書きを消す。下書きを読むのにも書き込みの権限が要る
     if: github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository
-    concurrency:
-      group: number
-      cancel-in-progress: false
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -31,7 +35,7 @@ jobs:
         with:
           ref: ${{ github.event.workflow_run.head_sha }}
           fetch-depth: 0
-          persist-credentials: true
+          persist-credentials: false
       # shell: bash を書く（書かないと bash -e で走り、pipefail が無いので version.sh が落ちても tee の 0 で緑になる。code.md R13）
       - id: decide
         shell: bash
@@ -40,7 +44,6 @@ jobs:
           number="$(sed -n 's/^number=//p' number.txt)"
           echo "number=$number" >> "$GITHUB_OUTPUT"
           echo "reuse=$(sed -n 's/^reuse=//p' number.txt)" >> "$GITHUB_OUTPUT"
-          if [[ -n "$number" ]]; then tools/release/number.sh tag "$number" "${{ github.event.workflow_run.head_sha }}"; fi
       # 印が既にあり（reuse=yes）、下書きに配布物が名前で揃っていれば、組み立てと置く job を飛ばす。揃ったかは number.sh complete が答える
       - id: complete
         if: steps.decide.outputs.reuse == 'yes'
@@ -56,8 +59,32 @@ jobs:
         run: tools/release/number.sh prune
         env:
           GH_TOKEN: ${{ github.token }}
-  build-linux:
+  tag:
+    # 印を 1 つ作るだけの job。走らせる台本は、この workflow の定義と同じ main の commit の物にする（github.workflow_sha）。
+    # 番号の commit（head_sha）の台本は使わない: 組む相手のコードを鍵のそばで走らせず、定義と台本の版もずれない。
+    # 印が既にあれば、鍵を使わずに終わる（走らせ直し）。落ちれば、組み立てと置く job は走らない
     needs: number
+    if: needs.number.outputs.number != ''
+    runs-on: ubuntu-24.04
+    environment:
+      name: number
+    permissions:
+      contents: read
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ github.workflow_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - shell: bash
+        run: tools/release/number.sh tag build "$NUMBER" "$COMMIT"
+        env:
+          NUMBER: ${{ needs.number.outputs.number }}
+          COMMIT: ${{ github.event.workflow_run.head_sha }}
+          ASHIATO_TAG_KEY: ${{ secrets.ASHIATO_TAG_KEY }}
+  build-linux:
+    needs: [number, tag]
     if: needs.number.outputs.number != '' && needs.number.outputs.complete != 'yes' && needs.number.outputs.complete != 'pruned'
     runs-on: ubuntu-24.04
     steps:
@@ -89,7 +116,7 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with: { name: number-linux, path: "${{ runner.temp }}/number" }
   build-windows:
-    needs: number
+    needs: [number, tag]
     if: needs.number.outputs.number != '' && needs.number.outputs.complete != 'yes' && needs.number.outputs.complete != 'pruned'
     runs-on: windows-latest
     steps:

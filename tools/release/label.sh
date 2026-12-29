@@ -2,9 +2,11 @@
 # ラベル（正式版 official・ベータ版 beta）を番号へ動かす操作のうち、読むだけの判定 plan（ST62 D4・D10・D11・D12・D16・D19）。
 # plan は配布元へ何も書かない（タグ・リリース・変数・push の要求を出さない）。承認の前に走り、結果は run の要約に出る。
 # 組み直さない（build.sh・cargo・gradlew を呼ばない）。配布物は番号の下書き build-<番号> から取り寄せる。
-# apply は承認の後の段（ST62 D1・D6・D7・D13・D17・D18）: 守りの確かめ → plan → 取り寄せ・署名 → 公開リリース・記録のタグ・ラベルの行を書く。
+# apply は承認の後の段（ST62 D1・D6・D7・D13・D17・D18）: 守りの確かめ → plan → 取り寄せ・署名 → 公開リリースの下書きに置く。
+# 記録のタグ v<番号> はここでは作らない。apply の後に、デプロイ鍵だけを持つ別の job が作る（number.sh tag v）。
+# publish はその後の段: apply が照らした物が置いてあり、記録のタグが番号の commit を指すことを見て、公開し、ラベルの行を書く。署名の鍵もデプロイ鍵も持たない。
 # 走らせ直すと、揃っていない所から続ける（置いた配布物は上書きしない）。要求の宛先は --repo（既定は GITHUB_REPOSITORY）だけ。
-# 使い方: label.sh [--repo <owner/repo>] plan <move|retract> <official|beta> <番号> | apply <official|beta> <番号> | retract <番号> | verify-labels | --self-test
+# 使い方: label.sh [--repo <owner/repo>] plan <move|retract> <official|beta> <番号> | apply <official|beta> <番号> | publish <official|beta> <番号> | retract <番号> | verify-labels | --self-test
 set -euo pipefail
 # 署名の鍵と合言葉は、それを使う手順（sign-apk.sh と PC の署名）にだけ渡す。守りの確かめ・判定・gh・git などの子の処理へは渡さない。
 # 渡し忘れを防ぐ物で、守りの本体は、届く台本に守っていない場所のコードを走らせない事（check-guards.sh の isolated_python）
@@ -23,7 +25,7 @@ EXPIRE_SECONDS=$((90 * 86400))
 
 die() { echo "NG: $*" >&2; exit 1; }
 usage() {
-  echo "使い方: $0 [--repo <owner/repo>] plan <move|retract> <official|beta> <番号> | apply <official|beta> <番号> | retract <番号> | verify-labels | --self-test" >&2
+  echo "使い方: $0 [--repo <owner/repo>] plan <move|retract> <official|beta> <番号> | apply <official|beta> <番号> | publish <official|beta> <番号> | retract <番号> | verify-labels | --self-test" >&2
   exit 2
 }
 
@@ -424,29 +426,53 @@ check_placed_signature() {
   die "公開リリースに置いてある署名ファイル $(basename "$file") が、番号 $number の物として通らない。公開もラベルの変更もしない"
 }
 
-# リリース $1 の配布物を $3 へ取り寄せ直し、手元の $2 の <名前>…（$4 から）と、名前も中身も同じかを見る
-check_placed() {
-  local tag="$1" local_dir="$2" placed="$3" name
-  shift 3
-  mkdir -p "$placed"
-  gh release download "$tag" --dir "$placed" >/dev/null || die "$tag に置いた配布物を取り寄せ直せない。公開しない"
-  [[ "$(ls -A "$placed" | sort)" == "$(printf '%s\n' "$@" | sort)" ]] || die "$tag に置いた配布物の名前が、決めた物と違う。公開しない: $(ls -A "$placed" | tr '\n' ' ')"
+# $1 の <名前>…（$2 から）の「<SHA-256>:<名前>」を空白でつないだ 1 行。apply が照らした物を、公開の段へ job の出力で渡す
+placed_line() {
+  local dir="$1" name sha line=""
+  shift
   for name in "$@"; do
-    cmp -s "$placed/$name" "$local_dir/$name" || die "$tag に置いた $name が、照らした物と違う。公開しない"
+    sha=$(sha256sum "$dir/$name" | cut -d' ' -f1)
+    [[ "$sha" =~ ^[0-9a-f]{64}$ ]] || die "$name の SHA-256 を取れない"
+    line+="${line:+ }$sha:$name"
   done
+  echo "$line"
 }
 
-# 承認の後の段。書く順は「公開リリースを先行公開の下書きとして作り配布物を置く → 記録のタグ → 公開 → ラベルの行 → リリースの種類」。
+# リリース $1 の配布物を $3 へ取り寄せ、名前も中身も、apply が照らした物の一覧 $2（placed_line の形）と同じかを見る
+check_placed() {
+  local tag="$1" expected="$2" placed="$3" name got
+  local -a names=()
+  mkdir -p "$placed"
+  gh release download "$tag" --dir "$placed" >/dev/null || die "$tag に置いた配布物を取り寄せ直せない。公開しない"
+  mapfile -t names < <(tr ' ' '\n' <<<"$expected" | cut -d: -f2-)
+  [[ "$(ls -A "$placed" | sort)" == "$(printf '%s\n' "${names[@]}" | sort)" ]] || die "$tag に置いた配布物の名前が、決めた物と違う。公開しない: $(ls -A "$placed" | tr '\n' ' ')"
+  got=$(placed_line "$placed" "${names[@]}")
+  [[ "$got" == "$expected" ]] || die "$tag に置いた配布物の中身が、照らした物と違う。公開しない"
+}
+
+# 走らせ直した run（2 回目から）は、後から起こしたラベルの操作が 1 つでも終わっていれば止まる。
+# job だけを走らせ直すと承認は取り直されないので、古い承認で、後の操作（別の番号へ動かす・取り下げ）を巻き戻さないため
+check_not_superseded() {
+  [[ "${GITHUB_RUN_ATTEMPT:-1}" != 1 ]] || return 0
+  local newer
+  [[ "${GITHUB_RUN_NUMBER:-}" =~ ^[0-9]+$ && -n "${GH_REPO:-}" ]] || die "走らせ直した run の番号が読めない。何もしない"
+  newer=$(gh api "repos/$GH_REPO/actions/workflows/label.yml/runs?per_page=100" | jq --argjson n "$GITHUB_RUN_NUMBER" '[.workflow_runs[] | select(.run_number > $n and .status == "completed")] | length') \
+    || die "ラベルの操作の run の一覧を読めない。何もしない"
+  [[ "$newer" == 0 ]] || die "この run より後に起こしたラベルの操作が終わっている。古い承認では書かない。label.yml を新しく起こす"
+}
+
+# 承認の後の段。書く順は「公開リリースを先行公開の下書きとして作り配布物を置く（ここまで apply）→ 記録のタグ（number.sh tag v）→ 公開 → ラベルの行 → リリースの種類（publish）」。
 # 組み直さない（build.sh・cargo・gradlew を呼ばない）。配布物は番号の下書きから取り寄せる
 apply() {
   local label="$1" number="$2" channel tag_commit record rel release_tag
-  local repo_args=() dir draft_dir unsigned_apk name have draft prerelease signed=0 beta_current prev held_list
+  local repo_args=() dir draft_dir unsigned_apk name have signed=0 placed
   local label_key_file label_public_file signature_name signature_have=0 signature_path server_zip collector_zip
-  local -a names=() drafts=() missing=() held=() move_labels=() place=()
+  local -a names=() drafts=() missing=() place=()
   case "$label" in official | beta) ;; *) die "ラベルは official か beta: $label" ;; esac
   check_number "$number"
   release_tag="v$number"
   check_remote_matches_repo
+  check_not_superseded
   if [[ "$label" == official ]]; then channel=release; else channel=beta; fi
   if [[ -n "${GH_REPO:-}" ]]; then repo_args=(--repo "$GH_REPO"); fi
 
@@ -541,21 +567,11 @@ apply() {
   "$ROOT/tools/release/check-artifacts.sh" "$dir" --channel "$channel" --expect-version "$number" --asset-version "$number-build" --expect-commit "$tag_commit" >/dev/null \
     || die "ラベルを付ける配布物の検査に落ちた"
 
-  # 動かすラベル。正式版がベータ版より新しい番号へ動くなら、ベータ版も同じ番号へ動く（D11）
-  move_labels=("$label")
-  if [[ "$label" == official ]]; then
-    beta_current=$(number_of_label beta)
-    if [[ -n "$beta_current" && "$(compare_numbers "$number" "$beta_current")" == 1 ]]; then move_labels+=(beta); fi
-  fi
-
   # ---- ここから配布元へ書く ----
-  # 1. 公開リリース（無ければ先行公開の下書きとして作る）と、足りない配布物（上書きしない）
+  # 公開リリース（無ければ先行公開の下書きとして作る）と、足りない配布物（上書きしない）
   if [[ -z "$rel" ]]; then
     gh release create "$release_tag" --draft --prerelease --target "$tag_commit" --title "$release_tag" --notes "ashiato-labels:" >/dev/null \
       || die "公開リリース $release_tag を作れない"
-    draft=true
-  else
-    draft=$(jq -r '.isDraft' <<<"$rel")
   fi
   if (( ${#missing[@]} )); then
     place=()
@@ -566,22 +582,58 @@ apply() {
     gh release upload "$release_tag" "$signature_path" >/dev/null || die "$release_tag へ署名ファイルを置けない"
   fi
 
-  # 2. 記録のタグ（無ければ注釈つきで打つ。打ち直さない）
-  if [[ -z "$record" ]]; then
-    git -C "$ROOT" -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
-      tag -a -f -m "ashiato-label: $label $(now_utc)" "$release_tag" "$tag_commit" || die "記録のタグを作れない"
-    git -C "$ROOT" push -q "$REMOTE" "refs/tags/$release_tag" || die "記録のタグを配布元へ置けない"
-    [[ "$(remote_ref_commit "refs/tags/$release_tag")" == "$tag_commit" ]] || die "記録のタグ $release_tag が配布元で番号の commit を指していない"
+  # 記録のタグと公開は、この後の 2 つの job が行う。番号の commit と、照らした 5 つの名前と SHA-256 を渡す
+  placed=$(placed_line "$dir" "${names[@]}" "$signature_name")
+  if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
+    printf 'commit=%s\nplaced=%s\n' "$tag_commit" "$placed" >>"$GITHUB_OUTPUT"
+  else
+    printf 'commit=%s\nplaced=%s\n' "$tag_commit" "$placed"
+  fi
+}
+
+# 記録のタグができた後の段。apply が照らした物（ASHIATO_LABEL_COMMIT・ASHIATO_LABEL_PLACED）のとおりに置いてある下書きだけを公開し、ラベルの行を書く
+publish() {
+  local label="$1" number="$2" commit="${ASHIATO_LABEL_COMMIT:-}" placed="${ASHIATO_LABEL_PLACED:-}" release_tag="v$2"
+  local name rel prerelease beta_current prev held_list repo_args=()
+  local -a names=() held=() move_labels=()
+  case "$label" in official | beta) ;; *) die "ラベルは official か beta: $label" ;; esac
+  check_number "$number"
+  [[ "${ASHIATO_LABELS_OPEN:-}" == 1 ]] || die "変数 ASHIATO_LABELS_OPEN が開いていない（1 でない）。何も書かない"
+  [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || die "承認の後の段が渡す番号の commit が無いか形が違う。公開しない"
+  # 決めた 5 つの名前（4 つの配布物と署名ファイル）が、この順で、SHA-256 つきで渡っているか
+  mapfile -t names < <(public_names "$number"; label_signature_name "$number")
+  [[ "$placed" =~ ^[0-9a-f]{64}:[^\ ]+(\ [0-9a-f]{64}:[^\ ]+)*$ && "$(tr ' ' '\n' <<<"$placed" | cut -d: -f2-)" == "$(printf '%s\n' "${names[@]}")" ]] \
+    || die "承認の後の段が照らした配布物の一覧が無いか形が違う。公開しない"
+  check_remote_matches_repo
+  check_not_superseded
+  if [[ -n "${GH_REPO:-}" ]]; then repo_args=(--repo "$GH_REPO"); fi
+  for name in rules environments approvals; do
+    "$ROOT/tools/release/check-guards.sh" "$name" "${repo_args[@]+"${repo_args[@]}"}" >/dev/null \
+      || die "公開の前の守りの確かめに落ちた: $name。何も書かない"
+  done
+  [[ "$(remote_ref_commit "refs/tags/build-$number")" == "$commit" ]] || die "番号の印 build-$number が、承認した commit $commit を指していない。公開しない"
+  # タグの無いまま公開すると、GitHub が別の形のタグを作ろうとする。必ず記録のタグを見てから公開する
+  [[ "$(remote_ref_commit "refs/tags/$release_tag")" == "$commit" ]] || die "記録のタグ $release_tag が無いか、番号の commit $commit を指していない。公開しない"
+  rel=$(view_release "$release_tag")
+  [[ -n "$rel" ]] || die "公開リリース $release_tag の下書きが無い"
+
+  # 動かすラベル。正式版がベータ版より新しい番号へ動くなら、ベータ版も同じ番号へ動く（D11）
+  move_labels=("$label")
+  if [[ "$label" == official ]]; then
+    beta_current=$(number_of_label beta)
+    if [[ -n "$beta_current" && "$(compare_numbers "$number" "$beta_current")" == 1 ]]; then move_labels+=(beta); fi
   fi
 
-  # 3. 公開
-  if [[ "$draft" == true ]]; then
-    # 置いた物を取り寄せ直し、照らして署名した手元の物と同じ 5 つだけかを、公開の直前に見る
-    check_placed "$release_tag" "$dir" "$work/placed" "${names[@]}" "$signature_name"
+  # 公開
+  if [[ "$(jq -r '.isDraft' <<<"$rel")" == true ]]; then
+    work=$(mktemp -d "${TMPDIR:-/tmp}/label-publish.XXXXXX")
+    trap 'rm -rf "${work:-}"' EXIT
+    # 置いた物を取り寄せ直し、照らして署名した物と同じ 5 つだけかを、公開の直前に見る
+    check_placed "$release_tag" "$placed" "$work/placed"
     gh release edit "$release_tag" --draft=false >/dev/null || die "$release_tag を公開できない"
   fi
 
-  # 4. ラベルの行。先に足し、前の公開リリースから外す
+  # ラベルの行。先に足し、前の公開リリースから外す
   for name in "${move_labels[@]}"; do
     edit_label_line "$release_tag" "$name" add
     # 一覧はコマンド置換で受ける（プロセス置換だと読めないときの die が握りつぶされ、前の番号から外さずに進む。R8）
@@ -594,7 +646,7 @@ apply() {
     done
   done
 
-  # 5. 正式版を付けたら通常のリリースにする（去った後は戻さない）
+  # 正式版を付けたら通常のリリースにする（去った後は戻さない）
   if [[ "$label" == official ]]; then
     prerelease=$(view_release "$release_tag" | jq -r '.isPrerelease')
     if [[ "$prerelease" != false ]]; then
@@ -615,6 +667,8 @@ self_test() {
   mkdir -p "$fake" "$state/rel" "$state/assets" "$work/tmp"
   : >"$calls"; : >"$pushes"; : >"$stubs"; : >"$repos"
   export LABEL_FAKE_REPOS="$repos"
+  # 自己試験を走らせている run（CI の走らせ直しなど）の番号を、試す手順に見せない
+  unset GITHUB_RUN_ATTEMPT GITHUB_RUN_NUMBER
   local outer_tmp="${TMPDIR:-}"
   export TMPDIR="$work/tmp"
 
@@ -721,15 +775,20 @@ esac
 EOF
   chmod +x "$fake/gh"
 
+  # 偽の ssh。記録のタグの push を偽の配布元で受ける（鍵とホスト鍵の扱いは number.sh の自己試験が見る）
+  printf '#!/usr/bin/env bash\n[[ "${*: -1}" == "git-receive-pack '"'o/throwaway.git'"'" ]] || exit 91\nexec git-receive-pack "%s"\n' "$bare" >"$fake/ssh"
+  chmod +x "$fake/ssh"
+  ssh-keygen -q -t ed25519 -N '' -C '' -f "$work/deploy"
+
   # 使い捨ての木。label.sh は自分の置き場の根の検査を呼ぶので、偽の検査（呼ばれた引数を控える）を置く
   mkdir -p "$d/tools/release" "$d/migrations"
-  cp "$ROOT/tools/release/label.sh" "$ROOT/tools/release/android-tools.sh" "$ROOT/tools/release/label-key.sh" "$ROOT/tools/release/label-format" "$d/tools/release/"
+  cp "$ROOT/tools/release/label.sh" "$ROOT/tools/release/android-tools.sh" "$ROOT/tools/release/label-key.sh" "$ROOT/tools/release/label-format" "$ROOT/tools/release/number.sh" "$d/tools/release/"
   mkdir -p "$d/tools/release/label-keys"
   label_private="$($ROOT/tools/release/label-key.sh test "$work")"
   cp "$work/label-test-key.pub" "$d/tools/release/label-keys/20261212.pub"
   # 鍵を使わない子の処理が、環境変数か置いたままのファイルで鍵を受け取れば控える
   local leaks="$work/leaks" leak_probe
-  leak_probe="if env | grep -Eq '^ASHIATO_(LABEL_KEY|SIGNING_)' || ls \"$work/tmp\"/label-apply.*/label-key.pem >/dev/null 2>&1; then echo \"\$0 \$*\" >>\"$leaks\"; fi"
+  leak_probe="if env | grep -Eq '^ASHIATO_(LABEL_KEY|TAG_KEY|SIGNING_)' || ls \"$work/tmp\"/label-apply.*/label-key.pem >/dev/null 2>&1; then echo \"\$0 \$*\" >>\"$leaks\"; fi"
   { sed -n 1p "$fake/gh"; printf '%s\n' "$leak_probe"; sed 1d "$fake/gh"; } >"$fake/gh.new"
   chmod +x "$fake/gh.new"; mv "$fake/gh.new" "$fake/gh"
   local stub
@@ -928,9 +987,23 @@ EOF
   [[ -n "$official_cert" ]] || { echo "使い捨ての鍵の指紋を読めない"; return 1; }
   local cert_file="$d/tools/release/official-cert.sha256"
 
-  # 承認の後の段。鍵を渡し（照合番号は環境変数でなくファイルから読む）、偽の配布元 o/throwaway に向けて走らせる（$@ は label.sh apply への引数）
-  run_apply() {
-    env -u GITHUB_STEP_SUMMARY -u GITHUB_REPOSITORY PATH="$fake:$PATH" LABEL_FAKE_CALLS="$calls" LABEL_FAKE_STATE="$state" ASHIATO_LABELS_OPEN=1 ASHIATO_NOW="$now_s" \
+  # 承認の後を、label.yml の job の順（apply → record → publish）に走らせる（$@ は <ラベル> <番号>）。偽の配布元は o/throwaway。
+  # 段ごとに、その job が持つ物だけを渡す: 署名の鍵は apply、デプロイ鍵は record だけ。前の段が落ちれば次は走らない
+  local gh_output="$work/gh-output"
+  run_apply() { run_sign "$@" && run_record "$@" && run_publish "$@"; }
+  run_record() {
+    env PATH="$fake:$PATH" GITHUB_REPOSITORY=o/throwaway ASHIATO_NOW="$now_s" ASHIATO_TAG_KEY="$(cat "$work/deploy")" \
+      "$d/tools/release/number.sh" tag v "$2" "$(sed -n 's/^commit=//p' "$gh_output")" "$1" 2>&1
+  }
+  run_publish() {
+    env -u GITHUB_STEP_SUMMARY -u GITHUB_REPOSITORY PATH="$fake:$PATH" LABEL_FAKE_CALLS="$calls" LABEL_FAKE_STATE="$state" ASHIATO_LABELS_OPEN="${PUBLISH_OPEN:-1}" \
+      ASHIATO_LABEL_COMMIT="${PUBLISH_COMMIT-$(sed -n 's/^commit=//p' "$gh_output")}" ASHIATO_LABEL_PLACED="${PUBLISH_PLACED-$(sed -n 's/^placed=//p' "$gh_output")}" \
+      "$ls" --repo o/throwaway publish "$@" 2>&1
+  }
+  # apply の段。鍵を渡す（照合番号は環境変数でなくファイルから読む）
+  run_sign() {
+    : >"$gh_output"
+    env -u GITHUB_STEP_SUMMARY -u GITHUB_REPOSITORY GITHUB_OUTPUT="$gh_output" PATH="$fake:$PATH" LABEL_FAKE_CALLS="$calls" LABEL_FAKE_STATE="$state" ASHIATO_LABELS_OPEN=1 ASHIATO_NOW="$now_s" \
       ASHIATO_LABEL_KEY="${LABEL_TEST_LABEL_KEY-$(cat "$label_private")}" \
       ASHIATO_SIGNING_KEYSTORE_B64="${LABEL_TEST_KEYSTORE_B64-$official_b64}" ASHIATO_SIGNING_STORE_PASSWORD="$store_pw" \
       ASHIATO_SIGNING_KEY_ALIAS=ashiato-official ASHIATO_SIGNING_KEY_PASSWORD="$store_pw" "$ls" --repo o/throwaway apply "$@" 2>&1
@@ -1157,6 +1230,53 @@ EOF
     git -C "$d" push -q origin :refs/tags/v0.2.5; git -C "$d" tag -d v0.2.5 >/dev/null
   done
 
+  echo "== Scenario: 承認の後の段だけでは、記録のタグも公開もラベルの行もできない"
+  reset_world; mkdraft 0.2.5 "$c5"
+  out=$(run_sign beta 0.2.5) || { echo "$out"; return 1; }
+  [[ ! -s "$pushes" && "$(rel_field 0.2.5 .isDraft)" == true && "$(label_line 0.2.5)" == "ashiato-labels:" ]] || { cat "$pushes"; return 1; }
+  ! grep -q '^release edit' "$calls" || { cat "$calls"; return 1; }
+
+  echo "== Scenario: 記録のタグが無い・別の commit を指すなら、公開しない"
+  local placed_ok commit_ok
+  placed_ok=$(sed -n 's/^placed=//p' "$gh_output"); commit_ok=$(sed -n 's/^commit=//p' "$gh_output")
+  publish_refuses() { # <出力に含む語>。公開もラベルの行も書かない
+    : >"$calls"
+    if out=$(run_publish beta 0.2.5); then echo "$out"; echo "公開の段が通した: $1"; return 1; fi
+    grep -q -- "$1" <<<"$out" || { echo "$out"; return 1; }
+    ! grep -q '^release edit' "$calls" && [[ "$(rel_field 0.2.5 .isDraft)" == true ]] || { cat "$calls"; return 1; }
+  }
+  publish_refuses '記録のタグ v0.2.5 が無いか' || return 1
+  record_tag 0.2.5 "$c3"; publish_refuses '記録のタグ v0.2.5 が無いか' || return 1
+  git -C "$d" push -q origin :refs/tags/v0.2.5; git -C "$d" tag -d v0.2.5 >/dev/null
+  run_record beta 0.2.5 >/dev/null || return 1
+
+  echo "== Scenario: 公開の段は、変数・守り・承認の後の段が渡した物を見直してから書く"
+  PUBLISH_OPEN=0 publish_refuses '開いていない' || return 1
+  PUBLISH_COMMIT='' publish_refuses 'commit が無いか' || return 1
+  PUBLISH_COMMIT="$c3" publish_refuses '承認した commit' || return 1
+  PUBLISH_PLACED='' publish_refuses '一覧が無いか' || return 1
+  PUBLISH_PLACED="${placed_ok% *}" publish_refuses '一覧が無いか' || return 1
+  PUBLISH_PLACED="$(tr ' ' '\n' <<<"$placed_ok" | sed '1s/^.\{64\}/'"$(printf '%064d' 0)"'/' | paste -sd' ')" publish_refuses '照らした物と違う' || return 1
+  f="$state/api/$(printf '%s' 'repos/o/throwaway/rulesets/1' | tr '/?=&' '____')"; mv "$f" "$work/ruleset-away"
+  publish_refuses '守りの確かめに落ちた: rules' || return 1
+  mv "$work/ruleset-away" "$f"
+
+  echo "== Scenario: 記録のタグの後で止まった操作は、公開の段だけを走らせ直せる"
+  # 2 回目の run。後から起こしたラベルの操作が終わっていれば、古い承認では書かない
+  local runs_file="$state/api/$(printf '%s' 'repos/o/throwaway/actions/workflows/label.yml/runs?per_page=100' | tr '/?=&' '____')"
+  export GITHUB_RUN_ATTEMPT=2 GITHUB_RUN_NUMBER=7
+  publish_refuses '一覧を読めない' || return 1
+  echo '{"workflow_runs":[{"run_number":8,"status":"completed"},{"run_number":7,"status":"in_progress"}]}' >"$runs_file"
+  publish_refuses '古い承認では書かない' || return 1
+  if out=$(run_sign beta 0.2.5); then echo "$out"; echo "古い承認の走らせ直しで署名の段が通った"; return 1; fi
+  grep -q '古い承認では書かない' <<<"$out" || { echo "$out"; return 1; }
+  printf 'commit=%s\nplaced=%s\n' "$commit_ok" "$placed_ok" >"$gh_output"
+  echo '{"workflow_runs":[{"run_number":8,"status":"queued"},{"run_number":7,"status":"in_progress"},{"run_number":6,"status":"completed"}]}' >"$runs_file"
+  : >"$pushes"
+  out=$(run_publish beta 0.2.5) || { echo "$out"; return 1; }
+  unset GITHUB_RUN_ATTEMPT GITHUB_RUN_NUMBER
+  [[ ! -s "$pushes" && "$(rel_field 0.2.5 .isDraft)" == false && "$(label_line 0.2.5)" == "ashiato-labels: beta" ]] || { cat "$calls"; return 1; }
+
   echo "== Scenario: 照合番号のファイルが無い・空・形が違う・別の番号なら、署名も公開もしない"
   for case_name in missing empty bad other; do
     reset_world; mkdraft 0.2.5 "$c5"; : >"$pushes"; : >"$calls"; : >"$stubs"
@@ -1241,7 +1361,7 @@ EOF
 
   echo "== Scenario: ラベルの操作のスクリプトは、渡したリポジトリにだけ要求を出す"
   [[ -s "$repos" && "$(sort -u "$repos")" == o/throwaway ]] || { sort -u "$repos"; return 1; }
-  # 記録のタグの push も同じリポジトリ（git の配布元の URL が --repo と同じ）へ出た
+  # 記録のタグの push も同じリポジトリへ出た（偽の ssh は o/throwaway だけを受ける）
   grep -qx 'refs/tags/v0.2.5' "$pushes" || { cat "$pushes"; return 1; }
   [[ "$(git -C "$d" config --get remote.origin.url)" == https://github.com/o/throwaway.git ]] || return 1
 
@@ -1517,6 +1637,7 @@ fi
 case "${1:-}" in
   --self-test) self_test ;;
   apply) [[ $# == 3 ]] || usage; apply "$2" "$3" ;;
+  publish) [[ $# == 3 ]] || usage; publish "$2" "$3" ;;
   retract) [[ $# == 2 ]] || usage; retract "$2" ;;
   verify-labels) [[ $# == 1 ]] || usage; verify_labels ;;
   plan) [[ $# == 4 ]] || usage; plan "$2" "$3" "$4" ;;

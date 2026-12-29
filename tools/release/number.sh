@@ -1,17 +1,27 @@
 #!/usr/bin/env bash
-# 番号の印 build-<番号> を配布元へ作り（tag）、番号で組んだ配布物を配布元の下書きのリリースへ置く（place）。
+# 印を配布元へ作り（tag。番号の印 build-<番号> と、ラベルを付けた番号の記録のタグ v<番号>）、番号で組んだ配布物を配布元の下書きのリリースへ置く（place）。
 # 番号の判定は version.sh number。ここは判定された番号を記録し、置くだけ（D1（仮）・D2（仮）・D7）。
-# 上書き（--clobber）・公開・印 v* の操作はしない。
+# 上書き（--clobber）と公開はしない。
+# tag は、書き込み用のデプロイ鍵（ASHIATO_TAG_KEY）を持つ job だけが走らせる（number.yml の tag・label.yml の record）。
+# その job では、製品のコードも、番号の commit の台本も走らせない。鍵が無い・使えないときは止まり、ほかの資格情報では作らない。
 # prune は、ラベルを一度も付けていない（記録のタグ v<番号> が無い）番号の下書きの配布物だけを 91 日を過ぎてから消す（D8・D19）。
 # 下書きのリリース・タグ build-* は消さない。
 set -euo pipefail
+# 鍵は、鍵のファイルを書く所だけが使う。子の処理の環境へは渡さない
+export -n ASHIATO_TAG_KEY
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 REMOTE="${ASHIATO_NUMBER_REMOTE:-origin}"
+# GitHub の SSH のホスト鍵。相手をこの 3 つに固定する。
+# 公式の文書（GitHub's SSH key fingerprints）の指紋と、https://api.github.com/meta の ssh_keys が同じ事を 2026-12-29 に見た。
+# GitHub が鍵を替えたら push が止まるので、同じ 2 つを見比べてから PR で替える
+GITHUB_HOST_KEYS='github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl
+github.com ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBEmKSENjQEezOmxkZMy7opKgwFB9nkt5YRrYMjNuG5N87uRgg6CLrbo5wAdT/y6v0mKV0U2w0WZ2YB/++Tpockg=
+github.com ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABgQCj7ndNxQowgcQnjshcLrqPEiiphnt+VTTvDP6mHBL9j1aNUkY4Ue1gvwnGLVlOhGeYrnZaMgRK6+PKCUXaDbC7qtbW8gIkhL7aGCsOr/C56SJMy/BCZfxd1nWzAOxSDPgVsmerOBYfNqltV9/hWCqBywINIR+5dIg6JTJ72pcEpEjcYgXkE2YEFXV1JHnsKgbLWNlhScqb2UmyRkQyytRLtL+38TGxkxCflmO+5Z8CSSNY7GidjMIZ7Q4zMjA2n1nGrlTDkzwDCsw+wqFPGQA179cnfGWOWRVruj16z6XyvxvjJwbz0wQZ75XK5tKSb7FNyeIEs4TT4jk+S4dhPeAUC5y+bDYirYgM4GC7uEnztnZyaVWQ7B381AK4Qdrwt51ZqExKbQpTUNn+EjqoTwvqNj4kqx5QUCI0ThS/YkOxJCXmPUWZbhjpCg56i+2aB6CmK2JGhn57K5mj0MNdBXA4/WnwH6XoPWJzK5Nyu2zB3nAZp+S5hpQs+p1vN1/wsjk='
 
 die() { echo "NG: $*" >&2; exit 1; }
 usage() {
-  echo "使い方: $0 tag <番号> <commit>|place <番号> <commit> <置き場>|complete <番号> <commit>|prune|--self-test" >&2
+  echo "使い方: $0 tag build <番号> <commit>|tag v <番号> <commit> <official|beta>|place <番号> <commit> <置き場>|complete <番号> <commit>|prune|--self-test" >&2
   exit 2
 }
 
@@ -26,34 +36,74 @@ full_commit() {
   echo "$commit"
 }
 
-# 配布元の印 build-<番号> が指す commit（無ければ空）。軽い印でも注釈つきでも commit を返す
+# 配布元の印 $1（build-<番号> か v<番号>）が指す commit（無ければ空）。軽い印でも注釈つきでも commit を返す
 remote_tag_commit() {
-  local number="$1" lines sha ref commit=""
-  lines=$(git -C "$ROOT" ls-remote "$REMOTE" "refs/tags/build-$number" "refs/tags/build-$number^{}") || die "配布元の印を読めない"
+  local name="$1" lines sha ref commit=""
+  lines=$(git -C "$ROOT" ls-remote "$REMOTE" "refs/tags/$name" "refs/tags/$name^{}") || die "配布元の印を読めない"
   while read -r sha ref; do
     [[ -n "$sha" ]] || continue
     # 注釈つきの印は ^{} の行（commit）を優先する
-    if [[ "$ref" == "refs/tags/build-$number^{}" || -z "$commit" ]]; then commit=$sha; fi
+    if [[ "$ref" == "refs/tags/$name^{}" || -z "$commit" ]]; then commit=$sha; fi
   done <<<"$lines"
   echo "$commit"
 }
 
+# デプロイ鍵で、参照 1 つだけを配布元へ push する。鍵のファイルは使う間だけ置き、落ちても残さない
+push_with_key() {
+  local refspec="$1" key="${ASHIATO_TAG_KEY:-}" ssh_command
+  unset ASHIATO_TAG_KEY
+  [[ "${GITHUB_REPOSITORY:-}" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || die "リポジトリの名前（GITHUB_REPOSITORY）が無いか形が違い、印を作れない"
+  [[ -n "${key//[[:space:]]/}" ]] \
+    || die "印を作るデプロイ鍵 ASHIATO_TAG_KEY が無いか空。Environment number に置いてから走らせ直す（docs/release.md §3.2）。ほかの資格情報では作らない"
+  # EXIT の trap は関数の外で走るので、置き場は local にしない（die で抜けても消す）
+  key_dir=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/tag-key.XXXXXX")
+  trap 'rm -rf "${key_dir:-}"' EXIT
+  (umask 077; printf '%s\n' "$key" >"$key_dir/key")
+  printf '%s\n' "$GITHUB_HOST_KEYS" >"$key_dir/known_hosts"
+  ssh-keygen -y -P '' -f "$key_dir/key" >/dev/null 2>&1 || die "デプロイ鍵 ASHIATO_TAG_KEY を鍵として読めない（改行が欠けた・合言葉つき・別の値）。印を作らない"
+  # 利用者と機械の設定・ほかの鍵・ssh-agent は使わない。相手のホスト鍵は上の 3 つだけを信じる
+  ssh_command="ssh -F /dev/null -i $(printf %q "$key_dir/key") -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes"
+  ssh_command+=" -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$(printf %q "$key_dir/known_hosts") -o GlobalKnownHostsFile=/dev/null -o UpdateHostKeys=no"
+  # 同じ名前の印が先にあれば、配布元がこの push を断る（D7）。強制はしない
+  GIT_SSH_COMMAND="$ssh_command" GIT_TERMINAL_PROMPT=0 git -C "$ROOT" push -q "git@github.com:$GITHUB_REPOSITORY.git" "$refspec" \
+    || die "デプロイ鍵で印を push できない: ${refspec##*refs/tags/}（鍵が登録されていない・書き込みを許していない・同じ名前の印が先にある）"
+  rm -rf "$key_dir"
+}
+
+# 印を 1 つ作る。build は番号の印（軽い印）、v はラベルを付けた番号の記録のタグ（最初のラベルと日時を持つ注釈つき）。
+# 渡された番号と commit は、ここで形と、main に直に並ぶ commit かを見る（前の job の答えをそのまま信じない）
 tag() {
-  local number="$1" commit existing
-  check_number "$number"
-  commit=$(full_commit "$2")
-  existing=$(remote_tag_commit "$number")
+  local kind="$1" number="$2" commit="$3" label="${4:-}" name existing first_parent refspec
+  [[ "$number" =~ ^(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*)){2}$ ]] || die "番号の形が違う: $number"
+  [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || die "commit が 40 桁でない: $commit"
+  if [[ "$kind" == v ]]; then
+    case "$label" in official | beta) ;; *) die "ラベルは official か beta: $label" ;; esac
+    name="v$number"
+  else
+    name="build-$number"
+  fi
+  first_parent=$(git -C "$ROOT" rev-list --first-parent "refs/remotes/$REMOTE/main") || die "配布元の main の並びを手元で読めない"
+  grep -qxF -- "$commit" <<<"$first_parent" || die "commit $commit は main に直に並ぶ commit でない。印を作らない"
+  # 記録のタグは、番号の印が指す commit にだけ打つ
+  if [[ "$kind" == v ]]; then
+    existing=$(remote_tag_commit "build-$number")
+    [[ "$existing" == "$commit" ]] || die "番号の印 build-$number が別の commit を指しているか無い: ${existing:-<無い>}（渡した commit $commit）"
+  fi
+  existing=$(remote_tag_commit "$name")
   if [[ -n "$existing" ]]; then
-    [[ "$existing" == "$commit" ]] || die "印 build-$number は別の commit を指している: $existing（渡した commit $commit）"
+    [[ "$existing" == "$commit" ]] || die "印 $name は別の commit を指している: $existing（渡した commit $commit）"
+    echo "OK: 印 $name は既にある"
     return 0
   fi
-  if existing=$(git -C "$ROOT" rev-parse --verify -q "refs/tags/build-$number^{commit}"); then
-    [[ "$existing" == "$commit" ]] || die "手元の印 build-$number が別の commit を指している: $existing（渡した commit $commit）"
-  else
-    git -C "$ROOT" tag "build-$number" "$commit"
+  refspec="$commit:refs/tags/$name"
+  if [[ "$kind" == v ]]; then
+    git -C "$ROOT" -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+      tag -a -f -m "ashiato-label: $label $(now_utc)" "$name" "$commit" >/dev/null || die "記録のタグを作れない"
+    refspec="refs/tags/$name:refs/tags/$name"
   fi
-  # 同じ名前の印が先にあれば、配布元がこの push を断る（D7）。強制はしない
-  git -C "$ROOT" push "$REMOTE" "refs/tags/build-$number"
+  push_with_key "$refspec"
+  [[ "$(remote_tag_commit "$name")" == "$commit" ]] || die "印 $name が配布元で番号の commit を指していない"
+  echo "OK: 印 $name を作った"
 }
 
 # 配布物の名前の版は <番号>-build（番号の下書きも公開リリースも。D6）。組み立ての印の版番号は <番号> のまま
@@ -84,7 +134,7 @@ place() {
   "$ROOT/tools/release/check-artifacts.sh" "$dir" --allow-debug-key --expect-version "$number" --asset-version "$number-build" >/dev/null \
     || die "配布物の検査に落ちた。配布元へ何も書かない"
 
-  tag_commit=$(remote_tag_commit "$number")
+  tag_commit=$(remote_tag_commit "build-$number")
   [[ -n "$tag_commit" ]] || die "印 build-$number が配布元に無い（先に tag を走らせる）"
   [[ "$tag_commit" == "$commit" ]] || die "印 build-$number は別の commit を指している: $tag_commit（渡した commit $commit）"
 
@@ -273,6 +323,31 @@ esac
 EOF
   chmod +x "$fake/gh"
 
+  # 偽の ssh。受けた接続を $ssh_log に残し、相手・ホスト鍵・鍵のファイル・環境を確かめてから、偽の配布元の受け口を起こす。
+  # 登録してある鍵は $work/deploy だけ
+  local ssh_log="$work/ssh-calls" deploy="$work/deploy" stranger="$work/stranger" tag_key
+  : >"$ssh_log"
+  ssh-keygen -q -t ed25519 -N '' -C '' -f "$deploy"; ssh-keygen -q -t ed25519 -N '' -C '' -f "$stranger"
+  cat >"$fake/ssh" <<EOF
+#!/usr/bin/env bash
+set -euo pipefail
+echo "\$*" >>"$ssh_log"
+! env | grep -q 'ASHIATO_TAG_KEY' || { echo "鍵が環境にある" >>"$ssh_log"; exit 92; }
+key=""; opts=""; config=""
+while [[ \$# -gt 0 ]]; do
+  case "\$1" in -i) key="\$2"; shift 2 ;; -F) config="\$2"; shift 2 ;; -o) opts+="\$2"\$'\n'; shift 2 ;; -*) shift ;; *) break ;; esac
+done
+[[ "\$1" == git@github.com && "\$2" == "git-receive-pack 'o/throwaway.git'" && "\$config" == /dev/null ]] || exit 91
+for o in StrictHostKeyChecking=yes IdentitiesOnly=yes IdentityAgent=none BatchMode=yes GlobalKnownHostsFile=/dev/null; do grep -qxF "\$o" <<<"\$opts" || exit 93; done
+known="\$(sed -n 's/^UserKnownHostsFile=//p' <<<"\$opts")"
+[[ "\$(ssh-keygen -lf "\$known" | cut -d' ' -f2 | sort | tr '\n' ' ')" == "$(printf '%s\n' SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU SHA256:p2QAMXNIC1TJYWeIOttrVc98/R1BUFWu3/LiyKgUfQM SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s | sort | tr '\n' ' ')" ]] || exit 94
+[[ "\$(stat -c %a "\$key")" == 600 && "\$(stat -c %a "\$(dirname "\$key")")" == 700 ]] || exit 95
+[[ "\$(ssh-keygen -y -f "\$key" | cut -d' ' -f1,2)" == "$(cut -d' ' -f1,2 "$deploy.pub")" ]] || { echo "git@github.com: Permission denied (publickey)." >&2; exit 255; }
+exec git-receive-pack "$bare"
+EOF
+  chmod +x "$fake/ssh"
+  tag_key="$(cat "$deploy")"
+
   # 使い捨ての木。number.sh は自分の置き場の根の check-artifacts.sh を呼ぶので、偽の検査（.dirty の印を持つ置き場を落とす）を置く
   mkdir -p "$d/tools/release"
   cp "$ROOT/tools/release/number.sh" "$ROOT/tools/release/version.sh" "$ROOT/tools/release/changes.sh" "$d/tools/release/"
@@ -290,6 +365,9 @@ EOF
   git -C "$d" add .; git -C "$d" commit -q -m base
   git -C "$d" remote add origin "$bare"
   echo 1 >>"$d/crates/server/src/lib.rs"; git -C "$d" add -A; git -C "$d" commit -q -m "change"
+  # main に入っているが、直に並ばない commit（merge した枝の中）
+  git -C "$d" checkout -q -b topic; git -C "$d" commit -q --allow-empty -m topic; local c_side; c_side=$(git -C "$d" rev-parse HEAD)
+  git -C "$d" checkout -q main; git -C "$d" merge -q --no-ff -m "merge topic" topic
   git -C "$d" push -q origin main
   : >"$pushes"
   local c_a c_b number=0.2.1
@@ -302,6 +380,12 @@ EOF
   while IFS= read -r name; do printf '%s+%s\n' "$number" "$c_b" >"$good/$name"; done < <(expected_names "$number")
   cp "$good"/* "$dirty/"; printf '%s+%s.dirty\n' "$number" "$c_b" >"$dirty/ashiato-collector-$number.apk"
 
+  # 印を作る手順。鍵は TAG_KEY（既定は登録してある鍵。- なら環境に置かない）
+  run_tag() {
+    local key="${TAG_KEY-$tag_key}"
+    if [[ "$key" == - ]]; then env -u ASHIATO_TAG_KEY -u RUNNER_TEMP PATH="$fake:$PATH" GITHUB_REPOSITORY=o/throwaway "$ns" tag "$@"
+    else env -u RUNNER_TEMP PATH="$fake:$PATH" GITHUB_REPOSITORY=o/throwaway ASHIATO_TAG_KEY="$key" "$ns" tag "$@"; fi
+  }
   # 偽の gh の下で走らせる。要求は $calls、配布元の状態は $state
   run_gh() { PATH="$fake:$PATH" NUMBER_FAKE_CALLS="$calls" NUMBER_FAKE_STATE="$state" "$@"; }
   reset_gh() { rm -f "$state/release.json"; : >"$calls"; }
@@ -315,12 +399,44 @@ EOF
   }
 
   echo "== Scenario: 番号の印を作る手順は、印を作る要求だけを出す"
-  "$ns" tag "$number" "$c_b" >/dev/null 2>&1 || return 1
+  out=$(run_tag build "$number" "$c_b" 2>&1) || { echo "$out"; return 1; }
   [[ "$(git -C "$bare" rev-parse "refs/tags/build-$number")" == "$c_b" ]] || { echo "印が C を指さない"; return 1; }
   [[ "$(cat "$pushes")" == "refs/tags/build-$number" ]] || { echo "印の要求だけでない"; cat "$pushes"; return 1; }
+  : >"$pushes"; : >"$ssh_log"
+  # 印が既にあれば、鍵を使わずに終わる（走らせ直し）
+  run_tag build "$number" "$c_b" >/dev/null 2>&1 || return 1
+  [[ ! -s "$pushes" && ! -s "$ssh_log" ]] || { echo "2 回目が要求を出した"; return 1; }
+
+  echo "== Scenario: デプロイ鍵が無い・空・読めない・登録されていないときは、印を作らずに止まる"
+  local case_key
+  for case_key in - '' $' \n' not-a-key "$(sed 2d "$deploy")" "$(cat "$stranger")"; do
+    : >"$ssh_log"
+    if out=$(TAG_KEY="$case_key" run_tag build 0.2.2 "$c_b" 2>&1); then echo "$out"; echo "使えない鍵を通した"; return 1; fi
+    grep -q 'デプロイ鍵' <<<"$out" || { echo "$out"; return 1; }
+    [[ ! -s "$pushes" && -z "$(git -C "$bare" tag --list build-0.2.2)" ]] || { echo "使えない鍵で印ができた"; return 1; }
+    # 鍵の中身も置き場も出さない
+    ! grep -qE 'PRIVATE KEY|not-a-key' <<<"$out" || { echo "鍵の中身が出力に出た"; return 1; }
+    [[ -z "$(ls -A "$work/tmp")" ]] || { echo "鍵のファイルが残った"; return 1; }
+  done
+
+  echo "== Scenario: 印を作る手順は、番号の形・commit の形・main に直に並ぶ commit かを見る"
+  local case_args
+  for case_args in "build 0.2.2 $c_side" "build 0.2.2 main" "build 0.2.2 ${c_b:0:12}" "build 0.2 $c_b" "build 0.02.2 $c_b" "build 0.2.2:x $c_b" \
+      "v $number $c_a beta" "v 0.2.2 $c_b beta" "v $number $c_b nightly"; do
+    # shellcheck disable=SC2086
+    if out=$(run_tag $case_args 2>&1); then echo "$out"; echo "形の違う引数を通した: $case_args"; return 1; fi
+    grep -q '^NG: ' <<<"$out" && [[ ! -s "$pushes" ]] || { echo "$out"; return 1; }
+  done
+
+  echo "== Scenario: 記録のタグを作る手順は、番号の印の commit に、ラベルと日時を持つ注釈つきの印を 1 つだけ作る"
+  out=$(run_tag v "$number" "$c_b" beta 2>&1) || { echo "$out"; return 1; }
+  [[ "$(cat "$pushes")" == "refs/tags/v$number" && "$(git -C "$bare" cat-file -t "refs/tags/v$number")" == tag ]] || { cat "$pushes"; return 1; }
+  [[ "$(git -C "$bare" rev-parse "refs/tags/v$number^{commit}")" == "$c_b" ]] || return 1
+  git -C "$bare" tag -l --format='%(contents)' "v$number" | grep '^ashiato-label: beta ' >/dev/null || return 1
   : >"$pushes"
-  "$ns" tag "$number" "$c_b" >/dev/null 2>&1 || return 1
-  [[ ! -s "$pushes" ]] || { echo "2 回目が要求を出した"; return 1; }
+  run_tag v "$number" "$c_b" official >/dev/null 2>&1 || return 1
+  [[ ! -s "$pushes" ]] || { echo "記録のタグを打ち直した"; return 1; }
+  git -C "$d" tag -d "v$number" >/dev/null; git -C "$bare" tag -d "v$number" >/dev/null
 
   echo "== Scenario: 番号の印が別の commit を指していれば、何も置かずに止まる"
   reset_gh
@@ -328,7 +444,7 @@ EOF
   no_writes || return 1
   [[ ! -f "$state/release.json" ]] || return 1
   # tag も別の commit を指す印を作り直さない
-  expect_fail '別の commit' -- "$ns" tag "$number" "$c_a" || return 1
+  expect_fail '別の commit' -- run_tag build "$number" "$c_a" || return 1
   [[ ! -s "$pushes" ]] || return 1
 
   echo "== Scenario: 配布物の検査に落ちた置き場では、配布元へ何も書かない"
@@ -398,14 +514,6 @@ EOF
   [[ "$(run_gh "$ns" complete "$number" "$c_b")" == complete=yes ]] || { echo "下書きに戻すと揃っていると読まない"; return 1; }
   no_writes || return 1
 
-  echo "== 手元の印が別の commit を指していれば、配布元へ push せずに止まる"
-  : >"$pushes"
-  git -C "$d" tag build-0.2.9 "$c_a"
-  expect_fail '手元の印' -- "$ns" tag 0.2.9 "$c_b" || return 1
-  [[ ! -s "$pushes" ]] || { echo "配布元へ push した"; cat "$pushes"; return 1; }
-  [[ -z "$(git -C "$bare" tag --list build-0.2.9)" ]] || return 1
-  git -C "$d" tag -d build-0.2.9 >/dev/null
-
   echo "== Scenario: 番号を付けても main の commit は増えない"
   # 製品に触れる merge を足した木で、判定（version.sh number）→ 印 → 置くを走らせ、main は前と同じ
   git -C "$d" checkout -q -b feat/p
@@ -417,7 +525,7 @@ EOF
   before=$(git -C "$d" rev-parse main); : >"$pushes"; reset_gh
   next=$(cd "$d" && tools/release/version.sh number HEAD | sed -n 's/^number=//p')
   [[ -n "$next" ]] || return 1
-  "$ns" tag "$next" "$before" >/dev/null 2>&1 || return 1
+  run_tag build "$next" "$before" >/dev/null 2>&1 || return 1
   after=$(git -C "$d" rev-parse main)
   [[ "$before" == "$after" && "$(git -C "$bare" rev-parse main)" == "$before" ]] || { echo "main の commit が変わった"; return 1; }
   [[ "$(cat "$pushes")" == "refs/tags/build-$next" ]] || { echo "記録が印だけでない"; cat "$pushes"; return 1; }
@@ -541,7 +649,8 @@ EOF
 
 case "${1:-}" in
   --self-test) self_test ;;
-  tag) [[ $# == 3 ]] || usage; tag "$2" "$3" ;;
+  tag)
+    case "${2:-}:$#" in build:4) tag build "$3" "$4" ;; v:5) tag v "$3" "$4" "$5" ;; *) usage ;; esac ;;
   place) [[ $# == 4 ]] || usage; place "$2" "$3" "$4" ;;
   complete) [[ $# == 3 ]] || usage; complete "$2" "$3" ;;
   prune) [[ $# == 1 ]] || usage; prune ;;
