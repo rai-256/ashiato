@@ -23,7 +23,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-use crate::coverage::DAY_TZ;
+use crate::coverage::{DAY_TZ, ROLLUP_SOURCE};
 use crate::ingest::IngestRequest;
 use crate::web_session::Caller;
 use crate::{authorize, internal_at, stay_store, App, Writer};
@@ -672,6 +672,22 @@ pub(crate) async fn release_moved(
 }
 
 // ------------------------------------------------------------------ 口
+
+/// 週・月・年のアプリ利用の合計 `{e}`（`core.event` の別名）が、止めた時間と重なるか。衛星の読み出しが使う。
+///
+/// 合計は `[begin, event_time)` で見る（携帯は `event_time` に箱の終わりを書く）。止めた時間も終わりを含まないので、端で触れるだけなら重ならない。
+/// 始まりを読めない合計は、どこまで重なるか分からないので、終わりより前に止めた時間があれば重なるとみなす。粒度を読めない物も合計とみなす。
+pub(crate) fn total_over_pause_sql(e: &str) -> String {
+    format!(
+        "({e}.logical_source = '{ROLLUP_SOURCE}'
+          AND {e}.payload->>'granularity' IS DISTINCT FROM 'daily'
+          AND EXISTS (SELECT 1 FROM core.coverage_span ps
+                       WHERE ps.user_id = {e}.user_id AND ps.logical_source = {e}.logical_source
+                         AND ps.kind = 'stopped' AND ps.note = '{SPAN_NOTE}'
+                         AND ps.started_at < {e}.event_time
+                         AND ps.ended_at > coalesce(core.try_timestamptz({e}.payload->>'begin'), '-infinity')))"
+    )
+}
 
 /// 止める・延ばす・再開する操作 1 回。形と使い方は `docs/collector-contract.md` の「止める時間」。
 #[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]

@@ -1,0 +1,222 @@
+// SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-ashiato-play-services
+//! 週・月・年のアプリ利用の合計と、収集を止めた時間（issue #612）。衛星の読み出しを router を通して確かめる。
+#![allow(clippy::unwrap_used)]
+
+use axum::body::Body;
+use axum::http::{header, Method, Request, StatusCode};
+use chrono::{DateTime, Duration, Utc};
+use serde_json::{json, Value};
+use tower::ServiceExt as _;
+use uuid::Uuid;
+
+use crate::router;
+use crate::satellite_authn_tests::body_string;
+use crate::st45_read_tests::{ids, json_of, uri, Sat, World, TOKEN};
+
+const ROLLUP: &str = "c01-app-usage-rollup";
+
+fn t(s: &str) -> DateTime<Utc> {
+    s.parse().unwrap()
+}
+
+/// 止める時間 [13:00, 16:00)（日本時間）。
+fn stop() -> (DateTime<Utc>, DateTime<Utc>) {
+    (t("2027-06-10T04:00:00Z"), t("2027-06-10T07:00:00Z"))
+}
+
+fn h(hours: i64) -> Duration {
+    Duration::hours(hours)
+}
+
+struct Bench {
+    w: World,
+    sat: Sat,
+}
+
+impl Bench {
+    /// 「今」は 2027-06-12。衛星は `app-usage` の読む承認を持つ。
+    async fn new() -> Self {
+        let mut w = World::new().await;
+        w.app = w.app.clone().at(t("2027-06-12T00:00:00Z"));
+        let sat = w.satellite().await;
+        w.approve(&sat, "app-usage").await;
+        Self { w, sat }
+    }
+
+    async fn post(&self, uri: &str, item: Value) -> Value {
+        let req = Request::builder()
+            .method(Method::POST)
+            .uri(uri)
+            .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(json!([item]).to_string()))
+            .unwrap();
+        let res = router(self.w.app.clone()).oneshot(req).await.unwrap();
+        let body = body_string(res).await;
+        let got = json_of(&body)[0].clone();
+        assert_eq!(got["accepted"], true, "{body}");
+        got
+    }
+
+    /// 携帯で `at` に押した操作が、「今」届く。
+    async fn op(&self, pause: Uuid, action: &str, at: DateTime<Utc>, more: Value) {
+        let mut op = json!({"id": Uuid::new_v4(), "user_id": Uuid::nil(), "pause_id": pause,
+                            "action": action, "at": at, "sent_at": t("2027-06-12T00:00:00Z"), "device_id": "phone-01"});
+        op.as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        self.post("/pauses", op).await;
+    }
+
+    async fn pause(&self, kind: &str, (s, e): (DateTime<Utc>, DateTime<Utc>)) -> Uuid {
+        let pause = Uuid::new_v4();
+        self.op(pause, "start", s, json!({"kinds": [kind], "end_at": e}))
+            .await;
+        pause
+    }
+
+    /// 携帯が送る形の集計 1 件。最後に使った時刻は、止めた時間の外（箱の始まりの前）に置く。
+    async fn total(&self, granularity: &str, begin: Value, end: DateTime<Utc>) -> String {
+        let id = Uuid::new_v4();
+        let old = t("1970-01-01T00:00:00Z");
+        let payload = json!({"granularity": granularity, "package": id.to_string(), "begin": begin, "end": end,
+                             "last_used": old, "last_visible": old, "last_foreground_service_used": old,
+                             "total_foreground_ms": 1000});
+        let got = self
+            .post(
+                "/ingest",
+                json!({"id": id, "user_id": Uuid::nil(), "logical_source": ROLLUP, "external_id": null,
+                       "device_id": "phone-01", "origin": "collected", "event_time": end, "tz_offset_min": 540,
+                       "tz_id": "Asia/Tokyo", "schema_version": 1, "raw": payload.to_string(), "payload": payload}),
+            )
+            .await;
+        assert_eq!(self.live(&id.to_string()).await, 1, "入っていない: {got}");
+        id.to_string()
+    }
+
+    /// 本人の側で見える行の数（本文つき）。
+    async fn live(&self, id: &str) -> i64 {
+        sqlx::query_scalar("SELECT count(*) FROM core.event_live WHERE id::text = $1 AND raw <> ''")
+            .bind(id)
+            .fetch_one(&self.w.db.owner)
+            .await
+            .unwrap()
+    }
+
+    /// 衛星が 2027 年の `app-usage` を読む。
+    async fn read(&self) -> (Vec<String>, Value) {
+        let (status, body) = self
+            .w
+            .get(
+                Some(&self.sat.bearer),
+                &uri("app-usage", "2027-01-01T00:00:00Z", "2028-01-01T00:00:00Z"),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let body = json_of(&body);
+        (ids(&body), body)
+    }
+}
+
+// Scenario: 止めた時間と重なる週・月・年の合計は衛星に渡さず、本人の記録には残る
+#[tokio::test]
+async fn totals_over_a_pause_stay_out_of_the_satellite_and_stay_on_record() {
+    let b = Bench::new().await;
+    let (s, e) = stop();
+    b.pause("app_usage", (s, e)).await;
+    let mut held = Vec::new();
+    for (granularity, days) in [("weekly", 3), ("monthly", 9), ("yearly", 160)] {
+        held.push(
+            b.total(granularity, json!(s - h(24 * days)), e + h(days))
+                .await,
+        );
+    }
+    let before = b
+        .total("weekly", json!(s - h(24 * 10)), s - h(24 * 3))
+        .await;
+    let daily = b.total("daily", json!(e + h(8)), e + h(32)).await;
+
+    let (got, body) = b.read().await;
+
+    assert_eq!(got, [before, daily], "{body}");
+    // 渡さなかった事も数も、応答に出ない
+    assert_eq!(body["next_cursor"], Value::Null);
+    assert_eq!(body.as_object().unwrap().len(), 2, "{body}");
+    for id in &held {
+        assert_eq!(b.live(id).await, 1);
+    }
+}
+
+// Scenario: 停止が後から届けば次の読み出しから渡さず、早い再開が届けば渡す
+#[tokio::test]
+async fn a_late_pause_withholds_the_total_and_an_early_resume_returns_it() {
+    let b = Bench::new().await;
+    let (s, e) = stop();
+    let total = b.total("weekly", json!(s + h(1)), s + h(2)).await;
+    assert_eq!(b.read().await.0, std::slice::from_ref(&total));
+
+    let pause = b.pause("app_usage", (s, e)).await;
+    assert!(b.read().await.0.is_empty());
+    assert_eq!(b.live(&total).await, 1);
+
+    // 合計の始まりより前に再開していた事が、後から届く
+    b.op(pause, "resume", s + Duration::minutes(30), json!({}))
+        .await;
+    assert_eq!(b.read().await.0, [total]);
+}
+
+/// 止めた時間は始まりを含み終わりを含まない。端で触れるだけの合計は渡し、1 ミリ秒でも重なれば渡さない。
+#[tokio::test]
+async fn totals_that_only_touch_the_pause_are_returned() {
+    let b = Bench::new().await;
+    let (s, e) = stop();
+    b.pause("app_usage", (s, e)).await;
+    let ms = Duration::milliseconds(1);
+    let until_start = b.total("weekly", json!(s - h(24)), s).await;
+    b.total("weekly", json!(s - h(24)), s + ms).await;
+    let from_end = b.total("weekly", json!(e), e + h(24)).await;
+    b.total("weekly", json!(e - ms), e + h(24) + ms).await;
+
+    assert_eq!(b.read().await.0, [until_start, from_end]);
+}
+
+/// ほかの種類だけを止めた時は渡す。
+#[tokio::test]
+async fn pausing_other_kinds_does_not_withhold_totals() {
+    let b = Bench::new().await;
+    let (s, e) = stop();
+    for kind in ["location", "media", "pc_window", "pc_browser"] {
+        b.pause(kind, (s, e)).await;
+    }
+    let total = b.total("yearly", json!(s - h(24)), e + h(24)).await;
+
+    assert_eq!(b.read().await.0, [total]);
+}
+
+/// 始まりを読めない合計は、どこまで重なるか分からないので、終わりより前に止めた時間があれば渡さない。
+#[tokio::test]
+async fn a_total_without_a_readable_begin_is_withheld_after_a_pause() {
+    let b = Bench::new().await;
+    let (s, e) = stop();
+    b.pause("app_usage", (s, e)).await;
+    let before = b.total("monthly", json!("?"), s - h(1)).await;
+    b.total("monthly", json!("?"), e + h(1)).await;
+    b.total("monthly", Value::Null, e + h(2)).await;
+    b.w.events(ROLLUP, "2027-06-10T08:00:00Z", 1).await; // 粒度も始まりも無い
+
+    assert_eq!(b.read().await.0, [before]);
+}
+
+/// 渡さない合計はページで区切る前に除く（続きの有無から、渡さない物がある事が分からない）。
+#[tokio::test]
+async fn withheld_totals_do_not_open_another_page() {
+    let b = Bench::new().await;
+    let (s, e) = stop();
+    b.pause("app_usage", (s, e)).await;
+    b.w.events(ROLLUP, "2027-06-01T00:00:00Z", 1000).await;
+    b.total("yearly", json!(s - h(24)), e + h(24)).await;
+
+    let (got, body) = b.read().await;
+    assert_eq!(got.len(), 1000);
+    assert_eq!(body["next_cursor"], Value::Null);
+}
