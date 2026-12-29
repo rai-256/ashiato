@@ -76,13 +76,22 @@ pub fn distance_m(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> f64 {
     (dx * dx + dy * dy).sqrt()
 }
 
-/// 位置の列を集まりに分ける（design D7 の 1〜4）。**最短のとどまりでは絞らない。**
+/// 本人が位置の収集を止めた時間 `[始まり, 終わり)`。
+pub type Stop = (DateTime<Utc>, DateTime<Utc>);
+
+/// `from` から `to` までの間に、止めた時間が少しでもあるか。端で触れるだけなら無い。
+pub fn stopped_between(stops: &[Stop], from: DateTime<Utc>, to: DateTime<Utc>) -> bool {
+    stops.iter().any(|(s, e)| *s < to && *e > from)
+}
+
+/// 位置の列を集まりに分ける（design D7 の 1〜4 と、下の 5）。**最短のとどまりでは絞らない。**
 ///
 /// 1. 緯度経度を持たない記録（本文を消去した記録）は読み飛ばす —— 「記録が無い」の判定にも数えない
 /// 2. 前の記録（精度を問わない）との間隔が `gap_minutes` **以上**なら、いまの集まりを閉じる（Q7）
 /// 3. 精度が半径より悪い記録は、集まりに入れず、集まりも閉じない（Q8）。精度の欄が無い記録は使う
 /// 4. 重心から半径以内なら加えて重心を動かす。外なら閉じて、この記録から新しい集まりを始める
-pub fn clusters(points: &[Point], radius_m: i32, gap_minutes: i32) -> Vec<Cluster> {
+/// 5. 前の記録との間に、本人が位置の収集を止めた時間（`stops`）が少しでもあれば、間隔に依らず閉じる
+pub fn clusters(points: &[Point], radius_m: i32, gap_minutes: i32, stops: &[Stop]) -> Vec<Cluster> {
     let mut sorted: Vec<&Point> = points
         .iter()
         .filter(|p| p.lat.is_some() && p.lon.is_some())
@@ -100,7 +109,7 @@ pub fn clusters(points: &[Point], radius_m: i32, gap_minutes: i32) -> Vec<Cluste
         let (Some(lat), Some(lon)) = (p.lat, p.lon) else {
             continue;
         };
-        if prev_at.is_some_and(|prev| p.at - prev >= gap) {
+        if prev_at.is_some_and(|prev| p.at - prev >= gap || stopped_between(stops, prev, p.at)) {
             out.extend(current.take().map(Building::close));
         }
         prev_at = Some(p.at);
@@ -121,9 +130,9 @@ pub fn clusters(points: &[Point], radius_m: i32, gap_minutes: i32) -> Vec<Cluste
 
 /// 位置の列から滞在を切り出す（design D7）。集まりの長さ（最初の位置から最後の位置まで）が
 /// 最短のとどまり**以上**のものを滞在にする。**長さに上限は置かない**（Q9）。
-pub fn detect(points: &[Point], c: &Criteria) -> Vec<Stay> {
+pub fn detect(points: &[Point], c: &Criteria, stops: &[Stop]) -> Vec<Stay> {
     let min = Duration::minutes(i64::from(c.min_minutes));
-    clusters(points, c.radius_m, c.gap_minutes)
+    clusters(points, c.radius_m, c.gap_minutes, stops)
         .into_iter()
         .filter(|k| k.end - k.start >= min)
         .collect()
@@ -268,7 +277,7 @@ mod detect {
             p.lon = Some(lon);
         }
         assert_eq!(pts.len(), 21);
-        let got = super::detect(&pts, &Criteria::default_values());
+        let got = super::detect(&pts, &Criteria::default_values(), &[]);
         assert_eq!(got.len(), 1);
         assert_eq!(
             got[0].start,
@@ -285,7 +294,7 @@ mod detect {
         let mut pts = dwell("2026-09-01T00:00:00Z", 6, 0.0, 0.0);
         // 1 km 離れた地点へ移る（そこにも 6 分だけ）
         pts.extend(dwell("2026-09-01T00:07:00Z", 6, 1_000.0, 0.0));
-        assert!(super::detect(&pts, &Criteria::default_values()).is_empty());
+        assert!(super::detect(&pts, &Criteria::default_values(), &[]).is_empty());
     }
 
     // Scenario: 半径を出ると滞在が閉じる
@@ -293,7 +302,7 @@ mod detect {
     fn leaving_the_radius_closes_the_stay() {
         let mut pts = dwell("2026-09-01T00:00:00Z", 30, 0.0, 0.0);
         pts.extend(dwell("2026-09-01T00:31:00Z", 30, 500.0, 0.0));
-        let got = super::detect(&pts, &Criteria::default_values());
+        let got = super::detect(&pts, &Criteria::default_values(), &[]);
         assert_eq!(got.len(), 2);
         assert_eq!(
             got[0].end,
@@ -307,7 +316,7 @@ mod detect {
     #[test]
     fn long_stay_is_not_split() {
         let pts = dwell("2026-09-01T00:00:00Z", 15 * 60, 0.0, 0.0);
-        let got = super::detect(&pts, &Criteria::default_values());
+        let got = super::detect(&pts, &Criteria::default_values(), &[]);
         assert_eq!(got.len(), 1);
         assert_eq!(got[0].end - got[0].start, Duration::hours(15));
     }
@@ -317,7 +326,7 @@ mod detect {
     fn stay_across_midnight_is_one() {
         // Asia/Tokyo の 23:00 から翌日の 02:00
         let pts = dwell("2026-09-01T14:00:00Z", 3 * 60, 0.0, 0.0);
-        let got = super::detect(&pts, &Criteria::default_values());
+        let got = super::detect(&pts, &Criteria::default_values(), &[]);
         assert_eq!(got.len(), 1);
         assert_eq!(got[0].start, t("2026-09-01T23:00:00+09:00"));
         assert_eq!(got[0].end, t("2026-09-02T02:00:00+09:00"));
@@ -330,7 +339,7 @@ mod detect {
         pts[15].lat = None;
         pts[15].lon = None;
         pts[15].acc_m = None;
-        let got = super::detect(&pts, &Criteria::default_values());
+        let got = super::detect(&pts, &Criteria::default_values(), &[]);
         assert_eq!(got.len(), 1);
         assert_eq!(got[0].points_used, 30, "消去された 1 件を数えている");
     }
@@ -339,9 +348,12 @@ mod detect {
     #[test]
     fn exactly_min_minutes_is_a_stay() {
         let pts = dwell("2026-09-01T00:00:00Z", 10, 0.0, 0.0);
-        assert_eq!(super::detect(&pts, &Criteria::default_values()).len(), 1);
+        assert_eq!(
+            super::detect(&pts, &Criteria::default_values(), &[]).len(),
+            1
+        );
         let pts = dwell("2026-09-01T00:00:00Z", 9, 0.0, 0.0);
-        assert!(super::detect(&pts, &Criteria::default_values()).is_empty());
+        assert!(super::detect(&pts, &Criteria::default_values(), &[]).is_empty());
     }
 
     /// 経度の方向の距離も緯度を見て測る（R59）。東へ 90 m は半径 100 m の中。
@@ -350,7 +362,7 @@ mod detect {
         let mut pts = dwell("2026-09-01T00:00:00Z", 30, 0.0, 0.0);
         pts.extend(dwell("2026-09-01T00:31:00Z", 30, 0.0, 90.0));
         assert_eq!(
-            super::detect(&pts, &Criteria::default_values()).len(),
+            super::detect(&pts, &Criteria::default_values(), &[]).len(),
             1,
             "東西の距離を長く測っている"
         );
@@ -364,7 +376,10 @@ mod detect {
         let mut pts = dwell("2026-09-01T00:00:00Z", 29, 0.0, 0.0);
         pts.extend(dwell("2026-09-01T00:30:00Z", 29, 90.0, 0.0));
         pts.extend(dwell("2026-09-01T01:00:00Z", 29, 130.0, 0.0));
-        assert_eq!(super::detect(&pts, &Criteria::default_values()).len(), 1);
+        assert_eq!(
+            super::detect(&pts, &Criteria::default_values(), &[]).len(),
+            1
+        );
     }
 
     /// 重心が動くことの確認（半径 50 m では 70 m 先が別の滞在になる。spec の入力）。
@@ -373,9 +388,9 @@ mod detect {
         let mut pts = dwell("2026-09-01T00:00:00Z", 30, 0.0, 0.0);
         pts.extend(dwell("2026-09-01T00:31:00Z", 29, 70.0, 0.0));
         let mut c = Criteria::default_values();
-        assert_eq!(super::detect(&pts, &c).len(), 1);
+        assert_eq!(super::detect(&pts, &c, &[]).len(), 1);
         c.radius_m = 50;
-        assert_eq!(super::detect(&pts, &c).len(), 2);
+        assert_eq!(super::detect(&pts, &c, &[]).len(), 2);
     }
 }
 
@@ -391,7 +406,7 @@ mod gap {
     fn gap_splits_the_stay() {
         let mut pts = dwell("2026-09-01T08:00:00Z", 30, 0.0, 0.0);
         pts.extend(dwell("2026-09-01T16:30:00Z", 30, 0.0, 0.0));
-        let got = super::detect(&pts, &Criteria::default_values());
+        let got = super::detect(&pts, &Criteria::default_values(), &[]);
         assert_eq!(got.len(), 2, "同じ場所でも欠けをまたいで 1 件にしている");
         assert!(got[0].end <= t("2026-09-01T08:30:00Z"));
         assert_eq!(got[1].start, t("2026-09-01T16:30:00Z"));
@@ -402,10 +417,30 @@ mod gap {
     fn gap_is_inclusive() {
         let mut pts = dwell("2026-09-01T08:00:00Z", 15, 0.0, 0.0);
         pts.extend(dwell("2026-09-01T08:25:00Z", 15, 0.0, 0.0));
-        assert_eq!(super::detect(&pts, &Criteria::default_values()).len(), 2);
+        assert_eq!(
+            super::detect(&pts, &Criteria::default_values(), &[]).len(),
+            2
+        );
         let mut pts = dwell("2026-09-01T08:00:00Z", 15, 0.0, 0.0);
         pts.extend(dwell("2026-09-01T08:24:59Z", 15, 0.0, 0.0));
-        assert_eq!(super::detect(&pts, &Criteria::default_values()).len(), 1);
+        assert_eq!(
+            super::detect(&pts, &Criteria::default_values(), &[]).len(),
+            1
+        );
+    }
+
+    /// 止めた時間が間にあれば、間隔が短くても切る。端で触れるだけなら切らない。
+    #[test]
+    fn a_stop_between_two_points_splits_the_stay() {
+        let pts = dwell("2026-09-01T08:00:00Z", 40, 0.0, 0.0);
+        let c = Criteria::default_values();
+        let count = |from: &str, to: &str| super::detect(&pts, &c, &[(t(from), t(to))]).len();
+        assert_eq!(count("2026-09-01T08:20:10Z", "2026-09-01T08:20:11Z"), 2);
+        assert_eq!(count("2026-09-01T07:00:00Z", "2026-09-01T08:00:00Z"), 1);
+        assert_eq!(count("2026-09-01T08:40:00Z", "2026-09-01T09:00:00Z"), 1);
+        let stop = (t("2026-09-01T08:20:00Z"), t("2026-09-01T08:21:00Z"));
+        assert!(!stopped_between(&[stop], t("2026-09-01T08:19:00Z"), stop.0));
+        assert!(!stopped_between(&[stop], stop.1, t("2026-09-01T08:22:00Z")));
     }
 
     // Scenario: 精度の悪い点しか無い区間は記録なしにならない
@@ -415,7 +450,7 @@ mod gap {
         for p in pts.iter_mut().skip(8).take(15) {
             p.acc_m = Some(150.0);
         }
-        let got = super::detect(&pts, &Criteria::default_values());
+        let got = super::detect(&pts, &Criteria::default_values(), &[]);
         assert_eq!(got.len(), 1, "精度の悪い 15 分で滞在が切られている");
         assert_eq!(got[0].end, t("2026-09-01T08:30:00Z"));
     }
@@ -436,7 +471,7 @@ mod accuracy {
         pts[20].lat = Some(lat);
         pts[20].lon = Some(lon);
         pts[20].acc_m = Some(150.0);
-        let got = super::detect(&pts, &Criteria::default_values());
+        let got = super::detect(&pts, &Criteria::default_values(), &[]);
         assert_eq!(got.len(), 1);
         assert_eq!(got[0].points_used, 40, "精度の悪い点を判定に使っている");
     }
@@ -448,7 +483,7 @@ mod accuracy {
         for p in &mut pts {
             p.acc_m = None;
         }
-        let got = super::detect(&pts, &Criteria::default_values());
+        let got = super::detect(&pts, &Criteria::default_values(), &[]);
         assert_eq!(got.len(), 1);
         assert_eq!(got[0].points_used, 21);
     }
@@ -461,7 +496,7 @@ mod accuracy {
             p.acc_m = Some(100.0);
         }
         assert_eq!(
-            super::detect(&pts, &Criteria::default_values())[0].points_used,
+            super::detect(&pts, &Criteria::default_values(), &[])[0].points_used,
             21
         );
     }

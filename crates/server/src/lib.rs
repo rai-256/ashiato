@@ -237,6 +237,9 @@ pub mod outage_store;
 mod outage_tests;
 /// 収集を種類と時刻を選んで止める（issue #612）。
 pub mod pause;
+/// 止めた時間と重なる週・月・年の合計を、衛星の読み出しで見る。
+#[cfg(test)]
+mod pause_satellite_tests;
 /// 停止の口・取り込みの守り・途切れの判定・稼働状況を本物の PostgreSQL で見る。
 #[cfg(test)]
 mod pause_tests;
