@@ -676,7 +676,7 @@ pub(crate) async fn release_moved(
 /// 週・月・年のアプリ利用の合計 `{e}`（`core.event` の別名）が、止めた時間と重なるか。衛星の読み出しが使う。
 ///
 /// 合計は `[begin, event_time)` で見る（携帯は `event_time` に箱の終わりを書く）。止めた時間も終わりを含まないので、端で触れるだけなら重ならない。
-/// 始まりを読めない合計は、どこまで重なるか分からないので、終わりより前に止めた時間があれば重なるとみなす。粒度を読めない物も合計とみなす。
+/// 始まりを読めない（終わりより後の値を含む）合計は、どこまで重なるか分からないので、終わりより前に止めた時間があれば重なるとみなす。粒度を読めない物も合計とみなす。
 pub(crate) fn total_over_pause_sql(e: &str) -> String {
     format!(
         "({e}.logical_source = '{ROLLUP_SOURCE}'
@@ -685,7 +685,8 @@ pub(crate) fn total_over_pause_sql(e: &str) -> String {
                        WHERE ps.user_id = {e}.user_id AND ps.logical_source = {e}.logical_source
                          AND ps.kind = 'stopped' AND ps.note = '{SPAN_NOTE}'
                          AND ps.started_at < {e}.event_time
-                         AND ps.ended_at > coalesce(core.try_timestamptz({e}.payload->>'begin'), '-infinity')))"
+                         AND ps.ended_at > CASE WHEN core.try_timestamptz({e}.payload->>'begin') <= {e}.event_time
+                                                THEN core.try_timestamptz({e}.payload->>'begin') ELSE '-infinity' END))"
     )
 }
 
@@ -1052,7 +1053,7 @@ pub(crate) static PAUSE_FIELDS: crate::contract_version::KnownFields =
 /// 止める・延ばす・再開する。配列でも 1 件でも受け、1 件ごとの結果を返す。400 は「1 件も受け付けなかった」。
 #[utoipa::path(post, path = "/pauses", request_body = Vec<PauseOpRequest>,
     responses((status = 200, body = Vec<PauseOpResult>), (status = 400, body = Vec<PauseOpResult>),
-              (status = 401), (status = 426)))]
+              (status = 401), (status = 426), (status = 503)))]
 pub async fn pauses_post(
     State(app): State<App>,
     headers: HeaderMap,

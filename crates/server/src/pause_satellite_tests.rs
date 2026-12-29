@@ -165,6 +165,48 @@ async fn a_late_pause_withholds_the_total_and_an_early_resume_returns_it() {
     assert_eq!(b.read().await.0, [total]);
 }
 
+/// 後から届いた停止で隠した記録は、次の読み出しから衛星に渡らない。早い再開が届けばまた渡る。
+#[tokio::test]
+async fn hidden_records_leave_the_satellite() {
+    let b = Bench::new().await;
+    let (s, e) = stop();
+    let mut sent = Vec::new();
+    for at in [s - h(1), s + h(1), s + h(2)] {
+        let id = Uuid::new_v4();
+        let payload = json!({"event_type": 1, "package": "p", "app_label": "a"});
+        let item = json!({"id": id, "user_id": Uuid::nil(), "logical_source": "c01-app-usage", "external_id": null,
+                          "device_id": "phone-01", "origin": "collected", "event_time": at, "tz_offset_min": 540,
+                          "tz_id": "Asia/Tokyo", "schema_version": 1, "raw": payload.to_string(), "payload": payload});
+        b.post("/ingest", item).await;
+        sent.push(id.to_string());
+    }
+    assert_eq!(b.read().await.0, sent);
+
+    let pause = b.pause("app_usage", (s, e)).await;
+    let (got, body) = b.read().await;
+    assert_eq!(got, [sent[0].clone()], "{body}");
+    // 隠した事も数も、応答に出ない
+    assert_eq!(body.as_object().unwrap().len(), 2, "{body}");
+
+    b.op(pause, "resume", s + h(2), json!({})).await;
+    assert_eq!(b.read().await.0, [sent[0].clone(), sent[2].clone()]);
+}
+
+/// まだ終わっていない停止と、延ばした分も、重なれば渡さない。先の予定だけなら渡す。
+#[tokio::test]
+async fn open_and_extended_pauses_count_too() {
+    let b = Bench::new().await;
+    let now = t("2027-06-12T00:00:00Z");
+    let pause = b.pause("app_usage", (now - h(2), now - h(1))).await;
+    b.pause("app_usage", (now, now + h(24))).await;
+    let total = b.total("weekly", json!(now - h(1)), now).await;
+    assert_eq!(b.read().await.0, [total]);
+
+    b.op(pause, "extend", now - h(2), json!({"end_at": now + h(1)}))
+        .await;
+    assert!(b.read().await.0.is_empty());
+}
+
 /// 止めた時間は始まりを含み終わりを含まない。端で触れるだけの合計は渡し、1 ミリ秒でも重なれば渡さない。
 #[tokio::test]
 async fn totals_that_only_touch_the_pause_are_returned() {
@@ -193,7 +235,7 @@ async fn pausing_other_kinds_does_not_withhold_totals() {
     assert_eq!(b.read().await.0, [total]);
 }
 
-/// 始まりを読めない合計は、どこまで重なるか分からないので、終わりより前に止めた時間があれば渡さない。
+/// 始まりを読めない（終わりより後の値を含む）合計は、どこまで重なるか分からないので、終わりより前に止めた時間があれば渡さない。
 #[tokio::test]
 async fn a_total_without_a_readable_begin_is_withheld_after_a_pause() {
     let b = Bench::new().await;
@@ -202,6 +244,8 @@ async fn a_total_without_a_readable_begin_is_withheld_after_a_pause() {
     let before = b.total("monthly", json!("?"), s - h(1)).await;
     b.total("monthly", json!("?"), e + h(1)).await;
     b.total("monthly", Value::Null, e + h(2)).await;
+    b.total("monthly", json!("infinity"), e + h(2)).await;
+    b.total("monthly", json!(e + h(3)), e + h(2)).await;
     b.w.events(ROLLUP, "2027-06-10T08:00:00Z", 1).await; // 粒度も始まりも無い
 
     assert_eq!(b.read().await.0, [before]);
