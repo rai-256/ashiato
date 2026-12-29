@@ -360,6 +360,10 @@ PY
   number_run 2 || return 1
   grep -Fq '検査できなかった' "$tmp/actual" || return 1
   grep -Fq 'no-such-dep 9.9.9' "$tmp/actual" || return 1
+  # 読み飛ばすのは、組み立てが書く rust-std の見出しの形だけ
+  number_artifacts $'\n== rust-std evil 1.0.0\nLicense: MIT\n'
+  number_run 2 || return 1
+  grep -Fq 'rust-std evil 1.0.0' "$tmp/actual" || return 1
   printf '# empty\n' > "$tmp/root/osv-scanner.toml"
   echo "== Scenario: 台本の sha256 と合わない osv-scanner は使わない"
   local fake="$tmp/fake-scanner" mark="$tmp/ran"

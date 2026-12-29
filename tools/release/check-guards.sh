@@ -2,6 +2,7 @@
 set -euo pipefail
 
 root="${CHECK_GUARDS_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/log-text.sh"
 die() { echo "NG: $*" >&2; return 1; }
 repo="${GITHUB_REPOSITORY:-rai-256/ashiato2}"
 
@@ -998,6 +999,10 @@ EOF
   two_rulesets "$deploy,$admin" ''; owner_refuses 'デプロイ鍵以外の例外 RepositoryRole'
   two_rulesets "$actions" ''; owner_refuses 'デプロイ鍵以外の例外 Integration'
   two_rulesets '' ''; owner_refuses 'デプロイ鍵の例外が無い'
+  # API の返事の文が run への命令の形でも、命令として読まれない形にして出す
+  two_rulesets '{"actor_type":"fake\n  ::error::fake\nx ##[error]fake\r::error::fake"}' ''; owner_refuses 'デプロイ鍵以外の例外 fake'
+  [[ "$(grep -o 'error' "$work/out" | grep -c '')" == 3 ]] || die "返事の文が示されない: $(cat "$work/out")"
+  if grep -qE $'^[[:space:]]*::|##\\[|\r' "$work/out"; then die "返事の文が run への命令として読まれる: $(cat "$work/out")"; fi
   echo "== Scenario: 削除か付け替えの規則に例外があれば、本人の確かめが落ちる"
   two_rulesets "$deploy" "$deploy"; owner_refuses 'ルールセット 8: 作成のほか'
   two_rulesets "$deploy" "$admin"; owner_refuses 'ルールセット 8: デプロイ鍵以外の例外'
@@ -1558,4 +1563,5 @@ while [[ $# -gt 0 ]]; do
     *) usage ;;
   esac
 done
-case "$kind" in rules) rules;; environments) environments;; workflows) workflow;; approvals) approvals;; owner) owner;; agent-credential) agent_credential;; *) usage;; esac
+run_command() { case "$kind" in rules) rules;; environments) environments;; workflows) workflow;; approvals) approvals;; owner) owner;; agent-credential) agent_credential;; *) usage;; esac; }
+with_safe_stderr run_command

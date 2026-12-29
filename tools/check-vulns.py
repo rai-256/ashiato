@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import os
+import re
 import subprocess
 import tomllib
 import tempfile
@@ -229,7 +230,7 @@ def print_exception_changes(base: dict[str, dict[str, str]], head: dict[str, dic
 # 問い合わせない。PostgreSQL の遅れは夜の検査（check-vulns-issues.py の「PostgreSQL の minor の遅れ」）が見る（D5）
 # restic（ST31。build.sh の bundle_restic が書く）は restic.lock の版を check-vulns.sh の check_restic_vulnerabilities が見る
 NON_LOCK_HEADINGS = {"PostgreSQL", "PostgreSQL bundled DLLs", "Microsoft Visual C++ Runtime", "restic"}
-NON_LOCK_NAMES = {"rust-std"}
+RUST_STD_HEADING = re.compile(r"rust-std \d+\.\d+\.\d+\S*( \([0-9a-f]+ \d{4}-\d{2}-\d{2}\))?")
 NOTICES = "THIRD-PARTY-NOTICES.txt"
 
 
@@ -267,7 +268,7 @@ def shipped_headings(artifacts: Path) -> list[tuple[str, str]]:
                 continue
             heading = line[3:].strip()
             # rust-std の見出しは rustc の版をそのまま持つ（1.101.0 (4fe83d837 2026-12-22)。版の中に空白がある）
-            if heading in NON_LOCK_HEADINGS or heading.split(" ", 1)[0] in NON_LOCK_NAMES:
+            if heading in NON_LOCK_HEADINGS or RUST_STD_HEADING.fullmatch(heading):
                 continue
             name, _, version = heading.rpartition(" ")
             if not name or not version:

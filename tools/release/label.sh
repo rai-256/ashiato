@@ -16,6 +16,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 REMOTE="${ASHIATO_LABEL_REMOTE:-origin}"
 # 自己試験で署名した APK の指紋を読む（android_tool・apk_cert_sha256）。RETURN の trap を持つ関数の中で source しない
 . "$ROOT/tools/release/android-tools.sh"
+. "$ROOT/tools/release/log-text.sh"
 # 正式な証明書の照合番号（docs/release.md §5）
 OFFICIAL_CERT_FILE="$ROOT/tools/release/official-cert.sha256"
 # 番号の組み立ての出どころの証明（.github/workflows/attest.yml が付ける）の種類の名前。リポジトリの名前が変わっても変えない印
@@ -785,7 +786,7 @@ EOF
 
   # 使い捨ての木。label.sh は自分の置き場の根の検査を呼ぶので、偽の検査（呼ばれた引数を控える）を置く
   mkdir -p "$d/tools/release" "$d/migrations"
-  cp "$ROOT/tools/release/label.sh" "$ROOT/tools/release/android-tools.sh" "$ROOT/tools/release/label-key.sh" "$ROOT/tools/release/label-format" "$ROOT/tools/release/number.sh" "$d/tools/release/"
+  cp "$ROOT/tools/release/label.sh" "$ROOT/tools/release/android-tools.sh" "$ROOT/tools/release/log-text.sh" "$ROOT/tools/release/label-key.sh" "$ROOT/tools/release/label-format" "$ROOT/tools/release/number.sh" "$d/tools/release/"
   mkdir -p "$d/tools/release/label-keys"
   label_private="$($ROOT/tools/release/label-key.sh test "$work")"
   cp "$work/label-test-key.pub" "$d/tools/release/label-keys/20261212.pub"
@@ -800,7 +801,9 @@ EOF
 #!/usr/bin/env bash
 echo "$stub \$*" >>"$stubs"
 $leak_probe
-[[ -z "\${LABEL_FAKE_FAIL:-}" || "\${LABEL_FAKE_FAIL}" != "$stub" ]] || { echo "NG: 偽の検査が落ちた" >&2; exit 1; }
+[[ -z "\${LABEL_FAKE_FAIL:-}" || "\${LABEL_FAKE_FAIL}" != "$stub" ]] || {
+  printf 'crates.io foo 1.0.0 RUSTSEC-fake\n  ::error::fake\nx ##[error]fake\nx\r::error::fake\n'
+  printf 'NG: 偽の検査が落ちた\n  ::error::fake\nx ##[error]fake\nx\r::error::fake\n' >&2; exit 1; }
 EOF
     chmod +x "$d/$stub"
   done
@@ -1306,10 +1309,22 @@ EOF
     [[ "$(rel_field 0.2.6 .isDraft) $(rel_field 0.2.6 .isPrerelease) $(rel_field 0.2.6 '.assets | length')" == "false false 5" ]] || { cat "$state/rel/v0.2.6.json"; return 1; }
   done
 
+  # 4 つのうち 1 つだけ置いて止まった下書き。足りない物だけを足す
+  local kept
+  reset_world; mkdraft 0.2.6 "$c6"; run_sign beta 0.2.6 >/dev/null || return 1
+  kept=$(basename "$(ls "$state/assets/v0.2.6"/*.tar.gz)")
+  find "$state/assets/v0.2.6" -type f ! -name "$kept" -delete
+  jq --arg n "$kept" '.assets = [{name: $n}]' "$state/rel/v0.2.6.json" >"$work/partial.json"; mv "$work/partial.json" "$state/rel/v0.2.6.json"
+  out=$(run_apply beta 0.2.6) || { echo "$out"; echo "一部だけ置いた下書きからやり直せない"; return 1; }
+  [[ "$(label_line 0.2.6) $(rel_field 0.2.6 .isDraft) $(rel_field 0.2.6 '.assets | length')" == "ashiato-labels: beta false 5" ]] || { cat "$state/rel/v0.2.6.json"; return 1; }
+
   echo "== Scenario: 記録のタグができて公開できなかった番号を捨てても、次の番号にラベルを付けられる"
   reset_world; mkdraft 0.2.5 "$c5"; mkdraft 0.2.6 "$c6"
   run_sign beta 0.2.5 >/dev/null && run_record beta 0.2.5 >/dev/null || return 1
-  LABEL_FAKE_FAIL=tools/check-vulns.sh publish_refuses '偽の検査が落ちた' || return 1
+  # 落ちた依存の名前が run に出る。検査の文が run への命令の形でも、命令として読まれない形にして出す
+  LABEL_FAKE_FAIL=tools/check-vulns.sh publish_refuses '^crates\.io foo 1\.0\.0 RUSTSEC-fake$' || return 1
+  [[ "$(grep -c 'error' <<<"$out")" == 6 ]] || { echo "$out"; echo "検査の文が run に出ない"; return 1; }
+  if grep -qE $'^[[:space:]]*::|##\\[|\r' <<<"$out"; then echo "$out"; echo "検査の文が run への命令として読まれる"; return 1; fi
   out=$(run_plan plan move beta 0.2.6) || { echo "$out"; echo "捨てた番号の後の判定が通らない"; return 1; }
   grep -qx -- '- 今の番号: なし' <<<"$out" || { echo "$out"; echo "捨てた番号を今の番号に数えた"; return 1; }
   out=$(run_apply beta 0.2.6) && out=$(run_apply official 0.2.6) || { echo "$out"; return 1; }
@@ -1688,12 +1703,12 @@ if [[ "${1:-}" == --repo ]]; then
 elif [[ -n "${GITHUB_REPOSITORY:-}" ]]; then
   export GH_REPO="$GITHUB_REPOSITORY"
 fi
-case "${1:-}" in
-  --self-test) self_test ;;
+run_command() { case "${1:-}" in
   apply) [[ $# == 3 ]] || usage; apply "$2" "$3" ;;
   publish) [[ $# == 3 ]] || usage; publish "$2" "$3" ;;
   retract) [[ $# == 2 ]] || usage; retract "$2" ;;
   verify-labels) [[ $# == 1 ]] || usage; verify_labels ;;
   plan) [[ $# == 4 ]] || usage; plan "$2" "$3" "$4" ;;
   *) usage ;;
-esac
+esac; }
+if [[ "${1:-}" == --self-test ]]; then self_test; else with_safe_stderr run_command "$@"; fi

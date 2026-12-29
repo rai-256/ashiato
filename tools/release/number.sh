@@ -12,6 +12,7 @@ export -n ASHIATO_TAG_KEY
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 REMOTE="${ASHIATO_NUMBER_REMOTE:-origin}"
+. "$ROOT/tools/release/log-text.sh"
 # GitHub の SSH のホスト鍵。相手をこの 3 つに固定する。
 # 公式の文書（GitHub's SSH key fingerprints）の指紋と、https://api.github.com/meta の ssh_keys が同じ事を 2026-12-29 に見た。
 # GitHub が鍵を替えたら push が止まるので、同じ 2 つを見比べてから PR で替える
@@ -193,7 +194,8 @@ PRUNE_AFTER_SECONDS=$((91 * 86400))
 # prune が落ちた要求を、注釈と run の要約に書く（D20）。標準出力の ::error:: の行は GitHub の注釈になる
 prune_failure() {
   local number="$1" request="$2" rc="$3" text="$4"
-  echo "::error::番号 $number の配布物を消す手順が落ちた: $request（終了コード $rc）"
+  # 要求は、下書きの説明文と配布物の名前を含む
+  echo "::error::番号 $number の配布物を消す手順が落ちた: $(log_text <<<"$request")（終了コード $rc）"
   if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
     {
       echo "### 番号の下書きを消す手順が落ちた"
@@ -288,7 +290,7 @@ printf '%s\n' "$*" >>"${NUMBER_FAKE_CALLS:?}"
 state="${NUMBER_FAKE_STATE:?}"
 case "$1 $2" in
   "release view")
-    [[ -z "${NUMBER_FAKE_FAIL_VIEW:-}" ]] || { echo "HTTP 502: view failed" >&2; exit 42; }
+    [[ -z "${NUMBER_FAKE_FAIL_VIEW:-}" ]] || { printf 'HTTP 502: view failed\n  ::error::fake\nx ##[error]fake\nx\r::error::fake\n' >&2; exit 42; }
     [[ -f "$state/release.json" ]] || { echo "release not found" >&2; exit 1; }
     cat "$state/release.json" ;;
   "release create")
@@ -351,7 +353,7 @@ EOF
 
   # 使い捨ての木。number.sh は自分の置き場の根の check-artifacts.sh を呼ぶので、偽の検査（.dirty の印を持つ置き場を落とす）を置く
   mkdir -p "$d/tools/release"
-  cp "$ROOT/tools/release/number.sh" "$ROOT/tools/release/version.sh" "$ROOT/tools/release/changes.sh" "$d/tools/release/"
+  cp "$ROOT/tools/release/number.sh" "$ROOT/tools/release/log-text.sh" "$ROOT/tools/release/version.sh" "$ROOT/tools/release/changes.sh" "$d/tools/release/"
   echo 0 >"$d/tools/release/MAJOR"
   cat >"$d/tools/release/check-artifacts.sh" <<'EOF'
 #!/usr/bin/env bash
@@ -639,6 +641,11 @@ EOF
   grep -qF "$number" "$summary" && grep -qF 'delete-asset' "$summary" || { cat "$summary"; return 1; }
   rm -f "$summary"
 
+  echo "== 配布元の返事が run への命令の形でも、命令として読まれない形にして出す"
+  if out=$(NUMBER_FAKE_FAIL_VIEW=1 run_gh "$ns" place "$number" "$c_b" "$good" 2>&1); then echo "$out"; return 1; fi
+  grep -q '下書きを読めない: HTTP 502' <<<"$out" && [[ "$(grep -o 'error' <<<"$out" | grep -c '')" == 3 ]] || { echo "$out"; return 1; }
+  if grep -qE $'^[[:space:]]*::|##\\[|\r' <<<"$out"; then echo "$out"; echo "返事の文が run への命令として読まれる"; return 1; fi
+
   echo "== 読めない下書き・作った日時を解せない下書きは消さず、注釈と要約に出す（code.md R15）"
   set_draft "$(ago '92 days')" 0 5
   : >"$summary"; prune_rc=0
@@ -647,11 +654,13 @@ EOF
   grep -q '^::error::.*release view' <<<"$out" || { echo "$out"; return 1; }
   grep -qF "$number" "$summary" && grep -qF 'HTTP 502' "$summary" || { cat "$summary"; return 1; }
   no_prune_writes || return 1
-  set_draft "not-a-date" 0 5
+  set_draft $'not-a-date ##[error]fake\r::error::fake' 0 5
   : >"$summary"; prune_rc=0
   out=$(run_gh env ASHIATO_NOW="$now_s" GITHUB_STEP_SUMMARY="$summary" "$ns" prune 2>/dev/null) || prune_rc=$?
   [[ "$prune_rc" != 0 ]] || { echo "日時を解せないのに消す手順の終了コードが 0"; return 1; }
   grep -q '^::error::.*not-a-date' <<<"$out" || { echo "$out"; return 1; }
+  # 注釈は台本が書いた 1 行だけ。説明文の中の、run への命令の形は崩す
+  if [[ "$(grep -c '' <<<"$out")" != 1 ]] || grep -qE $'##\\[|\r|.::error' <<<"$out"; then echo "$out"; echo "説明文が run への命令として読まれる"; return 1; fi
   grep -qF 'not-a-date' "$summary" || { cat "$summary"; return 1; }
   no_prune_writes || return 1
   rm -f "$summary"
@@ -670,12 +679,12 @@ EOF
   echo "OK: 番号の印と下書きへの置き場を確認した"
 }
 
-case "${1:-}" in
-  --self-test) self_test ;;
+run_command() { case "${1:-}" in
   tag)
     case "${2:-}:$#" in build:4) tag build "$3" "$4" ;; v:5) tag v "$3" "$4" "$5" ;; *) usage ;; esac ;;
   place) [[ $# == 4 ]] || usage; place "$2" "$3" "$4" ;;
   complete) [[ $# == 3 ]] || usage; complete "$2" "$3" ;;
   prune) [[ $# == 1 ]] || usage; prune ;;
   *) usage ;;
-esac
+esac; }
+if [[ "${1:-}" == --self-test ]]; then self_test; else with_safe_stderr run_command "$@"; fi
