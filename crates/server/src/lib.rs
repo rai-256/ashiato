@@ -4527,20 +4527,27 @@ async fn latest_archive_for(
         Option<i64>,
     );
     // 後から届いた停止で見えなくした記録は、その書庫から入った分を「止めていた時間」に移す。どの書庫から入ったかは記録の
-    // 解析した値にある。同じ版の読みで入った分は「入った」から、足りない分（前の読みが途中で落ちていた）と前の版で入った分は
-    // 「重複」から引く。前の版で入って、読んだ時にもう消えていた記録は、どちらにも数えていない
+    // 解析した値にある。読み始めより後に入った分は「入った」から、
+    // 前に入っていた分は「重複」から引く。読み始めの前に消えていた分は、どちらにも数えていない。
+    // 前に入っていて、読んでいる途中に消えた分は、消えた後に読んだなら「止めていた時間」に数えてあるので、その件数を超えた分だけ引く。
+    // 読み始めの時刻が無い行（前からの行）は、入った時の版で分け、読み終えた後に消えた分だけを移す
     let row: Option<Row> = sqlx::query_as(&format!(
         "WITH l AS (SELECT * FROM core.archive_ledger WHERE user_id = $1
                      ORDER BY finished_at DESC, id DESC LIMIT 1),
               n AS (SELECT r.inserted_count, r.duplicate_count, r.paused_count,
-                           least(h.same, r.inserted_count) AS from_inserted,
-                           least(greatest(h.same - r.inserted_count, 0) + h.older, r.duplicate_count) AS from_duplicate
+                           least(h.fresh, r.inserted_count) AS from_inserted,
+                           least(greatest(h.fresh - r.inserted_count, 0) + h.older
+                                 + greatest(h.meanwhile - r.paused_count, 0), r.duplicate_count) AS from_duplicate
                       FROM l JOIN core.archive_ledger_source r ON r.ledger_id = l.id
                      CROSS JOIN LATERAL (
-                           SELECT count(*) FILTER (WHERE e.payload->>'parser_version' = l.parser_version) AS same,
-                                  count(*) FILTER (WHERE e.payload->>'parser_version' <> l.parser_version
-                                                     AND e.deleted_at > l.finished_at) AS older
+                           SELECT count(*) FILTER (WHERE k.fresh AND (l.started_at IS NOT NULL OR k.after)) AS fresh,
+                                  count(*) FILTER (WHERE NOT k.fresh AND k.after) AS older,
+                                  count(*) FILTER (WHERE NOT k.fresh AND NOT k.after AND e.deleted_at >= l.started_at) AS meanwhile
                              FROM core.event e
+                            CROSS JOIN LATERAL (
+                                  SELECT CASE WHEN l.started_at IS NULL THEN e.payload->>'parser_version' = l.parser_version
+                                              ELSE e.ingest_time >= l.started_at END AS fresh,
+                                         e.deleted_at > l.finished_at AS after) k
                             WHERE e.user_id = $1 AND e.logical_source = r.logical_source
                               AND e.deleted_at IS NOT NULL AND e.payload->>'archive_sha256' = l.sha256
                               AND {}

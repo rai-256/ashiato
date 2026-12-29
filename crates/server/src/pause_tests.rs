@@ -2807,112 +2807,206 @@ async fn the_first_day_of_collection_skips_hidden_records() {
     assert_eq!(input.collection_started_on, None);
 }
 
+impl Bench {
+    /// 書庫の 1 項目。原文は、どの版で読んでも同じ。
+    fn archive_item(&self, n: i64, version: &str) -> Value {
+        let sha = media_tests::sha_of(self.user.as_bytes());
+        let body = json!({"url": n.to_string(), "archive_sha256": sha, "parser_version": version});
+        let mut item = self.record("c03-chrome-history", noon() + h(n), body);
+        item["raw"] = json!(n.to_string());
+        item
+    }
+
+    async fn read_archive_items(
+        &self,
+        ns: impl IntoIterator<Item = i64>,
+        version: &str,
+    ) -> Vec<(IngestRequest, StoreOutcome)> {
+        let mut got = Vec::new();
+        for n in ns {
+            let req: IngestRequest = serde_json::from_value(self.archive_item(n, version)).unwrap();
+            let outcome = crate::store_one(&self.app.pool, req.clone()).await.unwrap();
+            got.push((req, outcome));
+        }
+        got
+    }
+
+    async fn db_clock(&self) -> DateTime<Utc> {
+        sqlx::query_scalar("SELECT clock_timestamp()")
+            .fetch_one(&self.app.pool)
+            .await
+            .unwrap()
+    }
+
+    /// 読み終えた書庫の台帳。`started` は読み始めの時刻（前からの行には無い）。
+    async fn finish_archive(
+        &self,
+        version: &str,
+        started: Option<DateTime<Utc>>,
+        got: Vec<(IngestRequest, StoreOutcome)>,
+    ) {
+        let ledger: i64 = sqlx::query_scalar(
+            "INSERT INTO core.archive_ledger (user_id, sha256, parser_version, outcome, started_at) VALUES ($1, $2, $3, 'read', $4) RETURNING id",
+        )
+        .bind(self.user)
+        .bind(media_tests::sha_of(self.user.as_bytes()))
+        .bind(version)
+        .bind(started)
+        .fetch_one(&self.app.pool)
+        .await
+        .unwrap();
+        let (requests, outcomes): (Vec<_>, Vec<_>) = got.into_iter().unzip();
+        let mut conn = self.app.pool.acquire().await.unwrap();
+        crate::archive::worker::record_ledger_sources(&mut conn, ledger, &requests, &outcomes)
+            .await
+            .unwrap();
+    }
+
+    /// 直近に置いた書庫の（入った・既にあった・止めていた時間）の件数。
+    async fn latest_archive(&self) -> (i64, i64, i64) {
+        let body = self.view("/archives/status?x=1").await["latest_archive"].clone();
+        let n = |k: &str| body[k].as_i64().unwrap();
+        (n("inserted"), n("duplicate"), n("paused"))
+    }
+}
+
 /// 直近に置いた書庫の件数は、後から見えなくした記録を「入った」でも「重複」でもなく「止めていた時間」に数える。
 #[tokio::test]
 async fn the_latest_archive_counts_hidden_records_as_paused() {
-    let b = Bench::new().await;
-    let source = "c03-chrome-history";
-    let sha = media_tests::sha_of(b.user.as_bytes());
-    let item = |n: i64, version: &str| {
-        let body = json!({"url": n.to_string(), "archive_sha256": sha, "parser_version": version});
-        let mut item = b.record(source, noon() + h(n), body);
-        // 原文は、どの版で読んでも同じ
-        item["raw"] = json!(n.to_string());
-        item
-    };
-    let put = |ledger_version: &'static str, items: Vec<Value>| {
-        let (b, sha) = (&b, &sha);
-        async move {
-            let mut requests = Vec::new();
-            let mut outcomes = Vec::new();
-            for item in items {
-                let req: IngestRequest = serde_json::from_value(item).unwrap();
-                outcomes.push(crate::store_one(&b.app.pool, req.clone()).await.unwrap());
-                requests.push(req);
+    // 読み始めの時刻がある行と、無い行（前からの行）
+    for known in [true, false] {
+        let b = Bench::new().await;
+        let source = "c03-chrome-history";
+        let late = b.at(noon() + h(72));
+        let start = || async {
+            if known {
+                Some(b.db_clock().await)
+            } else {
+                None
             }
-            let ledger: i64 = sqlx::query_scalar(
-                "INSERT INTO core.archive_ledger (user_id, sha256, parser_version, outcome) VALUES ($1, $2, $3, 'read') RETURNING id",
-            )
-            .bind(b.user)
-            .bind(sha)
-            .bind(ledger_version)
-            .fetch_one(&b.app.pool)
-            .await
-            .unwrap();
-            let mut conn = b.app.pool.acquire().await.unwrap();
-            crate::archive::worker::record_ledger_sources(&mut conn, ledger, &requests, &outcomes)
+        };
+        // どちらかの形で答えが違う所は、(ある, 無い) で書く
+        let either = |with, without| if known { with } else { without };
+        // 前の読みが途中で落ちて、1 件だけ先に入っていた
+        b.ingest(b.archive_item(1, "1")).await;
+        let started = start().await;
+        let got = b.read_archive_items(0..5, "1").await;
+        b.finish_archive("1", started, got).await;
+        assert_eq!(late.latest_archive().await, (4, 1, 0));
+        // 別の書庫の記録は数えない
+        let other = json!({"url": "other", "archive_sha256": "x", "parser_version": "1"});
+        b.ingest(b.record(source, noon() + h(2), other)).await;
+        if known {
+            // 台帳を書く前に消えていた分（本人が消していた滞在に入った）も、入った件数から移す
+            b.erased_by_owner(source, noon() + h(3), noon() + h(3))
+                .await;
+            sqlx::query("UPDATE core.event SET deleted_at = ingest_time WHERE user_id = $1 AND event_time = $2")
+                .bind(b.user)
+                .bind(noon() + h(3))
+                .execute(&b.app.pool)
                 .await
                 .unwrap();
+            assert_eq!(late.latest_archive().await, (4, 1, 0));
         }
-    };
-    let late = b.at(noon() + h(72));
-    let read = || async {
-        let body = late.view("/archives/status?x=1").await["latest_archive"].clone();
-        (
-            body["inserted"].as_i64().unwrap(),
-            body["duplicate"].as_i64().unwrap(),
-            body["paused"].as_i64().unwrap(),
+        let pause = late
+            .late_stop("pc_browser", noon() + h(1), noon() + h(4))
+            .await;
+        // 読み始めの時刻が無いと、先に入っていた 1 件を見分けられず、「入った」から先に引く
+        assert_eq!(late.latest_archive().await, either((2, 0, 3), (1, 1, 3)));
+        late.late_resume(pause, noon() + h(2)).await;
+        let resumed = either((4, 0, 1), (3, 1, 1));
+        assert_eq!(late.latest_archive().await, resumed);
+        // 全部が見えなくなれば、「重複」からも引く
+        let all = late
+            .late_stop("pc_browser", noon() - h(1), noon() + h(5))
+            .await;
+        assert_eq!(late.latest_archive().await, (0, 0, 5));
+        late.late_resume(all, noon() - Duration::minutes(30)).await;
+        assert_eq!(late.latest_archive().await, resumed);
+        // ほかの利用者が同じ書庫を置いていても、その記録は数えない
+        sqlx::query(
+            "INSERT INTO core.event (id, user_id, logical_source, origin, event_time, tz_offset_min, tz_id, schema_version,
+                                     content_hash, raw, payload, deleted_at, deleted_by)
+             SELECT gen_random_uuid(), $2, logical_source, origin, event_time, tz_offset_min, tz_id, schema_version,
+                    content_hash, raw, payload, now(), 'user:pause' FROM core.event WHERE user_id = $1",
         )
-    };
-    // 前の読みが途中で落ちて、1 件だけ先に入っていた
-    b.ingest(item(1, "1")).await;
-    put("1", (0..5).map(|n| item(n, "1")).collect()).await;
-    assert_eq!(read().await, (4, 1, 0));
-    // 別の書庫の記録は数えない
-    let other = json!({"url": "other", "archive_sha256": "x", "parser_version": "1"});
-    b.ingest(b.record(source, noon() + h(2), other)).await;
-    // 台帳を書く前に消えていた分（読んでいる途中に停止が届いた・本人が消していた滞在に入った）も、入った件数から移す
-    b.erased_by_owner(source, noon() + h(3), noon() + h(3))
-        .await;
-    sqlx::query(
-        "UPDATE core.event SET deleted_at = ingest_time WHERE user_id = $1 AND event_time = $2",
-    )
-    .bind(b.user)
-    .bind(noon() + h(3))
-    .execute(&b.app.pool)
-    .await
-    .unwrap();
-    assert_eq!(read().await, (4, 1, 0));
-    let pause = late
-        .late_stop("pc_browser", noon() + h(1), noon() + h(4))
-        .await;
-    assert_eq!(read().await, (1, 1, 3));
-    late.late_resume(pause, noon() + h(2)).await;
-    assert_eq!(read().await, (3, 1, 1));
-    // 全部が見えなくなれば、先に入っていた 1 件は「重複」から引く
-    let all = late
-        .late_stop("pc_browser", noon() - h(1), noon() + h(5))
-        .await;
-    assert_eq!(read().await, (0, 0, 5));
-    late.late_resume(all, noon() - Duration::minutes(30)).await;
-    assert_eq!(read().await, (3, 1, 1));
-    // ほかの利用者が同じ書庫を置いていても、その記録は数えない
-    sqlx::query(
-        "INSERT INTO core.event (id, user_id, logical_source, origin, event_time, tz_offset_min, tz_id, schema_version,
-                                 content_hash, raw, payload, deleted_at, deleted_by)
-         SELECT gen_random_uuid(), $2, logical_source, origin, event_time, tz_offset_min, tz_id, schema_version,
-                content_hash, raw, payload, now(), 'user:pause' FROM core.event WHERE user_id = $1",
-    )
-    .bind(b.user)
-    .bind(Uuid::new_v4())
-    .execute(&b.app.pool)
-    .await
-    .unwrap();
-    assert_eq!(read().await, (3, 1, 1));
-    // 新しい版が読まなくなった項目
-    b.ingest(item(9, "1")).await;
+        .bind(b.user)
+        .bind(Uuid::new_v4())
+        .execute(&b.app.pool)
+        .await
+        .unwrap();
+        assert_eq!(late.latest_archive().await, resumed);
+        // 新しい版が読まなくなった項目
+        b.ingest(b.archive_item(9, "1")).await;
 
-    // 新しい版で読み直した時: 前の版で入った分は「重複」、新しく入った分は「入った」
-    put("2", (0..7).map(|n| item(n, "2")).collect()).await;
-    let (inserted, duplicate, _) = read().await;
-    // 本人が消していた 1 件は、どちらにも数えない
-    assert_eq!((inserted, duplicate), (2, 3));
-    late.late_stop("pc_browser", noon() + h(3), noon() + h(6))
-        .await;
-    assert_eq!(read().await, (1, 2, 3));
-    // 読まなかった項目まで見えなくなっても、件数は 0 より小さくならない
-    late.late_stop("pc_browser", noon(), noon() + h(10)).await;
-    assert_eq!(read().await, (0, 0, 6));
+        // 新しい版で読み直した時: 前の版で入った分は「重複」、新しく入った分は「入った」
+        let started = start().await;
+        let got = b.read_archive_items(0..7, "2").await;
+        b.finish_archive("2", started, got).await;
+        // 本人が消していた 1 件は、どちらにも数えない
+        assert_eq!(late.latest_archive().await, either((2, 3, 1), (2, 4, 1)));
+        late.late_stop("pc_browser", noon() + h(3), noon() + h(6))
+            .await;
+        assert_eq!(late.latest_archive().await, either((1, 2, 3), (1, 2, 4)));
+        // 読まなかった項目まで見えなくなっても、件数は 0 より小さくならない
+        late.late_stop("pc_browser", noon(), noon() + h(10)).await;
+        assert_eq!(late.latest_archive().await, either((0, 0, 6), (0, 0, 7)));
+    }
+}
+
+/// 読みが途中で落ち、読み直す前に停止が届いた時、その分は読み直しで「止めていた時間」に数えてある。もう一度は数えない。
+#[tokio::test]
+async fn records_hidden_before_a_reread_are_counted_once() {
+    // 読み始めの時刻が無い行（前からの行）でも、台帳の件数より悪くしない
+    for known in [true, false] {
+        let b = Bench::new().await;
+        let late = b.at(noon() + h(72));
+        b.read_archive_items(0..5, "1").await;
+        late.late_stop("pc_browser", noon(), noon() + h(3)).await;
+        b.erased_by_owner("c03-chrome-history", noon() + h(4), noon() + h(4))
+            .await;
+        let started = if known {
+            Some(b.db_clock().await)
+        } else {
+            None
+        };
+        let got = b.read_archive_items(0..10, "1").await;
+        b.finish_archive("1", started, got).await;
+        assert_eq!(late.latest_archive().await, (5, 1, 3), "{known}");
+        // 本人が消していた 4 時の分は、初めから数えていないので移さない
+        late.late_stop("pc_browser", noon() + h(4), noon() + h(6))
+            .await;
+        assert_eq!(late.latest_archive().await, (4, 1, 4), "{known}");
+    }
+}
+
+/// 新しい版で読み直している途中に停止が届いた時、もう数えた分だけを「止めていた時間」へ移す。
+#[tokio::test]
+async fn a_pause_in_the_middle_of_a_reread_moves_what_was_counted() {
+    for known in [true, false] {
+        let b = Bench::new().await;
+        let late = b.at(noon() + h(72));
+        let got = b.read_archive_items([0, 1, 2, 3, 5], "1").await;
+        b.finish_archive("1", None, got).await;
+        let started = if known {
+            Some(b.db_clock().await)
+        } else {
+            None
+        };
+        let mut got = b.read_archive_items([0, 1, 2, 4], "2").await;
+        let pause = late
+            .late_stop("pc_browser", noon() - h(1), noon() + h(5))
+            .await;
+        got.extend(b.read_archive_items([3, 5, 6, 7], "2").await);
+        b.finish_archive("2", started, got).await;
+        // 読み始めの時刻が無い行は、台帳の件数のまま
+        let counted = (3, 4, 1);
+        let want = if known { (2, 1, 5) } else { counted };
+        assert_eq!(late.latest_archive().await, want);
+        late.late_resume(pause, noon() - Duration::minutes(30))
+            .await;
+        assert_eq!(late.latest_archive().await, counted);
+    }
 }
 
 /// 答えに数えない分の判定は、本人が先に消していた記録を、停止の規則（`core.pause_hits`）を全部の停止に当てた時と同じに分ける。

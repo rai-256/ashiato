@@ -7324,3 +7324,53 @@ async fn archive_mixed_version_reread_holds_in_every_state() {
         broken.join("\n")
     );
 }
+
+/// 読み終えた台帳の行に、読み始めの時刻が残る（置き場から読んだ時も、写しから読み直した時も）。
+/// 記録が届くより前でないと、直近に置いた書庫の件数で、この読みで入った分を見分けられない。
+#[tokio::test]
+async fn archive_ledger_keeps_when_the_reading_started() {
+    for reread in [false, true] {
+        let inbox = Inbox::new("archive-reading-started").await;
+        let before: chrono::DateTime<chrono::Utc> = sqlx::query_scalar("SELECT clock_timestamp()")
+            .fetch_one(&inbox.pool)
+            .await
+            .unwrap();
+        if reread {
+            inbox.seed_older_version().await;
+            crate::archive::worker::reparse_older_versions(&inbox.pool, inbox.user)
+                .await
+                .unwrap();
+        } else {
+            inbox.put(
+                "Timeline.json.zip",
+                &[("Timeline.json", ERASE_TIMELINE.as_bytes())],
+            );
+            inbox.spawn(false);
+        }
+        inbox
+            .until("書庫が読まれない", || async {
+                inbox.read_rows_now(None).await == 1
+            })
+            .await;
+        let (started, first, finished): (
+            Option<chrono::DateTime<chrono::Utc>>,
+            Option<chrono::DateTime<chrono::Utc>>,
+            chrono::DateTime<chrono::Utc>,
+        ) = sqlx::query_as(
+            "SELECT l.started_at, (SELECT min(e.ingest_time) FROM core.event e WHERE e.user_id = $1), l.finished_at
+               FROM core.archive_ledger l
+              WHERE l.user_id = $1 AND l.outcome = 'read' AND l.parser_version = $2",
+        )
+        .bind(inbox.user)
+        .bind(crate::archive::PARSER_VERSION)
+        .fetch_one(&inbox.pool)
+        .await
+        .unwrap();
+        let started = started.expect("読み始めの時刻が残っていない");
+        let first = first.expect("記録が入っていない");
+        assert!(
+            before <= started && started <= first && first <= finished,
+            "{reread}: {started} {first}"
+        );
+    }
+}
