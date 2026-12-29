@@ -1433,21 +1433,23 @@ async fn a_pause_without_places_does_not_need_the_stays() {
     crate::stay_store::FAIL_REBUILD_IN.with(|f| f.set(false));
 }
 
-/// 書庫の位置だけを隠した時も、その日を作り直す（本人が消した滞在の印は、書庫の位置にも付く）。
+/// 何日も止めた時の、始まりの日でも終わりの日でもない日の滞在も、隠れて、早い再開で戻る。
 #[tokio::test]
-async fn a_pause_over_archive_places_rebuilds_the_day() {
+async fn a_long_pause_reaches_the_days_in_the_middle() {
     let b = Bench::new().await;
-    let place = json!({"lat": 35.0, "lon": 139.0});
-    b.archive("c03-legacy-location", noon(), place).await;
-    assert_eq!(b.live("c03-legacy-location").await.len(), 1);
-    assert_eq!(b.criteria().await, 0);
-    let late = b.at(noon() + h(10));
-    let mut start = late.phone_op(Uuid::new_v4(), "start", noon());
+    b.hour_at_one_place().await;
+    let whole = [(noon(), noon() + Duration::minutes(59))];
+    assert_eq!(b.stays().await, whole);
+    let late = b.at(noon() + h(24 * 5));
+    let pause = Uuid::new_v4();
+    let mut start = late.phone_op(pause, "start", noon() - h(48));
     start["kinds"] = json!(["location"]);
-    start["end_at"] = json!(noon() + h(1));
+    start["end_at"] = json!(noon() + h(48));
     assert_eq!(late.op(false, start).await["accepted"], true);
-    assert_eq!(b.live("c03-legacy-location").await.len(), 0);
-    assert_eq!(b.criteria().await, 1);
+    assert!(b.stays().await.is_empty());
+    let resume = late.phone_op(pause, "resume", noon() - h(48));
+    assert_eq!(late.op(false, resume).await["accepted"], true);
+    assert_eq!(b.stays().await, whole);
 }
 
 /// 前の基準で滞在の元だったソースを止めた時も、作り直せなければ重なる滞在を隠す（前の基準で作った滞在が残りうる）。
