@@ -52,6 +52,7 @@ remote_tag_commit() {
 push_with_key() {
   local refspec="$1" key="${ASHIATO_TAG_KEY:-}" ssh_command
   unset ASHIATO_TAG_KEY
+  key="${key//$'\r'/}"  # Windows から貼った鍵の行末（CRLF のままだと鍵として読めない）
   [[ "${GITHUB_REPOSITORY:-}" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || die "リポジトリの名前（GITHUB_REPOSITORY）が無いか形が違い、印を作れない"
   [[ -n "${key//[[:space:]]/}" ]] \
     || die "印を作るデプロイ鍵 ASHIATO_TAG_KEY が無いか空。Environment number に置いてから走らせ直す（docs/release.md §3.2）。ほかの資格情報では作らない"
@@ -425,6 +426,9 @@ EOF
     ! grep -qE 'PRIVATE KEY|not-a-key' <<<"$out" || { echo "鍵の中身が出力に出た"; return 1; }
     [[ -z "$(ls -A "$work/tmp")" ]] || { echo "鍵のファイルが残った"; return 1; }
   done
+  echo "== 行末が CRLF の鍵（Windows から貼った物）でも、印を作れる"
+  TAG_KEY="$(sed 's/$/\r/' "$deploy")" run_tag build 0.2.8 "$c_b" >/dev/null 2>&1 || { echo "行末が CRLF の鍵を読めない"; return 1; }
+  git -C "$bare" tag -d build-0.2.8 >/dev/null; : >"$pushes"
 
   echo "== Scenario: 印を作る手順は、番号の形・commit の形・main に直に並ぶ commit かを見る"
   local case_args

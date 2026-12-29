@@ -690,6 +690,7 @@ printf '%s\n' "$*" >>"${LABEL_FAKE_CALLS:?}"
 printf '%s\n' "${GH_REPO:-}" >>"${LABEL_FAKE_REPOS:?}"
 state="${LABEL_FAKE_STATE:?}"
 edit_json() { jq "$@" "$f" >"$f.new" && mv "$f.new" "$f"; }
+if [[ -n "${LABEL_FAKE_FAIL_CALL:-}" ]] && grep -Eq -- "$LABEL_FAKE_FAIL_CALL" <<<"$*"; then echo "HTTP 502" >&2; exit 1; fi
 case "$1" in
   attestation)
     # 本物の gh と同じく、証明の repo・workflow と枝（証明書の名前）・枝・種類が全部合う物だけを JSON で返す。1 つも無ければ 1 で終わる。
@@ -1284,6 +1285,37 @@ EOF
   out=$(run_publish beta 0.2.5) || { echo "$out"; return 1; }
   unset GITHUB_RUN_ATTEMPT GITHUB_RUN_NUMBER
   [[ ! -s "$pushes" && "$(rel_field 0.2.5 .isDraft)" == false && "$(label_line 0.2.5)" == "ashiato-labels: beta" ]] || { cat "$calls"; return 1; }
+
+  echo "== Scenario: 承認の後の段と公開の段は、書く途中のどこで止まっても、やり直すと同じ所に着く"
+  local stop
+  for stop in '^release create' '^release upload .*\.zip' '^release upload .*\.sig' \
+      '^release edit v0.2.6 --draft=false' '^release edit v0.2.6 --notes' '^release edit v0.2.5 --notes' '^release edit v0.2.6 --prerelease=false'; do
+    reset_world; mkdraft 0.2.6 "$c6"; mkrelease 0.2.5 "official beta"
+    if [[ "$stop" == *edit* ]]; then
+      run_sign official 0.2.6 >/dev/null && run_record official 0.2.6 >/dev/null || return 1
+      if out=$(LABEL_FAKE_FAIL_CALL="$stop" run_publish official 0.2.6); then echo "$out"; echo "公開の段が止まらない: $stop"; return 1; fi
+      # 止まった時も、前の番号のラベルは、次の番号に付くまで外れない
+      [[ "$(label_line 0.2.5) $(label_line 0.2.6)" == *official* ]] || { echo "正式版のラベルがどこにも無い: $stop"; return 1; }
+      out=$(run_publish official 0.2.6) || { echo "$out"; echo "やり直せない: $stop"; return 1; }
+    else
+      if out=$(LABEL_FAKE_FAIL_CALL="$stop" run_sign official 0.2.6); then echo "$out"; echo "承認の後の段が止まらない: $stop"; return 1; fi
+      [[ -z "$(git -C "$bare" tag -l v0.2.6)" && "$(label_line 0.2.5)" == "ashiato-labels: official beta" ]] || { echo "$stop で止まったのに、印かラベルが動いた"; return 1; }
+      out=$(run_apply official 0.2.6) || { echo "$out"; echo "やり直せない: $stop"; return 1; }
+    fi
+    [[ "$(label_line 0.2.6)" == "ashiato-labels: official beta" && "$(label_line 0.2.5)" == "ashiato-labels:" ]] || { label_line 0.2.6; label_line 0.2.5; return 1; }
+    [[ "$(rel_field 0.2.6 .isDraft) $(rel_field 0.2.6 .isPrerelease) $(rel_field 0.2.6 '.assets | length')" == "false false 5" ]] || { cat "$state/rel/v0.2.6.json"; return 1; }
+  done
+
+  echo "== Scenario: 記録のタグができて公開できなかった番号を捨てても、次の番号にラベルを付けられる"
+  reset_world; mkdraft 0.2.5 "$c5"; mkdraft 0.2.6 "$c6"
+  run_sign beta 0.2.5 >/dev/null && run_record beta 0.2.5 >/dev/null || return 1
+  LABEL_FAKE_FAIL=tools/check-vulns.sh publish_refuses '偽の検査が落ちた' || return 1
+  out=$(run_plan plan move beta 0.2.6) || { echo "$out"; echo "捨てた番号の後の判定が通らない"; return 1; }
+  grep -qx -- '- 今の番号: なし' <<<"$out" || { echo "$out"; echo "捨てた番号を今の番号に数えた"; return 1; }
+  out=$(run_apply beta 0.2.6) && out=$(run_apply official 0.2.6) || { echo "$out"; return 1; }
+  [[ "$(label_line 0.2.6)" == "ashiato-labels: official beta" && "$(rel_field 0.2.6 .isDraft)" == false ]] || return 1
+  # 捨てた番号は、下書きのまま。記録のタグは残る
+  [[ "$(label_line 0.2.5)" == "ashiato-labels:" && "$(rel_field 0.2.5 .isDraft)" == true && -n "$(git -C "$bare" tag -l v0.2.5)" ]] || return 1
 
   echo "== Scenario: 公開済みのリリースの配布物が、承認の後の段の後に変われば、ラベルを足さない"
   local placed_file

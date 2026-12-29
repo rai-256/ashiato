@@ -101,19 +101,32 @@ tools/release/check-guards.sh agent-credential --repo rai-256/ashiato
 
 - 印を作る鍵（書き込み用のデプロイ鍵）: 印 `v*` と `build-*` を作れるのは、この 1 本だけにする。秘密鍵は、枝 `main` からしか使えない Environment `number` の Secret `ASHIATO_TAG_KEY` だけに置く（リポジトリ全体の Secret と別の Environment には置かない）。鍵が渡るのは、印を 1 つ作るだけの job（`number.yml` の `tag`・`label.yml` の `record`）だけ。**Environment を先に作る**（枝を絞った後に鍵を置くため）。承認者は付けない（付けると、番号が付くたびに承認が要る）。鍵が無い間は、番号付けが `tag` の job で止まり、番号は付かない。鍵を置いた後、止まった run を「Re-run all jobs」で走らせ直せば付く（後の commit に先に番号が付いていれば、中身はその番号に入っているので、番号を付けずに終わる）
 
-  ```bash
-  # 1. Environment number を作り、枝 main だけに絞る
-  gh api -X PUT repos/rai-256/ashiato/environments/number --input - <<<'{"deployment_branch_policy":{"protected_branches":false,"custom_branch_policies":true}}'
-  gh api -X POST repos/rai-256/ashiato/environments/number/deployment-branch-policies -f name=main -f type=branch
-  # 2. 鍵の対を作り、秘密鍵を Environment number に置き、公開鍵を画面に出して、手元の写しを消す
-  key_dir=$(mktemp -d)
-  ssh-keygen -q -t ed25519 -N '' -C ashiato-tags -f "$key_dir/key"
-  gh secret set ASHIATO_TAG_KEY --repo rai-256/ashiato --env number <"$key_dir/key" && cat "$key_dir/key.pub" && rm -rf "$key_dir"
-  ```
+  **鍵は本人が、AI の動いていない所で作る。** AI は鍵を作らず、中を読まない。秘密の側は、会話・ログ・repo・画面・コマンドの履歴に出さず、GitHub に置いたら手元から消す。WSL の中からは Windows のファイルも読めるので、WSL で AI を動かしている PC で作るなら、作業の間は AI の会話を全部止めておく。
 
-  出た公開鍵の 1 行を、画面（Settings → Deploy keys → Add deploy key）で「Allow write access」に印を付けて足す。`gh repo deploy-key add` は使わない（gh の認証を取り消すと、gh で足した鍵も消えて番号付けが止まる）。途中で落ちたら、残った `$key_dir` を消して 2 からやり直す
+  1. Environment を作る。画面の Settings → Environments → New environment で `number` を作り、Deployment branches and tags を「Selected branches and tags」にして、枝 `main` だけを足す
+  2. クリップボードの履歴と、ほかの機器との同期を切る（Windows の設定 → システム → クリップボード）。切らないと、貼った後も秘密の側の写しが残る
+  3. Windows の PowerShell に、次を全部貼る。合言葉を 2 回聞かれるので、何も打たずに Enter を押す（合言葉つきの鍵は使えない）。秘密の側は画面に出ず、クリップボードに入る
 
-  鍵を替えるときは、先に古いデプロイ鍵を消し、同じ 2 で作り直す（書き込みできる鍵を 2 本にしない）。鍵を持つ job の action の版は、40 桁の commit で止めてある事だけを検査が見る。版を上げる PR では、その commit が公式の action の物かを見る。GitHub がホスト鍵を替えると印の push が止まるので、公式の文書の指紋と見比べて `number.sh` の値を PR で替える
+     ```powershell
+     $d = Join-Path $env:TEMP ([guid]::NewGuid()); New-Item -ItemType Directory $d | Out-Null
+     try {
+       ssh-keygen -q -t ed25519 -C ashiato-tags -f "$d/key"
+       if ($LASTEXITCODE -ne 0) { throw 'no key' }
+       Get-Content -Raw "$d/key" | Set-Clipboard
+       Read-Host 'Environment number の Secret ASHIATO_TAG_KEY に貼って保存したら Enter'
+       Get-Content "$d/key.pub"
+     } finally { Set-Clipboard ' '; Remove-Item -Recurse -Force $d }
+     ```
+
+  4. 「貼って保存したら Enter」で止まったら、画面の Settings → Environments → `number` → Add environment secret で、名前を `ASHIATO_TAG_KEY`、値を貼り付けにして保存する。**保存できた時だけ Enter を押す。** 出てくる 1 行（`ssh-ed25519` で始まる）は公開鍵で、見えてよい。終わると、途中で落ちた時も、手元の鍵とクリップボードの中身は消える
+  5. 公開鍵の 1 行を、画面の Settings → Deploy keys → Add deploy key で「Allow write access」に印を付けて足す
+  6. クリップボードの履歴を切り忘れていたら、Win + V → 「すべてクリア」で消す（ピン留めした物は残るので、個別に消す）
+
+  保存に失敗した・途中で閉じた時は、公開鍵を足さずに 3 からやり直す（公開鍵を足していない鍵では何もできない）。公開鍵を足した後にやり直すときは、先にそのデプロイ鍵を消す。PowerShell の窓ごと閉じた・PC が落ちた時は、`%TEMP%` に `key` の入ったフォルダが残っていないかを見て消す。
+
+  `gh` で置く方法もある。3 の `Set-Clipboard` の行の代わりに `Get-Content -Raw "$d/key" | gh secret set ASHIATO_TAG_KEY --repo rai-256/ashiato --env number` と打つ（クリップボードを使わない）。ただし管理者の資格情報で `gh` にログインしている必要がある。WSL の中の AI は Windows の `gh` も呼べるので、その資格情報を残さないよう、終わったら `gh auth logout` する。公開鍵は `gh repo deploy-key add` で足さない（`gh` の認証を取り消すと、`gh` で足した鍵も消えて番号付けが止まる）。
+
+  鍵を替えるときは、先に古いデプロイ鍵を消し、同じ 3 で作り直す（書き込みできる鍵を 2 本にしない）。鍵を持つ job の action の版は、40 桁の commit で止めてある事だけを検査が見る。版を上げる PR では、その commit が公式の action の物かを見る。GitHub がホスト鍵を替えると印の push が止まるので、公式の文書の指紋と見比べて `number.sh` の値を PR で替える
 - ルールセット: 印 `v*` と `build-*` に、2 つに分けて入れる。作成を拒むルール（`creation` だけ）は、例外を「Deploy keys」だけにする。削除と付け替えを拒むルール（`deletion` と、`update` か `non_fast_forward`）には、例外を付けない。1 つに合わせると、例外が削除と付け替えにも効く。2 つがそろうまで、ラベルの操作は守りの確かめで止まる。入れた後に 1 本マージし、その番号が付く事を見てから、その番号を配る。開発版の印 `nightly` は毎回付け替えるので対象にしない
 - Environment `release`: 承認者は本人。管理者が飛ばせない設定にし、自分の承認を禁じない。**配る対象は枝 `main` だけ**（旧い印 `v*` ではない）。`nightly` Environment は今のまま枝 `main` だけ
 - 枝 `main` のルール: 配布の台本と CI の設定（`.github/CODEOWNERS` に並べた場所）の変更に、本人の承認を必須にする。GitHub では PR を出した人は自分の PR を承認できないので、エージェントの PR を本人と別の名義で出すようにした後（§3.1）に入れる。`.github/CODEOWNERS` が main に入った後、Settings → Rules → Rulesets の main のルールの「Require a pull request before merging」で、「Require review from Code Owners」「Dismiss stale pull request approvals when new commits are pushed」「Require approval of the most recent reviewable push」を入れる（2 つ目は、承認の後に足された commit を、承認し直すまで入れないため）。「Required approvals」の数は今のまま変えない（並べた場所に触れない PR の扱いを変えない）。入れた後、並べた場所に触れる PR が本人の承認の前にはマージできないことと、触れない PR が今までどおりマージできることを、画面で 1 本ずつ見る。触れない PR まで止まるなら、「Require approval of the most recent reviewable push」だけを外す（「Dismiss stale…」は残す）
@@ -154,6 +167,7 @@ tools/release/check-guards.sh owner --repo rai-256/ashiato
 2. `plan` の job が、書かずに判定して run の要約に出す: ラベル・今の番号・次の番号・前の番号へ戻すか・ベータ版も動くか・付けられるか・その番号の依存の脆弱性の検査で効いた例外。下書きから取り寄せた 5 つの配布物は、中身を開く前に出どころの証明と照らす（`.github/workflows/attest.yml`・枝 `main`・番号の commit・配布物の名前と SHA-256）。要約の「次の番号の commit」の日時が、出したい版の頃かを見る。`plan` は Environment も鍵も持たず、main から起こしたときだけ走る（ほかの枝を選ぶと飛ばされ、`apply` も始まらない）
 3. 要約を見て、`apply` の job を承認する（Environment `release`。本人）。`apply` は `check-guards.sh rules`・`environments`・`approvals` を走らせ、判定をもう一度行う。続けて、照合番号のファイル（§5）があることを確かめ、下書きの配布物を取り寄せ直して出どころを照らし、その照らした物だけを使う。公開リリースの下書きに決めた名前でない物があれば止まる。初めて付けるときだけ署名して、配布物を検査してから、公開リリースの**下書き**に置く。落ちれば鍵を使わず何も書かない
 4. `apply` が通ると、続けて 2 つの job が走る（承認はもう要らない）。`record` が、印を作る鍵（§3.2）で記録のタグ `v<番号>` を作る（もうあれば何もしない）。`publish` が、変数・守りの確かめ・`plan` の判定をもう一度通し、2 つの印が承認した commit を指すこと・置いた物が照らした物と同じことを見てから、公開してラベルの行を書く
+   - 途中で止まった時に何が残り、どうやり直すかは、下の「途中で止まったら」
    - `record` か `publish` が一時的な理由で落ちたら、「Re-run failed jobs」で落ちた所から走らせ直せる（承認は取り直さない）。その間にラベルの別の操作が終わっていれば、古い承認では書かずに止まる。`label.yml` を新しく起こす
    - `publish` が「置いた配布物が違う」で止まったときは、下書き `v<番号>` の、名前の出た配布物を消し、`label.yml` を新しく起こす（記録のタグは残してよい）。もう公開済みなら消さない（公開の後には足せないので、次からも止まる）。次の番号で出し直す
    - `publish` が判定（脆弱性など）で止まったときは、main で直してから `label.yml` を新しく起こす（走らせ直しは、元の run と同じ commit の台本と例外の表を使う）
@@ -186,6 +200,37 @@ tools/release/check-guards.sh owner --repo rai-256/ashiato
 - 取り消された run は何も書いていない（判定の job も始まっていない）。要る操作なら起こし直す
 
 手元から `label.sh --repo <owner/repo>` で走らせるとき、gh はそのリポジトリへ、印 `build-<番号>` と記録のタグ `v<番号>` の読み書き（git）は `ASHIATO_LABEL_REMOTE`（既定 `origin`）へ向く。`plan move`・`apply`・`publish` は、その remote の URL が `--repo` と同じリポジトリを指さなければ何もせずに止まる。使い捨てのリポジトリへ向けるときは、そのリポジトリの clone から走らせる（main と印 `build-<番号>` をそのリポジトリへ入れておく）。記録のタグは、そのリポジトリのデプロイ鍵を `ASHIATO_TAG_KEY` に入れ、`GITHUB_REPOSITORY=<owner/repo> tools/release/number.sh tag v <番号> <commit> <ラベル>` で作る（`apply` の後、`publish` の前）。
+
+### 途中で止まったら
+
+止まった段と所は、run の赤い job と、その最後の `NG:` の行で分かる。「走らせ直す」は、その run の「Re-run failed jobs」（承認は取り直さない）。「新しく起こす」は、同じ入力でもう一度 `label.yml` を起こす（`apply` の承認がもう一度要る。できている物は使い、足りない物だけを足す）。
+
+| 段 | 止まった所 | 残る物 | やり直し方 |
+|---|---|---|---|
+| `apply`（署名して下書き） | 下書きを作る前 | 何も残らない | 原因を直して新しく起こす |
+| | 配布物を一部だけ置いた | 下書き `v<番号>` と、置けた配布物 | 新しく起こす。置いてある物が違うと出たら、名前の出た配布物を下書きから消してから |
+| | 5 つとも置いた | 下書き `v<番号>` の全部 | 新しく起こす |
+| `record`（印） | push の前（鍵が無い・読めない・登録されていない） | 下書きの全部。印は無い | 鍵を直して（§3.2）走らせ直す |
+| | push は通り、その後の確かめで落ちた | 下書きの全部と、印 `v<番号>` | 走らせ直す（印があるのを見て終わる） |
+| `publish`（公開） | 書く前 | 下書きの全部と、**消せない印** `v<番号>`。まだ公開されていない | 下の「印はできたが公開できなかった」 |
+| | 公開したが、ラベルの行がまだ | 公開された `v<番号>`（ラベルなし）。ラベルは前の番号にある | すぐ走らせ直す。今の更新の確認はラベルを見ず一番大きい版を取るので、もう利用者に届く。出したくないなら取り下げる（下） |
+| | ラベルの行は書いたが、前の番号から外す前 | 同じラベルが 2 つの番号にある | 走らせ直す（前の番号から外す）。それまで `verify-labels` は落ちる |
+| | 前の番号から外したが、通常のリリースにする前（正式版だけ） | ラベルは正しく、`v<番号>` が先行公開のまま | 走らせ直す |
+
+走らせ直しが「古い承認では書かない」で止まる・30 日を過ぎて押せない時は、新しく起こす。もうある印と署名ファイルはそのまま使う。
+
+#### 印はできたが公開できなかった
+
+印 `v<番号>` は消せず、付け替えもできない。残したまま、次のどちらかにする。
+
+- **同じ番号でやり直す**: 番号の中身がそのままでよい時。GitHub の一時的な失敗・守りの設定・変数・例外の表・置いた配布物の差し替わり、など。原因を直し、走らせ直すか新しく起こす（main の例外の表を直した時は、新しく起こす）
+- **その番号を捨てる**: 番号の中身が悪い時。配布物が壊れている・例外にできない脆弱性がある・移行や契約の検査に落ちる、など。main で直して、次の番号にラベルを付ける。番号は使い回さない
+
+捨てた番号は、下書き `v<番号>` と `build-<番号>`・印 `v<番号>` が残るだけで、次の番号付け・判定・公開の邪魔をしない（ラベルの無い下書きは「今の番号」に数えない）。下書き `v<番号>` は消してもよい。ただし、**印の付いた番号は、公開していなくても「配った番号」に数える**:
+
+- その番号にある移行は、後から消せず、中身も変えられない。移行が悪くて捨てたときも、消さずに、直す移行を新しく足す。消すと、次の番号の判定も CI も落ちる
+- 送信契約の欄を変えるときは、その番号より版を上げる
+- 衛星の契約の「配った日」は、その番号の印の日からも数える
 
 ### 前の番号へ戻す（D10）
 
