@@ -1120,6 +1120,8 @@ async fn active_days(
            SELECT (event_time AT TIME ZONE '{tz}')::date AS day FROM core.event
             WHERE ($1::uuid IS NULL OR user_id = $1) AND logical_source = ANY($2)
               AND NOT ((logical_source, coalesce(payload->>'kind', '')) IN ({non_obs}))
+              -- 止めた時間なので隠した分は、日ごとの件数と同じく数えない
+              AND deleted_by IS DISTINCT FROM '{hidden}'
               AND event_time >= ($3::date::timestamp AT TIME ZONE '{tz}')
               AND event_time <  (($4::date + 1)::timestamp AT TIME ZONE '{tz}')
            UNION
@@ -1129,6 +1131,7 @@ async fn active_days(
               AND emitted_at <  (($4::date + 1)::timestamp AT TIME ZONE '{tz}')
          ) t ORDER BY day",
         tz = DAY_TZ,
+        hidden = crate::pause::HIDDEN_BY,
         non_obs = non_observation_grid_sql()
     );
     let rows: Vec<(chrono::NaiveDate,)> = sqlx::query_as(&sql)

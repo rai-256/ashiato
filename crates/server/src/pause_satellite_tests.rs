@@ -296,3 +296,56 @@ async fn withheld_totals_do_not_open_another_page() {
     assert_eq!(got.len(), 1000);
     assert_eq!(body["next_cursor"], Value::Null);
 }
+
+/// 気持ちの記録が写し取った滞在の幅は、位置を止めた時間にかかれば衛星に渡さない。中身と、どの滞在かは渡す。早い再開が届けば幅も渡す。
+#[tokio::test]
+async fn feelings_do_not_tell_the_stay_span_over_a_pause() {
+    use crate::feelings_ingest_tests::{item, nonce_for, valence};
+    let b = Bench::new().await;
+    b.w.approve(&b.sat, "subjective").await;
+    let at = |n: i64| stop().0 + Duration::minutes(n);
+    for n in 0..60 {
+        let payload = json!({"lat": 35.0, "lon": 139.0});
+        let point = json!({"id": Uuid::new_v4(), "user_id": Uuid::nil(), "logical_source": "c01-location", "external_id": null,
+                           "device_id": "phone-01", "origin": "collected", "event_time": at(n), "tz_offset_min": 540,
+                           "tz_id": "Asia/Tokyo", "schema_version": 1, "raw": payload.to_string(), "payload": payload});
+        b.post("/ingest", point).await;
+    }
+    let stay: Uuid = sqlx::query_scalar(
+        "SELECT id FROM core.event WHERE logical_source = 's01-stay' AND deleted_at IS NULL",
+    )
+    .fetch_one(&b.w.db.owner)
+    .await
+    .unwrap();
+    let id = Uuid::new_v4();
+    let span = json!({"kind": "stay", "stay": stay, "start": at(0), "end": at(59)});
+    let raw = json!({"feeling": id, "nonce": nonce_for(id), "target": span,
+                     "written_at": "2027-06-11T09:00:00+09:00", "written_tz": "Asia/Tokyo",
+                     "scales": valence(1), "note": "n"})
+    .to_string();
+    b.post(
+        "/ingest",
+        item(id, Uuid::nil(), &at(0).to_rfc3339(), &raw, json!({})),
+    )
+    .await;
+    let read = || async {
+        let path = uri("subjective", "2027-01-01T00:00:00Z", "2028-01-01T00:00:00Z");
+        let (status, body) = b.w.get(Some(&b.sat.bearer), &path).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let payload = json_of(&body)["records"][0]["payload"].clone();
+        assert_eq!(payload["note"], "n");
+        payload["target"].clone()
+    };
+    let bare = json!({"kind": "stay", "stay": stay});
+    b.pause("media", (at(20), at(28))).await;
+    assert_eq!(read().await, span);
+    let pause = b.pause("location", (at(20), at(28))).await;
+    assert_eq!(read().await, bare);
+    b.op(pause, "resume", at(20), json!({})).await;
+    assert_eq!(read().await, span);
+    // 端: 滞在の最後の時刻から止めれば、かかる。最初の時刻に再開したのなら、かからない
+    b.pause("location", (at(-9), at(0))).await;
+    assert_eq!(read().await, span);
+    b.pause("location", (at(59), at(70))).await;
+    assert_eq!(read().await, bare);
+}

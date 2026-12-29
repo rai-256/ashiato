@@ -360,6 +360,20 @@ pub(crate) async fn original_was_skipped(
     .await
 }
 
+/// `{row}`（`user_id` と `sha256` を持つ行）が、止めた時間なので入れなかったか隠した写真・動画の物か。[`original_was_skipped`] と同じ判定。
+pub(crate) fn skipped_original_sql(row: &str) -> String {
+    format!(
+        "(EXISTS (SELECT 1 FROM core.pause_skipped_original p
+                   WHERE p.user_id = {row}.user_id AND p.sha256 = {row}.sha256)
+          AND NOT EXISTS (SELECT 1 FROM core.event x
+                           WHERE x.user_id = {row}.user_id AND x.external_id = {row}.sha256
+                             AND x.deleted_at IS NULL AND x.logical_source IN ({sources})))",
+        sources = crate::media::ORIGINAL_SOURCES
+            .map(|s| format!("'{s}'"))
+            .join(", ")
+    )
+}
+
 /// 台帳から読んだ停止 1 つ。
 #[derive(Debug, Clone)]
 struct Pause {

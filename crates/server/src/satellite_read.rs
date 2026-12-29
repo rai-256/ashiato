@@ -630,6 +630,7 @@ pub async fn gather(
     let field_rows = load_field_rows(conn).await?;
     let hits = coord_hits(conn, &events).await?;
     let in_erased_stay = in_erased_stay(conn, &events).await?;
+    let over_stops = feelings_over_stops(conn, reader.user, &events).await?;
     let mut stripped_all = Vec::with_capacity(events.len());
     let mut residuals: Vec<(usize, String)> = Vec::new();
     for (i, (event, hit)) in events.iter_mut().zip(hits).enumerate() {
@@ -645,7 +646,10 @@ pub async fn gather(
             field_rows: &rows,
             erased_stay: in_erased_stay.contains(&event.id),
         };
-        let stripped = strip::strip(&input, std::mem::take(&mut event.payload), &hit);
+        let mut stripped = strip::strip(&input, std::mem::take(&mut event.payload), &hit);
+        if over_stops.contains(&event.id) {
+            strip::drop_stay_span(&mut stripped);
+        }
         if let Some(text) = strip::residual(&input, &stripped.value) {
             residuals.push((i, text));
         }
@@ -764,6 +768,38 @@ async fn in_erased_stay(
         export::EXCLUDED_EVENT
     ))
     .bind(&ids)
+    .fetch_all(conn)
+    .await?;
+    Ok(found.into_iter().collect())
+}
+
+/// ページの気持ちの記録のうち、書いた時の滞在が、位置を止めた時間にかかるものの識別子。
+async fn feelings_over_stops(
+    conn: &mut PgConnection,
+    user: Uuid,
+    events: &[EventRow],
+) -> Result<HashSet<Uuid>, sqlx::Error> {
+    let ids: Vec<Uuid> = events
+        .iter()
+        .filter(|e| e.logical_source == crate::feelings::SOURCE)
+        .map(|e| e.id)
+        .collect();
+    if ids.is_empty() {
+        return Ok(HashSet::new());
+    }
+    let sources = stay_store::location_sources(conn, user).await?;
+    let found: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT e.id FROM core.event e
+          WHERE e.id = ANY($1) AND EXISTS (
+                SELECT 1 FROM core.coverage_span c
+                 WHERE c.user_id = $2 AND c.logical_source = ANY($3) AND c.kind = 'stopped' AND c.note = $4
+                   AND c.started_at <= core.try_timestamptz(e.payload #>> '{target,end}')
+                   AND c.ended_at > core.try_timestamptz(e.payload #>> '{target,start}'))",
+    )
+    .bind(&ids)
+    .bind(user)
+    .bind(&sources)
+    .bind(pause::SPAN_NOTE)
     .fetch_all(conn)
     .await?;
     Ok(found.into_iter().collect())

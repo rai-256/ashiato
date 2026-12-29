@@ -2405,3 +2405,124 @@ async fn a_clock_fixed_between_presses_keeps_their_order() {
         }
     }
 }
+
+/// 後から届いた停止で隠した時と、先に止めて入れなかった時で、画面の答えが同じになる（隠した記録の時刻・日・件数が、ほかの答えに残らない）。
+#[tokio::test]
+async fn a_hidden_record_answers_like_one_never_taken() {
+    let noon = t("2026-06-10T03:00:00Z");
+    let kinds = ["location", "media", "app_usage", "pc_window", "pc_browser"];
+    let mut got = Vec::new();
+    for hide in [true, false] {
+        let tmp = media_tests::Tmp::new();
+        let app = media_tests::app_with(tmp.made()).await;
+        let mut b = Bench::with(app).await;
+        b.app = b.app.with_warmup(std::time::Duration::ZERO);
+        let later = b.at(noon + h(24 * 5));
+        if !hide {
+            b.at(noon).stop(&kinds, None, noon + h(48)).await;
+        }
+        for (n, at) in [noon - h(1), noon + h(1), noon + h(45)]
+            .into_iter()
+            .enumerate()
+        {
+            later.location(at).await;
+            let visit = json!({"url": "https://example.com/", "title": "x"});
+            later
+                .ingest(b.record("c02-browser-history", at, visit))
+                .await;
+            let used = json!({"event_type": 1, "package": "p", "app_label": "a"});
+            later.ingest(b.record("c01-app-usage", at, used)).await;
+            let bytes = media_tests::unique_bytes("x");
+            let sha = media_tests::sha_of(&bytes);
+            let photo = media_tests::record(
+                b.user,
+                "c01-photo",
+                &sha,
+                "a.jpg",
+                &at.to_rfc3339(),
+                json!({}),
+            );
+            later.ingest(photo).await;
+            if n == 2 {
+                let missing = json!([{"id": Uuid::new_v4(), "user_id": b.user, "logical_source": "c01-photo", "device_id": "d",
+                                      "sha256": sha, "reason": "vanished", "noticed_at": noon}]);
+                later
+                    .send(false, Method::POST, "/media/missing", missing)
+                    .await;
+            } else {
+                let uri = format!("/media/originals/{sha}?user_id={}", b.user);
+                later.original(Method::PUT, &uri, &bytes).await;
+            }
+        }
+        if hide {
+            let summary = later.view("/media/summary?x=1").await;
+            assert_eq!(summary["sources"][0]["originals_stored"]["count"], 2);
+            assert_eq!(summary["sources"][0]["missing"][0]["count"], 1);
+            b.at(noon).stop(&kinds, None, noon + h(48)).await;
+        }
+        let mut all = Vec::new();
+        for path in [
+            "/coverage?from=2026-06-09&to=2026-06-15",
+            "/outages?x=1",
+            "/media/summary?x=1",
+            "/day?date=2026-06-10",
+            "/day?date=2026-06-11",
+            "/day?date=2026-06-12",
+        ] {
+            let mut body = later.view(path).await;
+            for o in body
+                .get_mut("outages")
+                .and_then(Value::as_array_mut)
+                .into_iter()
+                .flatten()
+            {
+                o.as_object_mut().unwrap().remove("episode_id");
+            }
+            all.push((path, body));
+        }
+        got.push(all);
+    }
+    for (hidden, never) in got[0].iter().zip(&got[1]) {
+        assert_eq!(hidden, never);
+    }
+    let outages = got[0][1].1["outages"].as_array().unwrap();
+    let place = outages
+        .iter()
+        .find(|o| o["logical_source"] == "c01-location");
+    assert_eq!(place.unwrap()["last_alive_at"], json!(noon - h(1)));
+    let photos = &got[0][2].1["sources"][0];
+    assert_eq!(photos["originals_stored"]["count"], 1);
+    assert_eq!(photos["missing"], json!([]));
+}
+
+/// 除外の帯は、収集を止めた所で終わる。止めた時間に入っても、記録が持つ終わりまでは出す。
+#[tokio::test]
+async fn the_excluded_band_ends_at_the_pause() {
+    let noon = t("2026-06-10T03:00:00Z");
+    let min = |n: i64| noon + Duration::minutes(n);
+    for (until, want) in [(-5, min(0)), (20, min(20))] {
+        let b = Bench::new().await;
+        let later = b.at(noon + h(24 * 2));
+        let body = json!({"kind": "excluded", "at": min(-10), "range_end": min(until), "excluded_count": 1});
+        assert!(is_stored(
+            &later.ingest(b.record("c02-window", min(-10), body)).await
+        ));
+        b.at(noon).stop(&["pc_window"], None, noon + h(3)).await;
+        let day = later.view("/day?date=2026-06-10").await;
+        let gaps = day["gaps"].as_array().unwrap();
+        assert_eq!(gaps.len(), 1, "{day}");
+        assert_eq!(gaps[0]["start"], json!(min(-10)));
+        assert_eq!(gaps[0]["end"], json!(want));
+        let next = later.view("/day?date=2026-06-11").await;
+        assert_eq!(next["gaps"], json!([]));
+    }
+}
+
+impl Bench {
+    async fn view(&self, path: &str) -> Value {
+        let uri = format!("{path}&user_id={}", self.user);
+        let (code, body) = self.send(true, Method::GET, &uri, Value::Null).await;
+        assert_eq!(code, StatusCode::OK, "{path}: {body}");
+        body
+    }
+}

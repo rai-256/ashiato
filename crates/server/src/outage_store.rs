@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-ashiato-play-services
 //! 途切れの判定の材料を引く SQL と台帳（ST14 / design D1・D4・D7）。判定そのものは `outage::judge`。
 //!
-//! 読むのは `core.event`（削除済みも含む。削除は観測の事実を消さない）・`core.heartbeat`・
+//! 読むのは `core.event`（削除済みも含む。削除は観測の事実を消さない。止めた時間なので隠した分は除く）・`core.heartbeat`・
 //! `core.coverage_span`（停止）。**破棄の報告（`core.drop_report`）は材料に入れない**（C8）。
 use crate::outage::{judge, Outage, SourceInput, SourceKind, NON_OBSERVATION_ALERT};
 use chrono::{DateTime, NaiveDate, Utc};
@@ -54,6 +54,7 @@ pub(crate) fn inputs_sql() -> String {
     let non_obs = non_observation_sql();
     let last_archive = LAST_ARCHIVE_AT_SQL;
     let pause_note = crate::pause::SPAN_NOTE;
+    let hidden = crate::pause::HIDDEN_BY;
     format!(
         "WITH RECURSIVE anc(name, cur) AS (
              SELECT logical_source, logical_source FROM core.source
@@ -88,11 +89,13 @@ pub(crate) fn inputs_sql() -> String {
                   (SELECT e.event_time FROM core.event e
                     WHERE e.user_id = $1 AND e.logical_source = s.logical_source
                       AND e.event_time <= $2
+                      AND e.deleted_by IS DISTINCT FROM '{hidden}'
                       AND NOT ((e.logical_source, coalesce(e.payload->>'kind', '')) IN ({non_obs}))
                     ORDER BY e.event_time DESC LIMIT 1),
                   (SELECT max(e.ingest_time) FROM core.event e
                     WHERE e.user_id = $1 AND e.logical_source = s.logical_source
                       AND e.event_time > $2
+                      AND e.deleted_by IS DISTINCT FROM '{hidden}'
                       AND NOT ((e.logical_source, coalesce(e.payload->>'kind', '')) IN ({non_obs})))
                 ) AS last_record_at,
                 greatest(

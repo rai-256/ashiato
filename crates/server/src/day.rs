@@ -517,7 +517,13 @@ fn clip(
 /// 除外の記録を、続くものを 1 つにまとめた塊にする（PC の端末ごと）。
 /// 塊の終わりは「次の前景の記録」（無ければ次の停止の始まり）。`range_end` は下限（D9）。
 /// 前景を挟まず、前の `range_end` までに始まる記録は同じ塊（送る契機の区間切り。数えが 0 の続きは記録にならない）。
-fn excluded_gaps(norms: &[Norm], d0: DateTime<Utc>, upper: DateTime<Utc>) -> Vec<Gap> {
+/// 収集を止めた後は何が前にあったか分からないので、止め始めで打ち切る（記録が持つ終わりまでは出す）。
+fn excluded_gaps(
+    norms: &[Norm],
+    stops: &[Span],
+    d0: DateTime<Utc>,
+    upper: DateTime<Utc>,
+) -> Vec<Gap> {
     let mut out = Vec::new();
     for (device, list) in by_device(norms, Origin::Pc) {
         // (始まり, range_end の最大, 件数)
@@ -547,7 +553,8 @@ fn excluded_gaps(norms: &[Norm], d0: DateTime<Utc>, upper: DateTime<Utc>) -> Vec
                 .iter()
                 .find(|m| matches!(m.kind, Kind::Foreground | Kind::Stopped) && m.start > start)
                 .map_or(upper, |m| m.start);
-            if let Some((s, e)) = clip(start, boundary.max(range_end), d0, upper) {
+            let end = cut_at(stops, start, boundary).max(range_end);
+            if let Some((s, e)) = clip(start, end, d0, upper) {
                 out.push(Gap {
                     kind: GapKind::Excluded,
                     start: s,
@@ -563,8 +570,13 @@ fn excluded_gaps(norms: &[Norm], d0: DateTime<Utc>, upper: DateTime<Utc>) -> Vec
 }
 
 /// その日の取れていない時間（離席・PC の停止・除外・スマホ）。`[d0, upper)` で切る。始まりの時刻順。
-pub(crate) fn gaps(norms: &[Norm], d0: DateTime<Utc>, upper: DateTime<Utc>) -> Vec<Gap> {
-    let mut out = excluded_gaps(norms, d0, upper);
+pub(crate) fn gaps(
+    norms: &[Norm],
+    stops: &CollectionStops,
+    d0: DateTime<Utc>,
+    upper: DateTime<Utc>,
+) -> Vec<Gap> {
+    let mut out = excluded_gaps(norms, &stops.pc, d0, upper);
     for n in norms {
         let end = n.end.unwrap_or(n.start);
         let (kind, reason) = match n.kind {
@@ -802,7 +814,7 @@ pub async fn day(
         date,
         criteria: view.criteria,
         entries,
-        gaps: gaps(&norms, d0, upper),
+        gaps: gaps(&norms, &stops, d0, upper),
         browser_through: browser_through(pool, user, date, upper).await?,
     })
 }
