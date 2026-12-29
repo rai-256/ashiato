@@ -408,11 +408,17 @@ EOF
   [[ ! -s "$pushes" && ! -s "$ssh_log" ]] || { echo "2 回目が要求を出した"; return 1; }
 
   echo "== Scenario: デプロイ鍵が無い・空・読めない・登録されていないときは、印を作らずに止まる"
-  local case_key
+  local case_key word
   for case_key in - '' $' \n' not-a-key "$(sed 2d "$deploy")" "$(cat "$stranger")"; do
+    # 止まる段も見る（後の段が別の理由で止めるだけだと、前の確かめが外れても気づかない）
+    case "$case_key" in
+      - | '' | $' \n') word='無いか空' ;;
+      "$(cat "$stranger")") word='push できない' ;;
+      *) word='鍵として読めない' ;;
+    esac
     : >"$ssh_log"
     if out=$(TAG_KEY="$case_key" run_tag build 0.2.2 "$c_b" 2>&1); then echo "$out"; echo "使えない鍵を通した"; return 1; fi
-    grep -q 'デプロイ鍵' <<<"$out" || { echo "$out"; return 1; }
+    grep -q "デプロイ鍵.*$word" <<<"$out" || { echo "$out"; echo "別の理由で止まった（$word のはず）"; return 1; }
     [[ ! -s "$pushes" && -z "$(git -C "$bare" tag --list build-0.2.2)" ]] || { echo "使えない鍵で印ができた"; return 1; }
     # 鍵の中身も置き場も出さない
     ! grep -qE 'PRIVATE KEY|not-a-key' <<<"$out" || { echo "鍵の中身が出力に出た"; return 1; }

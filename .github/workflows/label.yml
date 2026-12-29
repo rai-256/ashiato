@@ -144,6 +144,8 @@ jobs:
       contents: write
       # check-guards.sh が Environment の規則を、label.sh がラベルの操作の run の一覧を読む
       actions: read
+      # label.sh が書く前の判定で、配布物の出どころの証明を読む
+      attestations: read
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5

@@ -308,7 +308,7 @@ WANT = {
     ("label.yml", "record"): key_job("apply", "inputs.op == 'move'", 'tools/release/number.sh tag v "$NUMBER" "$COMMIT" "$LABEL"',
         {"NUMBER": "${{ inputs.number }}", "COMMIT": "${{ needs.apply.outputs.commit }}", "LABEL": "${{ inputs.label }}"}),
     ("label.yml", "publish"): {"needs": ["apply", "record"], "if": "inputs.op == 'move'", "runs-on": "ubuntu-24.04",
-        "permissions": {"contents": "write", "actions": "read"}, "timeout-minutes": 20,
+        "permissions": {"contents": "write", "actions": "read", "attestations": "read"}, "timeout-minutes": 20,
         "steps": [CHECKOUT, {"shell": "bash", "run": 'tools/release/label.sh publish "$LABEL" "$NUMBER"', "env": {
             "LABEL": "${{ inputs.label }}", "NUMBER": "${{ inputs.number }}", "GH_TOKEN": "${{ github.token }}", "ASHIATO_LABELS_OPEN": "${{ vars.ASHIATO_LABELS_OPEN }}",
             "ASHIATO_LABEL_COMMIT": "${{ needs.apply.outputs.commit }}", "ASHIATO_LABEL_PLACED": "${{ needs.apply.outputs.placed }}"}}]},
@@ -359,13 +359,15 @@ label_script_order() {
     approval="$(grep -nE '^  for name in rules environments approvals; do$' <<<"$body" | awk -v n=1 'NR<=n' | cut -d: -f1)"
     [[ -n "$approval" ]] || { die "label.sh の $fn が守りの確かめ（rules・environments・approvals）の反復を持たない"; return 1; }
     sed -n "$((approval + 1))p" <<<"$body" | grep -F 'check-guards.sh" "$name"' >/dev/null || { die "label.sh の $fn の守りの確かめの反復が check-guards.sh を呼ばない"; return 1; }
-    first_bad="$(grep -nE 'sign-apk\.sh|gh release (create|upload|edit)|git -C .* (tag|push) ' <<<"$body" | awk -v n=1 'NR<=n' | cut -d: -f1)"
+    first_bad="$(grep -nE 'sign-apk\.sh|gh release (create|upload|edit)|edit_label_line|git -C .* (tag|push) ' <<<"$body" | awk -v n=1 'NR<=n' | cut -d: -f1)"
     [[ -z "$first_bad" || "$approval" -lt "$first_bad" ]] || { die "label.sh の $fn が、承認者の確かめより前に署名か書き込みをする"; return 1; }
     # 承認の後の段は下書きに置くまで。記録のタグ・公開・ラベルの行は後の job が書く
     if [[ "$fn" == apply ]] && grep -E 'git -C .* (tag|push) |gh release edit|edit_label_line|number\.sh' <<<"$body" >/dev/null; then die 'label.sh の apply が、記録のタグか公開かラベルの行を書く'; return 1; fi
     # 公開の段は、番号の印と記録のタグが承認した commit を指す事を見てから書く
     if [[ "$fn" == publish ]]; then
       local seen
+      approval="$(grep -nxF '  ( plan move "$label" "$number" )' <<<"$body" | cut -d: -f1)"
+      [[ -n "$approval" && -n "$first_bad" && "$approval" -lt "$first_bad" ]] || { die 'label.sh の publish が、書く前に判定（plan）をやり直さない'; return 1; }
       for seen in 'refs/tags/build-$number' 'refs/tags/$release_tag'; do
         approval="$(grep -nF "  [[ \"\$(remote_ref_commit \"$seen\")\" == \"\$commit\" ]] || die " <<<"$body" | awk -v n=1 'NR<=n' | cut -d: -f1)"
         [[ -n "$approval" && -n "$first_bad" && "$approval" -lt "$first_bad" ]] || { die "label.sh の publish が、公開の前に $seen の指す commit を見ない"; return 1; }
@@ -601,9 +603,12 @@ label_origin_order() {
   grep -qxF '      [[ "$name" == *.apk ]] || verify_origin "$number" "$tag_commit" "$dir" "$name"' <<<"$body" || { die 'label.sh の apply が、公開リリースから取り寄せた配布物の出どころを照らさない'; return 1; }
   # 証明の種類の名前は attest.yml と同じ（attest.yml の側は attest_workflow が決まった形と照らす）
   grep -qxF 'ORIGIN_PREDICATE="https://github.com/rai-256/ashiato/number-build/v1"' "$file" || { die 'label.sh の証明の種類の名前が attest.yml と違う'; return 1; }
-  # 公開の直前の読み直しと、番号の順の確かめ
-  awk '$0 == "publish() {" {f=1} f {print} f && /^}/ {exit}' "$file" | grep -A1 -xF '    check_placed "$release_tag" "$placed" "$work/placed"' | grep -F 'gh release edit "$release_tag" --draft=false' >/dev/null \
-    || { die 'label.sh の publish が、公開の直前に置いた配布物を照らさない'; return 1; }
+  # 公開とラベルの変更の直前の読み直し（下書きかどうかに依らない決まった並び）と、番号の順の確かめ
+  [[ "$(awk '$0 == "publish() {" {f=1} f {print} f && /^}/ {exit}' "$file" | grep -B1 -A3 -F 'check_placed ' | sed 's/ || die .*//')" == '  trap '\''rm -rf "${work:-}"'\'' EXIT
+  check_placed "$release_tag" "$placed" "$work/placed"
+  if [[ "$(jq -r '\''.isDraft'\'' <<<"$rel")" == true ]]; then
+    gh release edit "$release_tag" --draft=false >/dev/null
+  fi' ]] || { die 'label.sh の publish が、公開とラベルの変更の直前に、下書きかどうかに依らず置いた配布物を照らす決まった形でない'; return 1; }
   awk '$0 == "plan() {" {f=1} f {print} f && /^}/ {exit}' "$file" | grep -xF '  check_number_order "$number" "$tag_commit"' >/dev/null || { die 'label.sh の plan が、番号の順と main の commit の順を照らさない'; return 1; }
   check="$(grep -n '^  official_cert_sha256 "\$OFFICIAL_CERT_FILE" ' <<<"$body" | cut -d: -f1)"
   [[ -n "$check" && "$check" -lt "$first" ]] || { die 'label.sh の apply が、鍵を使う前に照合番号のファイルを確かめない'; return 1; }
@@ -731,7 +736,7 @@ workflow() {
   [[ -f "$root/.github/workflows/attest.yml" ]] || { die 'attest.yml が無い'; return 1; }
   local attest_bad
   attest_bad="$(attest_workflow "$root/.github/workflows/attest.yml" "$root/.github/workflows/number.yml" 2>&1)" || { die "出どころの証明の形が違う: $attest_bad"; return 1; }
-  [[ "$(grep -c '^      attestations: read$' "$label")" == 2 ]] || { die 'label の判定と承認の job が、出どころの証明を読む権限を持たない'; return 1; }
+  [[ "$(grep -c '^      attestations: read$' "$label")" == 3 ]] || { die 'label の判定と承認と公開の job が、出どころの証明を読む権限を持たない'; return 1; }
   codeowners "$root/.github/CODEOWNERS" "$root/tools/release/label.sh" || return 1
   grep -q 'tools/release/changes.sh code' "$ci" || die 'ci が共有の code 判定を使っていない'
   # 変わったものの一覧をパイプで判定へ渡さない。大きな一覧では grep -q が先に終わり、左の printf が SIGPIPE で落ち、
@@ -1209,7 +1214,10 @@ EOF
   script_mutant cert-ignored -e 's/^\(  official_cert_sha256 .*\) || die .*/\1 || true/'
   script_mutant fetch-again -e 's/^  unsigned_apk=.*/&\n  gh release download "build-$number" --clobber --dir "$draft_dir"/'
   script_mutant placed-not-checked -e '/== \*\.apk \]\] || verify_origin/d'
-  script_mutant no-placed-check -e '/^    check_placed /d'
+  script_mutant no-placed-check -e '/^  check_placed /d'
+  script_mutant placed-check-only-draft -e 's/^  check_placed .*/  if [[ "$(jq -r .isDraft <<<"$rel")" == true ]]; then &; fi/'
+  script_mutant label-before-placed -e 's/^  check_placed .*/  edit_label_line "$release_tag" "$label" add\n&/'
+  script_mutant publish-no-plan -e '/^publish() {/,/^}/{/^  ( plan move /d}'
   echo "== Scenario: 承認の後の段は記録のタグも公開もせず、公開の段は 2 つの印の指す commit を見てから公開する"
   script_mutant apply-pushes-tag -e 's/^  placed=\$(placed_line .*/&\n  git -C "$ROOT" push -q "$REMOTE" "refs\/tags\/$release_tag"/'
   script_mutant apply-publishes -e 's/^  placed=\$(placed_line .*/&\n  gh release edit "$release_tag" --draft=false/'

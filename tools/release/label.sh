@@ -611,6 +611,8 @@ publish() {
     "$ROOT/tools/release/check-guards.sh" "$name" "${repo_args[@]+"${repo_args[@]}"}" >/dev/null \
       || die "公開の前の守りの確かめに落ちた: $name。何も書かない"
   done
+  # 判定をもう一度。この段だけを後から走らせ直しても、移行・契約・脆弱性・番号の順を、書く時の main と配布元に照らす
+  ( plan move "$label" "$number" )
   [[ "$(remote_ref_commit "refs/tags/build-$number")" == "$commit" ]] || die "番号の印 build-$number が、承認した commit $commit を指していない。公開しない"
   # タグの無いまま公開すると、GitHub が別の形のタグを作ろうとする。必ず記録のタグを見てから公開する
   [[ "$(remote_ref_commit "refs/tags/$release_tag")" == "$commit" ]] || die "記録のタグ $release_tag が無いか、番号の commit $commit を指していない。公開しない"
@@ -624,12 +626,11 @@ publish() {
     if [[ -n "$beta_current" && "$(compare_numbers "$number" "$beta_current")" == 1 ]]; then move_labels+=(beta); fi
   fi
 
-  # 公開
+  # 置いてある物を取り寄せ直し、照らして署名した物と同じ 5 つだけかを、公開とラベルの変更の直前に見る（公開済みのリリースにラベルを足すときも同じ）
+  work=$(mktemp -d "${TMPDIR:-/tmp}/label-publish.XXXXXX")
+  trap 'rm -rf "${work:-}"' EXIT
+  check_placed "$release_tag" "$placed" "$work/placed"
   if [[ "$(jq -r '.isDraft' <<<"$rel")" == true ]]; then
-    work=$(mktemp -d "${TMPDIR:-/tmp}/label-publish.XXXXXX")
-    trap 'rm -rf "${work:-}"' EXIT
-    # 置いた物を取り寄せ直し、照らして署名した物と同じ 5 つだけかを、公開の直前に見る
-    check_placed "$release_tag" "$placed" "$work/placed"
     gh release edit "$release_tag" --draft=false >/dev/null || die "$release_tag を公開できない"
   fi
 
@@ -942,6 +943,7 @@ EOF
     echo '{"id":2,"target":"tag","enforcement":"active","conditions":{"ref_name":{"include":["refs/tags/build-*"],"exclude":[]}},"rules":[{"type":"deletion"},{"type":"non_fast_forward"},{"type":"creation"}]}' >"$o/$(key "repos/$repo/rulesets/2")"
     echo '{"branch_policies":[{"type":"branch","name":"main"}]}' >"$o/$(key "repos/$repo/environments/release/deployment-branch-policies")"
     echo '{"branch_policies":[{"type":"branch","name":"main"}]}' >"$o/$(key "repos/$repo/environments/nightly/deployment-branch-policies")"
+    echo '{"branch_policies":[{"type":"branch","name":"main"}]}' >"$o/$(key "repos/$repo/environments/number/deployment-branch-policies")"
     echo '{"protection_rules":[{"type":"required_reviewers","reviewers":[{"type":"User","reviewer":{"login":"o"}}]}],"can_admins_bypass":false}' >"$o/$(key "repos/$repo/environments/release")"
   }
   reset_world() {
@@ -996,7 +998,7 @@ EOF
       "$d/tools/release/number.sh" tag v "$2" "$(sed -n 's/^commit=//p' "$gh_output")" "$1" 2>&1
   }
   run_publish() {
-    env -u GITHUB_STEP_SUMMARY -u GITHUB_REPOSITORY PATH="$fake:$PATH" LABEL_FAKE_CALLS="$calls" LABEL_FAKE_STATE="$state" ASHIATO_LABELS_OPEN="${PUBLISH_OPEN:-1}" \
+    env -u GITHUB_STEP_SUMMARY -u GITHUB_REPOSITORY PATH="$fake:$PATH" LABEL_FAKE_CALLS="$calls" LABEL_FAKE_STATE="$state" ASHIATO_LABELS_OPEN="${PUBLISH_OPEN:-1}" ASHIATO_NOW="$now_s" \
       ASHIATO_LABEL_COMMIT="${PUBLISH_COMMIT-$(sed -n 's/^commit=//p' "$gh_output")}" ASHIATO_LABEL_PLACED="${PUBLISH_PLACED-$(sed -n 's/^placed=//p' "$gh_output")}" \
       "$ls" --repo o/throwaway publish "$@" 2>&1
   }
@@ -1260,6 +1262,8 @@ EOF
   f="$state/api/$(printf '%s' 'repos/o/throwaway/rulesets/1' | tr '/?=&' '____')"; mv "$f" "$work/ruleset-away"
   publish_refuses '守りの確かめに落ちた: rules' || return 1
   mv "$work/ruleset-away" "$f"
+  # 承認の後に、番号の検査が落ちるようになった（後から出た脆弱性など）
+  LABEL_FAKE_FAIL=tools/check-vulns.sh publish_refuses '偽の検査が落ちた' || return 1
 
   echo "== Scenario: 記録のタグの後で止まった操作は、公開の段だけを走らせ直せる"
   # 2 回目の run。後から起こしたラベルの操作が終わっていれば、古い承認では書かない
@@ -1276,6 +1280,20 @@ EOF
   out=$(run_publish beta 0.2.5) || { echo "$out"; return 1; }
   unset GITHUB_RUN_ATTEMPT GITHUB_RUN_NUMBER
   [[ ! -s "$pushes" && "$(rel_field 0.2.5 .isDraft)" == false && "$(label_line 0.2.5)" == "ashiato-labels: beta" ]] || { cat "$calls"; return 1; }
+
+  echo "== Scenario: 公開済みのリリースの配布物が、承認の後の段の後に変われば、ラベルを足さない"
+  local placed_file
+  for case_name in content extra missing; do
+    reset_world; mkdraft 0.2.5 "$c5"
+    run_apply beta 0.2.5 >/dev/null || return 1
+    run_sign official 0.2.5 >/dev/null && run_record official 0.2.5 >/dev/null || return 1
+    placed_file="$state/assets/v0.2.5/ashiato-server-0.2.5-build-linux-x86_64.tar.gz"
+    case "$case_name" in content) printf x >>"$placed_file" ;; extra) printf x >"$state/assets/v0.2.5/extra.exe" ;; missing) rm "$placed_file" ;; esac
+    : >"$calls"
+    if out=$(run_publish official 0.2.5); then echo "$out"; echo "変わった配布物（$case_name）にラベルを足した"; return 1; fi
+    grep -Eq '(照らした|決めた)物と違う。公開しない' <<<"$out" || { echo "$out"; return 1; }
+    ! grep -q '^release edit' "$calls" && [[ "$(label_line 0.2.5)" == "ashiato-labels: beta" && "$(rel_field 0.2.5 .isDraft)" == false && "$(rel_field 0.2.5 .isPrerelease)" == true ]] || { cat "$calls"; return 1; }
+  done
 
   echo "== Scenario: 照合番号のファイルが無い・空・形が違う・別の番号なら、署名も公開もしない"
   for case_name in missing empty bad other; do
