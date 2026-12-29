@@ -12,8 +12,9 @@ use std::sync::Arc;
 use anyhow::Context as _;
 use chrono::{DateTime, Utc};
 
+use crate::contract::IngestRequest;
 use crate::exclusion::Exclusions;
-use crate::history::contract::Visit;
+use crate::history::contract::{Visit, LOGICAL_SOURCE};
 use crate::history::fetch::{
     apply_history_exclusions, apply_vanished, detect_vanished_if_readable, mark_queued,
     mark_sent_version, next_version, select_new_or_changed, still_present, vanished_chunks,
@@ -21,7 +22,9 @@ use crate::history::fetch::{
 };
 use crate::history::ledger::LedgerStore;
 use crate::history::locate::{self, Browser};
+use crate::history::not_stored::{NotStored, Unsent};
 use crate::history::read::{self, ReadHistory};
+use crate::pause::Span;
 
 /// 未送信の「消えた」記録に既に載っている消えた訪問の識別子（ブラウザの名前・プロファイルのディレクトリ名ごと。
 /// CH34 design D4）。取得を始める時に見回りの側が写して渡し、`queue_vanished` が新しく積む分から除く。
@@ -284,6 +287,16 @@ pub struct HistoryCollector {
     sent_version_unreadable: bool,
     /// 次の取得で使う、未送信の「消えた」記録に載っている訪問（取得を始める時に見回りの側が渡す）
     pending_vanished: PendingVanished,
+    /// 本人が止めた時間（取得を始める時に見回りの側が渡す。issue #612）
+    pauses: Vec<Span>,
+    /// 止めていた時間が止めていない事になったので、契機を待たずに読み直す
+    reread: bool,
+    /// S-01 が止めた時間の物として入れなかった訪問
+    not_stored: NotStored,
+    /// 止め始めの読みを試した回数と、その停止の始まり
+    last_read: Option<(DateTime<Utc>, u32)>,
+    /// いまの取得が受け持つ読み直し（[`NotStored::owed`]）。取得の間に増えたら空にして、次の取得に回す
+    reading: Option<DateTime<Utc>>,
 }
 
 impl std::fmt::Debug for HistoryCollector {
@@ -292,6 +305,16 @@ impl std::fmt::Debug for HistoryCollector {
             .field("reading", &self.is_reading())
             .finish()
     }
+}
+
+/// これより長く間が空く停止では、止め始めに 1 回読む。Chromium が訪問を消す 90 日より十分に短くする。
+const LONG_PAUSE: chrono::Duration = chrono::Duration::days(60);
+/// 止め始めの読みを試す回数。読めないプロファイルが残っても、止めている間ずっと読み続けない。
+const LAST_READ_TRIES: u32 = 10;
+
+/// 入らなかった訪問の控え（[`NotStored`]）でプロファイルを指す名前。
+fn profile_key(browser: Browser, directory: &str) -> String {
+    format!("{}/{directory}", browser.name())
 }
 
 /// 直近の取得が送る準備を終えられなかった印。在れば「取得できない」（中身は持たない）。
@@ -347,6 +370,7 @@ impl HistoryCollector {
             .and_then(|b| serde_json::from_slice::<LastSuccess>(&b).ok())
             .map(|l| l.last_success);
         let last_not_queued = dir.join(NOT_QUEUED_MARK).exists();
+        let not_stored = NotStored::open(&dir);
         Self {
             reader,
             dir,
@@ -361,12 +385,81 @@ impl HistoryCollector {
             mark_remove_failed: 0,
             sent_version_unreadable: false,
             pending_vanished: PendingVanished::new(),
+            pauses: Vec::new(),
+            // 読み直す前に終わっていたら、続きから
+            reread: not_stored.owed().is_some(),
+            not_stored,
+            last_read: None,
+            reading: None,
         }
+    }
+
+    /// 本人が止めた時間を渡す。次に始める取得は、その時間の訪問を積まない。**帳面にも書かない**ので、
+    /// 後から止めていない事になれば（画面で早めに再開されていた）、次の取得が新しい訪問として拾う。
+    pub fn set_pauses(&mut self, pauses: Vec<Span>) {
+        self.pauses = pauses;
+    }
+
+    /// 24 時間の契機を待たずに、`from` からの訪問を拾い直す。
+    pub fn request_reread(&mut self, from: DateTime<Utc>) {
+        self.reread = true;
+        self.not_stored.owe(from);
+        self.reading = None;
+        // 長い停止の間に分かった分は、止め始めの読みが済んでいても、もう一度読む
+        self.last_read = None;
+    }
+
+    /// 長い停止 `pause` に入った時に、止め始めより前の取り残しを 1 回だけ読む（読んだ分から、止めた時間の訪問は除く）。
+    /// ブラウザは古い訪問を消すので（Chromium は 90 日）、再開してからでは取れない。短い停止なら読まない ——
+    /// 再開した後の取得で間に合う。読めなければ間隔を空けて試し直し、[`LAST_READ_TRIES`] 回で諦める
+    /// （停止ごとに数える。停止の前から読めないプロファイルがあっても、読めるほうの取り残しは拾う）。
+    pub fn wants_last_read(&mut self, pause: Span) -> bool {
+        let tries = match self.last_read {
+            Some((start, tries)) if start == pause.start_at => tries,
+            _ => {
+                self.last_read = Some((pause.start_at, 0));
+                0
+            }
+        };
+        // まだ読めていない分のいちばん早い時刻。読めた事がまだ無ければ、止め始めから数える
+        let last = self.schedule.last_success().unwrap_or(pause.start_at);
+        let unread =
+            (last < pause.start_at || self.schedule.last_success().is_none()).then_some(last);
+        let from = unread.into_iter().chain(self.not_stored.owed()).min();
+        let wants =
+            from.is_some_and(|from| pause.end_at - from >= LONG_PAUSE) && tries < LAST_READ_TRIES;
+        self.reread |= wants && tries == 0;
+        wants
+    }
+
+    /// S-01 が入れなかった記録を渡す（未送信から取り除く前）。覚えるのは訪問だけ —— 「消えた」「除外した件数」
+    /// 「表示名」はブラウザから読み直せない。
+    pub fn note_not_stored(&mut self, records: &[&IngestRequest]) -> anyhow::Result<()> {
+        let visits = records
+            .iter()
+            .filter(|r| r.logical_source == LOGICAL_SOURCE && r.payload["kind"] == "visit")
+            .filter_map(|r| {
+                let at = DateTime::parse_from_rfc3339(&r.event_time).ok()?;
+                Some((r.external_id.clone()?, at.with_timezone(&Utc)))
+            })
+            .collect();
+        self.not_stored.add(visits)
+    }
+
+    /// 止めた時間を聞いた後に呼ぶ。入らなかった訪問が止めていない事になっていたら、契機を待たずに読み直す。
+    pub fn heard_pauses(&mut self, spans: &[Span], wall: DateTime<Utc>) {
+        if let Some(from) = self.not_stored.wants_reread(spans, wall) {
+            self.request_reread(from);
+        }
+    }
+
+    fn due(&self, wall: DateTime<Utc>) -> bool {
+        self.reread || self.schedule.due(wall)
     }
 
     /// 次の `tick` が取得を始めるか（見回りが未送信を写すかどうかの判定。契機でないときは写さない）。
     pub fn starts_fetch(&self, wall: DateTime<Utc>) -> bool {
-        matches!(self.stage, Stage::Idle) && self.schedule.due(wall)
+        matches!(self.stage, Stage::Idle) && self.due(wall)
     }
 
     /// 未送信の「消えた」記録に載っている訪問を渡す。次に始める取得の `queue_vanished` が、これらを新しく積む分から除く
@@ -482,6 +575,9 @@ impl HistoryCollector {
             } else {
                 queue(&chunk, plan.version)
             };
+            if queued.is_ok() {
+                self.not_stored.queued(chunk.iter().map(|v| &v.external_id));
+            }
             let more = !plan.items.is_empty();
             let Stage::Queueing(plan, health) = std::mem::replace(&mut self.stage, Stage::Idle)
             else {
@@ -512,9 +608,25 @@ impl HistoryCollector {
             else {
                 unreachable!()
             };
-            return Some(self.finish(wall, Some(read_at), health, worker.join()));
+            let saved = worker.join();
+            // 読めなかったプロファイルが残っていても、読めた分は帳面まで済んでいる
+            if saved
+                .as_ref()
+                .map_or_else(|e| e.is::<UnreadableProfiles>(), |_| true)
+            {
+                let read = health.iter().filter(|h| h.readable);
+                self.not_stored
+                    .fetched(read.map(|h| profile_key(h.browser, &h.directory)));
+            }
+            return Some(self.finish(wall, Some(read_at), health, saved));
         }
-        if self.schedule.due(wall) {
+        if self.due(wall) {
+            self.reread = false;
+            self.reading = self.not_stored.owed();
+            let resting = self.pauses.iter().any(|s| s.contains(wall));
+            if let (true, Some((_, tries))) = (resting, &mut self.last_read) {
+                *tries += 1;
+            }
             let planner = Planner {
                 reader: Arc::clone(&self.reader),
                 dir: self.dir.clone(),
@@ -522,6 +634,8 @@ impl HistoryCollector {
                 quarantined: Cell::new(0),
                 sent_version_unreadable: Cell::new(false),
                 pending_vanished: std::mem::take(&mut self.pending_vanished),
+                pauses: self.pauses.clone(),
+                not_stored: self.not_stored.unsent(),
             };
             self.stage = Stage::Reading(HistoryWorker::spawn(move || planner.fetch(wall)));
         }
@@ -541,7 +655,12 @@ impl HistoryCollector {
             Err(e) => e.downcast_ref::<UnreadableProfiles>().is_some(),
         };
         match (&result, read_at) {
-            (Ok(_), Some(at)) => self.schedule.succeeded(at),
+            (Ok(_), Some(at)) => {
+                self.schedule.succeeded(at);
+                if self.reading.take().is_some() {
+                    self.not_stored.settled();
+                }
+            }
             _ => self.schedule.failed(wall),
         }
         self.remember_queued(queued);
@@ -607,6 +726,14 @@ impl Plan {
     }
 }
 
+/// `at` を止めていれば、その停止（続けて止めていれば最初の停止）の直前の時刻。止めていなければ `at` のまま。
+fn before_pause(pauses: &[Span], mut at: DateTime<Utc>) -> DateTime<Utc> {
+    while let Some(s) = pauses.iter().find(|s| s.contains(at)) {
+        at = s.start_at - chrono::Duration::microseconds(1);
+    }
+    at
+}
+
 /// 読みと、積む分の組み立て。別スレッドで動く（件数に比例する仕事を見回りに残さない。Q9）。
 struct Planner {
     reader: Arc<dyn HistoryReader>,
@@ -616,6 +743,10 @@ struct Planner {
     sent_version_unreadable: Cell<bool>,
     /// 未送信の「消えた」記録に既に載っている訪問（取得を始める時の写し）
     pending_vanished: PendingVanished,
+    /// 本人が止めた時間
+    pauses: Vec<Span>,
+    /// S-01 が入れなかった訪問
+    not_stored: Unsent,
 }
 
 impl Planner {
@@ -650,6 +781,11 @@ impl Planner {
     fn plan(&self, outcome: ReadOutcome, wall: DateTime<Utc>) -> anyhow::Result<Plan> {
         let exclusions = Exclusions::load(&self.exclusions_path)
             .context("除外の登録を読めないので履歴を送らない")?;
+        // 止め始めの読みでは「消えた」「表示名」を積まない。読んだ時刻で作るので、いま積むと S-01 が止めた時間の物として
+        // 入れず、帳面にだけ「送った」と残る。再開した後の取得に任せる。除外した件数は、止める前の訪問だけを数えるので、
+        // 止める直前の時刻で積む（除外の印を帳面に残さないと、後で URL を失った訪問が規則に当たらず送られる）
+        let before = before_pause(&self.pauses, wall);
+        let resting = before != wall;
         let mut items = Vec::new();
         let mut stores = BTreeMap::new();
         let mut unreadable = 0;
@@ -666,45 +802,53 @@ impl Planner {
                 .iter()
                 .map(|v| Visit::from_read(profile.browser, &profile.directory, v))
                 .collect::<anyhow::Result<Vec<_>>>()?;
+            // 本人が止めた時間の訪問は、積まず・帳面にも書かない（除外の件数にも数えない。issue #612）
+            let collected: Vec<Visit> = visits
+                .iter()
+                .filter(|v| !self.pauses.iter().any(|s| s.contains(v.at)))
+                .cloned()
+                .collect();
             let (kept, newly_excluded) =
-                apply_history_exclusions(store.ledger_mut(), &exclusions, &visits);
+                apply_history_exclusions(store.ledger_mut(), &exclusions, &collected);
             // 除外の件数は「その回に新しく除外した数」1 件。0 なら書かない。識別子は中身から決まるので、
             // 積んだ後・帳面の保存の前に落ちたやり直しでも同じ 1 件に畳まれる（D6 / D11）
             if !newly_excluded.is_empty() {
                 items.push(Visit::excluded(
                     profile.browser,
                     &profile.directory,
-                    wall,
+                    before,
                     &newly_excluded,
                 )?);
             }
             let fresh = select_new_or_changed(store.ledger(), &kept);
-            // 帳面の最大の訪問番号と比べるので、書き換える前に消えた訪問を見つける
-            let max_visit_id = read.visits.iter().map(|v| v.id).max();
-            let seen = still_present(store.ledger(), &visits);
-            let vanished = detect_vanished_if_readable(
-                store.ledger(),
-                &seen,
-                wall,
-                max_visit_id,
-                read.sequence,
-                false,
-                true,
-            );
-            queue_vanished(
-                store,
-                profile.browser,
-                &profile.directory,
-                &vanished,
-                self.pending_of(profile.browser, &profile.directory),
-                wall,
-                &mut items,
-            )?;
-            // 全件が消えて番号が無いときは、前回の番号を比べる土台として残す
-            let ledger = store.ledger_mut();
-            ledger.max_visit_id = max_visit_id.or(ledger.max_visit_id);
-            ledger.visit_sequence = read.sequence.or(ledger.visit_sequence);
-            mark_queued(ledger, &fresh);
+            if !resting {
+                // 帳面の最大の訪問番号と比べるので、書き換える前に消えた訪問を見つける
+                let max_visit_id = read.visits.iter().map(|v| v.id).max();
+                let seen = still_present(store.ledger(), &visits);
+                let vanished = detect_vanished_if_readable(
+                    store.ledger(),
+                    &seen,
+                    wall,
+                    max_visit_id,
+                    read.sequence,
+                    false,
+                    true,
+                );
+                queue_vanished(
+                    store,
+                    profile.browser,
+                    &profile.directory,
+                    &vanished,
+                    self.pending_of(profile.browser, &profile.directory),
+                    wall,
+                    &mut items,
+                )?;
+                // 全件が消えて番号が無いときは、前回の番号を比べる土台として残す
+                let ledger = store.ledger_mut();
+                ledger.max_visit_id = max_visit_id.or(ledger.max_visit_id);
+                ledger.visit_sequence = read.sequence.or(ledger.visit_sequence);
+            }
+            mark_queued(store.ledger_mut(), &fresh);
             sent.push((
                 profile.browser,
                 profile.directory.clone(),
@@ -712,9 +856,11 @@ impl Planner {
             ));
             items.extend(fresh);
         }
-        self.queue_gone_profiles(&mut stores, &outcome.profiles, wall, &mut items)?;
-        for (browser, current) in &outcome.names {
-            self.queue_profiles(&mut stores, *browser, current, wall, &mut items)?;
+        if !resting {
+            self.queue_gone_profiles(&mut stores, &outcome.profiles, wall, &mut items)?;
+            for (browser, current) in &outcome.names {
+                self.queue_profiles(&mut stores, *browser, current, wall, &mut items)?;
+            }
         }
         let version = self.version(&mut stores, &sent, wall, !items.is_empty())?;
         Ok(Plan {
@@ -843,7 +989,14 @@ impl Planner {
             .join(browser.name())
             .join(format!("{directory}.ledger"));
         if !stores.contains_key(&path) {
-            let store = LedgerStore::open(path.clone())?;
+            let mut store = LedgerStore::open(path.clone())?;
+            let profile = profile_key(browser, directory);
+            // S-01 が入れなかった訪問は、送っていないのと同じ（止めた時間の中なら積まず、外なら新しい訪問として積み、
+            // 履歴から消えていても「消えた」にしない）。除外した訪問は送る物でないので、そのまま
+            store
+                .ledger_mut()
+                .visits
+                .retain(|id, saved| saved.excluded || !self.not_stored.contains(&profile, id));
             if store.quarantined() {
                 self.quarantined.set(self.quarantined.get() + 1);
             }

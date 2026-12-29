@@ -180,6 +180,16 @@ open class TestableLocationService(permissionDenied: Boolean = false) : Location
     var contractReply: Outcome = Outcome.Responded(200, """{"contract_version":$CONTRACT_VERSION}""")
     override fun newContractGet(): () -> Outcome = { contractReply }
 
+    /** 止める時間（issue #612）。押した事はその場で当て、聞く・送るもその場で回す。既定は届かない */
+    val pauseQueries = mutableListOf<String>()
+    var pausesReply: () -> Outcome = { Outcome.Unreachable("test") }
+    override fun newPausesGet(): (String) -> Outcome = { query ->
+        pauseQueries += query
+        pausesReply()
+    }
+    override fun runPauseChange(task: () -> Unit) = task()
+    override fun runPauseSync(task: () -> Unit) = task()
+
     /** 途切れの問い合わせ（ST14）。**打った問い合わせの文字列を覚え**、答えは試験が決める（既定は届かない）。 */
     val outageQueries = mutableListOf<String>()
     var outageReply: Outcome = Outcome.Unreachable("test")

@@ -248,6 +248,10 @@ open class LocationService : Service() {
         @Volatile
         var selfDriven: Boolean = false
 
+        /** 直前に見た時に、本人が収集を止めていたか（issue #612）。止めた時間の終わりに 1 度だけ取り直すために覚える */
+        @Volatile
+        var stopped: Boolean = false
+
         /** 取得の刻み。**取得条件が欠けていても張る** —— 後から許可されたら次の契機で戻るため */
         var ticker: FlushScheduler? = null
 
@@ -348,6 +352,105 @@ open class LocationService : Service() {
     }
 
     private val startupBeatThread: ExecutorService = Executors.newSingleThreadExecutor()
+
+    /** 止める時間の控え（issue #612）。画面と同じ物を使う。**試験だけが差し替える** */
+    protected open fun pauseStore(): PauseStore = PauseStore.of(this)
+
+    private val pauses: PauseStore by lazy { pauseStore() }
+
+    /** 止める時間を聞く口（`GET /pauses`）。**試験だけが差し替える** */
+    protected open fun newPausesGet(): (String) -> Outcome =
+        HttpTransport({ Config.baseUrl }, ::sendingToken, "/pauses")::get
+
+    /** 止める・再開するを収集に当てる糸。**通信しない**（押した事と時刻の境目を、届かない S-01 で待たせない）。試験だけが差し替える */
+    protected open fun runPauseChange(task: () -> Unit) {
+        runCatching { pauseThread.execute(task) }
+    }
+
+    /** 止める操作を送り、止める時間を聞く糸。試験だけが差し替える */
+    protected open fun runPauseSync(task: () -> Unit) {
+        runCatching { pauseSyncThread.execute(task) }
+    }
+
+    private val pauseThread: ExecutorService = Executors.newSingleThreadExecutor()
+    private val pauseSyncThread: ExecutorService = Executors.newSingleThreadExecutor()
+
+    private val pauseSync: PauseSync by lazy {
+        PauseSync(
+            store = pauses,
+            post = newTransport("/pauses")::post,
+            get = newPausesGet(),
+            userId = { Config.userId },
+            deviceId = deviceId,
+            clock = newDeviceClock(),
+            notices = PauseNotifier(this) { Log.w(TAG, it) },
+            // 送り先の確かめを待つ間と、系統の違う相手には、送りも聞きもしない
+            allowed = { Config.isComplete && destinationGate.maySend && sameChannel() },
+            log = { Log.i(TAG, it) },
+        )
+    }
+
+    /** 系統が合っていると確かめた送り先 */
+    private var channelCheckedFor: String? = null
+
+    /** 送り先の系統（開発版・正式版）がこのアプリと合っているか。違うサーバの停止には従わない。届かなければ偽（聞いても待つだけ）。 */
+    private fun sameChannel(): Boolean {
+        val url = Config.baseUrl
+        if (channelCheckedFor == url && !(contractGate.known && contractStore.channelMismatch)) return true
+        val answer = ContractGuard(newContractGet(), contractGate).ask()
+        val same = answer !is ContractAnswer.Transient && answer !is ContractAnswer.ChannelMismatch
+        channelCheckedFor = url.takeIf { same }
+        return same
+    }
+
+    private val onPausesChanged: () -> Unit = { runPauseChange(::applyPauses) }
+    private val pauseEdge by lazy { PauseEdge(this) }
+
+    /**
+     * 止める時間を収集に当てる（issue #612）。控えが変わった時・境目の時刻・時計が変わった時に呼ぶ。
+     * 呼び損ねても、位置は取得の刻み（60 秒）が、ほかの種類は次の契機が、同じ控えを見て止まり・再開する。
+     */
+    private fun applyPauses() {
+        // メディアの 4 本は読み手が 1 本なので、読み直しは 1 回
+        if (sources.map(::applyPause).any { it }) mediaCapture.scanNow()
+        pauseEdge.schedule(pauses.nextEdgeMs())
+        // 種類が変わった時だけでなく、終わりが延びた時も出し直す
+        if (pauseLine() != shownPauses) {
+            synchronized(ongoingNotificationLock) {
+                getSystemService(NotificationManager::class.java)
+                    .notify(NOTIFICATION_ID, notification(shownText ?: ongoingText()))
+            }
+        }
+    }
+
+    /** ソース 1 つに当てる。写真と動画を読み直す時なら真 */
+    private fun applyPause(running: Running): Boolean {
+        val kind = PauseKind.ofSource(running.cadence.logicalSource) ?: return false
+        val stopped = pauses.isPaused(kind)
+        val ended = running.stopped && !stopped
+        val began = stopped && !running.stopped
+        running.stopped = stopped
+        val again = ended || (!stopped && rereadPending(running.cadence))
+        if (kind == PauseKind.LOCATION && (stopped || ended)) collect(running)
+        if (kind == PauseKind.APP_USAGE && (again || began)) runCollection { collect(running) }
+        return kind == PauseKind.MEDIA && again
+    }
+
+    private fun rereadPending(cadence: SourceCadence): Boolean {
+        val reader = when (cadence) {
+            SourceCadence.LOCATION -> return false
+            SourceCadence.APP_USAGE -> PauseReread.USAGE_EVENTS
+            SourceCadence.APP_USAGE_ROLLUP -> PauseReread.USAGE_ROLLUPS
+            SourceCadence.PHOTO, SourceCadence.SCREENSHOT, SourceCadence.IMAGE, SourceCadence.VIDEO -> PauseReread.MEDIA
+        }
+        return pauses.rereadFrom(reader) != null
+    }
+
+    /** 控えの変化と境目を受ける。プロセスが落ちていた間の境目は、起動した時の [applyPauses] が拾う。 */
+    private fun watchPauses() {
+        pauses.addListener(onPausesChanged)
+        pauseEdge.watch(::runPauseChange, ::applyPauses)
+    }
 
     /** 起動の契機の取得を回す糸（1 本）。**使われるまで糸は作られない。** */
     private val collectorThread: ExecutorService = Executors.newSingleThreadExecutor()
@@ -596,8 +699,10 @@ open class LocationService : Service() {
             clock = newDeviceClock(),
             log = { Log.i(TAG, it) },
             onFix = { locationCounters?.recordSuccess() },
+            stopped = pauses::hits,
         )
         sources = buildSources()
+        watchPauses()
         reconcileDestination()
         reconcileHeldLedger()
         // 起動の時点で 1 度見回る（設定が揃っていなくても上限はかかる。深掘り Q1）
@@ -701,6 +806,7 @@ open class LocationService : Service() {
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
                 responseDates.clockChanged()
+                runPauseChange(::applyPauses)
                 clockScheduler?.timeChanged()
             }
         }
@@ -765,6 +871,7 @@ open class LocationService : Service() {
         val labels = newAppLabels()
         val usage = newUsageSource()
         val built = listOf(
+            // 起動した時にもう止めていても、境目での知らせと取り直しは [applyPauses] がする
             LocationSourceAdapter(newFixSource(), callback),
             AppUsageSourceAdapter(
                 source = usage,
@@ -783,6 +890,7 @@ open class LocationService : Service() {
                 newId = newId,
                 capabilityOf = ::usageAccessCapability,
                 log = logI,
+                pauses = pauses,
             ),
             AppUsageRollupSourceAdapter(
                 source = usage,
@@ -804,6 +912,7 @@ open class LocationService : Service() {
                 newId = newId,
                 capabilityOf = ::usageAccessCapability,
                 log = logI,
+                pauses = pauses,
             ),
         )
         val running = built.map { source ->
@@ -823,7 +932,15 @@ open class LocationService : Service() {
         now = { Instant.now() },
         intervalMs = cadence.intervalMs,
         store = newCounterStore(cadence.logicalSource),
+        stoppedMs = { from, to -> stoppedMs(cadence.logicalSource, from, to) },
     )
+
+    /** [from]〜[to] のうち、本人がそのソースを止めていた長さ（ミリ秒） */
+    private fun stoppedMs(logicalSource: String, from: Instant, to: Instant): Long {
+        val kind = PauseKind.ofSource(logicalSource) ?: return 0
+        val (begin, end) = from.toMicros() to to.toMicros()
+        return pauses.spans(kind).sumOf { maxOf(0L, minOf(it.endUs, end) - maxOf(it.startUs, begin)) } / US_PER_MS
+    }
 
     /**
      * メディアの 4 本（design D1 / D22）。読み手は 1 本で、1 回の契機を 4 つのソースのそれぞれに 1 試行と数える。
@@ -861,6 +978,8 @@ open class LocationService : Service() {
                     missing = originalPipeline.reporter,
                     // 上限を超える動画を送り待ちに積んだら、通信せずに手元の件数で通知を決める（D16）
                     onLargeVideoQueued = storagePoller::pollLocal,
+                    pauses = pauses,
+                    askPauses = { pauseSync.refresh() },
                 )
                 MediaScanDriver(scanner, newMediaTimer(), onOutcome = onOutcome)
             },
@@ -1210,6 +1329,9 @@ open class LocationService : Service() {
         }
         // **1 本ずつ独立に。** 取得条件が欠けたソースは `collect()` を呼ばず、生存信号だけを出す。
         for (running in sources) runCollection { collect(running) }
+        runPauseChange(::applyPauses)
+        // 起動した時と、押した時にすぐ聞く・送る（以後は送る契機ごと）
+        runPauseSync(pauseSync::sync)
         startFlushing()
         refreshSetupNotice()
         startBeating()
@@ -1230,6 +1352,31 @@ open class LocationService : Service() {
      * `START_STICKY` と合わさってクラッシュループになる。
      */
     private fun collect(running: Running) {
+        // さかのぼって読む種類は、読む前に止める時間を聞く（位置はその場の 1 点だけなので、残してある答えで足りる）
+        if (PauseKind.ofSource(running.cadence.logicalSource) == PauseKind.APP_USAGE) pauseSync.refresh()
+        // 止める（登録を外す）のと始めるのを、別の糸で入れ違えない
+        synchronized(running) {
+            val since = PauseKind.ofSource(running.cadence.logicalSource)?.let(pauses::pausedSince)
+            if (since != null) rest(running, since) else read(running)
+        }
+    }
+
+    private fun isStopped(running: Running): Boolean =
+        PauseKind.ofSource(running.cadence.logicalSource)?.let(pauses::isPaused) == true
+
+    /** 本人が止めている。**読み取りを休み、試行にも数えない**（issue #612）。生存信号は別の刻みで出続ける。 */
+    private fun rest(running: Running, since: Instant) {
+        running.source.stop()
+        running.selfDriven = false
+        // 止め始めより前の取り残しだけは読み切る（再開してからでは、取得元が消していることがある）
+        if (!capabilityOf(running).capturable) return
+        runCatching { running.source.finishBefore(since, Instant.now()) }.onFailure {
+            val error = it.javaClass.simpleName
+            Log.w(TAG, Telemetry.line("collect_crashed", source = running.source.logicalSource, error = error))
+        }
+    }
+
+    private fun read(running: Running) {
         val source = running.source
         val capability = capabilityOf(running)
         if (!capability.capturable) {
@@ -1297,7 +1444,8 @@ open class LocationService : Service() {
                 scheduler.every(running.cadence.intervalMs) {
                     // **契機を自分で配るソース（位置）には何もしない** ——
                     // 登録を張り直すのは `onStartCommand` の役目（ST06 より前からの復旧の経路）
-                    if (!running.selfDriven) collect(running)
+                    // 止める時刻が来ていれば、位置の登録もここで外す（知らせが届かなかった時の備え）
+                    if (!running.selfDriven || isStopped(running)) collect(running)
                 }
             }
         }
@@ -1331,10 +1479,11 @@ open class LocationService : Service() {
             dropPermanentlyRejected = true,
             responseDates = responseDates,
             heldLedger = tooLargeLedger,
+            heldSources = pauses::heldSources,
             onOutcome = setupNotifier::observe,
         ) { Log.i(TAG, it) }.also {
             // 受理された画像の原本は送ってよくなり、断られた記録の原本は欠けになる（design D8）
-            it.listener = originalPipeline.link
+            it.listener = PausedRecordLink(originalPipeline.link, pauses)
         }.also { recordsSender = it }
         rejectedCountOf = { olderThanMs -> sender.rejectedCount(ageClock.now(), olderThanMs) }
         // **生存信号も同じ契機で送る**（specs「記録と同じ未送信の仕組みに乗せて再送する」）。
@@ -1413,6 +1562,7 @@ open class LocationService : Service() {
             },
             maintenance = { maintain(force = true) },
             onDelivered = { deliveryMark.record(ageClock.now()) },
+            beforeRecords = pauseSync::sync,
             log = { Log.i(TAG, it) },
             destination = destinationGate,
             onDestination = { showDestinationNotice(it) },
@@ -1549,6 +1699,10 @@ open class LocationService : Service() {
     @Volatile
     private var shownText: String? = null
 
+    /** 常駐の通知に出している、止めている種類と終わり */
+    @Volatile
+    private var shownPauses: String = ""
+
     /** 健康データの権限の読み口。**試験が差し替える**。 */
     protected open fun healthPermissions(): HealthPermissions = ClientHealthPermissions()
 
@@ -1606,6 +1760,10 @@ open class LocationService : Service() {
         // 生存信号の打ち手はソースごと（上のループ。ST06）。時計の測定と時刻の変更の受け手は ST05
         clockScheduler?.stop()
         clockScheduler = null
+        pauses.removeListener(onPausesChanged)
+        pauseEdge.close()
+        pauseThread.shutdownNow()
+        pauseSyncThread.shutdownNow()
         timeReceiver?.let { runCatching { unregisterReceiver(it) } }
         timeReceiver = null
         collectorThread.shutdownNow()
@@ -1652,6 +1810,12 @@ open class LocationService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    /** 携帯の種類のうち、いま止めている物とその終わり。無ければ空 */
+    private fun pauseLine(): String {
+        val views = pauses.views().map { v -> v.copy(kinds = v.kinds.filterNot { it.onPc }) }
+        return PauseText.stopped(views, System.currentTimeMillis()).joinToString(" / ")
+    }
+
     /** 常駐の通知。**本文だけを差し替える**（未送信の日数。ST04 / 深掘り Q5）。常時出ている通知は増やさない */
     private fun notification(text: String): Notification {
         shownText = text
@@ -1671,6 +1835,10 @@ open class LocationService : Service() {
             // （design D6（仮））—— 自動で送るのは初回の 1 度だけなので、
             // 後から許す気になった本人がたどり着ける道がここにしか無い
             .setContentIntent(usageAccessPendingIntent())
+        // 止めている種類と終わりを添える（「集めています」だけだと、止まったかが分からない）
+        val line = pauseLine()
+        shownPauses = line
+        if (line.isNotEmpty()) builder.setSubText(line)
         // Health Connect が使えるときだけ、権限の画面への操作を足す（design D8（仮））。許されているかには依らない
         if (healthAvailable) {
             builder.addAction(
@@ -1795,6 +1963,9 @@ open class LocationService : Service() {
 
     internal companion object {
         const val ACTION_SETUP_CHANGED = "dev.ashiato.collector.ACTION_SETUP_CHANGED"
+
+        /** 止める・延ばす・再開するを押した（すぐ送る） */
+        const val ACTION_PAUSE_CHANGED = "dev.ashiato.collector.ACTION_PAUSE_CHANGED"
         const val TAG = "ashiato"
         const val CHANNEL = "location"
         const val SETUP_CHANNEL = "setup"

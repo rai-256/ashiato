@@ -42,8 +42,8 @@ check_restic_vulnerabilities() {
   fi
   # 例外の表（osv-scanner.toml）に期限内の行がある ID は除く。表の規則は Cargo などと同じ check-vulns.py のもの（review R85）
   local py_rc
-  ids="$(python3 - "$response" "$SCRIPT_DIR/check-vulns.py" "$ROOT/osv-scanner.toml" <<'PY'
-import importlib.util, json, sys
+  ids="$(python3 -I - "$response" "$SCRIPT_DIR/check-vulns.py" "$ROOT/osv-scanner.toml" <<'PY'
+import json, sys, types
 from pathlib import Path
 try:
     data = json.loads(sys.argv[1])
@@ -52,9 +52,9 @@ except json.JSONDecodeError:
 table = Path(sys.argv[3])
 excepted = set()
 if table.is_file():
-    spec = importlib.util.spec_from_file_location("check_vulns", sys.argv[2])
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    # importlib で読むと、隣の __pycache__ に置かれた組み立て済みの物を先に使うので、ソースだけを読む
+    module = types.ModuleType("check_vulns")
+    exec(compile(Path(sys.argv[2]).read_text(encoding="utf-8"), sys.argv[2], "exec"), module.__dict__)
     try:
         excepted = module.exceptions(table)
     except ValueError as exc:
@@ -684,6 +684,22 @@ JSON
   PATH="$tmp:$PATH" GH_LOG="$gh_log" GH_BODY_DIR="$gh_body_dir" GH_FAIL_CREATE=1 CHECK_VULNS_TEST_UTC_DATE=2026-01-02 "$SCRIPT_DIR/check-vulns.sh" report-unfiled https://example.invalid/run/3 2>"$tmp/report-create.err" || report_create_rc=$?
   [[ "$report_create_rc" == 2 ]] || return 1
   grep -Fq 'error: 知らせの issue を立てられなかった' "$tmp/report-create.err" || return 1
+  echo "== Scenario: 依存の検査は、作業フォルダと台本の隣に置いた python の部品を読まない"
+  local planted="$tmp/planted" module_name planted_pyc
+  mkdir -p "$planted/tools"
+  cp "$SCRIPT_DIR/check-vulns.sh" "$SCRIPT_DIR/check-vulns.py" "$SCRIPT_DIR/check-vulns-issues.py" "$planted/tools/"
+  for module_name in json tomllib types subprocess datetime; do
+    printf 'open(%s, "a").write(__file__ + "\\n")\n' "'$tmp/planted-ran'" | tee "$planted/$module_name.py" >"$planted/tools/$module_name.py"
+  done
+  # 隣の __pycache__ に、ソースと照らさない印の付いた組み立て済みの偽物も置く
+  printf 'open(%s, "a").write("pyc\\n")\n' "'$tmp/planted-ran'" >"$tmp/planted-src.py"
+  planted_pyc="$(python3 -I -c 'import importlib.util, sys; print(importlib.util.cache_from_source(sys.argv[1]))' "$planted/tools/check-vulns.py")"
+  python3 -I -c 'import py_compile, sys; py_compile.compile(sys.argv[1], sys.argv[2], doraise=True, invalidation_mode=py_compile.PycInvalidationMode.UNCHECKED_HASH)' "$tmp/planted-src.py" "$planted_pyc" || return 1
+  printf '# empty\n' >"$tmp/root/osv-scanner.toml"
+  (cd "$planted" && "${common[@]}" tools/check-vulns.sh --restic-only) || return 1
+  (cd "$planted" && "${common[@]}" tools/check-vulns.sh allow-ghsas >/dev/null) || return 1
+  (cd "$planted" && "${common[@]}" PATH="$tmp:$PATH" GH_LOG="$gh_log" GH_BODY_DIR="$gh_body_dir" GH_LABEL_EXISTS=1 tools/check-vulns.sh file-issues "$tmp/finding.json") || return 1
+  [[ ! -e "$tmp/planted-ran" ]] || { echo "置いた部品が走った:"; cat "$tmp/planted-ran"; return 1; }
   echo "== Scenario: report-unfiled の引数が違えば、rc=2 で落ちる"
   local report_usage_rc=0
   "$SCRIPT_DIR/check-vulns.sh" report-unfiled >"$tmp/report-usage.out" 2>&1 || report_usage_rc=$?
@@ -740,7 +756,7 @@ JSON
 main() {
   if [[ "${1:-}" == "--self-test" ]]; then self_test; return $?; fi
   if [[ "${1:-}" == "allow-ghsas" ]]; then
-    CHECK_VULNS_ROOT="$ROOT" python3 "$SCRIPT_DIR/check-vulns.py" --allow-ghsas
+    CHECK_VULNS_ROOT="$ROOT" python3 -I "$SCRIPT_DIR/check-vulns.py" --allow-ghsas
     return $?
   fi
   if [[ "${1:-}" == "github-settings" ]]; then
@@ -753,9 +769,9 @@ main() {
     if [[ "$1" == nightly ]]; then
       local scanner
       scanner="$(scanner_path)" || return $?
-      CHECK_VULNS_ROOT="$ROOT" OSV_SCANNER_BIN="$scanner" python3 "$SCRIPT_DIR/check-vulns-issues.py" "$@"
+      CHECK_VULNS_ROOT="$ROOT" OSV_SCANNER_BIN="$scanner" python3 -I "$SCRIPT_DIR/check-vulns-issues.py" "$@"
     else
-      CHECK_VULNS_ROOT="$ROOT" python3 "$SCRIPT_DIR/check-vulns-issues.py" "$@"
+      CHECK_VULNS_ROOT="$ROOT" python3 -I "$SCRIPT_DIR/check-vulns-issues.py" "$@"
     fi
     return $?
   fi
@@ -765,9 +781,9 @@ main() {
   scanner="$(scanner_path)" || return $?
   local rc
   case "${1:-}" in
-    "") CHECK_VULNS_ROOT="$ROOT" OSV_SCANNER_BIN="$scanner" python3 "$SCRIPT_DIR/check-vulns.py"; rc=$? ;;
-    --base) [[ $# == 2 ]] || { echo "error: 検査できなかった（使い方）"; return 2; }; CHECK_VULNS_ROOT="$ROOT" OSV_SCANNER_BIN="$scanner" python3 "$SCRIPT_DIR/check-vulns.py" --base "$2"; rc=$? ;;
-    --number) CHECK_VULNS_ROOT="$ROOT" OSV_SCANNER_BIN="$scanner" python3 "$SCRIPT_DIR/check-vulns.py" "$@"; rc=$? ;;
+    "") CHECK_VULNS_ROOT="$ROOT" OSV_SCANNER_BIN="$scanner" python3 -I "$SCRIPT_DIR/check-vulns.py"; rc=$? ;;
+    --base) [[ $# == 2 ]] || { echo "error: 検査できなかった（使い方）"; return 2; }; CHECK_VULNS_ROOT="$ROOT" OSV_SCANNER_BIN="$scanner" python3 -I "$SCRIPT_DIR/check-vulns.py" --base "$2"; rc=$? ;;
+    --number) CHECK_VULNS_ROOT="$ROOT" OSV_SCANNER_BIN="$scanner" python3 -I "$SCRIPT_DIR/check-vulns.py" "$@"; rc=$? ;;
     *) echo "error: 検査できなかった（使い方）"; return 2 ;;
   esac
   [[ $rc -eq 0 ]] || return "$rc"

@@ -32,6 +32,8 @@ pub const DESTINATION_TAG: &str = "destination";
 pub const BACKUP_TAG: &str = "backup";
 /// 系統の違いの通知（契約の版の通知とは別）。
 pub const CHANNEL_TAG: &str = "channel";
+/// 時計のずれで、止める時間もずれている事の通知の札
+pub const PAUSE_CLOCK_TAG: &str = "pause-clock";
 /// 送らずに PC に残している大きな記録の通知（ほかの札と分ける。CH34 / design D7（仮））。
 pub const TOO_LARGE_TAG: &str = "too-large";
 /// PC の送れない通知の札（CH35 / design D6（仮））。
@@ -333,6 +335,16 @@ impl crate::update_check::Toaster for WindowsToaster {
             return self.show_opening_update(xml);
         }
         self.show_tagged(xml, true, tag)
+    }
+}
+
+impl crate::pause::PauseClockToaster for WindowsToaster {
+    fn show_pause_clock(&self, xml: &str) -> anyhow::Result<()> {
+        self.show_tagged(xml, true, PAUSE_CLOCK_TAG)
+    }
+
+    fn dismiss_pause_clock(&self) -> anyhow::Result<()> {
+        self.dismiss_tagged(PAUSE_CLOCK_TAG)
     }
 }
 

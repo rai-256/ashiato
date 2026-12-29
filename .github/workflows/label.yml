@@ -36,6 +36,8 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+      # label.sh が配布物の出どころの証明を読む
+      attestations: read
     # osv.dev や GitHub が応答しないとき、runner を握らない
     timeout-minutes: 20
     steps:
@@ -63,6 +65,8 @@ jobs:
       contents: write
       # check-guards.sh approvals が release Environment の保護規則を読める（GET environments は actions の読みが要る）
       actions: read
+      # label.sh が署名の前に、配布物の出どころの証明を読む
+      attestations: read
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -99,4 +103,6 @@ jobs:
           ASHIATO_SIGNING_STORE_PASSWORD: ${{ secrets.ASHIATO_SIGNING_STORE_PASSWORD }}
           ASHIATO_SIGNING_KEY_ALIAS: ${{ secrets.ASHIATO_SIGNING_KEY_ALIAS }}
           ASHIATO_SIGNING_KEY_PASSWORD: ${{ secrets.ASHIATO_SIGNING_KEY_PASSWORD }}
+          # 正式版の照合番号は tools/release/official-cert.sha256 から読む。この値は、もうどの台本も正式版の署名と検査に使わない
+          # （check-guards.sh の今の条件がこの行を求めるので残している）
           ASHIATO_EXPECT_CERT_SHA256: ${{ vars.ASHIATO_CERT_SHA256 }}

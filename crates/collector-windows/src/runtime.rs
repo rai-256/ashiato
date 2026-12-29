@@ -42,6 +42,7 @@ use crate::history::contract::Visit;
 use crate::marker::{self, Marker, TOUCH_INTERVAL_SEC};
 use crate::outage_notice::OutagePoller;
 use crate::outbox::Outbox;
+use crate::pause::{self, PauseClockNotice, Pauses};
 use crate::sender::{read_contract_answer, ContractAnswer, Sender, Transport};
 use crate::telemetry;
 use crate::time_sync::TimeSyncSource;
@@ -62,6 +63,9 @@ pub const SUSPEND_GAP_SEC: i64 = 120;
 
 /// 壁時計と単調時計の進みがこれだけ食い違ったら、**その場でずれを測る**（R17）。
 pub const CLOCK_JUMP_SEC: i64 = 60;
+
+/// 履歴を読む前に、止める時間の答えがこれより古ければ聞き直す。
+const PAUSE_FRESH_SEC: i64 = 60;
 
 /// OS を触る側。**実機では `platform::WindowsSource`、試験では偽物。**
 pub trait Source: std::fmt::Debug {
@@ -88,6 +92,25 @@ pub struct ClockInputs {
     pub time_sync: Arc<dyn TimeSyncSource>,
     /// 起動からの経過時間
     pub uptime: Arc<dyn Uptime>,
+}
+
+/// 送り先のサーバの系統（開発版・正式版）が、この収集アプリと同じと確かめたか。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ServerChannel {
+    /// まだ確かめていない。または違った（次に聞く時に確かめ直す）
+    Unchecked,
+    Same,
+}
+
+impl ServerChannel {
+    /// 系統を名乗らない前のサーバは、同じとみなす。
+    fn of(server: Option<Channel>, own: Channel) -> Self {
+        if server.is_none_or(|c| c == own) {
+            Self::Same
+        } else {
+            Self::Unchecked
+        }
+    }
 }
 
 /// 収集の本体。
@@ -167,6 +190,21 @@ pub struct Runtime<'a> {
     log: fn(String),
     /// 記録を積むときに書く、この組み立ての印（ST49 / design D13）。試験は差し替えて「更新後の組み立て」を作る
     build_stamp: String,
+    /// 本人が止めた時間（`GET /pauses`。issue #612）
+    pauses: Pauses,
+    /// 止める時間を最後に聞いた時刻（単調時計ではなく見回りの壁時計。聞けなくても進める）
+    pauses_asked: Option<DateTime<Utc>>,
+    /// 最後に答えを当てられた時刻
+    pauses_heard: Option<DateTime<Utc>>,
+    /// 相手の系統（開発版・正式版）が合っていると確かめた。送り先（`base_url`）が変われば確かめ直す
+    server_channel: ServerChannel,
+    base_url: String,
+    /// 最後に眠っていた区間
+    last_sleep: Option<(DateTime<Utc>, DateTime<Utc>)>,
+    /// ウィンドウの停止のうち、終わりを `engine` に当て終えた物
+    window_resumed: Option<DateTime<Utc>>,
+    /// 時計のずれの知らせ係。付けなければ通知は出ない
+    pause_clock: Option<PauseClockNotice>,
 }
 
 /// **合言葉も本文も出さない**（R11 / R35）。件数と状態の有無だけ。
@@ -191,6 +229,8 @@ struct HistoryBeat {
     blockers: BTreeSet<String>,
     /// 区間に読み（か確かめ）が 1 回でもあったか。無ければ信号の前に開けるかを確かめる
     read_seen: bool,
+    /// 最後の読み（か確かめ）で欠けていたもの。止めている間は確かめに行かず、これを「いまの状態」として載せる
+    last_blockers: BTreeSet<String>,
 }
 
 impl HistoryBeat {
@@ -205,6 +245,7 @@ impl HistoryBeat {
             store,
             blockers: BTreeSet::new(),
             read_seen: false,
+            last_blockers: BTreeSet::new(),
         }
     }
 
@@ -214,24 +255,25 @@ impl HistoryBeat {
     /// 種別だけを満たされていないものに載せる（deep.md 第 5 回 Q10）。
     fn record(&mut self, profiles: &[ProfileHealth], queued: bool) {
         self.read_seen = true;
+        let mut missing = BTreeSet::new();
         // 積めなかった取得の空は「見つからない」と言えない（読みのスレッドが落ちた。K4）
         if profiles.is_empty() && queued {
-            self.blockers
-                .insert(heartbeat::history_blocker::NONE_FOUND.to_string());
+            missing.insert(heartbeat::history_blocker::NONE_FOUND.to_string());
         }
         if !queued {
-            self.blockers
-                .insert(heartbeat::history_blocker::NOT_QUEUED.to_string());
+            missing.insert(heartbeat::history_blocker::NOT_QUEUED.to_string());
         }
         for p in profiles {
             self.counters.record(p.readable && queued);
             if !p.readable {
-                self.blockers.insert(heartbeat::history_blocker::unreadable(
+                missing.insert(heartbeat::history_blocker::unreadable(
                     p.browser.name(),
                     &p.directory,
                 ));
             }
         }
+        self.blockers.extend(missing.iter().cloned());
+        self.last_blockers = missing;
     }
 }
 
@@ -290,6 +332,10 @@ impl<'a> Runtime<'a> {
         self.setup_notice = self.setup_notice.with_setup(cfg.needs_setup());
         self.user_id = cfg.user_id;
         self.device_id = cfg.device_id.clone();
+        if self.base_url != cfg.base_url {
+            self.base_url.clone_from(&cfg.base_url);
+            self.server_channel = ServerChannel::Unchecked;
+        }
         Ok(())
     }
     /// 置き場を開き、数えを読み戻す。
@@ -341,6 +387,10 @@ impl<'a> Runtime<'a> {
                 None,
                 None,
             ));
+        }
+        let pauses = Pauses::open(&cfg.state_dir);
+        if pauses.broken() {
+            info(telemetry::line("pauses_unreadable", Some(1), None, None));
         }
         let pending = events.len() + beats.len() + destination_gate::pending_drops(&cfg.state_dir);
         let destination_enabled =
@@ -398,6 +448,14 @@ impl<'a> Runtime<'a> {
             anchor: None,
             log: info,
             build_stamp: env!("ASHIATO_BUILD_STAMP").to_string(),
+            pauses,
+            pauses_asked: None,
+            pauses_heard: None,
+            server_channel: ServerChannel::Unchecked,
+            base_url: cfg.base_url.clone(),
+            last_sleep: None,
+            window_resumed: None,
+            pause_clock: None,
         })
     }
 
@@ -453,6 +511,7 @@ impl<'a> Runtime<'a> {
             + crate::update_check::Toaster
             + crate::outage_notice::Toaster
             + crate::server_alert_notice::ServerAlertToaster
+            + pause::PauseClockToaster
             + 'static,
     {
         let state_dir = self.state_dir.clone();
@@ -466,6 +525,7 @@ impl<'a> Runtime<'a> {
         self.set_unsent_notice(UnsentNotice::new(toaster.clone(), &state_dir));
         // 系統の違いの通知。契約の版の通知とは別の札・状態を持つ
         self.set_channel_notice(ChannelNotice::new(toaster.clone(), &state_dir));
+        self.pause_clock = Some(PauseClockNotice::new(toaster.clone()));
         self.set_update_checker(
             crate::update_check::UpdateChecker::new(&state_dir).with_toaster(toaster.clone()),
         );
@@ -534,6 +594,17 @@ impl<'a> Runtime<'a> {
         }
         let clean = self.marker.take_clean_stop();
         let previous = self.load_engine_state();
+        // 電源断が、知っている停止に当たるなら、捨てる前に早めの再開を聞く（最初の見回りでも、もう一度聞く）。
+        // 当たらなければ聞かない —— つながらない朝に、最初の窓を読むまでの待ちを増やさない
+        let hit = self
+            .pauses
+            .spans(pause::WINDOW)
+            .iter()
+            .any(|s| last_seen.is_some_and(|seen| s.end_at > seen) && s.start_at < wall);
+        if hit {
+            self.refresh_pauses(wall);
+            self.pauses_asked = None;
+        }
         let mut records = self.engine.close_previous(previous, last_seen);
         if let Some(p) = marker::powered_off_span(last_seen, wall, source.boot_time(), clean) {
             records.push(p);
@@ -576,6 +647,9 @@ impl<'a> Runtime<'a> {
             let wall_gap = wall - last_wall;
             let mono_gap = mono - last_mono;
             if wall_gap >= Duration::seconds(SUSPEND_GAP_SEC) {
+                self.last_sleep = Some((last_wall, wall));
+                // 眠っていた間に早めに再開されたかもしれない
+                self.refresh_pauses(wall);
                 for p in self.engine.report_suspend(last_wall, wall, Some(mono_gap)) {
                     self.push(p);
                 }
@@ -583,6 +657,10 @@ impl<'a> Runtime<'a> {
                 if let Some(notice) = self.unsent_notice.as_mut() {
                     notice.woke();
                 }
+            }
+            if wall_gap < Duration::zero() {
+                // 時計が戻った。飛んでいた間を眠りと取り違えていたかもしれない
+                self.last_sleep = None;
             }
             if (wall_gap - mono_gap).num_seconds().abs() >= CLOCK_JUMP_SEC {
                 // **壁時計が飛んだ**。破れた直後こそ測る（扉 #5 / R17）
@@ -592,23 +670,33 @@ impl<'a> Runtime<'a> {
         }
         self.last_tick = Some((wall, mono));
 
-        // 2. 観測 → 記録
+        // 2. 本人が止めた時間か → 観測 → 記録
         self.retry_unsaved();
-        let obs = source.observe(wall);
+        if self.pauses_asked.is_none() {
+            // 起動した時は、読み始める前に聞く
+            self.refresh_pauses(wall);
+        }
+        let obs = if self.apply_window_pause(wall) {
+            None
+        } else {
+            Some(source.observe(wall))
+        };
         if self
             .update_periodic_at
             .is_none_or(|at| mono - at >= Duration::hours(1))
         {
             self.update_periodic_at = Some(mono);
             if let Some(checker) = &self.update_checker {
-                let idle = match obs.idle {
-                    IdleRead::Elapsed(value) => Some(value.num_seconds()),
-                    IdleRead::Unavailable => None,
+                // 止めている間は入力の状態も読まないので、席にいないときと同じに扱う（はじめの案内だけが待つ）
+                let locked = obs.as_ref().is_none_or(|o| o.locked);
+                let idle = match obs.as_ref().map(|o| o.idle) {
+                    Some(IdleRead::Elapsed(value)) => Some(value.num_seconds()),
+                    _ => None,
                 };
                 let checker = checker.clone();
                 let log = self.log;
                 std::thread::spawn(move || {
-                    if let Err(error) = checker.periodic(wall, obs.locked, idle) {
+                    if let Err(error) = checker.periodic(wall, locked, idle) {
                         log(telemetry::line(
                             "update_check_failed",
                             Some(1),
@@ -619,17 +707,19 @@ impl<'a> Runtime<'a> {
                 });
             }
         }
-        let cap = capability_of(&obs);
-        self.interval_blockers.extend(cap.blockers.iter().cloned());
         self.interval_blockers
             .extend(source.persistent_blockers().into_iter().map(String::from));
-        if !obs.locked {
-            // **ロック中は試行に数えない**（R6）。数えると夜のあいだ取得率が 0 になり、
-            // `capability_of` が「取れないではない」と決めたことと逆を報告する
-            self.counters.record(cap.capturable);
-        }
-        for p in self.engine.observe(obs) {
-            self.push(p);
+        if let Some(obs) = obs {
+            let cap = capability_of(&obs);
+            self.interval_blockers.extend(cap.blockers.iter().cloned());
+            if !obs.locked {
+                // **ロック中は試行に数えない**（R6）。数えると夜のあいだ取得率が 0 になり、
+                // `capability_of` が「取れないではない」と決めたことと逆を報告する
+                self.counters.record(cap.capturable);
+            }
+            for p in self.engine.observe(obs) {
+                self.push(p);
+            }
         }
         self.save_engine_state();
         if let Err(e) = self.counter_store.save(&self.counters) {
@@ -664,6 +754,131 @@ impl<'a> Runtime<'a> {
             self.emit_destination_notice(wall, &mut log);
             // 送り先の確認待ちの間は送る契機が回らない。出ていた送れない通知はここで消す（CH35 D6）
             self.unsent_check(wall, true, &mut log);
+        }
+    }
+
+    /// ウィンドウの停止を `engine` に当て、いま止めているかを返す。
+    ///
+    /// 終わった後に知った停止（圏外・スリープを挟んだ停止）も同じに当てる —— 当てないと前景が「変わっていない」ままで、
+    /// 再開した時の 1 件が出ず、1 日の画面が次に窓を切り替えるまで空く。
+    fn apply_window_pause(&mut self, wall: DateTime<Utc>) -> bool {
+        let active = self.pauses.active(pause::WINDOW, wall);
+        let ended = self.pauses.last_end(pause::WINDOW, wall);
+        self.engine.set_floor(ended);
+        let mut late: Vec<_> = self
+            .pauses
+            .spans(pause::WINDOW)
+            .iter()
+            .copied()
+            .filter(|s| s.end_at <= wall && Some(s.end_at) > self.window_resumed)
+            .map(|s| match self.last_sleep {
+                // 眠っている間に終わった停止。前にある窓は、起きた時から分かる
+                Some((from, woke)) if from < s.end_at && s.end_at < woke => {
+                    pause::Span { end_at: woke, ..s }
+                }
+                _ => s,
+            })
+            .collect();
+        late.sort_by_key(|s| s.end_at);
+        self.window_resumed = ended;
+        let mut records: Vec<_> = late
+            .into_iter()
+            .flat_map(|span| self.engine.pause_ended(span))
+            .collect();
+        records.extend(active.into_iter().flat_map(|span| self.engine.pause(span)));
+        for p in records {
+            self.push(p);
+        }
+        active.is_some()
+    }
+
+    /// 相手の系統（開発版・正式版）が合っているか。違う系統の停止には従わない。1 度確かめたら、送る契機の確かめに任せる。
+    /// 系統を名乗らない前のサーバは通す。届かなければ、続けて聞いても待つだけなので偽。
+    fn same_channel(&mut self) -> bool {
+        if self.server_channel == ServerChannel::Unchecked {
+            let reply = self.transport.get("/contract");
+            if matches!(read_contract_answer(&reply), ContractAnswer::Transient) {
+                return false;
+            }
+            self.server_channel =
+                ServerChannel::of(crate::sender::read_contract_channel(&reply), self.channel);
+        }
+        self.server_channel == ServerChannel::Same
+    }
+
+    /// 止める時間を聞く。聞けなければ、残してある答えのまま続ける（`404` = 前のサーバも同じ）。
+    fn refresh_pauses(&mut self, now: DateTime<Utc>) {
+        if !self.destination_enabled {
+            return;
+        }
+        self.pauses_asked = Some(now);
+        if !self.same_channel() {
+            return;
+        }
+        let reply = match self
+            .transport
+            .get(&format!("/pauses?user_id={}", self.user_id))
+        {
+            Ok(reply) if reply.status == 200 => reply,
+            Ok(reply) => {
+                (self.log)(telemetry::line(
+                    "pauses_unavailable",
+                    None,
+                    None,
+                    Some(if reply.status == 404 {
+                        "noendpoint"
+                    } else {
+                        "status"
+                    }),
+                ));
+                return;
+            }
+            Err(e) => {
+                (self.log)(telemetry::line(
+                    "pauses_unavailable",
+                    None,
+                    None,
+                    Some(telemetry::error_kind(&e)),
+                ));
+                return;
+            }
+        };
+        match self.pauses.apply(&reply.body, now) {
+            Ok((applied, saved)) => {
+                self.pauses_heard = Some(now);
+                if let Err(e) = saved {
+                    (self.log)(telemetry::line(
+                        "pauses_not_saved",
+                        None,
+                        None,
+                        Some(telemetry::error_kind(&e)),
+                    ));
+                }
+                if let Some(history) = self.history.as_mut() {
+                    if let Some(from) = applied.browser_reopened {
+                        history.request_reread(from);
+                    }
+                    history.heard_pauses(self.pauses.spans(pause::BROWSER), now);
+                }
+                if let Some(Err(e)) = self
+                    .pause_clock
+                    .as_mut()
+                    .map(|n| n.observe(applied.skew, now))
+                {
+                    (self.log)(telemetry::line(
+                        "pause_clock_notice_skipped",
+                        None,
+                        None,
+                        Some(telemetry::error_kind(&e)),
+                    ));
+                }
+            }
+            Err(e) => (self.log)(telemetry::line(
+                "pauses_unreadable",
+                None,
+                None,
+                Some(telemetry::error_kind(&e)),
+            )),
         }
     }
 
@@ -763,6 +978,17 @@ impl<'a> Runtime<'a> {
     }
 
     fn try_push(&mut self, p: &WindowPayload) -> anyhow::Result<()> {
+        // 本人が止めた時間の物は端末にも溜めない（issue #612）
+        // 幅のある物（離席・電源断・除外）は、その終わりより後に聞いた答えでだけ決める。早めの再開をまだ知らないのかもしれず、
+        // 迷ったら積んで、S-01 に決めさせる
+        let until = p
+            .range_end
+            .as_deref()
+            .and_then(|s| DateTime::parse_from_rfc3339(s).ok());
+        let sure = until.is_none_or(|end| self.pauses_heard.is_some_and(|heard| heard >= end));
+        if sure && self.pauses.hits_window(p) {
+            return Ok(());
+        }
         let at = DateTime::parse_from_rfc3339(&p.at)?.with_timezone(&Utc);
         let mut req = IngestRequest::of(p, self.user_id, &self.device_id, at, &self.zone)?;
         req.client_version = Some(self.build_stamp.clone());
@@ -973,9 +1199,32 @@ impl<'a> Runtime<'a> {
 
     /// 履歴の取得を進める。**読みの完了は待たない**（待つと眠りの判定に化ける。design D3）。
     fn maybe_history(&mut self, wall: DateTime<Utc>) {
+        let last_read = match (
+            self.pauses.active(pause::BROWSER, wall),
+            self.history.as_mut(),
+        ) {
+            (Some(pause), Some(history)) => history.wants_last_read(pause),
+            _ => false,
+        };
+        if self.history.as_ref().is_some_and(|h| h.starts_fetch(wall)) {
+            // 読む前に聞く（送る契機で聞いたばかりなら聞き直さない）
+            if self
+                .pauses_asked
+                .is_none_or(|at| (wall - at).num_seconds().abs() >= PAUSE_FRESH_SEC)
+                && self.pauses.active(pause::BROWSER, wall).is_none()
+            {
+                self.refresh_pauses(wall);
+            }
+            // 止めている間は読まない。契機は過ぎたまま残るので、再開したら読む
+            if self.pauses.active(pause::BROWSER, wall).is_some() && !last_read {
+                return;
+            }
+        }
+        let spans = self.pauses.spans(pause::BROWSER).to_vec();
         let Some(history) = self.history.as_mut() else {
             return;
         };
+        history.set_pauses(spans);
         // 取得を始める時だけ、未送信の「消えた」記録に載っている訪問を渡す（版をまたぐやり直しで 2 件目を積まない。CH34 D4）
         if history.starts_fetch(wall) {
             history.set_pending_vanished(pending_vanished_of(self.events.snapshot()));
@@ -1024,6 +1273,7 @@ impl<'a> Runtime<'a> {
 
     /// 履歴のソースの生存信号。区間に読みが 1 回も無いときは、**別スレッドで開けるかを確かめてから**出す（design D12）。
     fn maybe_history_beat(&mut self, wall: DateTime<Utc>, mono: DateTime<Utc>) {
+        let paused = self.pauses.active(pause::BROWSER, wall).is_some();
         let (Some(history), beat) = (self.history.as_mut(), &mut self.history_beat) else {
             return;
         };
@@ -1046,6 +1296,13 @@ impl<'a> Runtime<'a> {
             beat.record(&profiles, history.last_fetch_queued());
         } else if !beat.schedule.due(mono) {
             return self.save_history_counters_if(counted);
+        } else if !beat.read_seen && paused {
+            // 止めている間は履歴のファイルに触らない。最後に見た状態のまま、試行 0 で出す（途絶と区別が付く）
+            beat.blockers.extend(beat.last_blockers.iter().cloned());
+            if !history.last_fetch_queued() {
+                beat.blockers
+                    .insert(heartbeat::history_blocker::NOT_QUEUED.to_string());
+            }
         } else if !beat.read_seen {
             history.start_probe();
             return self.save_history_counters_if(counted);
@@ -1156,6 +1413,9 @@ impl<'a> Runtime<'a> {
         self.save_destination_state();
         let channel = crate::sender::read_contract_channel(&contract_reply);
         let answer = read_contract_answer(&contract_reply);
+        if !matches!(answer, ContractAnswer::Transient) {
+            self.server_channel = ServerChannel::of(channel, self.channel);
+        }
         if let Some(server) = channel {
             if server != self.channel {
                 // 記録を送らない間も、出ていた送れない通知は残さない（送り先の確認待ちと同じく消す。review/code.md R12）
@@ -1183,6 +1443,10 @@ impl<'a> Runtime<'a> {
         if let Some(notice) = &self.channel_notice {
             notice.after_send(channel, self.channel, now, &mut log);
         }
+        if !matches!(answer, ContractAnswer::Transient) {
+            // 止める時間は送る契機ごとに、送る前に聞く。契約の答えも取れない相手には聞かない（待ちを重ねない）
+            self.refresh_pauses(now);
+        }
         let accepted = match answer {
             ContractAnswer::Version(a) => Some(a),
             held => {
@@ -1197,9 +1461,17 @@ impl<'a> Runtime<'a> {
                 None
             }
         };
-        let sent = self
-            .ingest
-            .flush(&mut self.events, self.transport, accepted, &mut log);
+        let history = &mut self.history;
+        let sent = self.ingest.flush_noting(
+            &mut self.events,
+            self.transport,
+            accepted,
+            &mut log,
+            &mut |records| match history {
+                Some(history) => history.note_not_stored(&records),
+                None => Ok(()),
+            },
+        );
         if let Err(e) = sent {
             log(telemetry::line(
                 "send_failed",
@@ -1477,6 +1749,8 @@ fn capability_of(obs: &Observation) -> Capability {
 mod tests {
     #![allow(clippy::unwrap_used)]
 
+    mod pause_time;
+
     use super::*;
     use crate::clock;
     use crate::engine::Foreground;
@@ -1627,7 +1901,8 @@ mod tests {
                 .unwrap_or(0);
             let items: Vec<serde_json::Value> = (0..n)
                 .map(|_| {
-                    serde_json::json!({"id": null, "duplicate": false,
+                    // id が null なのは、止めた時間の物だけ（issue #612）
+                    serde_json::json!({"id": uuid::Uuid::new_v4(), "duplicate": false,
                                             "accepted": true, "error": null})
                 })
                 .collect();
@@ -1964,6 +2239,14 @@ mod tests {
             self.push("channel", xml)
         }
         fn dismiss_channel(&self) -> anyhow::Result<()> {
+            Ok(())
+        }
+    }
+    impl pause::PauseClockToaster for Ch35AllToaster {
+        fn show_pause_clock(&self, xml: &str) -> anyhow::Result<()> {
+            self.push("pause-clock", xml)
+        }
+        fn dismiss_pause_clock(&self) -> anyhow::Result<()> {
             Ok(())
         }
     }

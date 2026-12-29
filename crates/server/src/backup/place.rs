@@ -354,7 +354,13 @@ fn prepare_place(
         .next()
         .is_none();
     classify_contents(empty, sets.join(MARK).is_file())?;
-    let (default_acl, chosen_acl) = acl_values(sets, default_sets)?;
+    let (default_acl, mut chosen_acl) = acl_values(sets, default_sets)?;
+    if !create {
+        // 前からある置き場は、使う前に毎回中まで閉じる（issue #627）。途中で止まると根だけが閉じた形で残るので、
+        // 根の形では判断しない。もう閉じた物には書かない。前の版が作った形も、ここで今の形になる
+        close_existing_place(sets, &default_acl)?;
+        chosen_acl = acl_values(sets, default_sets)?.1;
+    }
     if !same_acl(&default_acl, &chosen_acl) {
         return Err("permissions");
     }
@@ -363,6 +369,29 @@ fn prepare_place(
     fs::write(sets.join(MARK), serde_json::json!({"id": id}).to_string())
         .map_err(|_| "permissions")?;
     Ok((id, old_mark))
+}
+
+/// 替える物が残っていて、その持ち主がサーバのサービスでなければ断る（インストーラの `close-folder` で閉じる）。
+/// 組の外と中身を分け合うファイルと、別の場所を指すリンクがあっても断る。
+fn close_existing_place(sets: &Path, default_acl: &str) -> Result<(), &'static str> {
+    #[cfg(ashiato_test_build)]
+    if test_acl_values().is_some() {
+        return Ok(());
+    }
+    #[cfg(windows)]
+    {
+        let service = acl_subject(default_acl, SERVICE_MASK).ok_or("permissions")?;
+        let place = ashiato_winsvc::Place::Sets;
+        match ashiato_winsvc::close_directory_tree(sets, service, place) {
+            Ok(closed) if closed.linked == 0 && closed.links == 0 => Ok(()),
+            _ => Err("permissions"),
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (sets, default_acl);
+        Ok(())
+    }
 }
 
 fn create_place_dir(path: &Path, default_sets: &Path) -> io::Result<()> {
@@ -389,17 +418,15 @@ fn create_place_dir(path: &Path, default_sets: &Path) -> io::Result<()> {
 #[cfg(any(windows, test))]
 pub(crate) fn place_sddl(default_sddl: &str) -> Option<String> {
     let service = acl_subject(default_sddl, SERVICE_MASK)?;
-    let owner = acl_subject(default_sddl, OWNER_MASK)?;
     Some(format!(
-        "O:{service}G:{service}D:P(A;OICI;0x{SERVICE_MASK:x};;;{service})(A;OICI;0x{OWNER_MASK:x};;;{owner})"
+        "O:{service}G:{service}D:P(A;OICI;0x{SERVICE_MASK:x};;;{service})(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)"
     ))
 }
 
-/// サービスの書き（MODIFY）と、本人の読み（READ_EXECUTE）。インストーラの `sets_entries` と同じ値。
+/// サービスの書き（MODIFY）。ほかは管理者と SYSTEM だけが開ける（issue #627）。インストーラの
+/// `content_entries` と同じ形。
 #[cfg(any(windows, test))]
 const SERVICE_MASK: u32 = 0x0013_01BF;
-#[cfg(any(windows, test))]
-const OWNER_MASK: u32 = 0x0012_00A9;
 
 fn acl_values(chosen: &Path, default_sets: &Path) -> Result<(String, String), &'static str> {
     #[cfg(ashiato_test_build)]

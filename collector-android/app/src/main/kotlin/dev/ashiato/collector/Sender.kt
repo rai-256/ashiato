@@ -83,6 +83,8 @@ class Sender<T : Outboxable>(
      * 送信の経路では、窓で決まらないときだけ呼ぶ（[forcedBatch]。review/code.md R26）
      */
     private val presentOf: (Set<String>) -> Set<String>? = outbox::presentOf,
+    /** いま送らない論理ソース（止める操作がまだ届いていない種類。操作より先に送ると、S-01 が捨てる。issue #612） */
+    private val heldSources: () -> Set<String> = { emptySet() },
     private val onOutcome: (Outcome) -> Unit = {},
     private val log: (String) -> Unit = {},
 ) {
@@ -121,6 +123,8 @@ class Sender<T : Outboxable>(
         /** 受理された項目の識別子。**件数ではなく中身**を持つ（ソースごとに数え直すため。R27） */
         val acceptedIds: List<String>,
         val responded: Boolean = false,
+        /** 受理されたが、止めた時間の記録なので入らなかった（`id` が null。issue #612） */
+        val stoppedIds: Set<String> = emptySet(),
         /** 要求が 426 で断られた（ST50 / D4） */
         val refused: Boolean = false,
         /** 1 件以上が `unknown_field` か `contract_unsupported` で断られた（ST50 / D9 の（d）） */
@@ -345,8 +349,12 @@ class Sender<T : Outboxable>(
         // 送らない印の付いた行は当たり直さない。その行は skipSet で読まれないので、読めないことを「もう未送信に無い」と
         // 取り違えて待つ理由から外してしまう（review/code.md R8）
         val probe = if (halving) null else versionRejected.firstOrNull { it !in tooLarge }
-        val fresh = outbox.headStored(MAX_BATCH, skipSet(if (probe == null) skipped else skipped - probe), upTo)
-        if (probe != null && fresh.size < MAX_BATCH && fresh.none { it.item.id == probe }) {
+        val waiting = heldSources()
+        val skip = skipSet(if (probe == null) skipped else skipped - probe)
+        val fresh = outbox.headStored(MAX_BATCH, skip, upTo, waiting)
+        // 待たせているソースがある間は、読めないことを「もう未送信に無い」と読まない
+        val readAll = waiting.isEmpty() && fresh.size < MAX_BATCH
+        if (probe != null && readAll && fresh.none { it.item.id == probe }) {
             // 飛ばさずに読んでも先頭の 1 回分に無く、読み切った = もう未送信に無い（上限で手放した）。待つ理由から外す
             versionRejected.remove(probe)
             skipped.remove(probe)
@@ -356,7 +364,7 @@ class Sender<T : Outboxable>(
         // 全部復号していた。final review R9）
         if (fresh.isNotEmpty() || skipped.isEmpty()) return fresh
         // 全部が断られたものなら、もう一度だけ当たり直す（サーバ側の一時的な事情かもしれない）。**送らない印の行は載せない**
-        val retry = outbox.headStored(MAX_BATCH, skipSet(emptySet()), upTo)
+        val retry = outbox.headStored(MAX_BATCH, skipSet(emptySet()), upTo, waiting)
         if (retry.isNotEmpty()) {
             skipped.clear()
             rejectedEnq.clear()
@@ -414,7 +422,8 @@ class Sender<T : Outboxable>(
         // ほかの期限の来た印を塞がない。review/code.md R31）
         val wanted = if (pinned != null) setOf(pinned) else dueRetries()
         if (wanted.isEmpty()) return null
-        val inWindow = outbox.headStored(MAX_BATCH, skipSet(skipped) - wanted).filter { it.item.id in wanted }
+        val inWindow = outbox.headStored(MAX_BATCH, skipSet(skipped) - wanted, skipSources = heldSources())
+            .filter { it.item.id in wanted }
         val chosen = inWindow.filter { it.item.contractVersion <= upTo }.minByOrNull { it.item.id }
         if (chosen == null) {
             (wanted - inWindow.map { it.item.id }.toSet()).minOrNull()?.let { recheckPresence(it, pinned != null) }
@@ -555,6 +564,7 @@ class Sender<T : Outboxable>(
         val ok = verdict.acceptedIds.toSet()
         val gone = verdict.remove.toSet() - ok
         val held = HashSet<String>()
+        val stopped = verdict.stoppedIds
         fun tell(ids: Set<String>, handle: (List<T>) -> Boolean) {
             if (ids.isEmpty()) return
             val items = batch.filter { it.id in ids }
@@ -564,7 +574,8 @@ class Sender<T : Outboxable>(
             }
             if (!handled) held += items.map { it.id }
         }
-        tell(ok, target::accepted)
+        tell(ok - stopped, target::accepted)
+        tell(stopped, target::stopped)
         tell(gone, target::rejectedForGood)
         return held
     }
@@ -725,6 +736,8 @@ class Sender<T : Outboxable>(
             rejectedByVersion = versionRejected.isNotEmpty(),
             remove = batch.filterIndexed { i, _ -> results[i].accepted || isPermanent(i) }.map { it.id },
             acceptedIds = batch.filterIndexed { i, _ -> results[i].accepted }.map { it.id },
+            stoppedIds = batch.filterIndexed { i, _ -> results[i].accepted && results[i].id == null }
+                .mapTo(HashSet()) { it.id },
             responded = responded,
         )
     }

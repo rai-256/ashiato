@@ -87,13 +87,29 @@ class MediaScanner(
      * （何本積んでも 1 回。通信をしない手元の数えの契機。CH30 D16）。
      */
     private val onLargeVideoQueued: () -> Unit = {},
+    /** 止める時間の控え（issue #612） */
+    private val pauses: PauseStore? = null,
+    /** 読む前に、止める時間を S-01 に聞く（通信する。読み手の糸で呼ぶ） */
+    private val askPauses: () -> Unit = {},
 ) {
+    private val paused: Boolean get() = pauses?.isPaused(PauseKind.MEDIA) == true
+
+    /** 止めた時間の物か（出来事の時刻が分からない前の版の行は、止める前に積んだ物） */
+    private fun stoppedAt(entry: LedgerEntry): Boolean =
+        entry.eventUs?.let { us -> pauses?.spans(PauseKind.MEDIA).orEmpty().any { us in it } } == true
+
     /**
      * 読み進めた印の保存や台帳の更新が重ならないよう 1 本ずつ。
      * [onOutcome] は 1 回の契機ごとの結果の宛先（生存信号の数えと取得可否。D22）。
      */
     @Synchronized
     fun scan(onOutcome: (MediaScanOutcome) -> Unit = {}): MediaScanResult {
+        runCatching(askPauses)
+        // **止めている間は一覧も開かない。** 試行にも数えない（生存信号は 0 / 0 で出る）
+        return if (paused) MediaScanResult.Unavailable(REASON_PAUSED) else scanUnpaused(onOutcome)
+    }
+
+    private fun scanUnpaused(onOutcome: (MediaScanOutcome) -> Unit): MediaScanResult {
         val level = env.access()
         val blocked = when (level) {
             MediaAccess.NONE -> REASON_NO_ACCESS
@@ -119,7 +135,12 @@ class MediaScanner(
         log(Telemetry.line("media_scan", source = null, count = pass.enqueued))
         onOutcome(MediaScanOutcome(null, pass.failedStages))
         if (pass.largeVideos > 0) runCatching { onLargeVideoQueued() }
-        return if (pass.held || pass.unreadable.isNotEmpty()) {
+        val complete = !pass.held && pass.unreadable.isEmpty()
+        if (!pass.held) pauses?.stored(pass.again)
+        // 開けない写真があっても、読み直しは終わりにする（終わりにしないと、契機ごとに全部の行を読み続ける）。
+        // 開けなかった分は台帳に「飛ばした」まま残り、毎日の全部の突き合わせで試し直す
+        if (!pass.held && pass.full && pass.reread != null) pauses?.rereadDone(PauseReread.MEDIA, pass.reread)
+        return if (!complete) {
             MediaScanResult.Held(pass.enqueued)
         } else {
             MediaScanResult.Scanned(pass.enqueued, pass.full)
@@ -161,6 +182,13 @@ class MediaScanner(
     ) {
         var enqueued = 0
 
+        /** 止めていない事になった時間がある。全部の行を見直して、飛ばした物を拾う */
+        val reread: Long? = pauses?.rereadFrom(PauseReread.MEDIA)
+
+        /** 送ったが S-01 が入れなかった中身（ハッシュ → 記録の識別子）と、この走査で積み直した分 */
+        private val unstored = pauses?.unstored().orEmpty()
+        val again = HashMap<String, String>()
+
         /** この走査で送り待ちに積んだ（積み直した）、大きさが上限を超える動画の行の数 */
         var largeVideos = 0
 
@@ -178,7 +206,7 @@ class MediaScanner(
             at,
             // 流し込みが済んでいないうちは、版を上げた後の最初の走査で全部を読む（CH30 D3）。
             // 全部を読めない権限では流し込めないので、毎回の全部読みにはしない
-            versionChanged = volumes.any { listing.version(it) != cursor.volumes[it]?.version } ||
+            versionChanged = reread != null || volumes.any { listing.version(it) != cursor.volumes[it]?.version } ||
                 (!cursor.videoOriginalsBackfilled && level == MediaAccess.FULL),
         )
         private val ledgers = HashMap<String, MutableMap<Long, LedgerEntry>>()
@@ -248,7 +276,7 @@ class MediaScanner(
                     unsaved += page
                     afterId = page.last().row.mediaId
                 }
-                val last = page.size < SCAN_BATCH
+                val last = page.size < SCAN_BATCH || cutByPause(volume)
                 if (unsaved.isNotEmpty() && (last || pages and (pages - 1) == 0)) {
                     val failed = unsaved.map { sourceOf(it, null) }
                     saveLedger(volume) { failed }
@@ -271,6 +299,9 @@ class MediaScanner(
             failedSources(entries).forEach { failedStages[it] = MediaStage.LEDGER }
         }
 
+        /** 読んでいる間に止められたら、そこで手を離す。印は進めないので、再開した後に続きから見直す */
+        private fun cutByPause(volume: String): Boolean = paused.also { if (it) markHeld(volume) }
+
         private fun markHeld(volume: String) {
             held = true
             heldVolumes += volume
@@ -281,7 +312,9 @@ class MediaScanner(
             seen += volume to id
             listed[volume to id] = item
             val entry = if (volume in untrusted) null else ledgers.getValue(volume)[id]
-            if (entry != null && unchanged(entry, item)) return
+            // 止めた時間の物として飛ばした行は、止めていない事になったら読み直す
+            val freed = entry != null && absent(entry) && !stoppedAt(entry)
+            if (entry != null && unchanged(entry, item) && !freed) return
             listedSources += sourceOf(item, entry)
             when (val attempt = files.attempt(item)) {
                 is MediaFileAttempt.Failed -> {
@@ -292,11 +325,32 @@ class MediaScanner(
             }
         }
 
+        private fun isStopped(request: IngestRequest): Boolean = pauses?.hits(request) == true
+
+        /** S-01 が入れなかった中身を積み直した。 */
+        private fun resent(request: IngestRequest?) {
+            val sha = request?.let(::mediaSha) ?: return
+            unstored[sha]?.let { again[sha] = it }
+        }
+
+        private fun countLargeVideo(source: String, item: MediaListed) {
+            if (isLargeVideo(source, item)) largeVideos++
+        }
+
+        /** 記録の出来事の時刻（[requestFor] が書く値と同じ。時差の無い撮影時刻は、端末の地域で読む）。 */
+        private fun eventMicros(item: MediaListed, content: MediaFileContent): Long? =
+            parseMicros(buildMediaRecord(item.row, content.meta, content.sha256, env.zone()).eventTime.toString())
+
+        /** この中身の記録が S-01 に無い（積んでいないか、入れなかった） */
+        private fun absent(entry: LedgerEntry) = entry.withheld || entry.sha256 in unstored.keys - again.keys
+
         /** 読めた項目 1 件を、記録にして積み、台帳を直す。積めなければ台帳は変えず、印も進めない。 */
         private fun record(volume: String, item: MediaListed, entry: LedgerEntry?, content: MediaFileContent) {
             val digest = rawDigestOf(item, content)
-            val decision = decide(volume, item, entry, content.sha256, digest)
-            val request = if (decision.send) requestFor(decision, item, content, env) else null
+            val decision = decide(volume, item, entry?.takeIf(::visible), content.sha256, digest)
+            // **止めた時間の物は、記録も原本も積まない。** 台帳にだけ残し、止めていない事になったら積む
+            val request = if (decision.send) requestFor(decision, item, content, env).takeUnless(::isStopped) else null
+            val stopped = decision.send && request == null
             if (request != null) enqueued++
             // 画像と動画の記録は、**原本の送り待ちを先に足してから**積む（D8・CH30 D1）。
             // 積んだ直後に送り手が受理すると、後から足した行は `ready` にならず `awaiting_record` のまま固まる（R1）。
@@ -304,7 +358,7 @@ class MediaScanner(
             // 印を進めないので、次の契機は同じ行を新しい記録の識別子に付け替えて積み直す
             val queued = queueOriginal(store.originals, Placed(volume, item, content, at), decision, request)
             // 数えるのは新しく行を足したときだけ（付け替え・何も変わらない項目は前に数えた行。code.md R25）
-            if (queued && request != null && isLargeVideo(decision.source, item)) largeVideos++
+            if (queued && request != null) countLargeVideo(decision.source, item)
             val added = queued && (request == null || outbox.add(request))
             if (!queued) {
                 // 原本の送り待ちを書けなかった。記録も積まず、印を進めず、次の契機に取り直す
@@ -329,9 +383,13 @@ class MediaScanner(
                     source = decision.source,
                     trashed = item.trashed,
                     rawDigest = digest,
+                    eventUs = eventMicros(item, content),
+                    // 積んである記録の更新だけを見送ったのなら、中身はもう届いている
+                    withheld = stopped && decision.renew,
                 )
                 ledgers.getValue(volume)[next.mediaId] = next
                 index.add(Slot(volume, next, stale = false, fresh = true))
+                resent(request)
             }
         }
 
@@ -342,11 +400,12 @@ class MediaScanner(
             sha: String,
             digest: String,
         ): Decision {
-            val twin = index.twinOf(sha, volume, item.row.mediaId)
+            val twin = index.twinOf(sha, volume, item.row.mediaId, ::visible)
             // 作り直しの途中で落ちた後: 前の契機が結んだ行（同じ番号・同じ中身）は同じ記録の続き
             val own = if (volume in untrusted) {
                 stale.firstOrNull {
-                    it.volume == volume && it.entry.mediaId == item.row.mediaId && it.entry.sha256 == sha
+                    it.volume == volume && it.entry.mediaId == item.row.mediaId && it.entry.sha256 == sha &&
+                        visible(it.entry)
                 }
             } else {
                 null
@@ -355,14 +414,21 @@ class MediaScanner(
                 entry == null && own != null -> Decision(own.entry.source, digest != own.entry.rawDigest, null, own)
                 entry != null && entry.sha256 == sha -> Decision(entry.source, digest != entry.rawDigest, null, null)
                 // 中身が変わった（Q7）。変わった後の中身がすでに別の項目として記録済みなら増やさない
-                entry != null -> Decision(entry.source, twin == null, entry.sha256, null)
-                twin == null -> Decision(mediaLogicalSource(item.kind, item.row.relativePath), true, null, null)
+                entry != null -> Decision(entry.source, twin == null, entry.sha256, null, renew = true)
+                twin == null ->
+                    Decision(mediaLogicalSource(item.kind, item.row.relativePath), true, null, null, renew = true)
                 // 同じ中身が別の名前でも端末にある: 記録は 1 件のまま
                 isLive(twin) -> Decision(twin.entry.source, false, null, null)
                 // 動かした・番号が振り直された: 同じ記録の更新（原文が違えば送り直す）
                 else -> Decision(twin.entry.source, digest != twin.entry.rawDigest, null, twin)
             }
         }
+
+        /**
+         * その行の記録が S-01 に見えているか。積んでいない・止めた時間の物なので S-01 が隠した記録は、
+         * 「同じ中身がもうある」の相手にしない（再開した後に保存し直した物が消える）
+         */
+        private fun visible(entry: LedgerEntry): Boolean = !absent(entry) && !stoppedAt(entry)
 
         private val isLive: (Slot) -> Boolean = { slot ->
             when {
@@ -383,7 +449,7 @@ class MediaScanner(
             val liveHashes = index.hashesWhere { !it.stale && (it.fresh || (it.volume to it.entry.mediaId) in seen) }
             for (volume in volumes) {
                 ledgers.getValue(volume).values.toList()
-                    .filter { it.source == MEDIA_VIDEO_SOURCE && originals.get(it.sha256) == null }
+                    .filter { it.source == MEDIA_VIDEO_SOURCE && !absent(it) && originals.get(it.sha256) == null }
                     .forEach { backfillVideo(volume, it, originals, liveHashes) }
             }
         }
@@ -453,7 +519,8 @@ class MediaScanner(
             // 開けなかった項目があると、古い行が「その開けない項目と同じ中身」かを決められないので古い行は判定しない
             val staleSlots = if (unreadable.isEmpty()) stale.toList() else emptyList()
             for (slot in staleSlots + unseen) {
-                val stored = slot.entry.sha256 in liveHashes || vanishedStored(slot)
+                // 積んでいない物が消えても、消えた事実の相手になる記録が無い
+                val stored = absent(slot.entry) || slot.entry.sha256 in liveHashes || vanishedStored(slot)
                 if (stored) {
                     if (!slot.stale) ledgers[slot.volume]?.remove(slot.entry.mediaId)
                     stale.remove(slot)
@@ -502,6 +569,7 @@ class MediaScanner(
         const val REASON_NO_ACCESS = "no_media_access"
         const val REASON_NO_LOCATION = "no_location_permission"
         const val REASON_SCAN_FAILED = "scan_failed"
+        const val REASON_PAUSED = "paused"
         val ALL_SOURCES = listOf(MEDIA_PHOTO_SOURCE, MEDIA_SCREENSHOT_SOURCE, MEDIA_IMAGE_SOURCE, MEDIA_VIDEO_SOURCE)
     }
 }
@@ -518,6 +586,8 @@ private class Decision(
     val previousSha: String?,
     /** 台帳から外す行（動かした・番号が振り直された元の行） */
     val consumed: Slot?,
+    /** 記録がまだ無い中身（新しい記録になる） */
+    val renew: Boolean = false,
 )
 
 private fun fullReconcileDue(cursor: MediaCursor, at: Instant, versionChanged: Boolean): Boolean {
@@ -556,7 +626,8 @@ private fun queueOriginal(
 ): Boolean {
     val (item, content) = placed.item to placed.content
     return when {
-        request != null -> originals.queue(originalEntry(item, content, decision.source, request, placed.at))
+        request != null ->
+            originals.queue(originalEntry(item, content, decision.source, request, placed.at), decision.renew)
         decision.consumed != null -> originals.get(content.sha256)
             ?.let { originals.queue(it.copy(volume = placed.volume, mediaId = item.row.mediaId)) } ?: true
         else -> true

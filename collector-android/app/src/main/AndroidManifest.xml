@@ -91,6 +91,11 @@
             android:name=".SetupActivity"
             android:exported="false" />
 
+        <!-- issue #612: 収集を止める・延ばす・再開する -->
+        <activity
+            android:name=".PauseActivity"
+            android:exported="false" />
+
         <!-- ST11 design D7: 健康データの権限の画面の「プライバシーポリシー」の行き先。文だけの画面 -->
         <activity
             android:name=".HealthRationaleActivity"

@@ -6,14 +6,14 @@ import json
 import os
 import subprocess
 import sys
-import importlib.util
+import types
 from datetime import datetime, timezone
 from pathlib import Path
 
-_spec = importlib.util.spec_from_file_location("check_vulns", Path(__file__).with_name("check-vulns.py"))
-assert _spec and _spec.loader
-_module = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(_module)
+# importlib で読むと、隣の __pycache__ に置かれた組み立て済みの物を先に使うので、ソースだけを読む
+_source = Path(__file__).with_name("check-vulns.py")
+_module = types.ModuleType("check_vulns")
+exec(compile(_source.read_text(encoding="utf-8"), str(_source), "exec"), _module.__dict__)
 ExceptionTableError = _module.ExceptionTableError
 exception_row_error = _module.exception_row_error
 exception_rows = _module.exception_rows

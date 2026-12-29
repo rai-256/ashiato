@@ -59,6 +59,9 @@ class MediaCapture(
         driver.stop()
     }
 
+    /** すぐ 1 回見直す（issue #612）。 */
+    fun scanNow() = driver.scanNow()
+
     /** 止めて、読み手の糸も返す（サービスの終わり。review/code.md R27）。この後は使わない */
     fun close() {
         stop()

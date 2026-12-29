@@ -104,11 +104,18 @@ class Outbox<T : Outboxable>(
 
     /** `head` の、行の JSON つき。送り出しが使う（行の JSON をそのまま送る。ST49 / design D3（仮））。 */
     @Synchronized
-    fun headStored(limit: Int, skip: Set<String> = emptySet(), maxVersion: Int = Int.MAX_VALUE): List<Stored<T>> {
-        val out = ArrayList(store.head(limit, skip, maxVersion))
+    fun headStored(
+        limit: Int,
+        skip: Set<String> = emptySet(),
+        maxVersion: Int = Int.MAX_VALUE,
+        skipSources: Set<String> = emptySet(),
+    ): List<Stored<T>> {
+        val out = ArrayList(store.head(limit, skip, maxVersion, skipSources))
         for (u in unwritten) {
             if (out.size >= limit) break
-            if (u.item.id !in skip && u.item.contractVersion <= maxVersion) out += u
+            val wanted = u.item.id !in skip && u.item.contractVersion <= maxVersion &&
+                u.item.logicalSource !in skipSources
+            if (wanted) out += u
         }
         return out
     }
