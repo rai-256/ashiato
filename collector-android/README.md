@@ -37,10 +37,12 @@ ST04 / ST06 / ST09 / ST11 で足す。
 **コミットしない**（製造準備 A-2）。`~/.gradle/gradle.properties` に置くか `-P` で渡す:
 
 ```properties
-ashiato.baseUrl=http://<自宅 PC>:18787
+ashiato.baseUrl=https://<machine>.<tailnet>.ts.net:18787
 ashiato.apiToken=<.env の API_TOKEN と同じ値>
 ashiato.userId=<.env の ASHIATO_USER_ID と同じ値>
 ```
+
+送り先は `https` にする。平文の `http` は端末の中の 127.0.0.1 だけに許し、ほかの宛先だと組み立てが落ちる。
 
 揃っていなければ**送信を始めないが、取得は続ける** —— 記録は未送信に積まれ、
 設定してから送られる（捨てない）。

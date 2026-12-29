@@ -2,12 +2,15 @@
 
 行動履歴を記録・可視化するライフログ。全記録を単一のデータストアに集め、**衛星アプリを作るための基盤**として渡す。
 衛星（旅行実績・読書ログ・家計簿・睡眠・分析・地図など）は本体の外で作り、何を読み書きできるかは本人の承認で決まる。
-AI はその衛星の 1 つである（要件 §1.1 / §1.3）。
+AI はその衛星の 1 つである（[`docs/brief.md`](docs/brief.md)）。
 
 > ★ 2026-10-11 訂正（2026-10-11 の整合の確認）。従来は「AI と衛星アプリに読ませる」で、AI を主に置いていた。
 > 要件の改訂（衛星の基盤が主、AI は衛星の 1 つ。プラグインは衛星に統合）に合わせた。
 
-- 要件: [`docs/requirements.md`](docs/requirements.md)
+- 製品の目的と判断の指針: [`docs/brief.md`](docs/brief.md)
+- 自宅の PC に入れる: [`docs/install.md`](docs/install.md)
+- 今の仕様: [`openspec/specs/`](openspec/specs/)
+- 旧要件（2026-12-09 に凍結。印の無い項目は有効）: [`docs/requirements.md`](docs/requirements.md)
 - Story: [`docs/stories/INDEX.md`](docs/stories/INDEX.md)
 - UI の方向: [`docs/ui-direction.md`](docs/ui-direction.md)
 - 製造準備: [`docs/production-prep.md`](docs/production-prep.md)
@@ -27,8 +30,9 @@ AI はその衛星の 1 つである（要件 §1.1 / §1.3）。
 必要なもの: Rust（stable）/ Node 24 / Docker。
 
 ```bash
-git clone <このリポジトリ> && cd ashiato2
-cp .env.example .env          # 実値はここに。コミットしない
+git clone <このリポジトリ> && cd ashiato
+./tools/env-init.sh           # .env を作る（合言葉は乱数）。コミットしない
+set -a; . ./.env; set +a      # .env を読み込む。端末を開き直したらもう一度
 ./tools/dev.sh                # 依存の導入 → DB 起動 → サーバと画面の起動
 ```
 

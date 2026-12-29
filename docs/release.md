@@ -36,9 +36,7 @@
 
 ## 1. 版番号と準備
 
-> ★ 2026-11-21: **この手順書の §1・§6・§8 は置き換え中。** 要件の改訂（依頼 #352。`docs/requirements.md` FR-104・FR-105・FR-134〜FR-137）で、版番号は CI が通り製品が変わった main の commit に機械が付け（★ 2026-11-23 訂正。ST61 の深掘り Q1。整合の確認 `docs/audit/2026-11-23-st61-fr134-consistency.md` の C4）、正式版・ベータ版・開発版は番号を指す札になった。改訂を受ける Story が書き直すまで、§1・§6・§8 の手順で `Cargo.toml` の版を上げたり印 `v*` を打ったりしない（打つと旧い形の正式版ができる）。整合の確認 `docs/audit/2026-11-21-version-labels-consistency.md` の C10。
-
-版番号の出所は `Cargo.toml` の workspace の `version` だけとする。`tools/release/version.sh source` で読み、他のファイルに版番号を手書きしない。ベータ版は `v<出所>-beta.N` の印、開発版は出所に日付を足した `<出所>-dev.YYYYMMDD` とする。
+番号の付き方は §0、正式版とベータ版のラベルは §4。他のファイルに版番号を手書きしない。開発版は、最新の番号に日付を足した `<番号>-dev.YYYYMMDD` とする（`tools/release/version.sh nightly-plan`）。
 
 コードを変更した PR では、CI の `package-linux`・`package-windows`・`package-artifacts` の job が同じ版番号の Linux / Windows のサーバ、PC の収集アプリ、携帯の APK を組み立てる。配布物は `tools/release/check-artifacts.sh` で確認し、1つでも欠けたら公開しない。
 
@@ -55,8 +53,6 @@
 - 「PE として読めない」「遅延読み込みの表を持つ」と出たら、そのファイルを `objdump -p` で調べる。PE でないものが紛れたなら zip から外し、遅延読み込みなら読む DLL の名前を手で確かめる（この検査は遅延読み込みの名前を読めない）
 - 「例外の表の行は pgsql/lib の下に限る」と出たら、その行を消し、欠けた DLL を同梱して直す。Windows の一覧に足してよいのは、その DLL がまっさらな Windows 10・11 の System32 にあると確かめたときだけ（第三者の DLL を一覧に足すと、同梱が要る欠けを見逃す）
 - 「objdump が Windows の PE を読めない」と出たら、検査を走らせる環境の `objdump` を PE を読めるもの（`binutils` の `pei-x86-64` を持つもの）にする
-
-正式版を公開した後は、次の開発を始める前に `Cargo.toml` の workspace の `version` を次の版へ上げて commit する。これにより、開発版が直前に公開した正式版より古く見えないようにする。
 
 リポジトリの名前を変えると、配った版は 7 日後に「確かめられていない」を出します。配った版の更新の確認先は配布後に直せないため、名前を変える前に配布済みの版が参照する更新の確認先と更新係の確かめた記録を確認します。名前を変えた後は、新しいリポジトリを参照する版を改めて配り、利用者に入れ替えてもらいます。
 
@@ -87,7 +83,9 @@
 
 ### 3.1 エージェントの資格情報
 
-最初の公開の前に、ハーネスの token を、本人と別のアカウントの fine-grained token に差し替える（PR も push もそのアカウントの名義になる）。持たせる権限は Contents の読み書き、Pull requests と Issues の読み書き、Workflows の書き、Actions の読みだけとし、Administration・Environments・Deployments・Secrets は持たせない。
+最初の公開の前に、ハーネスの資格情報を、本人と別の、管理者でないアカウントの物に差し替える（PR も push もそのアカウントの名義になる）。そのアカウントには、この repo の書き込みまでを与え、管理者と maintain は与えない。使うのはコード・PR・issue・workflow の書き込みと Actions の読みだけとし、管理の設定・Environment・Secrets を変える権限は持たせない。
+
+fine-grained token は使えない。個人のアカウントの repo に共同作業者として入ったアカウントは対象外で、使えるのは classic token（GitHub の公式文書 [Managing your personal access tokens](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens) の「Fine-grained personal access tokens limitations」）。classic token は repo ごとに絞れないので、範囲はアカウントに与える権限で絞る。
 
 **正式な鍵を `release` に置く前に、ST53 で「受け入れて進める（リリースの前に判断し直す）」とした IMP-01・IMP-02 を判断し直す**（`python3 scripts/imp_ledger.py risks .` に出る。印を push できる人が main を通さずに鍵を読む経路と、本人の管理者の資格情報がエージェントと同じ OS の利用者に残る件。鍵は一度読まれると取り返せないので、鍵を置く前にここで必ず判断する）。
 
