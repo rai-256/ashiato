@@ -2235,18 +2235,20 @@ async fn purging_beside_an_open_pause_leaves_later_records() {
     assert_eq!(b.live("c01-location").await, [minute(50), noon() + h(30)]);
 }
 
-/// 止めた時間に、今より先の時刻の記録だけが隠れている時も、その記録は消す。
+/// 止めた時間に、今より先の時刻の記録だけが隠れている時も、その記録と、それでできた滞在は消す。
 #[tokio::test]
 async fn purging_takes_a_future_record_hidden_alone() {
     let b = Bench::new().await;
     b.dwell(noon(), 1, 20, 35.0).await;
     let late = b.at(minute(25));
-    late.location(noon() + h(5)).await;
+    late.dwell(noon() + h(5), 1, 20, 35.0).await;
     late.late_stop("location", minute(20), noon() + h(9)).await;
     b.erase_all().await;
     let preview = late.purge(b.erased_stays().await[0]).await;
-    assert_eq!(preview["pauses"][0]["records"], 1);
+    assert_eq!(preview["pauses"][0]["records"], 20);
     assert_eq!(b.bodies("c01-location").await.len(), 0);
+    // その記録だけでできた滞在も同じ
+    assert_eq!(b.bodies("s01-stay").await.len(), 0);
 }
 
 /// 多くの記録を隠す・戻すのも、過ぎた停止が多い時の取り込みも、数に比例を超えて遅くならない。

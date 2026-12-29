@@ -259,7 +259,7 @@ pub(crate) async fn beside(
                 }
             }
         }
-        out.take((s, u), upto.unwrap_or(s), rows);
+        out.take((s, u), rows);
         at = u;
     }
 
@@ -283,7 +283,7 @@ pub(crate) async fn beside(
                 out.erased.0 = out.erased.0.min(from);
             }
         }
-        out.take((s, u), u - TICK, rows);
+        out.take((s, u), rows);
         at = s;
     }
     out.pauses.sort_by_key(|p| p.start);
@@ -292,17 +292,12 @@ pub(crate) async fn beside(
 }
 
 impl Beside {
-    fn take(
-        &mut self,
-        (start, end): Interval,
-        upto: DateTime<Utc>,
-        rows: Vec<(Uuid, DateTime<Utc>)>,
-    ) {
+    fn take(&mut self, (start, end): Interval, rows: Vec<(Uuid, DateTime<Utc>)>) {
         let before = self.ids.len();
         self.ids.extend(rows.into_iter().map(|(id, _)| id));
         let records = u32::try_from(self.ids.len() - before).unwrap_or(u32::MAX);
         if records > 0 {
-            self.spans.push((start, upto));
+            self.spans.push((start, end));
             self.pauses.push(PurgePause {
                 start,
                 end,
