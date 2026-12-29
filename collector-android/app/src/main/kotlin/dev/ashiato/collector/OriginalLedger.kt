@@ -59,6 +59,8 @@ data class OriginalEntry(
      * [OriginalLedger.queue] が記録を積む時の版を写し、S-01 が受け付ける版より新しい行は送らない
      */
     @SerialName("contract_version") val contractVersion: Int = 1,
+    /** 前の記録はもう受理されていて、同じ中身の新しい記録を待っている（[OriginalLedger.queue] の `renew`。issue #612） */
+    @SerialName("record_accepted") val recordAccepted: Boolean = false,
 )
 
 /**
@@ -125,15 +127,21 @@ class OriginalLedger(
      * 同じ内容ハッシュの行がすでにあれば、新しい記録に付け替えるだけ（記録だけを送り直す更新。原本は 1 つ）。
      * 付け替えでは読む場所（`volume` / `media_id`）も新しい項目に移す —— 動かした・番号が振り直された後に古い番号を
      * 開くと読めずに `vanished` になり、端末にある原本が二度と送られない（review/code.md R20）。
+     *
+     * [renew] が真（中身が同じでも別の新しい記録）なら、送ってよい行も新しい記録が受理されるまで待たせる（issue #612 の取り決め 10）。
+     * 前の記録が止めた時間の物だと、先に `HEAD` で聞いた S-01 が「受け取り済み」と答え、新しい記録の原本が送られない。
      */
     @Synchronized
-    fun queue(entry: OriginalEntry): Boolean {
+    fun queue(entry: OriginalEntry, renew: Boolean = false): Boolean {
         val existing = rows[entry.sha256]
         val next = when (existing) {
             null -> entry.copy(contractVersion = contractVersion())
             else -> {
-                val relinked = existing.state == ORIGINAL_AWAITING_RECORD
+                val renewed = renew && existing.state == ORIGINAL_READY
+                val relinked = existing.state == ORIGINAL_AWAITING_RECORD || renewed
                 existing.copy(
+                    state = if (renewed) ORIGINAL_AWAITING_RECORD else existing.state,
+                    recordAccepted = existing.recordAccepted || renewed,
                     volume = entry.volume,
                     mediaId = entry.mediaId,
                     recordId = if (relinked) entry.recordId else existing.recordId,
@@ -156,7 +164,9 @@ class OriginalLedger(
     fun markReady(shas: Collection<String>): Boolean = change {
         for (sha in shas) {
             val row = rows[sha]
-            if (row?.state == ORIGINAL_AWAITING_RECORD) rows[sha] = row.copy(state = ORIGINAL_READY)
+            if (row?.state == ORIGINAL_AWAITING_RECORD) {
+                rows[sha] = row.copy(state = ORIGINAL_READY, recordAccepted = false)
+            }
         }
     }
 
@@ -318,6 +328,18 @@ interface SendListener<T> {
 
     /** 恒久的に断られて未送信から取り除く項目。処理できなかったら false（取り除かない） */
     fun rejectedForGood(items: List<T>): Boolean
+
+    /** 受理されたが、止めた時間の記録なので入らなかった項目（issue #612）。処理できなかったら false */
+    fun stopped(items: List<T>): Boolean = accepted(items)
+}
+
+/** [link] に加えて、S-01 が止めた時間の物として入れなかった記録を控えに覚える。書けなければ未送信から取り除かせない。 */
+class PausedRecordLink(
+    private val link: SendListener<IngestRequest>,
+    private val pauses: PauseStore,
+) : SendListener<IngestRequest> by link {
+    override fun stopped(items: List<IngestRequest>): Boolean =
+        items.isEmpty() || (runCatching { pauses.notStored(items) }.isSuccess && link.stopped(items))
 }
 
 /**
@@ -353,13 +375,26 @@ class OriginalRecordLink(
         return gone(items, OriginalMissingReason.RECORD_REJECTED)
     }
 
+    /** 止めた時間の写真。**原本も送らない**（欠けではないので報告もしない）。前に受理された記録の原本は残す */
+    @Synchronized
+    override fun stopped(items: List<IngestRequest>): Boolean {
+        retryUnremoved()
+        return letGo(awaiting(items))
+    }
+
+    /** 記録が入らなかった行を外す。前に受理された記録の原本を待たせていた行なら、送ってよい状態に戻す */
+    private fun letGo(rows: List<OriginalEntry>): Boolean {
+        val (back, gone) = rows.partition { it.recordAccepted }
+        return ledger.markReady(back.map { it.sha256 }) && ledger.removeAll(gone.map { it.sha256 })
+    }
+
     /** `Retention` が破棄した記録。消せなかった行は覚えておき、次の知らせで消し直す */
     @Synchronized
     fun dropped(items: List<IngestRequest>): Boolean {
         retryUnremoved()
         val rows = awaiting(items)
         val removed = gone(items, OriginalMissingReason.RECORD_DROPPED)
-        if (!removed) rows.forEach { unremoved[it.sha256] = it.recordId }
+        if (!removed) rows.filterNot { it.recordAccepted }.forEach { unremoved[it.sha256] = it.recordId }
         return removed
     }
 
@@ -378,8 +413,8 @@ class OriginalRecordLink(
 
     private fun gone(items: List<IngestRequest>, reason: OriginalMissingReason): Boolean {
         val rows = awaiting(items)
-        rows.forEach { reporter.report(it, reason) }
-        return rows.isEmpty() || ledger.removeAll(rows.map { it.sha256 })
+        rows.filterNot { it.recordAccepted }.forEach { reporter.report(it, reason) }
+        return letGo(rows)
     }
 
     private fun imageSha(item: IngestRequest): String? = mediaSha(item)

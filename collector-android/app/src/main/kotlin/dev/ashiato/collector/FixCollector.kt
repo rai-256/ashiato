@@ -29,13 +29,13 @@ class FixCollector(
      * 数えは生存信号のためだけのもので、記録の生成はこれに依存しない。
      */
     private val onFix: () -> Unit = {},
+    /** 本人が止めた時間の記録か（issue #612）。止める直前・直後に配られた分は、端末にも溜めない */
+    private val stopped: (IngestRequest) -> Boolean = { false },
 ) : LocationCallback() {
     override fun onLocationResult(result: LocationResult) {
         var persisted = 0
+        var skipped = 0
         for (location in result.locations) {
-            // **取得できた契機を数える。** 送れたかでも残せたかでもなく「取れたか」——
-            // 生存信号の取得率は、Doze で眠っていた区間を見分けるためのもの（ST01 の R46）
-            onFix()
             // **水平精度でふるい落とさない**（design D11）。捨てた記録は復元できない
             // 時計は受け取った瞬間に 1 度だけ読む（同じ記録の 3 項目が同じ瞬間を指すように）
             val receivedWallMs = clock.wallMs()
@@ -50,14 +50,23 @@ class FixCollector(
                 receivedElapsedMs = receivedMonoMs,
                 bootCount = clock.bootCount(),
             )
-            if (outbox.add(fix.toIngestRequest(newId(), userId, deviceId, zone))) persisted++
+            val record = fix.toIngestRequest(newId(), userId, deviceId, zone)
+            if (stopped(record)) {
+                skipped++
+                continue
+            }
+            // **取得できた契機を数える。** 送れたかでも残せたかでもなく「取れたか」——
+            // 生存信号の取得率は、Doze で眠っていた区間を見分けるためのもの（ST01 の R46）
+            onFix()
+            if (outbox.add(record)) persisted++
         }
         // 出すのは件数だけ。位置の値はログに出さない（製造準備 A-2）
-        log(Telemetry.line("fix", source = LOGICAL_SOURCE, count = result.locations.size))
+        val taken = result.locations.size - skipped
+        log(Telemetry.line("fix", source = LOGICAL_SOURCE, count = taken))
         // **「取れた件数」と「置き場に残せた件数」は別**（review MEDIUM-17）。
         // 揃っているときだけ黙る —— 揃っていないなら、送れないのではなく**残せていない**
-        if (persisted != result.locations.size) {
-            log(Telemetry.line("fix_not_persisted", source = LOGICAL_SOURCE, count = result.locations.size - persisted))
+        if (persisted != taken) {
+            log(Telemetry.line("fix_not_persisted", source = LOGICAL_SOURCE, count = taken - persisted))
         }
     }
 }

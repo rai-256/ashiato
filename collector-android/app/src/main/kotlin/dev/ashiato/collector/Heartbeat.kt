@@ -157,6 +157,8 @@ class AttemptCounters(
      * それは第 5 回 Q17（ST01 の R46 の宿題の答え）が見分けようとした当の区間。
      */
     private val store: CounterStore = MemoryCounterStore(),
+    /** 区間のうち、本人が収集を止めていた長さ（ミリ秒）。**満点から除く** —— 止めた時間を「取れなかった」と数えない（issue #612） */
+    private val stoppedMs: (Instant, Instant) -> Long = { _, _ -> 0L },
 ) {
     private val restored = store.load()
     private var since: Instant = restored?.first ?: now()
@@ -227,7 +229,8 @@ class AttemptCounters(
      * 「成功が試行を超える」信号になり、受け口に断られて未送信に居座る（2 巡目 R7）。
      */
     private fun attemptsNow(): Int {
-        val elapsedMs = java.time.Duration.between(since, now()).toMillis()
+        val until = now()
+        val elapsedMs = java.time.Duration.between(since, until).toMillis() - stoppedMs(since, until)
         val expected = if (elapsedMs <= 0) 0 else (elapsedMs / intervalMs).toInt()
         return maxOf(expected, successes + failures)
     }

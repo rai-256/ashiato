@@ -55,6 +55,8 @@ class AppUsageSourceAdapter(
      */
     private val capabilityOf: (Context) -> Capability,
     private val log: (String) -> Unit = {},
+    /** 止める時間の控え（issue #612）。止めた時間の分は積まず、止めていない事になった分はさかのぼって読む */
+    private val pauses: PauseStore? = null,
 ) : CollectionSource {
     override val logicalSource: String = SourceCadence.APP_USAGE.logicalSource
 
@@ -126,26 +128,53 @@ class AppUsageSourceAdapter(
                 }
             }
         }
+        // 止めていたつもりの時間が、止めていない事になっていたら、そこから読み直す（重なった分は S-01 が畳む）
+        val reread = pauses?.rereadFrom(PauseReread.USAGE_EVENTS)
+        val readFrom = coveredThrough?.let { if (reread == null) it else minOf(it, microsToInstant(reread)) }
         // **保存した終わりの手前から**（C4）。1 度も取れていなければ、見込みの保持より手前から（C3）
-        val begin = resumeFloor ?: coveredThrough?.minusMillis(USAGE_WINDOW_OVERLAP_MS)
+        val begin = resumeFloor ?: readFrom?.minusMillis(USAGE_WINDOW_OVERLAP_MS)
             ?: at.minusMillis(USAGE_FIRST_WINDOW_MS)
-        if (!begin.isBefore(at)) {
+        if (!begin.isBefore(readEnd(at))) {
             log(Telemetry.line("usage_window_ahead", source = logicalSource))
             return CollectionResult.Unavailable(REASON_WINDOW_AHEAD)
         }
         // **通常の窓を切り詰めない**（spec レビュー R3。Q9=c の自動再開だけが例外）。
         // 見込みの保持（10 日）は API から読めないので、
         // 切ると取得元にまだ残っているイベントを飛ばす。取りこぼした期間の記録は tasks 4.1 の担当
-        return when (val read = source.events(CollectionWindow(begin, at))) {
+        return when (val read = source.events(CollectionWindow(begin, readEnd(at)))) {
             is EventsResult.Unreadable -> {
                 // **窓を進めない。** 0 件と取り違えると、この期間は取り直されないまま消える
                 log(Telemetry.line("usage_unreadable", source = logicalSource, error = read.reason))
                 CollectionResult.Unavailable(read.reason)
             }
+            // 取れなかった期間は、読み直しで戻す前の所から数える（戻した所からだと、取れていた期間まで欠けと書く）
             is EventsResult.Events ->
-                store(read.events, coveredThrough, gapReason, at, ageNow, discardedNow)
+                store(read.events, coveredThrough, gapReason, at, ageNow, discardedNow, reread)
         }
     }
+
+    /**
+     * 止め始めの時刻までを読み切る。取得元はイベントを約 10 日で消すので、それより長く止めると、
+     * 前の読み取りから止め始めまで（最大で 1 間隔）を、再開してからでは取れない。
+     */
+    @Synchronized
+    override fun finishBefore(since: Instant, now: Instant) {
+        val covered = windowStore.load()?.end?.isBefore(since) == false
+        val reread = pauses?.rereadFrom(PauseReread.USAGE_EVENTS)?.let(::microsToInstant)
+        if (covered && reread?.isBefore(since) != true) return
+        stopAt = since
+        try {
+            collect(CollectionWindow(minOf(since, now), now))
+        } finally {
+            stopAt = null
+        }
+    }
+
+    /** 止め始めまでを読んでいる間だけ、その時刻。 */
+    private var stopAt: Instant? = null
+
+    /** 読む終わり。ふだんは今、止めていれば止め始め。 */
+    private fun readEnd(at: Instant): Instant = stopAt?.let { minOf(it, at) } ?: at
 
     /**
      * 取れた分を記録にして積み、窓の終わりを進める。**0 件でも進める**（本人の決定 C7）。
@@ -162,6 +191,7 @@ class AppUsageSourceAdapter(
         at: Instant,
         ageMs: Long,
         discarded: Long,
+        reread: Long?,
     ): CollectionResult {
         // 地域も利用者も**1 契機につき 1 度だけ**読む（同じ契機の記録で食い違わせない）
         val collectedIn = zone()
@@ -169,7 +199,7 @@ class AppUsageSourceAdapter(
         val gap = gapOf(events, coveredThrough, gapReason, at, collectedIn, user)
         val records = gap + events.map {
             it.toIngestRequest(newId(), user, deviceId, collectedIn, labels.label(it.packageName))
-        }
+        }.filterNot { pauses?.hits(it) == true }
         var persisted = 0
         // **その契機で積んだ全件が置き場に書けたか。** 0 件なら真のまま（書くものが無いだけ）
         var allStored = true
@@ -190,8 +220,14 @@ class AppUsageSourceAdapter(
         // **0 件だった契機は進める**（本人の決定 C7「0 件でも成功」）—— ここを
         // `persisted == records.size` ではなく `persisted > 0` で判定すると、
         // 携帯を使っていなかっただけの区間で窓が永久に止まる。
+        val until = readEnd(at)
         if (allStored) {
-            windowStore.save(UsageWindowMark(at, ageMs, discarded))
+            // 止め始めまでを読んだときは、印も止め始めの時刻にする（経過も同じだけ手前。食い違わせると時計の飛びに見える）。
+            // もっと先まで取れていたなら戻さない
+            if (until == at || coveredThrough?.isBefore(until) != false) {
+                windowStore.save(UsageWindowMark(until, ageMs - Duration.between(until, at).toMillis(), discarded))
+            }
+            if (reread != null) pauses?.rereadDone(PauseReread.USAGE_EVENTS, reread)
         } else {
             log(Telemetry.line("usage_window_held", source = logicalSource, count = records.size - persisted))
         }
@@ -248,7 +284,12 @@ class AppUsageSourceAdapter(
         // 3 日の gap で `elapsed_ms=259200000` を出すと、ログから所要時間を集計したときに壊れる。
         // 期間そのものは記録の `begin` / `end` に入っていて、受け手はそちらを読む
         log(Telemetry.line("usage_gap", source = logicalSource, count = 1))
-        return listOf(usageGapRequest(newId(), user, deviceId, zone, coveredThrough, end, reason))
+        // **本人が止めていた時間は「取れなかった」ではない**（issue #612）。残りの期間だけを積む
+        val missing = PauseSpan(coveredThrough.toMicros(), end.toMicros())
+        return subtractSpans(listOf(missing), pauses?.spans(PauseKind.APP_USAGE).orEmpty()).map {
+            val (from, to) = microsToInstant(it.startUs) to microsToInstant(it.endUs)
+            usageGapRequest(newId(), user, deviceId, zone, from, to, reason)
+        }
     }
 
     companion object {

@@ -156,7 +156,7 @@ pub struct SendOutcome {
 
 /// 1 件ごとの結果（送った順に並ぶ。**位置で対応づける**）。
 ///
-/// `id` は断られたとき null のことがあるので、**対応づけに使わない**。
+/// `id` は断られたときも null になるので、**対応づけに使わない**。
 #[derive(Debug, Clone, serde::Deserialize)]
 pub struct ItemResult {
     /// 受理された（＝未送信から取り除いてよい）
@@ -164,6 +164,14 @@ pub struct ItemResult {
     /// 断った理由の種別
     #[serde(default)]
     pub error: Option<String>,
+    /// S-01 が振った識別子。**受理なのに null なのは、止めた時間の物なので入れなかった時だけ**（issue #612）。
+    /// 欄そのものが無い答えは、入ったものとして読む
+    #[serde(default = "has_id")]
+    pub id: Option<serde::de::IgnoredAny>,
+}
+
+fn has_id() -> Option<serde::de::IgnoredAny> {
+    Some(serde::de::IgnoredAny)
 }
 
 /// 送った件数と受け付けられた件数。
@@ -295,6 +303,19 @@ impl Sender {
         transport: &dyn Transport,
         accepted_version: Option<u32>,
         log: &mut dyn FnMut(String),
+    ) -> anyhow::Result<Flushed> {
+        self.flush_noting(outbox, transport, accepted_version, log, &mut |_| Ok(()))
+    }
+
+    /// [`Self::flush`] と同じに送り、**S-01 が入れなかった行**（止めた時間の物。受理で `id` が null）を、
+    /// 未送信から取り除く前に `not_stored` へ渡す。控えられなければ取り除かない（次の契機でもう一度送る）。
+    pub fn flush_noting<T: Outboxable>(
+        &mut self,
+        outbox: &mut Outbox<T>,
+        transport: &dyn Transport,
+        accepted_version: Option<u32>,
+        log: &mut dyn FnMut(String),
+        not_stored: &mut dyn FnMut(Vec<&T>) -> anyhow::Result<()>,
     ) -> anyhow::Result<Flushed> {
         self.last = SendOutcome::default();
         let pending: Vec<T> = outbox.snapshot().to_vec();
@@ -574,6 +595,14 @@ impl Sender {
             }
         }
         let accepted = remove.len();
+        not_stored(
+            batch
+                .iter()
+                .zip(&results)
+                .filter(|(_, res)| res.accepted && res.id.is_none())
+                .map(|(item, _)| *item)
+                .collect(),
+        )?;
         outbox.remove(&remove)?;
         // 取り除いた分は覚えておく必要が無い（覚えたままにすると単調に増える。R30）
         let still: std::collections::HashSet<uuid::Uuid> =
@@ -603,6 +632,9 @@ pub const CONNECT_TIMEOUT_SEC: u64 = 10;
 /// 1 回の要求全体の上限（R22）。**見回りの輪の中で呼ぶので、無期限に待たない** ——
 /// 待っている間は前景を 1 度も観測できず、2 分を超えると眠っていたことにされる。
 pub const REQUEST_TIMEOUT_SEC: u64 = 30;
+/// 止める時間の問い合わせの打ち切り。見回りの 1 回で契約・記録・生存信号の待ちと重なっても、
+/// 「眠っていた」と読む長さ（[`crate::runtime::SUSPEND_GAP_SEC`]）に届かせない。
+pub const PAUSES_TIMEOUT_SEC: u64 = 10;
 
 /// 状態符号を「失敗」にしない `ureq` の係。**400 の本文を読むため**（R22）——
 /// 既定のままだと 400 で本文ごと捨てられ、1 件ごとの理由が読めず、
@@ -674,10 +706,18 @@ impl Transport for HttpTransport {
 
     fn get(&self, path: &str) -> anyhow::Result<Reply> {
         let url = format!("{}{path}", self.base_url.borrow());
-        let mut res = self
+        let mut req = self
             .agent
             .get(&url)
-            .header("authorization", &format!("Bearer {}", self.token.borrow()))
+            .header("authorization", &format!("Bearer {}", self.token.borrow()));
+        if path.starts_with("/pauses") {
+            // 見回りの中で聞くので短く諦める（残してある答えのまま続けられる）
+            req = req
+                .config()
+                .timeout_global(Some(std::time::Duration::from_secs(PAUSES_TIMEOUT_SEC)))
+                .build();
+        }
+        let mut res = req
             .call()
             .map_err(|e| anyhow::anyhow!("get failed: {}", e))?;
         let status = res.status().as_u16();
@@ -2795,6 +2835,17 @@ mod tests {
         );
         // 合言葉は Debug にも出ない（R11）
         assert!(!format!("{t:?}").contains("secret-token"));
+    }
+
+    /// 止める時間の問い合わせは、見回りを長く止めないよう短く諦める。
+    #[test]
+    fn pauses_give_up_early() {
+        let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", silent.local_addr().unwrap());
+        let t = HttpTransport::new(&base, "secret-token-0123456789");
+        let began = std::time::Instant::now();
+        assert!(t.get("/pauses?user_id=x").is_err());
+        assert!(began.elapsed().as_secs() < PAUSES_TIMEOUT_SEC + 5);
     }
 
     /// 応答しない相手を**無期限に待たない**（R22）。
