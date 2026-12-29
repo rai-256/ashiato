@@ -2,13 +2,9 @@
 set -euo pipefail
 
 root="${CHECK_GUARDS_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
-. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/log-text.sh"
-# log-text.sh の、注記でない行の全部（workflows が見る）
-LOG_TEXT_LINES="$(cat <<'EOF'
+# 外から来た文の、run への命令の目印を崩す（理由は label.sh の同じ 2 行）
 log_text() { LC_ALL=C sed -u -e 's/\r/ /g' -e ':again' -e 's/::/: :/g' -e 'tagain' -e 's/##\[/## [/g'; }
 with_safe_stderr() { { "$@" 2>&1 1>&3 | log_text >&2; } 3>&1; }
-EOF
-)"
 die() { echo "NG: $*" >&2; return 1; }
 repo="${GITHUB_REPOSITORY:-rai-256/ashiato2}"
 
@@ -794,9 +790,6 @@ workflow() {
   tag_bad="$(tag_key_workflows "${all_workflows[@]}" 2>&1)" || { die "印を作る鍵の渡し方が決まった形でない: $tag_bad"; return 1; }
   [[ "$(grep -vE '^[[:space:]]*(#|$)' "$root/tools/release/number.sh" | sed -n 2p)" == 'export -n ASHIATO_TAG_KEY' ]] \
     || { die 'number.sh が、最初に印を作る鍵を子の処理へ渡さない形にしていない'; return 1; }
-  # 鍵を持つ number.sh と label.sh が読み込む台本。決まった 2 つの関数のほかを置かない
-  [[ "$(grep -vE '^[[:space:]]*(#|$)' "$root/tools/release/log-text.sh")" == "$LOG_TEXT_LINES" ]] \
-    || { die 'log-text.sh が決まった形でない（鍵を持つ台本が読み込む）'; return 1; }
   label_script_order "$root/tools/release/label.sh" || return 1
   label_origin_order "$root/tools/release/label.sh" || return 1
   local isolated_bad
@@ -1283,10 +1276,6 @@ EOF
   echo "== Scenario: 署名の鍵を持つ処理から届く台本は、守っていない場所の python の部品を読まない"
   script_mutant keys-to-children -e '/^export -n /d'
   script_mutant keys-after-source -e '/^export -n /{h;d}' -e '/^\. "\$ROOT/{G}'
-  cat "$root/tools/release/log-text.sh" - <<<'echo x' >"$fake_root/tools/release/log-text.sh"
-  if CHECK_GUARDS_ROOT="$fake_root" "$0" workflows >"$work/out" 2>&1; then die '行を足した log-text.sh を通した'; fi
-  grep -q 'log-text.sh が決まった形でない' "$work/out" || die "行を足した log-text.sh が別の理由で落ちた: $(cat "$work/out")"
-  cp "$root/tools/release/log-text.sh" "$fake_root/tools/release/log-text.sh"
   tool_mutant() {  # $1 = 台本、残りは sed の引数
     local tool="$1" said; shift
     sed "$@" "$root/$tool" >"$fake_root/$tool"

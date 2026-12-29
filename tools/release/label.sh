@@ -16,7 +16,6 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 REMOTE="${ASHIATO_LABEL_REMOTE:-origin}"
 # 自己試験で署名した APK の指紋を読む（android_tool・apk_cert_sha256）。RETURN の trap を持つ関数の中で source しない
 . "$ROOT/tools/release/android-tools.sh"
-. "$ROOT/tools/release/log-text.sh"
 # 正式な証明書の照合番号（docs/release.md §5）
 OFFICIAL_CERT_FILE="$ROOT/tools/release/official-cert.sha256"
 # 番号の組み立ての出どころの証明（.github/workflows/attest.yml が付ける）の種類の名前。リポジトリの名前が変わっても変えない印
@@ -24,6 +23,13 @@ ORIGIN_PREDICATE="https://github.com/rai-256/ashiato/number-build/v1"
 # 90 日を過ぎた番号はラベルを付けない（D19）
 EXPIRE_SECONDS=$((90 * 86400))
 
+# 外から来た文（検査の出力・gh と git の返事・説明文・配布物の名前）を、GitHub の run への命令として読ませない。
+# runner は、行頭の空白を落としてから :: を、行の途中でも ##[ を目印として読み、CR も行の区切りにする
+# （actions/runner の src/Runner.Common/ActionCommand.cs）。字下げでは防げないので目印を崩す。
+# with_safe_stderr は、命令 $@ の標準エラー（子の処理の分も）を通す。標準出力と終了コードはそのまま。
+# 鍵を持つ台本に読み込む物を増やさないため、label.sh・number.sh・check-guards.sh に同じ 2 行を置く
+log_text() { LC_ALL=C sed -u -e 's/\r/ /g' -e ':again' -e 's/::/: :/g' -e 'tagain' -e 's/##\[/## [/g'; }
+with_safe_stderr() { { "$@" 2>&1 1>&3 | log_text >&2; } 3>&1; }
 die() { echo "NG: $*" >&2; exit 1; }
 usage() {
   echo "使い方: $0 [--repo <owner/repo>] plan <move|retract> <official|beta> <番号> | apply <official|beta> <番号> | publish <official|beta> <番号> | retract <番号> | verify-labels | --self-test" >&2
@@ -786,7 +792,7 @@ EOF
 
   # 使い捨ての木。label.sh は自分の置き場の根の検査を呼ぶので、偽の検査（呼ばれた引数を控える）を置く
   mkdir -p "$d/tools/release" "$d/migrations"
-  cp "$ROOT/tools/release/label.sh" "$ROOT/tools/release/android-tools.sh" "$ROOT/tools/release/log-text.sh" "$ROOT/tools/release/label-key.sh" "$ROOT/tools/release/label-format" "$ROOT/tools/release/number.sh" "$d/tools/release/"
+  cp "$ROOT/tools/release/label.sh" "$ROOT/tools/release/android-tools.sh" "$ROOT/tools/release/label-key.sh" "$ROOT/tools/release/label-format" "$ROOT/tools/release/number.sh" "$d/tools/release/"
   mkdir -p "$d/tools/release/label-keys"
   label_private="$($ROOT/tools/release/label-key.sh test "$work")"
   cp "$work/label-test-key.pub" "$d/tools/release/label-keys/20261212.pub"

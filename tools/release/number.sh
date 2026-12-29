@@ -12,7 +12,6 @@ export -n ASHIATO_TAG_KEY
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 REMOTE="${ASHIATO_NUMBER_REMOTE:-origin}"
-. "$ROOT/tools/release/log-text.sh"
 # GitHub の SSH のホスト鍵。相手をこの 3 つに固定する。
 # 公式の文書（GitHub's SSH key fingerprints）の指紋と、https://api.github.com/meta の ssh_keys が同じ事を 2026-12-29 に見た。
 # GitHub が鍵を替えたら push が止まるので、同じ 2 つを見比べてから PR で替える
@@ -20,6 +19,9 @@ GITHUB_HOST_KEYS='github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG
 github.com ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBEmKSENjQEezOmxkZMy7opKgwFB9nkt5YRrYMjNuG5N87uRgg6CLrbo5wAdT/y6v0mKV0U2w0WZ2YB/++Tpockg=
 github.com ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABgQCj7ndNxQowgcQnjshcLrqPEiiphnt+VTTvDP6mHBL9j1aNUkY4Ue1gvwnGLVlOhGeYrnZaMgRK6+PKCUXaDbC7qtbW8gIkhL7aGCsOr/C56SJMy/BCZfxd1nWzAOxSDPgVsmerOBYfNqltV9/hWCqBywINIR+5dIg6JTJ72pcEpEjcYgXkE2YEFXV1JHnsKgbLWNlhScqb2UmyRkQyytRLtL+38TGxkxCflmO+5Z8CSSNY7GidjMIZ7Q4zMjA2n1nGrlTDkzwDCsw+wqFPGQA179cnfGWOWRVruj16z6XyvxvjJwbz0wQZ75XK5tKSb7FNyeIEs4TT4jk+S4dhPeAUC5y+bDYirYgM4GC7uEnztnZyaVWQ7B381AK4Qdrwt51ZqExKbQpTUNn+EjqoTwvqNj4kqx5QUCI0ThS/YkOxJCXmPUWZbhjpCg56i+2aB6CmK2JGhn57K5mj0MNdBXA4/WnwH6XoPWJzK5Nyu2zB3nAZp+S5hpQs+p1vN1/wsjk='
 
+# 外から来た文の、run への命令の目印を崩す（理由は label.sh の同じ 2 行）
+log_text() { LC_ALL=C sed -u -e 's/\r/ /g' -e ':again' -e 's/::/: :/g' -e 'tagain' -e 's/##\[/## [/g'; }
+with_safe_stderr() { { "$@" 2>&1 1>&3 | log_text >&2; } 3>&1; }
 die() { echo "NG: $*" >&2; exit 1; }
 usage() {
   echo "使い方: $0 tag build <番号> <commit>|tag v <番号> <commit> <official|beta>|place <番号> <commit> <置き場>|complete <番号> <commit>|prune|--self-test" >&2
@@ -353,7 +355,7 @@ EOF
 
   # 使い捨ての木。number.sh は自分の置き場の根の check-artifacts.sh を呼ぶので、偽の検査（.dirty の印を持つ置き場を落とす）を置く
   mkdir -p "$d/tools/release"
-  cp "$ROOT/tools/release/number.sh" "$ROOT/tools/release/log-text.sh" "$ROOT/tools/release/version.sh" "$ROOT/tools/release/changes.sh" "$d/tools/release/"
+  cp "$ROOT/tools/release/number.sh" "$ROOT/tools/release/version.sh" "$ROOT/tools/release/changes.sh" "$d/tools/release/"
   echo 0 >"$d/tools/release/MAJOR"
   cat >"$d/tools/release/check-artifacts.sh" <<'EOF'
 #!/usr/bin/env bash
