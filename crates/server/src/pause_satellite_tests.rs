@@ -390,7 +390,7 @@ async fn feelings_do_not_tell_when_a_paused_stay_began() {
                 .unwrap()
                 .iter()
                 .map(|r| {
-                    // 終わりの時刻も、止めた時間の中の物は渡さない
+                    // 滞在に書いた物は、終わりの時刻も渡さない
                     let at = t(r["event_time"].as_str().unwrap());
                     if at == t("2027-06-09T15:00:00Z") {
                         assert_eq!(r["end_time"], json!(null));

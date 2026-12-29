@@ -976,7 +976,7 @@ THE SYSTEM SHALL 衛星の資格情報でないリクエスト・資格情報の
 
 ### Requirement: 衛星に渡す記録は、版 1 の記録の形だけを持つ
 
-THE SYSTEM SHALL 記録を読むエンドポイントが返す記録 1 件を、次のフィールドだけを持つ JSON にする: `id`（記録の識別子）・`logical_source`（論理ソースの名前）・`kind`（論理ソースの今の種類の名前）・`event_time`（出来事の時刻）・`end_time`（終わりの時刻。記録が終わりの時刻の列に値を持たなければ `null`）・`tz_offset_min`（出来事の時刻の UTC からのずれ。分）・`tz_id`（タイムゾーンの識別子）・`origin`（`collected` / `authored` / `derived`）・`schema_version`（記録が書かれた時点の形の版）・`payload`（解析した値から、`data-sensitivity` の規則で欄を除いたもの）。
+THE SYSTEM SHALL 記録を読むエンドポイントが返す記録 1 件を、次のフィールドだけを持つ JSON にする: `id`（記録の識別子）・`logical_source`（論理ソースの名前）・`kind`（論理ソースの今の種類の名前）・`event_time`（出来事の時刻）・`end_time`（終わりの時刻。記録が終わりの時刻の列に値を持たないか、`data-sensitivity` の規則で除いたときは `null`）・`tz_offset_min`（出来事の時刻の UTC からのずれ。分）・`tz_id`（タイムゾーンの識別子）・`origin`（`collected` / `authored` / `derived`）・`schema_version`（記録が書かれた時点の形の版）・`payload`（解析した値から、`data-sensitivity` の規則で欄を除いたもの）。
 THE SYSTEM SHALL `event_time` と `end_time` を、UTC で、秒の小数を 6 桁ちょうど持ち `Z` で終わる RFC 3339 の文字列（例 `2026-11-10T00:00:00.000000Z`）にする。`end_time` は記録の終わりの時刻の列だけから作り、解析した値のキー（`duration_ms` など）からは作らない。
 THE SYSTEM SHALL 記録の原文・端末の識別子・取り込みの時刻・内容ハッシュ・外部サービスの識別子・感度・「出さない」の印・消した状態・送信契約の版・本体の中の番号を、記録に持たせない。
 THE SYSTEM SHALL 欄を除いたかどうか・除いた欄の名前を、記録にもレスポンスにも添えない。
