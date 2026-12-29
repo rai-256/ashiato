@@ -192,6 +192,38 @@ async fn hidden_records_leave_the_satellite() {
     assert_eq!(b.read().await.0, [sent[0].clone(), sent[2].clone()]);
 }
 
+/// 衛星に渡す滞在も、短く止めた時間をまたがない。
+#[tokio::test]
+async fn stays_given_to_the_satellite_never_span_a_pause() {
+    let b = Bench::new().await;
+    b.w.approve(&b.sat, "stay").await;
+    let at = |n: i64| stop().0 + Duration::minutes(n);
+    for n in 0..60 {
+        let payload = json!({"lat": 35.0, "lon": 139.0});
+        let item = json!({"id": Uuid::new_v4(), "user_id": Uuid::nil(), "logical_source": "c01-location", "external_id": null,
+                          "device_id": "phone-01", "origin": "collected", "event_time": at(n), "tz_offset_min": 540,
+                          "tz_id": "Asia/Tokyo", "schema_version": 1, "raw": payload.to_string(), "payload": payload});
+        b.post("/ingest", item).await;
+    }
+    let read = || async {
+        let path = uri("stay", "2027-01-01T00:00:00Z", "2028-01-01T00:00:00Z");
+        let (status, body) = b.w.get(Some(&b.sat.bearer), &path).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let rows = json_of(&body)["records"].as_array().unwrap().clone();
+        rows.iter()
+            .map(|r| {
+                (
+                    t(r["event_time"].as_str().unwrap()),
+                    t(r["payload"]["end"].as_str().unwrap()),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(read().await, [(at(0), at(59))]);
+    b.pause("location", (at(20), at(28))).await;
+    assert_eq!(read().await, [(at(0), at(19)), (at(28), at(59))]);
+}
+
 /// まだ終わっていない停止と、延ばした分も、重なれば渡さない。先の予定だけなら渡す。
 #[tokio::test]
 async fn open_and_extended_pauses_count_too() {

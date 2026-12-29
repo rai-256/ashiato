@@ -1081,28 +1081,73 @@ async fn a_late_pause_rebuilds_stays() {
 async fn a_late_pause_splits_a_stay_and_an_early_resume_joins_it() {
     let b = Bench::new().await;
     b.hour_at_one_place().await;
-    let stays = || async {
-        sqlx::query_as::<_, (DateTime<Utc>, DateTime<Utc>)>(
-            "SELECT event_time, (payload->>'end')::timestamptz FROM core.event_live
-              WHERE user_id = $1 AND logical_source = 's01-stay' ORDER BY event_time",
-        )
-        .bind(b.user)
-        .fetch_all(&b.app.pool)
-        .await
-        .unwrap()
-    };
     let at = |n: i64| noon() + Duration::minutes(n);
-    assert_eq!(stays().await, [(at(0), at(59))]);
+    assert_eq!(b.stays().await, [(at(0), at(59))]);
     let late = b.at(noon() + h(10));
     let pause = Uuid::new_v4();
     let mut start = late.phone_op(pause, "start", at(20));
     start["kinds"] = json!(["location"]);
     start["end_at"] = json!(at(40));
     assert_eq!(late.op(false, start).await["accepted"], true);
-    assert_eq!(stays().await, [(at(0), at(19)), (at(40), at(59))]);
+    assert_eq!(b.stays().await, [(at(0), at(19)), (at(40), at(59))]);
     let resume = late.phone_op(pause, "resume", at(20));
     assert_eq!(late.op(false, resume).await["accepted"], true);
-    assert_eq!(stays().await, [(at(0), at(59))]);
+    assert_eq!(b.stays().await, [(at(0), at(59))]);
+}
+
+/// 滞在は、止めた時間をまたいでつながらない。止めた時間が短くて、前後の位置の間隔が「記録が無い」とみなす幅に届かなくても、
+/// 隠れる位置が 1 件も無くても同じ。1 日の画面でも、止めた時間を挟む間は「記録なし」になる。
+// Scenario: 短く止めても、滞在は止めた時間をまたがない
+#[tokio::test]
+async fn stays_never_span_a_pause() {
+    let sec = |n: i64| noon() + Duration::seconds(n);
+    // (止め始め, 再開, 前の滞在の終わり, 後の滞在の始まり)
+    let cases = [
+        (sec(1200), sec(1200 + 480), sec(1140), sec(1680)), // 8 分。8 件隠れる
+        (sec(1210), sec(1240), sec(1200), sec(1260)), // 30 秒。位置と位置の間で、隠れる物が無い
+    ];
+    for (s, e, end, begin) in cases {
+        let b = Bench::new().await;
+        b.hour_at_one_place().await;
+        assert_eq!(b.stays().await, [(sec(0), sec(3540))]);
+        let late = b.at(noon() + h(10));
+        let pause = Uuid::new_v4();
+        let mut start = late.phone_op(pause, "start", s);
+        start["kinds"] = json!(["location"]);
+        start["end_at"] = json!(e);
+        assert_eq!(late.op(false, start).await["accepted"], true);
+        let split = [(sec(0), end), (begin, sec(3540))];
+        assert_eq!(b.stays().await, split);
+        assert_eq!(b.day_kinds(end, begin).await, ["no-record"]);
+        // 始まる前に取り消した事にする再開
+        let resume = late.phone_op(pause, "resume", s);
+        assert_eq!(late.op(false, resume).await["accepted"], true);
+        assert_eq!(b.stays().await, [(sec(0), sec(3540))]);
+
+        // 先に止めていて、その後に前後の位置が届く
+        let b = Bench::new().await;
+        b.stop(&["location"], Some(s), e).await;
+        for n in 0..60 {
+            let at = noon() + Duration::minutes(n);
+            assert_eq!(is_paused(&b.location(at).await), s <= at && at < e);
+        }
+        assert_eq!(b.stays().await, split);
+        assert_eq!(b.day_kinds(end, begin).await, ["no-record"]);
+    }
+}
+
+/// ほかの種類だけを止めた時は、滞在は分かれない。
+#[tokio::test]
+async fn pausing_other_kinds_does_not_split_stays() {
+    let b = Bench::new().await;
+    b.stop(
+        &["media", "app_usage", "pc_window", "pc_browser"],
+        Some(noon() + Duration::minutes(20)),
+        noon() + Duration::minutes(28),
+    )
+    .await;
+    b.hour_at_one_place().await;
+    assert_eq!(b.stays().await, [(noon(), noon() + Duration::minutes(59))]);
 }
 
 /// 滞在を作り直せなくても、停止は効く（作り直しの失敗で、止める操作を断らない）。止めた時間に重なる滞在は見えなくなり、
@@ -1423,6 +1468,31 @@ impl Bench {
             .unwrap()
     }
 
+    /// 見えている滞在の始まりと終わり。
+    async fn stays(&self) -> Vec<Interval> {
+        sqlx::query_as(
+            "SELECT event_time, (payload->>'end')::timestamptz FROM core.event_live
+              WHERE user_id = $1 AND logical_source = 's01-stay' ORDER BY event_time",
+        )
+        .bind(self.user)
+        .fetch_all(&self.app.pool)
+        .await
+        .unwrap()
+    }
+
+    /// 1 日の画面で、`from` から `to` にかかる行の種類。
+    async fn day_kinds(&self, from: DateTime<Utc>, to: DateTime<Utc>) -> Vec<String> {
+        let day = crate::stay_store::jst_date(from);
+        let view = crate::stay_store::day_view(&self.app.pool, self.user, day, from + h(48))
+            .await
+            .unwrap();
+        view.entries
+            .iter()
+            .filter(|x| x.start < to && x.end > from)
+            .map(|x| json!(x.kind).as_str().unwrap().to_owned())
+            .collect()
+    }
+
     /// 1 分ごとの位置を 60 件入れる（滞在が 1 つできる）。
     async fn hour_at_one_place(&self) {
         for n in 0..60 {
@@ -1518,40 +1588,46 @@ impl Bench {
     }
 }
 
-/// 滞在を本文ごと消すと、停止でも隠れていた位置の本文も消える（消す → 停止が届く → 戻す → もう一度消す の後でも）。
+/// 滞在を本文ごと消すと、停止でも隠れていた位置の本文も消える。停止で分かれた滞在を戻して消し直した時は、
+/// 止めた時間はどの滞在の中でもないので、その分だけは停止で隠れたまま残る。
 #[tokio::test]
 async fn purging_a_stay_reaches_locations_hidden_by_a_pause() {
-    let b = Bench::new().await;
-    b.hour_at_one_place().await;
-    b.erase_all().await;
-    // 5 分の停止（滞在は 1 つのままで、止めた時間が滞在の中に入る）
-    let pause = Uuid::new_v4();
-    b.late(pause, "start").await;
-    b.late(pause, "resume").await;
-    b.restore_all().await;
-    b.erase_all().await;
-    let stays: Vec<Uuid> = sqlx::query_scalar(
+    for (again, left) in [(false, 0), (true, 5)] {
+        let b = Bench::new().await;
+        b.hour_at_one_place().await;
+        b.erase_all().await;
+        // 5 分の停止
+        let pause = Uuid::new_v4();
+        b.late(pause, "start").await;
+        b.late(pause, "resume").await;
+        if again {
+            b.restore_all().await;
+            b.erase_all().await;
+        }
+        let stays: Vec<Uuid> = sqlx::query_scalar(
         "SELECT id FROM core.event WHERE user_id = $1 AND logical_source = 's01-stay' AND deleted_by = 'user'",
     )
     .bind(b.user)
     .fetch_all(&b.app.pool)
     .await
     .unwrap();
-    for stay in stays {
-        let uri = format!("/stays/purge/preview?stay_id={stay}&user_id={}", b.user);
-        let (_, preview) = b.send(true, Method::GET, &uri, Value::Null).await;
-        let body = json!({"stay_id": stay, "user_id": b.user, "expected": preview["counts"]});
-        let (code, got) = b.send(true, Method::POST, "/stays/purge", body).await;
-        assert_eq!(code, StatusCode::OK, "{got}");
-    }
-    let bodies: i64 = sqlx::query_scalar(
+        for stay in stays {
+            let uri = format!("/stays/purge/preview?stay_id={stay}&user_id={}", b.user);
+            let (_, preview) = b.send(true, Method::GET, &uri, Value::Null).await;
+            let body = json!({"stay_id": stay, "user_id": b.user, "expected": preview["counts"]});
+            let (code, got) = b.send(true, Method::POST, "/stays/purge", body).await;
+            assert_eq!(code, StatusCode::OK, "{got}");
+        }
+        let bodies: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM core.event WHERE user_id = $1 AND logical_source = 'c01-location' AND raw <> ''",
     )
     .bind(b.user)
     .fetch_one(&b.app.pool)
     .await
     .unwrap();
-    assert_eq!(bodies, 0);
+        assert_eq!(bodies, left);
+        assert_eq!(b.live("c01-location").await.len(), 0);
+    }
 }
 
 /// 多くの記録を隠す・戻すのも、過ぎた停止が多い時の取り込みも、数に比例を超えて遅くならない。

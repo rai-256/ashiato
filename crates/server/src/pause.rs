@@ -56,6 +56,8 @@ fn feature_since() -> DateTime<Utc> {
 type Failed = (StatusCode, String);
 /// `[始まり, 終わり)`。
 pub type Interval = (DateTime<Utc>, DateTime<Utc>);
+/// 論理ソースと、止めた時間 `[始まり, 終わり)`。
+type SourceSpan = (String, DateTime<Utc>, DateTime<Utc>);
 
 // ------------------------------------------------------------------ 種類
 
@@ -432,12 +434,12 @@ fn by_kind(pauses: &BTreeMap<Uuid, Pause>) -> BTreeMap<PauseKind, Vec<Interval>>
         .collect()
 }
 
-/// 台帳から出した時間を `core.coverage_span` へ写す（違う行だけを足し引きする）。足した行を返す。
+/// 台帳から出した時間を `core.coverage_span` へ写す（違う行だけを足し引きする）。足した行と消した行を返す。
 /// **排他の錠を持って呼ぶ。**
 async fn sync_spans(
     conn: &mut PgConnection,
     user: Uuid,
-) -> sqlx::Result<Vec<(String, DateTime<Utc>, DateTime<Utc>)>> {
+) -> sqlx::Result<(Vec<SourceSpan>, Vec<SourceSpan>)> {
     let kinds = by_kind(&load(&mut *conn, user).await?);
     let sources: Vec<(String, String)> = sqlx::query_as(
         "SELECT s.logical_source, k.name FROM core.source s JOIN core.data_kind k ON k.id = s.kind_id",
@@ -460,9 +462,12 @@ async fn sync_spans(
     .fetch_all(&mut *conn)
     .await?;
     let mut stale = Vec::new();
+    let mut gone = Vec::new();
     for (id, source, s, e) in have {
-        if !wanted.remove(&(source, s, e)) {
+        let span = (source, s, e);
+        if !wanted.remove(&span) {
             stale.push(id);
+            gone.push(span);
         }
     }
     sqlx::query("DELETE FROM core.coverage_span WHERE id = ANY($1)")
@@ -483,7 +488,7 @@ async fn sync_spans(
         .execute(&mut *conn)
         .await?;
     }
-    Ok(wanted.into_iter().collect())
+    Ok((wanted.into_iter().collect(), gone))
 }
 
 /// 論理ソースが増えた・種類が選び直された後に、止めている時間の写しを合わせる。
@@ -999,10 +1004,23 @@ async fn op_one(
     .execute(&mut *tx)
     .await
     .map_err(db)?;
-    let added = sync_spans(&mut tx, req.user_id).await.map_err(db)?;
-    let (hidden, restored, days) = reconcile(&mut tx, req.user_id, req.pause_id, &added)
+    let (added, gone) = sync_spans(&mut tx, req.user_id).await.map_err(db)?;
+    let (hidden, restored, mut days) = reconcile(&mut tx, req.user_id, req.pause_id, &added)
         .await
         .map_err(db)?;
+    // 滞在は止めた時間の所で分かれるので、位置の記録が 1 件も動かなくても、止めた時間の端が変わった日は作り直す
+    let places = stay_store::location_sources(&mut tx, req.user_id)
+        .await
+        .map_err(db)?;
+    days.extend(
+        added
+            .iter()
+            .chain(&gone)
+            .filter(|(source, _, _)| places.contains(source))
+            .flat_map(|(_, s, e)| [*s, *e])
+            .filter(|edge| *edge <= now)
+            .map(stay_store::jst_date),
+    );
     // 隠した・戻した位置の日の滞在も、**同じまとまりの中で**作り直す。確定の後に回すと、直後に止まった時に、記録と滞在が
     // 食い違ったまま、送り直しは「もう受けた」になって直らない
     let started = std::time::Instant::now();
