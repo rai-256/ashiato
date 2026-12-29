@@ -194,6 +194,23 @@ test("応答だけが失われても、止まった事を一覧から伝える",
   await expect(panel(page).getByTestId("pause-open").getByRole("listitem")).toHaveCount(1);
 });
 
+test("サーバが操作を受けられなければ、止まったとは出さず、失敗したと言う", async ({ page }) => {
+  await page.route("**/api/pauses", (route) =>
+    route.request().method() === "POST" ? route.fulfill({ status: 500, body: "internal error" }) : route.continue());
+  await page.goto("/#/settings");
+  await expect(panel(page).getByTestId("pause-none")).toBeVisible();
+  await panel(page).getByRole("checkbox", { name: "位置", exact: true }).check();
+  await panel(page).getByRole("button", { name: "止める", exact: true }).click();
+  await expect(panel(page).getByRole("status")).toContainText("操作に失敗しました");
+  await expect(panel(page).getByTestId("pause-none")).toBeVisible();
+  await expect(panel(page).getByTestId("pause-open")).toHaveCount(0);
+  // 選んだ物は残り、そのまま押し直せる
+  await page.unroute("**/api/pauses");
+  await expect(panel(page).getByRole("checkbox", { name: "位置", exact: true })).toBeChecked();
+  await panel(page).getByRole("button", { name: "止める", exact: true }).click();
+  await expect(panel(page).getByRole("status")).toContainText("まで止めました");
+});
+
 test("幅 360 px でも横にあふれず、操作する所の大きさが足りる", async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 740 });
   await stopNow(page, ["位置", "写真・動画・スクリーンショット", "PC のブラウザ履歴"], "8 時間");

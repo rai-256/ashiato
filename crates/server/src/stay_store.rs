@@ -444,7 +444,8 @@ async fn settle_range(
         }
         let look = (nhi - nlo).max(Duration::days(1));
         let points = load_points(&mut **tx, user, &c.sources, nlo - look, nhi + look).await?;
-        for k in stay::clusters(&points, c.radius_m, c.gap_minutes) {
+        let stops = load_stops(&mut **tx, user, &c.sources, nlo - look, nhi + look).await?;
+        for k in stay::clusters(&points, c.radius_m, c.gap_minutes, &stops) {
             if k.start < nlo && k.end >= nlo {
                 nlo = k.start;
             }
@@ -728,7 +729,8 @@ pub(crate) async fn rebuild_day_in(
     let (lo, hi) = settle_range(tx, user, &c, bounds).await?;
 
     let points = load_points(&mut **tx, user, &c.sources, lo, hi).await?;
-    let fresh = stay::detect(&points, &c);
+    let stops = load_stops(&mut **tx, user, &c.sources, lo, hi).await?;
+    let fresh = stay::detect(&points, &c, &stops);
     let existing = load_existing(tx, user, lo, hi).await?;
     let erased: Vec<_> = existing
         .iter()
@@ -859,6 +861,123 @@ pub(crate) fn with_archive_sources(base: &[String]) -> Vec<String> {
         }
     }
     all
+}
+
+/// `[from, to)` にかかる、`sources` の収集を本人が止めた時間。
+async fn load_stops<'e, E>(
+    ex: E,
+    user: uuid::Uuid,
+    sources: &[String],
+    from: DateTime<Utc>,
+    to: DateTime<Utc>,
+) -> sqlx::Result<Vec<stay::Stop>>
+where
+    E: sqlx::PgExecutor<'e>,
+{
+    sqlx::query_as(
+        "SELECT DISTINCT started_at, ended_at FROM core.coverage_span
+          WHERE user_id = $1 AND kind = 'stopped' AND note = $2 AND logical_source = ANY($3)
+            AND started_at < $5 AND ended_at > $4",
+    )
+    .bind(user)
+    .bind(crate::pause::SPAN_NOTE)
+    .bind(sources)
+    .bind(from)
+    .bind(to)
+    .fetch_all(ex)
+    .await
+}
+
+/// 渡した滞在（利用者・始まり・終わり）のどれかが、位置を止めた時間にかかるか。
+pub(crate) async fn over_stops(
+    conn: &mut sqlx::PgConnection,
+    users: &[uuid::Uuid],
+    starts: &[DateTime<Utc>],
+    ends: &[DateTime<Utc>],
+) -> sqlx::Result<bool> {
+    for ((user, start), end) in users.iter().zip(starts).zip(ends) {
+        let sources = location_sources(&mut *conn, *user).await?;
+        let until = *end + Duration::microseconds(1);
+        if !load_stops(&mut *conn, *user, &sources, *start, until)
+            .await?
+            .is_empty()
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// 滞在の元になる位置の論理ソースと、書庫の位置の論理ソース。
+pub(crate) async fn location_sources(
+    conn: &mut sqlx::PgConnection,
+    user: uuid::Uuid,
+) -> sqlx::Result<Vec<String>> {
+    // 前の基準で作った滞在も残りうるので、基準の全部の版のソースを数える
+    let mut base: Vec<String> = sqlx::query_scalar(
+        "SELECT DISTINCT unnest(sources) FROM core.stay_criteria WHERE user_id = $1",
+    )
+    .bind(user)
+    .fetch_all(&mut *conn)
+    .await?;
+    base.extend(Criteria::default_values().sources);
+    Ok(with_archive_sources(&base))
+}
+
+/// その日の作り直し（`rebuild_day_in`）が読む・印を付ける論理ソース。ほかのソースが変わっても、滞在は変わらない。
+pub(crate) async fn rebuild_sources(
+    conn: &mut sqlx::PgConnection,
+    user: uuid::Uuid,
+) -> sqlx::Result<Vec<String>> {
+    let mut sources = location_sources(&mut *conn, user).await?;
+    sources.extend(item_sources(conn).await?);
+    Ok(sources)
+}
+
+/// 停止の操作で滞在が変わりうる日を、**操作と同じまとまりの中で**作り直す。作り直せたら真。
+///
+/// 作り直せなくても操作は止めない（止める方を優先する）。その日の滞在のうち、位置を止めた時間に重なる物を、吸収と同じ印で隠す
+/// （行も番号も残るので、次にその日を作り直せた時に、同じ番号で戻る）。`Err` は DB の失敗で、操作ごと巻き戻る。
+pub(crate) async fn rebuild_paused_day(
+    tx: &mut Transaction<'_, Postgres>,
+    user: uuid::Uuid,
+    day: NaiveDate,
+) -> anyhow::Result<bool> {
+    let mut attempt = sqlx::Connection::begin(&mut **tx).await?;
+    match rebuild_day_in(&mut attempt, user, day).await {
+        Ok(_) => {
+            attempt.commit().await?;
+            return Ok(true);
+        }
+        Err(e) => {
+            attempt.rollback().await?;
+            tracing::error!(
+                kind = "stay.rebuild",
+                op = "pause",
+                %day,
+                failure = %failure_kind(&e),
+                "停止の操作で滞在を作り直せず、止めた時間に重なる滞在を隠した（その日の位置が次に届くか、手の作り直しで戻る）"
+            );
+        }
+    }
+    let c = ensure_criteria(tx, user).await?;
+    let (from, to) = day_bounds(day);
+    let paused: Vec<(DateTime<Utc>, DateTime<Utc>)> = sqlx::query_as(
+        "SELECT started_at, ended_at FROM core.coverage_span
+          WHERE user_id = $1 AND kind = 'stopped' AND note = $2 AND logical_source = ANY($3)",
+    )
+    .bind(user)
+    .bind(crate::pause::SPAN_NOTE)
+    .bind(location_sources(tx, user).await?)
+    .fetch_all(&mut **tx)
+    .await?;
+    for e in load_existing(tx, user, from, to).await? {
+        let hit = paused.iter().any(|(s, u)| e.start < *u && e.end >= *s);
+        if e.mark == Mark::Live && hit {
+            absorb(tx, user, &e, None, c.id).await?;
+        }
+    }
+    Ok(false)
 }
 
 /// 「本人が消した滞在」の SQL 条件（`alias` は `core.stay_erased` の別名、`prefix` は作り直しの印の接頭辞を束ねる `$n` の番号）。
@@ -1591,7 +1710,7 @@ pub enum EntryKind {
     Stay,
     /// 滞在と滞在の間（位置の記録はある）
     Move,
-    /// 位置の記録が無い時間（隣り合う記録の間隔が「記録が無い」とみなす間隔以上）
+    /// 位置の記録が無い時間（隣り合う記録の間隔が「記録が無い」とみなす間隔以上か、間に位置を止めた時間がある）
     NoRecord,
     /// 本人が消した滞在を含む時間
     Erased,
@@ -1727,7 +1846,7 @@ pub struct DayView {
 /// その日（`Asia/Tokyo`）の滞在・移動・記録なし・消した区間を並べる（design D7 / D8 / R23）。`now` は差し替えられる。
 ///
 /// - 滞在: その日と時間が重なる、読み出しに出ている `origin='derived'` の `s01-stay`
-/// - 記録なし: 緯度経度を持つ位置の記録（精度を問わない）の間隔が `gap_minutes` 以上の区間。
+/// - 記録なし: 緯度経度を持つ位置の記録（精度を問わない）の間隔が `gap_minutes` 以上か、位置を止めた時間を挟む区間。
 ///   **前後の日の記録も含めて測る**（日の頭と尻を、隣の日から続く記録で記録なしにしない）。
 ///   今日は、最後の位置から `now` までが `gap_minutes` 以上ならそこまでを記録なしにし、`now` より後は並べない
 /// - 消した: 本人が消した滞在と、その時間帯で隠れた滞在の重なる・隣り合う区間をつないだもの
@@ -2066,6 +2185,8 @@ pub async fn day_view(
         .filter(|p| p.lat.is_some() && p.lon.is_some())
         .map(|p| p.at)
         .collect();
+    // 位置を止めた時間を挟む間隔は、短くても記録なしにする（移動とも滞在とも言わない）
+    let stops = load_stops(pool, user, &c.sources, d0 - gap, d1 + gap).await?;
     let today = now < d1;
     let tail = if today { now } else { d1 + gap };
     let mut edges = Vec::with_capacity(observed.len() + 2);
@@ -2080,7 +2201,7 @@ pub async fn day_view(
         let (a, b) = (w[0], w[1]);
         for (s, e) in subtract_spans(a, b, &hidden)
             .into_iter()
-            .filter(|(s, e)| *e - *s >= gap)
+            .filter(|(s, e)| *e - *s >= gap || stay::stopped_between(&stops, *s, *e))
         {
             let (s, e) = (s.max(d0), e.min(upper));
             if s >= e {

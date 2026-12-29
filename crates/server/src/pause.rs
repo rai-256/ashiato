@@ -23,7 +23,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-use crate::coverage::DAY_TZ;
+use crate::coverage::{DAY_TZ, ROLLUP_SOURCE};
 use crate::ingest::IngestRequest;
 use crate::web_session::Caller;
 use crate::{authorize, internal_at, stay_store, App, Writer};
@@ -34,6 +34,8 @@ pub const HIDDEN_BY: &str = "user:pause";
 pub const SPAN_NOTE: &str = "pause";
 /// 錠の鍵（`pg_advisory_xact_lock(鍵, 利用者)`）。
 const LOCK_KEY: i32 = 0x5061_7573;
+/// 停止の操作が、先に走っている操作・取り込みを待つ長さ。超えたら 503 を返し、送り直させる（携帯の 1 回の待ちの 15 秒より短く）。
+const LOCK_WAIT: &str = "5s";
 /// 選んだ始まりが、押すまでの間に過ぎていても「今から」とみなす幅（始まりの入力は、画面も携帯も分の刻み）。
 const START_GRACE: Duration = Duration::minutes(1);
 
@@ -54,6 +56,8 @@ fn feature_since() -> DateTime<Utc> {
 type Failed = (StatusCode, String);
 /// `[始まり, 終わり)`。
 pub type Interval = (DateTime<Utc>, DateTime<Utc>);
+/// 論理ソースと、止めた時間 `[始まり, 終わり)`。
+type SourceSpan = (String, DateTime<Utc>, DateTime<Utc>);
 
 // ------------------------------------------------------------------ 種類
 
@@ -274,7 +278,7 @@ pub(crate) async fn lock_all(conn: &mut PgConnection) -> sqlx::Result<()> {
     Ok(())
 }
 
-async fn lock_exclusive(conn: &mut PgConnection, user: Uuid) -> sqlx::Result<()> {
+pub(crate) async fn lock_exclusive(conn: &mut PgConnection, user: Uuid) -> sqlx::Result<()> {
     sqlx::query("SELECT pg_advisory_xact_lock($1, hashtext($2::text))")
         .bind(LOCK_KEY)
         .bind(user)
@@ -430,12 +434,12 @@ fn by_kind(pauses: &BTreeMap<Uuid, Pause>) -> BTreeMap<PauseKind, Vec<Interval>>
         .collect()
 }
 
-/// 台帳から出した時間を `core.coverage_span` へ写す（違う行だけを足し引きする）。足した行を返す。
+/// 台帳から出した時間を `core.coverage_span` へ写す（違う行だけを足し引きする）。足した行と消した行を返す。
 /// **排他の錠を持って呼ぶ。**
 async fn sync_spans(
     conn: &mut PgConnection,
     user: Uuid,
-) -> sqlx::Result<Vec<(String, DateTime<Utc>, DateTime<Utc>)>> {
+) -> sqlx::Result<(Vec<SourceSpan>, Vec<SourceSpan>)> {
     let kinds = by_kind(&load(&mut *conn, user).await?);
     let sources: Vec<(String, String)> = sqlx::query_as(
         "SELECT s.logical_source, k.name FROM core.source s JOIN core.data_kind k ON k.id = s.kind_id",
@@ -458,9 +462,12 @@ async fn sync_spans(
     .fetch_all(&mut *conn)
     .await?;
     let mut stale = Vec::new();
+    let mut gone = Vec::new();
     for (id, source, s, e) in have {
-        if !wanted.remove(&(source, s, e)) {
+        let span = (source, s, e);
+        if !wanted.remove(&span) {
             stale.push(id);
+            gone.push(span);
         }
     }
     sqlx::query("DELETE FROM core.coverage_span WHERE id = ANY($1)")
@@ -481,7 +488,7 @@ async fn sync_spans(
         .execute(&mut *conn)
         .await?;
     }
-    Ok(wanted.into_iter().collect())
+    Ok((wanted.into_iter().collect(), gone))
 }
 
 /// 論理ソースが増えた・種類が選び直された後に、止めている時間の写しを合わせる。
@@ -519,7 +526,7 @@ const BY_PAUSE: &str =
     "d.cause_event_id IN (SELECT pause_id FROM core.pause_op WHERE user_id = $1 AND action = 'start')";
 
 /// 停止の指定が後から届いた分: もう入っていた記録を隠し、止めないことになった記録を戻す。
-/// **本文は消さない**（戻せる側に倒す）。滞在を作り直す日を返す。
+/// **本文は消さない**（戻せる側に倒す）。滞在を作り直す日（滞在に関わるソースが変わった日だけ）を返す。
 ///
 /// 1 件が消えているかは、滞在を消す操作と同じく**原因ごとの台帳**で決める。先に滞在の方で消えていた記録にも停止を原因とする行を足し、
 /// 停止の側を外しても別の原因が残っていれば消えたままにする（どちらの順に戻しても、片方だけで見えるようにはならない）。
@@ -537,6 +544,7 @@ async fn reconcile(
         .await?;
     crate::withhold::lock_user(tx, user).await?;
 
+    let located = stay_store::rebuild_sources(tx, user).await?;
     let untouched = no_open_cause("e.id", &format!("AND {BY_PAUSE}"));
     let free = no_open_cause("x.id", "");
     let mut days = BTreeSet::new();
@@ -584,7 +592,9 @@ async fn reconcile(
         .fetch_all(&mut **tx)
         .await?;
         for (day, was_visible, n) in rows {
-            days.insert(day);
+            if located.contains(source) {
+                days.insert(day);
+            }
             hidden += if was_visible { n } else { 0 };
         }
     }
@@ -599,10 +609,11 @@ async fn reconcile(
            (event_id, user_id, logical_source, action, cause_event_id, mark, server_version)
          SELECT e.id, $1, e.logical_source, 'restore', l.cause_event_id, l.mark, $3
            FROM latest l
-          -- OFFSET 0: 結合に組み替えさせず、1 件ごとに主キーで引く（上の `no_open_cause` と同じ理由）
-          CROSS JOIN LATERAL (SELECT id, logical_source, event_time, end_time, payload, raw FROM core.event
-                               WHERE id = l.event_id AND user_id = $1 OFFSET 0) e
-          WHERE l.action = 'erase' AND e.raw <> ''
+          -- OFFSET 0: 結合に組み替えさせず、1 件ごとに主キーで引く（上の `no_open_cause` と同じ理由）。
+          -- 利用者は外で見る。中に書くと、統計が古い時に利用者の索引が選ばれ、1 件ごとに全部の記録を読む（13 万件で 5 分を超えた）
+          CROSS JOIN LATERAL (SELECT id, user_id, logical_source, event_time, end_time, payload, raw FROM core.event
+                               WHERE id = l.event_id OFFSET 0) e
+          WHERE l.action = 'erase' AND e.user_id = $1 AND e.raw <> ''
             AND NOT EXISTS (SELECT 1 FROM core.coverage_span s
                              WHERE s.user_id = $1 AND s.logical_source = e.logical_source
                                AND s.kind = 'stopped' AND s.note = $2
@@ -615,19 +626,24 @@ async fn reconcile(
     .bind(crate::BUILD_STAMP)
     .fetch_all(&mut **tx)
     .await?;
-    let back: Vec<(NaiveDate, i64)> = sqlx::query_as(&format!(
+    let back: Vec<(NaiveDate, bool, i64)> = sqlx::query_as(&format!(
         "WITH upd AS (
              UPDATE core.event x SET deleted_at = NULL, deleted_by = NULL
               WHERE x.id = ANY($1) AND x.deleted_at IS NOT NULL
                 AND {free}
-             RETURNING x.event_time)
-         SELECT (event_time AT TIME ZONE '{DAY_TZ}')::date, count(*) FROM upd GROUP BY 1"
+             RETURNING x.event_time, x.logical_source)
+         SELECT (event_time AT TIME ZONE '{DAY_TZ}')::date, logical_source = ANY($2), count(*)
+           FROM upd GROUP BY 1, 2"
     ))
     .bind(&closed)
+    .bind(&located)
     .fetch_all(&mut **tx)
     .await?;
-    let restored = back.iter().map(|(_, n)| n).sum();
-    days.extend(back.into_iter().map(|(day, _)| day));
+    let restored = back.iter().map(|(_, _, n)| n).sum();
+    days.extend(
+        back.into_iter()
+            .filter_map(|(day, located, _)| located.then_some(day)),
+    );
     Ok((hidden, restored, days))
 }
 
@@ -661,6 +677,23 @@ pub(crate) async fn release_moved(
 }
 
 // ------------------------------------------------------------------ 口
+
+/// 週・月・年のアプリ利用の合計 `{e}`（`core.event` の別名）が、止めた時間と重なるか。衛星の読み出しが使う。
+///
+/// 合計は `[begin, event_time)` で見る（携帯は `event_time` に箱の終わりを書く）。止めた時間も終わりを含まないので、端で触れるだけなら重ならない。
+/// 始まりを読めない（終わりより後の値を含む）合計は、どこまで重なるか分からないので、終わりより前に止めた時間があれば重なるとみなす。粒度を読めない物も合計とみなす。
+pub(crate) fn total_over_pause_sql(e: &str) -> String {
+    format!(
+        "({e}.logical_source = '{ROLLUP_SOURCE}'
+          AND {e}.payload->>'granularity' IS DISTINCT FROM 'daily'
+          AND EXISTS (SELECT 1 FROM core.coverage_span ps
+                       WHERE ps.user_id = {e}.user_id AND ps.logical_source = {e}.logical_source
+                         AND ps.kind = 'stopped' AND ps.note = '{SPAN_NOTE}'
+                         AND ps.started_at < {e}.event_time
+                         AND ps.ended_at > CASE WHEN core.try_timestamptz({e}.payload->>'begin') <= {e}.event_time
+                                                THEN core.try_timestamptz({e}.payload->>'begin') ELSE '-infinity' END))"
+    )
+}
 
 /// 止める・延ばす・再開する操作 1 回。形と使い方は `docs/collector-contract.md` の「止める時間」。
 #[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
@@ -854,7 +887,24 @@ async fn op_one(
     let now = micros(app.now());
     let db = |e| internal_at("pause.op", e);
     let mut tx = app.pool.begin().await.map_err(db)?;
-    lock_exclusive(&mut tx, req.user_id).await.map_err(db)?;
+    // 長い操作が走っている間の送り直しは、接続を握って待ち続けずに諦める（待ちが重なると、画面の読み出しまで接続が取れない）
+    sqlx::query("SELECT set_config('lock_timeout', $1, true)")
+        .bind(LOCK_WAIT)
+        .execute(&mut *tx)
+        .await
+        .map_err(db)?;
+    lock_exclusive(&mut tx, req.user_id).await.map_err(|e| {
+        match e.as_database_error().and_then(|d| d.code()) {
+            Some(code) if code == "55P03" => {
+                (StatusCode::SERVICE_UNAVAILABLE, "pause_busy".to_owned())
+            }
+            _ => db(e),
+        }
+    })?;
+    sqlx::query("SELECT set_config('lock_timeout', '0', true)")
+        .execute(&mut *tx)
+        .await
+        .map_err(db)?;
 
     // **送り直しは、時計と今の状態を見る前に答える**（終わった後に届いた再送を断らない）
     let stored: Option<StoredOp> = sqlx::query_as(
@@ -954,11 +1004,46 @@ async fn op_one(
     .execute(&mut *tx)
     .await
     .map_err(db)?;
-    let added = sync_spans(&mut tx, req.user_id).await.map_err(db)?;
-    let (hidden, restored, days) = reconcile(&mut tx, req.user_id, req.pause_id, &added)
+    let (added, gone) = sync_spans(&mut tx, req.user_id).await.map_err(db)?;
+    let (hidden, restored, mut days) = reconcile(&mut tx, req.user_id, req.pause_id, &added)
         .await
         .map_err(db)?;
+    // 滞在は止めた時間の所で分かれるので、位置の記録が 1 件も動かなくても、止めた時間の端が変わった日は作り直す
+    let places = stay_store::location_sources(&mut tx, req.user_id)
+        .await
+        .map_err(db)?;
+    days.extend(
+        added
+            .iter()
+            .chain(&gone)
+            .filter(|(source, _, _)| places.contains(source))
+            .flat_map(|(_, s, e)| [*s, *e])
+            // 端末の時計が進んでいる分までは、先の時刻も見る（ずれの分だけ先の位置が、もう届いている）
+            .filter(|edge| *edge <= now + DEVICE_CLOCK_TOLERANCE)
+            .map(stay_store::jst_date),
+    );
+    // 隠した・戻した位置の日の滞在も、**同じまとまりの中で**作り直す。確定の後に回すと、直後に止まった時に、記録と滞在が
+    // 食い違ったまま、送り直しは「もう受けた」になって直らない
+    let started = std::time::Instant::now();
+    let rebuilt = days.len();
+    for day in days {
+        stay_store::rebuild_paused_day(&mut tx, req.user_id, day)
+            .await
+            .map_err(|e| match e.downcast::<sqlx::Error>() {
+                Ok(e) => db(e),
+                Err(_) => (StatusCode::INTERNAL_SERVER_ERROR, "internal error".into()),
+            })?;
+    }
     tx.commit().await.map_err(db)?;
+    if rebuilt > 0 {
+        tracing::info!(
+            kind = "stay.rebuild",
+            op = "pause",
+            days = rebuilt,
+            took_ms = started.elapsed().as_millis() as u64,
+            "停止の操作で滞在を作り直した"
+        );
+    }
     // 件数だけを出す（時刻も止めた種類も出さない）
     tracing::info!(
         kind = "pause_op",
@@ -971,18 +1056,6 @@ async fn op_one(
             count = restored,
             "隠した記録を戻した"
         );
-    }
-
-    // 隠した・戻した位置の日の滞在を作り直す。失敗しても操作は確定している（位置が次に届いた日に作り直る）
-    for day in days {
-        if let Err(e) = (app.stays.0)(app.pool.clone(), req.user_id, day).await {
-            tracing::error!(
-                kind = "stay.rebuild",
-                op = "pause",
-                failure = %stay_store::failure_kind(&e),
-                "停止の操作の後の滞在の作り直しに失敗"
-            );
-        }
     }
     Ok(PauseOpResult {
         id: Some(req.id),
@@ -999,7 +1072,7 @@ pub(crate) static PAUSE_FIELDS: crate::contract_version::KnownFields =
 /// 止める・延ばす・再開する。配列でも 1 件でも受け、1 件ごとの結果を返す。400 は「1 件も受け付けなかった」。
 #[utoipa::path(post, path = "/pauses", request_body = Vec<PauseOpRequest>,
     responses((status = 200, body = Vec<PauseOpResult>), (status = 400, body = Vec<PauseOpResult>),
-              (status = 401), (status = 426)))]
+              (status = 401), (status = 426), (status = 503)))]
 pub async fn pauses_post(
     State(app): State<App>,
     headers: HeaderMap,

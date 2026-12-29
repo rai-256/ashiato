@@ -18,6 +18,7 @@ use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
 use crate::export;
+use crate::pause;
 use crate::stay_store::{self, LocationScope};
 use crate::withhold;
 use strip::{Candidate, FieldRow, StripInput};
@@ -560,7 +561,7 @@ pub struct GatheredSet {
     pub has_next: bool,
 }
 
-/// 承認・印・消した記録・消した滞在の時間・欄の除去を当てた後の記録を、`event_time, id` の順に集める。
+/// 承認・印・消した記録・消した滞在の時間・止めた時間と重なる合計・欄の除去を当てた後の記録を、`event_time, id` の順に集める。
 /// 衛星に記録とその導いた結果の材料を渡す経路はここだけ（D3（仮））。台帳は書かない（呼び出し側が役割を決めて書く）。
 /// `limit` があれば 1 件多く取って `has_next` を決め、`limit` 件に切る。
 pub async fn gather(
@@ -587,6 +588,7 @@ pub async fn gather(
                      AND {item_located} AND {in_withheld})
             AND NOT EXISTS (SELECT 1 FROM core.stay_erased s
                              WHERE s.user_id = e.user_id AND {erased} AND {within})
+            AND NOT {over_pause}
             AND ($2::timestamptz IS NULL OR e.event_time >= $2)
             AND ($3::timestamptz IS NULL OR e.event_time < $3)
             AND ($4::timestamptz IS NULL OR (e.event_time, e.id) > ($4::timestamptz, $5::uuid))
@@ -601,6 +603,7 @@ pub async fn gather(
         in_withheld = withhold::in_withheld_time_sql("e", true),
         erased = stay_store::user_erased_stay_sql("s", 9),
         within = LocationScope::within_sql("e", "$7", "$8", "s.start_at", "s.end_at"),
+        over_pause = pause::total_over_pause_sql("e"),
     ))
     .bind(reader.kind_id)
     .bind(span.from)

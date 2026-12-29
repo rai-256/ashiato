@@ -852,6 +852,205 @@ async fn a_late_phone_pause_hides_what_already_arrived() {
     assert_eq!(open.iter().filter(|a| *a == "restore").count(), 2);
 }
 
+/// 書庫の記録（訪問・位置・Chrome の履歴）と 1 日の集計も、後から届いた停止で隠れ、早い再開で戻る。
+/// 稼働状況の日は、隠れた分だけでできていれば「記録あり」と言わない。
+#[tokio::test]
+async fn a_late_pause_hides_archive_records_and_daily_totals() {
+    let b = Bench::new().await;
+    sqlx::query("UPDATE core.source SET collection_started_on = least(collection_started_on, '2026-01-01') WHERE logical_source = 'c01-location'")
+        .execute(&b.app.pool)
+        .await
+        .unwrap();
+    let old = t("1970-01-01T00:00:00Z");
+    let at = |n: i64| noon() + h(n);
+    // 早い側は 1 時、遅い側は 4 時。0 時から 6 時まで止め、後で「3 時に再開していた」と届く
+    for n in [1, 4] {
+        let visit = json!({"end_time": at(n + 1).to_rfc3339()});
+        b.archive("c03-timeline-visit", at(n), visit).await;
+        b.archive(
+            "c03-legacy-location",
+            at(n),
+            json!({"lat": 35.0, "lon": 139.0}),
+        )
+        .await;
+        b.archive("c03-chrome-history", at(n), json!({"url": n.to_string()}))
+            .await;
+        let daily = json!({"granularity": "daily", "package": "x", "begin": at(n - 1), "end": at(n),
+                           "last_used": old, "last_visible": old, "last_foreground_service_used": old});
+        assert!(is_stored(
+            &b.ingest(b.record("c01-app-usage-rollup", at(n), daily))
+                .await
+        ));
+        assert!(is_stored(&b.location(at(n)).await));
+    }
+    let sources = [
+        "c03-timeline-visit",
+        "c03-legacy-location",
+        "c03-chrome-history",
+        "c01-app-usage-rollup",
+        "c01-location",
+    ];
+    let late = b.at(noon() + h(24));
+    let pause = Uuid::new_v4();
+    let mut start = late.phone_op(pause, "start", noon());
+    start["kinds"] = json!(["location", "pc_browser", "app_usage"]);
+    start["end_at"] = json!(at(6));
+    let resume = late.phone_op(pause, "resume", at(3));
+    for (op, want, recorded) in [
+        (None, vec![at(1), at(4)], true),
+        (Some(start), vec![], false),
+        (Some(resume), vec![at(4)], true),
+    ] {
+        if let Some(op) = op {
+            assert_eq!(late.op(false, op).await["accepted"], true);
+        }
+        for source in sources {
+            assert_eq!(late.live(source).await, want, "{source}");
+        }
+        let day = late.cell("c01-location", "2027-06-10").await;
+        assert_eq!(day["state"] == "recorded", recorded, "{day}");
+    }
+}
+
+/// 週・月・年の合計は、最後に使った時刻が止めた時間の中の物だけ、後から届いた停止で隠れ、早い再開で戻る。
+#[tokio::test]
+async fn a_late_pause_hides_totals_last_used_inside_it() {
+    let b = Bench::new().await;
+    let end = |n: i64| noon() + h(24) + Duration::minutes(n);
+    for (n, used) in [(0, noon() - h(1)), (1, noon() + h(1)), (2, noon() + h(4))] {
+        let total = json!({"granularity": "weekly", "package": "x", "begin": end(n) - h(24 * 7), "end": end(n),
+                           "last_used": used, "last_visible": used, "last_foreground_service_used": used});
+        let item = b.record("c01-app-usage-rollup", end(n), total);
+        assert!(is_stored(&b.ingest(item).await));
+    }
+    let late = b.at(noon() + h(48));
+    let pause = Uuid::new_v4();
+    let mut start = late.phone_op(pause, "start", noon());
+    start["kinds"] = json!(["app_usage"]);
+    start["end_at"] = json!(noon() + h(6));
+    assert_eq!(late.op(false, start).await["accepted"], true);
+    assert_eq!(late.live("c01-app-usage-rollup").await, [end(0)]);
+    let resume = late.phone_op(pause, "resume", noon() + h(3));
+    assert_eq!(late.op(false, resume).await["accepted"], true);
+    assert_eq!(late.live("c01-app-usage-rollup").await, [end(0), end(2)]);
+}
+
+/// 隠した記録は、読み出しの口（一覧・1 日の記録・滞在の時間の件数）と書き出しのどれにも出ない。前の版も出ない。
+/// 早い再開が届くと、どれにもまた出る。
+#[tokio::test]
+async fn hidden_records_leave_every_reader_and_the_export() {
+    let b = Bench::new().await;
+    b.hour_at_one_place().await;
+    let stay: Uuid = sqlx::query_scalar(
+        "SELECT id FROM core.event WHERE user_id = $1 AND logical_source = 's01-stay'",
+    )
+    .bind(b.user)
+    .fetch_one(&b.app.pool)
+    .await
+    .unwrap();
+    let mut ids = Vec::new();
+    for minute in [10, 30] {
+        let at = noon() + Duration::minutes(minute);
+        let app = json!({"event_type": 1, "package": "p", "app_label": "a"});
+        let window = json!({"kind": "foreground", "app_name": "Browser", "process_name": "b", "exe_path": "b", "title": "x"});
+        for (source, payload) in [("c01-app-usage", app), ("c02-window", window)] {
+            let item = b.record(source, at, payload);
+            ids.push(item["id"].as_str().unwrap().to_owned());
+            assert!(is_stored(&b.ingest(item).await));
+        }
+        // 1 回更新された訪問（前の版が 1 つある）
+        let visit = |n: i64| {
+            let page = json!({"kind": "visit", "at": at, "browser": "Chrome", "title": n.to_string(), "url": "https://example.com/"});
+            let mut r = b.record("c02-browser-history", at, page);
+            r["external_id"] = json!(format!("{minute}-{}", b.user));
+            r
+        };
+        let first = b.ingest(visit(1)).await;
+        ids.push(first["id"].as_str().unwrap().to_owned());
+        assert!(is_stored(&b.ingest(visit(2)).await));
+    }
+    let all = ids;
+    // 口ごとに、出た番号（記録・書き出しの記録・書き出しの前の版の親）と、滞在の時間の件数
+    let seen = |full: Vec<String>| {
+        let b = &b;
+        async move {
+            let get = |uri: String| async move {
+                let (code, body) = b.send(true, Method::GET, &uri, Value::Null).await;
+                assert_eq!(code, StatusCode::OK, "{uri}: {body}");
+                body
+            };
+            let shown = |text: String| -> Vec<String> {
+                full.iter().filter(|i| text.contains(*i)).cloned().collect()
+            };
+            let day = "2027-06-10";
+            let events = get(format!("/events?from={day}T00:00:00Z&to={day}T12:00:00Z")).await;
+            let records = get(format!("/day/records?date={day}&user_id={}", b.user)).await;
+            let detail = get(format!("/stays/detail?stay_id={stay}&user_id={}", b.user)).await;
+            let counts: i64 = detail["counts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|c| c["logical_source"] != "c01-location")
+                .map(|c| c["count"].as_i64().unwrap())
+                .sum();
+            let (_dir, zip) = crate::export_file_tests::export_once(&b.app.pool).await;
+            let lines = |name| {
+                let rows = crate::export_file_tests::scan(&zip, name, "2027-06-10");
+                shown(json!(rows).to_string())
+            };
+            (
+                [
+                    shown(events.to_string()),
+                    shown(records.to_string()),
+                    lines("events.jsonl"),
+                ],
+                lines("event_versions.jsonl"),
+                counts,
+            )
+        }
+    };
+    let every = |v: &[String]| [v.to_vec(), v.to_vec(), v.to_vec()];
+    let versions = |n: &[usize]| n.iter().map(|i| all[*i].clone()).collect::<Vec<_>>();
+    assert_eq!(seen(all.clone()).await, (every(&all), versions(&[2, 5]), 6));
+
+    let late = b.at(noon() + h(10));
+    let pause = Uuid::new_v4();
+    let mut start = late.phone_op(pause, "start", noon());
+    start["kinds"] = json!(["app_usage", "pc_window", "pc_browser"]);
+    start["end_at"] = json!(noon() + h(1));
+    assert_eq!(late.op(false, start).await["accepted"], true);
+    assert_eq!(seen(all.clone()).await, (every(&[]), vec![], 0));
+
+    let resume = late.phone_op(pause, "resume", noon() + Duration::minutes(20));
+    assert_eq!(late.op(false, resume).await["accepted"], true);
+    let back = &all[3..];
+    assert_eq!(seen(all.clone()).await, (every(back), versions(&[5]), 3));
+}
+
+/// 携帯のアプリの使用時間も、止めた所で打ち切る（止めた後の時間を、止める直前のアプリの使用にしない）。
+#[tokio::test]
+async fn phone_usage_stops_at_the_pause() {
+    // 1 日の画面は本物の「今」で切るので、過ぎた日に置く
+    let noon = t("2026-06-10T03:00:00Z");
+    let b = Bench::new().await.at(noon);
+    let app = json!({"event_type": 1, "package": "p", "app_label": "a"});
+    let at = noon - Duration::minutes(4);
+    assert!(is_stored(
+        &b.ingest(b.record("c01-app-usage", at, app)).await
+    ));
+    let used = || async {
+        let uri = format!("/day?date=2026-06-10&user_id={}", b.user);
+        let (_, day) = b.send(true, Method::GET, &uri, Value::Null).await;
+        let rows = day["entries"].as_array().unwrap().clone();
+        rows.iter()
+            .filter_map(|e| e["summary"]["phone"]["seconds"].as_i64())
+            .sum::<i64>()
+    };
+    assert_eq!(used().await, 600);
+    b.stop(&["app_usage"], None, noon + h(3)).await;
+    assert_eq!(used().await, 240);
+}
+
 /// 後から届いた停止で位置を隠したら、その日の滞在も作り直る（止めた時間に居た場所が滞在に残らない）。
 #[tokio::test]
 async fn a_late_pause_rebuilds_stays() {
@@ -875,6 +1074,420 @@ async fn a_late_pause_rebuilds_stays() {
     assert_eq!(late.op(false, start).await["accepted"], true);
     assert_eq!(late.live("c01-location").await.len(), 0);
     assert_eq!(count().await, 0);
+}
+
+/// 滞在の途中だけを止めると、滞在は前と後ろに分かれる。止めていなかった事が後から届くと、元の 1 つに戻る。
+#[tokio::test]
+async fn a_late_pause_splits_a_stay_and_an_early_resume_joins_it() {
+    let b = Bench::new().await;
+    b.hour_at_one_place().await;
+    let at = |n: i64| noon() + Duration::minutes(n);
+    assert_eq!(b.stays().await, [(at(0), at(59))]);
+    let late = b.at(noon() + h(10));
+    let pause = Uuid::new_v4();
+    let mut start = late.phone_op(pause, "start", at(20));
+    start["kinds"] = json!(["location"]);
+    start["end_at"] = json!(at(40));
+    assert_eq!(late.op(false, start).await["accepted"], true);
+    assert_eq!(b.stays().await, [(at(0), at(19)), (at(40), at(59))]);
+    let resume = late.phone_op(pause, "resume", at(20));
+    assert_eq!(late.op(false, resume).await["accepted"], true);
+    assert_eq!(b.stays().await, [(at(0), at(59))]);
+}
+
+/// 滞在は、止めた時間をまたいでつながらない。止めた時間が短くて、前後の位置の間隔が「記録が無い」とみなす幅に届かなくても、
+/// 隠れる位置が 1 件も無くても同じ。1 日の画面でも、止めた時間を挟む間は「記録なし」になる。
+// Scenario: 短く止めても、滞在は止めた時間をまたがない
+#[tokio::test]
+async fn stays_never_span_a_pause() {
+    let sec = |n: i64| noon() + Duration::seconds(n);
+    // (止め始め, 再開, 前の滞在の終わり, 後の滞在の始まり)
+    let cases = [
+        (sec(1200), sec(1200 + 480), sec(1140), sec(1680)), // 8 分。8 件隠れる
+        (sec(1210), sec(1240), sec(1200), sec(1260)), // 30 秒。位置と位置の間で、隠れる物が無い
+    ];
+    for (s, e, end, begin) in cases {
+        let b = Bench::new().await;
+        b.hour_at_one_place().await;
+        assert_eq!(b.stays().await, [(sec(0), sec(3540))]);
+        let late = b.at(noon() + h(10));
+        let pause = Uuid::new_v4();
+        let mut start = late.phone_op(pause, "start", s);
+        start["kinds"] = json!(["location"]);
+        start["end_at"] = json!(e);
+        assert_eq!(late.op(false, start).await["accepted"], true);
+        let split = [(sec(0), end), (begin, sec(3540))];
+        assert_eq!(b.stays().await, split);
+        assert_eq!(b.day_kinds(end, begin).await, ["no-record"]);
+        // 始まる前に取り消した事にする再開
+        let resume = late.phone_op(pause, "resume", s);
+        assert_eq!(late.op(false, resume).await["accepted"], true);
+        assert_eq!(b.stays().await, [(sec(0), sec(3540))]);
+
+        // 先に止めていて、その後に前後の位置が届く
+        let b = Bench::new().await;
+        b.stop(&["location"], Some(s), e).await;
+        for n in 0..60 {
+            let at = noon() + Duration::minutes(n);
+            assert_eq!(is_paused(&b.location(at).await), s <= at && at < e);
+        }
+        assert_eq!(b.stays().await, split);
+        assert_eq!(b.day_kinds(end, begin).await, ["no-record"]);
+    }
+}
+
+/// 延ばした分・日付の境目・端末の進んだ時計・いま止めている間でも、滞在は止めた時間をまたがない。
+#[tokio::test]
+async fn stays_follow_the_edges_of_a_pause() {
+    let min = |n: i64| noon() + Duration::minutes(n);
+    // 延ばす。延ばした分で隠れる位置は無い
+    let b = Bench::new().await;
+    for n in (0..20).chain(28..60) {
+        assert!(is_stored(&b.location(min(n)).await));
+    }
+    assert_eq!(b.stays().await, [(min(0), min(59))]);
+    let late = b.at(noon() + h(10));
+    let pause = Uuid::new_v4();
+    let mut start = late.phone_op(pause, "start", min(20));
+    start["kinds"] = json!(["location"]);
+    start["end_at"] = json!(min(24));
+    let mut extend = late.phone_op(pause, "extend", min(22));
+    extend["end_at"] = json!(min(28));
+    for op in [start, extend] {
+        assert_eq!(late.op(false, op).await["accepted"], true);
+        assert_eq!(b.stays().await, [(min(0), min(19)), (min(28), min(59))]);
+    }
+
+    // 日本時間の 0 時ちょうどから 5 分
+    let b = Bench::new().await;
+    let night = |n: i64| noon() + h(12) + Duration::minutes(n);
+    for n in -30..30 {
+        assert!(is_stored(&b.location(night(n)).await));
+    }
+    let late = b.at(noon() + h(24));
+    let mut start = late.phone_op(Uuid::new_v4(), "start", night(0));
+    start["kinds"] = json!(["location"]);
+    start["end_at"] = json!(night(5));
+    assert_eq!(late.op(false, start).await["accepted"], true);
+    assert_eq!(
+        b.stays().await,
+        [(night(-30), night(-1)), (night(5), night(29))]
+    );
+
+    // 端末の時計がサーバより 30 分進んでいて、止めた時間も位置も「先の時刻」にある
+    let b = Bench::new().await;
+    b.hour_at_one_place().await;
+    let mut start = b.phone_op(Uuid::new_v4(), "start", min(20) + Duration::seconds(10));
+    start["sent_at"] = json!(min(30));
+    start["kinds"] = json!(["location"]);
+    start["end_at"] = json!(min(20) + Duration::seconds(40));
+    assert_eq!(b.op(false, start).await["accepted"], true);
+    assert_eq!(b.stays().await, [(min(0), min(20)), (min(21), min(59))]);
+
+    // いま止めている間の、今日の並びの終わり
+    let b = Bench::new().await;
+    for n in 0..20 {
+        assert!(is_stored(&b.location(min(n)).await));
+    }
+    let tail = || async {
+        let day = crate::stay_store::jst_date(noon());
+        let view = crate::stay_store::day_view(&b.app.pool, b.user, day, min(24))
+            .await
+            .unwrap();
+        let last = view.entries.last().unwrap().clone();
+        (json!(last.kind), last.end)
+    };
+    assert_eq!(tail().await, (json!("stay"), min(19)));
+    b.stop(&["location"], Some(min(20)), min(50)).await;
+    assert_eq!(tail().await, (json!("no-record"), min(24)));
+}
+
+/// 停止より先に消してあった滞在を戻しても、止めた時間をまたいだ形では見えない。その日を作り直せない時は、何も戻さずに断る。
+#[tokio::test]
+async fn a_restored_stay_does_not_span_the_pause() {
+    let min = |n: i64| noon() + Duration::minutes(n);
+    let good = Bench::new().await;
+    // 戻した事を確定した後の作り直しは、いつも失敗する
+    let b = Bench {
+        app: App {
+            stays: crate::StayRebuilder::from_fn(|_, _, _| {
+                Box::pin(async { anyhow::bail!("確定の後の作り直しは走らない") })
+            }),
+            ..good.app.clone()
+        },
+        cookie: good.cookie.clone(),
+        ..good
+    };
+    good.hour_at_one_place().await;
+    b.erase_all().await;
+    let pause = Uuid::new_v4();
+    b.late(pause, "start").await;
+    b.late(pause, "resume").await;
+    let stay: Uuid = sqlx::query_scalar(
+        "SELECT id FROM core.event WHERE user_id = $1 AND logical_source = 's01-stay' AND deleted_by = 'user'",
+    )
+    .bind(b.user)
+    .fetch_one(&b.app.pool)
+    .await
+    .unwrap();
+    crate::stay_store::FAIL_REBUILD_IN.with(|f| f.set(true));
+    let body = json!({"stay_ids": [stay], "user_id": b.user});
+    let (code, _) = b.send(true, Method::POST, "/stays/restore", body).await;
+    crate::stay_store::FAIL_REBUILD_IN.with(|f| f.set(false));
+    assert_eq!(code, StatusCode::SERVICE_UNAVAILABLE);
+    assert!(b.stays().await.is_empty());
+    assert_eq!(b.live("c01-location").await.len(), 0);
+
+    b.restore(stay).await;
+    assert_eq!(b.stays().await, [(min(0), min(19)), (min(25), min(59))]);
+    assert_eq!(b.live("c01-location").await.len(), 55);
+}
+
+/// ほかの種類だけを止めた時は、滞在は分かれない。
+#[tokio::test]
+async fn pausing_other_kinds_does_not_split_stays() {
+    let b = Bench::new().await;
+    // 本人が選んで止めたのではない、端末が言う停止も、滞在を分けない（今までどおり、位置の間隔で見る）
+    sqlx::query(
+        "INSERT INTO core.coverage_span (id, user_id, logical_source, kind, started_at, ended_at)
+         VALUES (gen_random_uuid(), $1, 'c01-location', 'stopped', $2, $3)",
+    )
+    .bind(b.user)
+    .bind(noon() + Duration::minutes(40))
+    .bind(noon() + Duration::minutes(45))
+    .execute(&b.app.pool)
+    .await
+    .unwrap();
+    b.stop(
+        &["media", "app_usage", "pc_window", "pc_browser"],
+        Some(noon() + Duration::minutes(20)),
+        noon() + Duration::minutes(28),
+    )
+    .await;
+    b.hour_at_one_place().await;
+    assert_eq!(b.stays().await, [(noon(), noon() + Duration::minutes(59))]);
+}
+
+/// 滞在を作り直せなくても、停止は効く（作り直しの失敗で、止める操作を断らない）。止めた時間に重なる滞在は見えなくなり、
+/// 後で作り直せると同じ番号で戻る。確定の後の仕事に頼らないので、直後に止まっても同じ。
+// Scenario: 滞在を作り直せなくても止まり、止めた時間に重なる滞在は見えなくなる
+#[tokio::test]
+async fn a_late_pause_hides_stays_it_cannot_rebuild() {
+    let good = Bench::new().await;
+    // 操作を確定した後の作り直しは、いつも失敗する（確定の直後にサーバが止まったのと同じ）
+    let b = Bench {
+        app: App {
+            stays: crate::StayRebuilder::from_fn(|_, _, _| {
+                Box::pin(async { anyhow::bail!("確定の後の作り直しは走らない") })
+            }),
+            ..good.app.clone()
+        },
+        cookie: good.cookie.clone(),
+        ..good
+    };
+    good.hour_at_one_place().await;
+    for n in 0..60 {
+        // 同じ日の、止めない時間の滞在
+        let far = json!({"lat": 36.0, "lon": 139.0});
+        let at = noon() + h(3) + Duration::minutes(n);
+        assert!(is_stored(
+            &good.ingest(good.record("c01-location", at, far)).await
+        ));
+    }
+    let state = || async {
+        let stays: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT id FROM core.event WHERE user_id = $1 AND logical_source = 's01-stay' AND deleted_at IS NULL
+              ORDER BY event_time",
+        )
+        .bind(b.user)
+        .fetch_all(&b.app.pool)
+        .await
+        .unwrap();
+        (b.live("c01-location").await.len(), stays)
+    };
+    let (count, stays) = state().await;
+    assert_eq!((count, stays.len()), (120, 2));
+    let pause = Uuid::new_v4();
+    let late = b.at(noon() + h(10));
+    let mut start = late.phone_op(pause, "start", noon());
+    start["kinds"] = json!(["location", "pc_window"]);
+    start["end_at"] = json!(noon() + h(1));
+    // 始まる前に取り消した事にする再開（隠した記録が全部戻る）
+    let resume = late.phone_op(pause, "resume", noon());
+    crate::stay_store::FAIL_REBUILD_IN.with(|f| f.set(true));
+    assert_eq!(late.op(false, start).await["accepted"], true);
+    assert_eq!(state().await, (60, vec![stays[1]]));
+    // 操作・隠した位置・隠した滞在は、同じまとまりで書かれている（途中で止まっても、片方だけにならない）。
+    // 滞在は savepoint の中で書かれて `xmin` が違うので、1 つのまとまりの中で変わらない `now()` で見る
+    let together: (bool, bool) = sqlx::query_as(
+        "SELECT bool_and(l.xmin::text = p.xmin::text), bool_and(l.deleted_at = s.deleted_at)
+           FROM core.event l, core.event s, core.pause_op p
+          WHERE l.user_id = $1 AND l.deleted_by = 'user:pause' AND s.id = $2 AND p.user_id = $1",
+    )
+    .bind(b.user)
+    .bind(stays[0])
+    .fetch_one(&b.app.pool)
+    .await
+    .unwrap();
+    assert_eq!(together, (true, true));
+    assert_eq!(late.op(false, resume).await["accepted"], true);
+    assert_eq!(state().await, (120, vec![stays[1]]));
+    crate::stay_store::FAIL_REBUILD_IN.with(|f| f.set(false));
+    crate::stay_store::rebuild_all(&b.app.pool, b.user)
+        .await
+        .unwrap();
+    assert_eq!(state().await, (120, stays));
+}
+
+/// 作り直せない時に隠すのは、止めた時間 `[始まり, 終わり)` に重なる滞在だけ。最後の位置が止め始めと同じ時刻なら隠し、
+/// 最初の位置が再開と同じ時刻なら隠さない。
+#[tokio::test]
+async fn stays_that_only_touch_the_end_of_the_pause_are_kept() {
+    let b = Bench::new().await;
+    b.hour_at_one_place().await;
+    for n in 0..60 {
+        assert!(is_stored(
+            &b.location(noon() + h(3) + Duration::minutes(n)).await
+        ));
+    }
+    assert_eq!(b.live("s01-stay").await, [noon(), noon() + h(3)]);
+    let late = b.at(noon() + h(10));
+    let mut start = late.phone_op(Uuid::new_v4(), "start", noon() + Duration::minutes(59));
+    start["kinds"] = json!(["location"]);
+    start["end_at"] = json!(noon() + h(3));
+    crate::stay_store::FAIL_REBUILD_IN.with(|f| f.set(true));
+    assert_eq!(late.op(false, start).await["accepted"], true);
+    crate::stay_store::FAIL_REBUILD_IN.with(|f| f.set(false));
+    assert_eq!(b.live("s01-stay").await, [noon() + h(3)]);
+}
+
+/// 位置を止めていなければ、滞在を作り直せない時も、滞在は隠れない（書庫の Chrome の履歴は、作り直しが印を付ける対象）。
+#[tokio::test]
+async fn a_browser_pause_keeps_stays_it_cannot_rebuild() {
+    let b = Bench::new().await;
+    b.hour_at_one_place().await;
+    let page = json!({"url": "https://example.com/", "title": "x"});
+    b.archive("c03-chrome-history", noon() + Duration::minutes(5), page)
+        .await;
+    assert_eq!(b.live("c03-chrome-history").await.len(), 1);
+    let late = b.at(noon() + h(10));
+    let mut start = late.phone_op(Uuid::new_v4(), "start", noon());
+    start["kinds"] = json!(["pc_browser"]);
+    start["end_at"] = json!(noon() + h(1));
+    crate::stay_store::FAIL_REBUILD_IN.with(|f| f.set(true));
+    assert_eq!(late.op(false, start).await["accepted"], true);
+    crate::stay_store::FAIL_REBUILD_IN.with(|f| f.set(false));
+    assert_eq!(b.live("c03-chrome-history").await.len(), 0);
+    assert_eq!(b.live("c01-location").await.len(), 60);
+    assert_eq!(b.live("s01-stay").await.len(), 1);
+}
+
+/// 長い操作が走っている間の送り直しは、接続を握り続けずに「あとで」と答える。
+#[tokio::test]
+async fn a_pause_does_not_wait_forever_for_another() {
+    let b = Bench::new().await;
+    let pause = Uuid::new_v4();
+    let mut start = b.phone_op(pause, "start", noon());
+    start["kinds"] = json!(["location"]);
+    start["end_at"] = json!(noon() + h(1));
+    assert_eq!(b.op(false, start).await["accepted"], true);
+    let mut busy = b.app.pool.begin().await.unwrap();
+    crate::pause::lock_exclusive(&mut busy, b.user)
+        .await
+        .unwrap();
+    let resume = json!([b.phone_op(pause, "resume", noon())]);
+    let limit = std::time::Duration::from_secs(12);
+    let sent = b.send(false, Method::POST, "/pauses", resume.clone());
+    let (code, _) = tokio::time::timeout(limit, sent)
+        .await
+        .expect("操作が待ち続けている");
+    assert_eq!(code, StatusCode::SERVICE_UNAVAILABLE);
+    busy.rollback().await.unwrap();
+
+    // 諦めるのは操作どうしの順番待ちだけ。始まった操作は、滞在の側の錠を待ってでも終える
+    let mut stays = b.app.pool.begin().await.unwrap();
+    crate::withhold::lock_user(&mut stays, b.user)
+        .await
+        .unwrap();
+    let release = async {
+        tokio::time::sleep(std::time::Duration::from_secs(8)).await;
+        stays.rollback().await.unwrap();
+    };
+    let ((code, got), ()) = tokio::join!(b.send(false, Method::POST, "/pauses", resume), release);
+    assert_eq!((code, &got[0]["accepted"]), (StatusCode::OK, &json!(true)));
+}
+
+/// 滞在に関わらない種類の停止は、滞在を作り直せない時も受ける。
+#[tokio::test]
+async fn a_pause_without_places_does_not_need_the_stays() {
+    let b = Bench::new().await;
+    let window = json!({"kind": "foreground", "app_name": "Browser", "process_name": "b", "exe_path": "b", "title": "x"});
+    let window = b.record("c02-window", noon(), window);
+    assert!(is_stored(&b.ingest(window).await));
+    let late = b.at(noon() + h(10));
+    let pause = Uuid::new_v4();
+    let mut start = late.phone_op(pause, "start", noon());
+    start["kinds"] = json!(["pc_window"]);
+    start["end_at"] = json!(noon() + h(1));
+    let resume = late.phone_op(pause, "resume", noon());
+    crate::stay_store::FAIL_REBUILD_IN.with(|f| f.set(true));
+    for (op, left) in [(start, 0), (resume, 1)] {
+        assert_eq!(late.op(false, op).await["accepted"], true);
+        assert_eq!(late.live("c02-window").await.len(), left);
+        // 作り直しは、始める前に基準の行を作る。無いので、作り直しを始めてもいない
+        assert_eq!(b.criteria().await, 0);
+    }
+    crate::stay_store::FAIL_REBUILD_IN.with(|f| f.set(false));
+}
+
+/// 何日も止めた時の、始まりの日でも終わりの日でもない日の滞在も、隠れて、早い再開で戻る。
+#[tokio::test]
+async fn a_long_pause_reaches_the_days_in_the_middle() {
+    let b = Bench::new().await;
+    b.hour_at_one_place().await;
+    let whole = [(noon(), noon() + Duration::minutes(59))];
+    assert_eq!(b.stays().await, whole);
+    let late = b.at(noon() + h(24 * 5));
+    let pause = Uuid::new_v4();
+    let mut start = late.phone_op(pause, "start", noon() - h(48));
+    start["kinds"] = json!(["location"]);
+    start["end_at"] = json!(noon() + h(48));
+    assert_eq!(late.op(false, start).await["accepted"], true);
+    assert!(b.stays().await.is_empty());
+    let resume = late.phone_op(pause, "resume", noon() - h(48));
+    assert_eq!(late.op(false, resume).await["accepted"], true);
+    assert_eq!(b.stays().await, whole);
+}
+
+/// 前の基準で滞在の元だったソースを止めた時も、作り直せなければ重なる滞在を隠す（前の基準で作った滞在が残りうる）。
+#[tokio::test]
+async fn sources_of_older_criteria_count_as_places() {
+    let b = Bench::new().await;
+    for sources in [["c02-window"], ["c01-location"]] {
+        sqlx::query(
+            "INSERT INTO core.stay_criteria (user_id, radius_m, min_minutes, gap_minutes, sources, server_version)
+             VALUES ($1, 100, 10, 10, $2, 't')",
+        )
+        .bind(b.user)
+        .bind(sources.map(str::to_owned).to_vec())
+        .execute(&b.app.pool)
+        .await
+        .unwrap();
+    }
+    b.hour_at_one_place().await;
+    let window = json!({"kind": "foreground", "app_name": "Browser", "process_name": "b", "exe_path": "b", "title": "x"});
+    assert!(is_stored(
+        &b.ingest(b.record("c02-window", noon(), window)).await
+    ));
+    assert_eq!(b.live("s01-stay").await.len(), 1);
+    let late = b.at(noon() + h(10));
+    let mut start = late.phone_op(Uuid::new_v4(), "start", noon());
+    start["kinds"] = json!(["pc_window"]);
+    start["end_at"] = json!(noon() + h(1));
+    crate::stay_store::FAIL_REBUILD_IN.with(|f| f.set(true));
+    assert_eq!(late.op(false, start).await["accepted"], true);
+    crate::stay_store::FAIL_REBUILD_IN.with(|f| f.set(false));
+    assert_eq!(b.live("s01-stay").await.len(), 0);
 }
 
 /// 携帯の時計が 10 分進んでいても、すぐ届いたか後で届いたかで答えが変わらない。画面からの再開も効く。
@@ -966,6 +1579,40 @@ async fn a_start_just_passed_on_the_phone_means_now() {
 }
 
 impl Bench {
+    /// 滞在の基準の行の数（作り直しを 1 度でも始めると 1 になる）。
+    async fn criteria(&self) -> i64 {
+        sqlx::query_scalar("SELECT count(*) FROM core.stay_criteria WHERE user_id = $1")
+            .bind(self.user)
+            .fetch_one(&self.app.pool)
+            .await
+            .unwrap()
+    }
+
+    /// 見えている滞在の始まりと終わり。
+    async fn stays(&self) -> Vec<Interval> {
+        sqlx::query_as(
+            "SELECT event_time, (payload->>'end')::timestamptz FROM core.event_live
+              WHERE user_id = $1 AND logical_source = 's01-stay' ORDER BY event_time",
+        )
+        .bind(self.user)
+        .fetch_all(&self.app.pool)
+        .await
+        .unwrap()
+    }
+
+    /// 1 日の画面で、`from` から `to` にかかる行の種類。
+    async fn day_kinds(&self, from: DateTime<Utc>, to: DateTime<Utc>) -> Vec<String> {
+        let day = crate::stay_store::jst_date(from);
+        let view = crate::stay_store::day_view(&self.app.pool, self.user, day, from + h(48))
+            .await
+            .unwrap();
+        view.entries
+            .iter()
+            .filter(|x| x.start < to && x.end > from)
+            .map(|x| json!(x.kind).as_str().unwrap().to_owned())
+            .collect()
+    }
+
     /// 1 分ごとの位置を 60 件入れる（滞在が 1 つできる）。
     async fn hour_at_one_place(&self) {
         for n in 0..60 {
@@ -1061,40 +1708,46 @@ impl Bench {
     }
 }
 
-/// 滞在を本文ごと消すと、停止でも隠れていた位置の本文も消える（消す → 停止が届く → 戻す → もう一度消す の後でも）。
+/// 滞在を本文ごと消すと、停止でも隠れていた位置の本文も消える。停止で分かれた滞在を戻して消し直した時は、
+/// 止めた時間はどの滞在の中でもないので、その分だけは停止で隠れたまま残る。
 #[tokio::test]
 async fn purging_a_stay_reaches_locations_hidden_by_a_pause() {
-    let b = Bench::new().await;
-    b.hour_at_one_place().await;
-    b.erase_all().await;
-    // 5 分の停止（滞在は 1 つのままで、止めた時間が滞在の中に入る）
-    let pause = Uuid::new_v4();
-    b.late(pause, "start").await;
-    b.late(pause, "resume").await;
-    b.restore_all().await;
-    b.erase_all().await;
-    let stays: Vec<Uuid> = sqlx::query_scalar(
+    for (again, left) in [(false, 0), (true, 5)] {
+        let b = Bench::new().await;
+        b.hour_at_one_place().await;
+        b.erase_all().await;
+        // 5 分の停止
+        let pause = Uuid::new_v4();
+        b.late(pause, "start").await;
+        b.late(pause, "resume").await;
+        if again {
+            b.restore_all().await;
+            b.erase_all().await;
+        }
+        let stays: Vec<Uuid> = sqlx::query_scalar(
         "SELECT id FROM core.event WHERE user_id = $1 AND logical_source = 's01-stay' AND deleted_by = 'user'",
     )
     .bind(b.user)
     .fetch_all(&b.app.pool)
     .await
     .unwrap();
-    for stay in stays {
-        let uri = format!("/stays/purge/preview?stay_id={stay}&user_id={}", b.user);
-        let (_, preview) = b.send(true, Method::GET, &uri, Value::Null).await;
-        let body = json!({"stay_id": stay, "user_id": b.user, "expected": preview["counts"]});
-        let (code, got) = b.send(true, Method::POST, "/stays/purge", body).await;
-        assert_eq!(code, StatusCode::OK, "{got}");
-    }
-    let bodies: i64 = sqlx::query_scalar(
+        for stay in stays {
+            let uri = format!("/stays/purge/preview?stay_id={stay}&user_id={}", b.user);
+            let (_, preview) = b.send(true, Method::GET, &uri, Value::Null).await;
+            let body = json!({"stay_id": stay, "user_id": b.user, "expected": preview["counts"]});
+            let (code, got) = b.send(true, Method::POST, "/stays/purge", body).await;
+            assert_eq!(code, StatusCode::OK, "{got}");
+        }
+        let bodies: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM core.event WHERE user_id = $1 AND logical_source = 'c01-location' AND raw <> ''",
     )
     .bind(b.user)
     .fetch_one(&b.app.pool)
     .await
     .unwrap();
-    assert_eq!(bodies, 0);
+        assert_eq!(bodies, left);
+        assert_eq!(b.live("c01-location").await.len(), 0);
+    }
 }
 
 /// 多くの記録を隠す・戻すのも、過ぎた停止が多い時の取り込みも、数に比例を超えて遅くならない。
