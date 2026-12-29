@@ -1098,6 +1098,7 @@ async fn a_late_pause_splits_a_stay_and_an_early_resume_joins_it() {
 /// 滞在は、止めた時間をまたいでつながらない。止めた時間が短くて、前後の位置の間隔が「記録が無い」とみなす幅に届かなくても、
 /// 隠れる位置が 1 件も無くても同じ。1 日の画面でも、止めた時間を挟む間は「記録なし」になる。
 // Scenario: 短く止めても、滞在は止めた時間をまたがない
+// Scenario: 短く止めた時間は移動でなく記録なしになる
 #[tokio::test]
 async fn stays_never_span_a_pause() {
     let sec = |n: i64| noon() + Duration::seconds(n);
