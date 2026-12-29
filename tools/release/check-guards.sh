@@ -335,6 +335,7 @@ def strings(value):
 for path in map(Path, sys.argv[1:]):
     doc = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     jobs = doc.get("jobs") or {}
+    if not jobs: bad.append("%s の jobs が読めない" % path.name)
     if path.name in JOBS:
         # workflow の単位の env と defaults は、決まった形の job の中身も変える（殻が先に読むファイル・作業フォルダ・git の設定）
         for key in set(map(str, doc)) - {"name", "run-name", "True", "on", "concurrency", "permissions", "jobs"}:
@@ -357,9 +358,11 @@ for path in map(Path, sys.argv[1:]):
             # 式の中の secrets は、secrets.<名前> の形だけを許す
             if "${{" in text and re.search(r"\bsecrets\b(?!\.[A-Za-z_])", text, re.I): bad.append("%s の %s が secrets を名前なしで渡す" % (path.name, where))
         if where == "job の外": continue
+        # 小文字でないキーは、下の確かめをすり抜けるので読まずに落とす
+        if any(str(k) != str(k).lower() for k in part): bad.append("%s の %s に小文字でないキーがある" % (path.name, where))
         part = {str(k).lower(): v for k, v in part.items()}
         # 別の repo の workflow の中身は、ここから見えない
-        if "uses" in part and not re.fullmatch(r"\./\.github/workflows/[A-Za-z0-9_-]+\.ya?ml", str(part["uses"])): bad.append("%s の %s が別の repo の workflow を呼ぶ" % (path.name, where))
+        if "uses" in part and not re.fullmatch(r"\./\.github/workflows/[A-Za-z0-9_.-]+\.ya?ml", str(part["uses"])): bad.append("%s の %s が、この repo の .github/workflows の外の workflow を呼ぶ" % (path.name, where))
         if str(part.get("secrets", "")).strip().lower() == "inherit": bad.append("%s の %s が secrets の全部を渡す" % (path.name, where))
         env = part.get("environment")
         if not (env is None or isinstance(env, str) or isinstance(env, dict) and set(env) <= {"name", "url"}): bad.append("%s の %s の Environment の書き方が読めない" % (path.name, where))
@@ -1454,6 +1457,7 @@ EOF
   # ほかの workflow からの参照と、名前を隠して渡す形
   for planted in 'env:\n  K: ${{ secrets.ASHIATO_TAG_KEY }}' 'env:\n  K: ${{ format("{0}", secrets) }}' "env:\n  K: \"\${{ format('}}{0}', join(secrets.*, ' ')) }}\"" 'jobs:\n  x:\n    uses: o/r/.github/workflows/w.yml@main' \
       'jobs:\n  x:\n    uses: ./.github/workflows/w.yml\n    secrets: "inherit"' 'jobs:\n  x:\n    runs-on: ubuntu-24.04\n    environment: "number "\n    steps: []' 'jobs:\n  x:\n    Uses: o/r/.github/workflows/w.yml@main' 'jobs:\n  x:\n    uses: ./.github/workflows/../../web/w.yml' \
+      'jobs:\n  x:\n    runs-on: ubuntu-24.04\n    environment: number\n    Environment: other\n    steps: []' 'Jobs:\n  x:\n    environment: number' \
       'jobs:\n  x:\n    runs-on: ubuntu-24.04\n    environment: [number]\n    steps: []' 'jobs:\n  x:\n    runs-on: ubuntu-24.04\n    environment: number\n    steps: []'; do
     printf 'name: x\non: workflow_dispatch\n%b\n' "$planted" >"$fake_root/.github/workflows/x.yml"
     if out=$(CHECK_GUARDS_ROOT="$fake_root" "$0" workflows 2>&1); then die "別の workflow が印を作る鍵を参照するのを通した: $planted"; fi
