@@ -573,9 +573,38 @@ pub async fn gather(
 ) -> Result<GatheredSet, sqlx::Error> {
     // 返さない記録は、ページで区切る前に除く（D11（仮）・D12（仮））。
     let scope = LocationScope::of_user(&mut *conn, reader.user).await?;
+    // 滞在に書いた気持ちの時刻は、滞在の始まりの写し。始まりが位置を止めた時間の中なら、日の始まり（日に書いた気持ちと同じ）に丸める。
+    // 絞り込み・並び・続きの位置も丸めた時刻でそろえる（元の時刻で絞ると、期間を狭めて読めば分かる）
+    let feelings: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM core.source WHERE logical_source = $1 AND kind_id = $2)",
+    )
+    .bind(crate::feelings::SOURCE)
+    .bind(reader.kind_id)
+    .fetch_one(&mut *conn)
+    .await?;
+    let place_sources = if feelings {
+        stay_store::location_sources(conn, reader.user).await?
+    } else {
+        Vec::new()
+    };
+    let at = if feelings {
+        format!(
+            "(CASE WHEN e.logical_source = '{source}' AND e.payload #>> '{{target,kind}}' = 'stay' AND EXISTS (
+                     SELECT 1 FROM core.coverage_span c
+                      WHERE c.user_id = $15 AND c.logical_source = ANY($14) AND c.kind = 'stopped'
+                        AND c.note = '{note}' AND c.started_at <= e.event_time AND c.ended_at > e.event_time)
+                   THEN date_trunc('day', e.event_time AT TIME ZONE '{tz}') AT TIME ZONE '{tz}'
+                   ELSE e.event_time END)",
+            source = crate::feelings::SOURCE,
+            note = pause::SPAN_NOTE,
+            tz = crate::coverage::DAY_TZ,
+        )
+    } else {
+        "e.event_time".to_owned()
+    };
     let fetch = limit.map(|n| i64::try_from(n + 1).unwrap_or(i64::MAX));
     let mut events: Vec<EventRow> = sqlx::query_as(&format!(
-        "SELECT e.id, e.logical_source, e.origin, e.event_time, e.end_time, e.tz_offset_min,
+        "SELECT e.id, e.logical_source, e.origin, {at} AS event_time, e.end_time, e.tz_offset_min,
                 e.tz_id, e.schema_version, e.content_hash, e.payload, e.ingest_time
            FROM core.event_live e JOIN core.source s ON s.logical_source = e.logical_source
           WHERE s.kind_id = $1
@@ -589,13 +618,14 @@ pub async fn gather(
             AND NOT EXISTS (SELECT 1 FROM core.stay_erased s
                              WHERE s.user_id = e.user_id AND {erased} AND {within})
             AND NOT {over_pause}
-            AND ($2::timestamptz IS NULL OR e.event_time >= $2)
-            AND ($3::timestamptz IS NULL OR e.event_time < $3)
-            AND ($4::timestamptz IS NULL OR (e.event_time, e.id) > ($4::timestamptz, $5::uuid))
-            AND ($10::timestamptz IS NULL OR (e.event_time, e.id) <= ($10::timestamptz, $11::uuid))
+            AND ($2::timestamptz IS NULL OR {at} >= $2)
+            AND ($3::timestamptz IS NULL OR {at} < $3)
+            AND ($4::timestamptz IS NULL OR ({at}, e.id) > ($4::timestamptz, $5::uuid))
+            AND ($10::timestamptz IS NULL OR ({at}, e.id) <= ($10::timestamptz, $11::uuid))
             AND ($12::text IS NULL OR e.logical_source = $12)
             AND ($13::text IS NULL OR e.origin = $13)
-          ORDER BY e.event_time, e.id
+            AND ($14::text[] IS NOT NULL AND $15::uuid IS NOT NULL)
+          ORDER BY {at}, e.id
           LIMIT $6",
         same_hash = withhold::folded_by_hash_sql("e", "o"),
         same_visit = withhold::folded_visit_sql("e", "o"),
@@ -618,6 +648,8 @@ pub async fn gather(
     .bind(span.upto.map(|(_, id)| id))
     .bind(filter.logical_source)
     .bind(filter.origin)
+    .bind(&place_sources)
+    .bind(reader.user)
     .fetch_all(&mut *conn)
     .await?;
     let has_next = limit.is_some_and(|n| events.len() > n);

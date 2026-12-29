@@ -517,7 +517,7 @@ fn clip(
 /// 除外の記録を、続くものを 1 つにまとめた塊にする（PC の端末ごと）。
 /// 塊の終わりは「次の前景の記録」（無ければ次の停止の始まり）。`range_end` は下限（D9）。
 /// 前景を挟まず、前の `range_end` までに始まる記録は同じ塊（送る契機の区間切り。数えが 0 の続きは記録にならない）。
-/// 収集を止めた後は何が前にあったか分からないので、止め始めで打ち切る（記録が持つ終わりまでは出す）。
+/// 記録が持つ終わりより後に収集を止めていれば、その先は何が前にあったか分からないので、止め始めで打ち切る。
 fn excluded_gaps(
     norms: &[Norm],
     stops: &[Span],
@@ -553,7 +553,7 @@ fn excluded_gaps(
                 .iter()
                 .find(|m| matches!(m.kind, Kind::Foreground | Kind::Stopped) && m.start > start)
                 .map_or(upper, |m| m.start);
-            let end = cut_at(stops, start, boundary).max(range_end);
+            let end = cut_at(stops, range_end, boundary).max(range_end);
             if let Some((s, e)) = clip(start, end, d0, upper) {
                 out.push(Gap {
                     kind: GapKind::Excluded,
@@ -608,9 +608,10 @@ pub(crate) fn gaps(
 /// ブラウザ履歴が最後に届いた時刻。`event_by_user_source_ingest` の末尾を 1 つ読むだけにする
 /// （索引が無いと利用者のブラウザ履歴の全行を読む。10 万行で 21〜23 ms の実測。final review R6）。
 pub(crate) const BROWSER_THROUGH_SQL: &str =
-    "SELECT max(ingest_time) FROM core.event WHERE user_id = $1 AND logical_source = $2";
+    "SELECT max(ingest_time) FROM core.event WHERE user_id = $1 AND logical_source = $2
+        AND deleted_by IS DISTINCT FROM 'user:pause'";
 
-/// `c02-browser-history` の `ingest_time` の最大（削除済みを含む）を、「まだ届いていない」を出すべきときだけ返す。
+/// `c02-browser-history` の `ingest_time` の最大（削除済みを含む。止めた時間なので隠した分は除く）を、「まだ届いていない」を出すべきときだけ返す。
 /// 収集を始めた日より前の日と、その日の終わり（今日はいま）以後に届いている日には出さない。
 async fn browser_through(
     pool: &PgPool,

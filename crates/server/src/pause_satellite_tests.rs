@@ -332,7 +332,9 @@ async fn feelings_do_not_tell_the_stay_span_over_a_pause() {
         let path = uri("subjective", "2027-01-01T00:00:00Z", "2028-01-01T00:00:00Z");
         let (status, body) = b.w.get(Some(&b.sat.bearer), &path).await;
         assert_eq!(status, StatusCode::OK, "{body}");
-        let payload = json_of(&body)["records"][0]["payload"].clone();
+        let row = json_of(&body)["records"][0].clone();
+        assert_eq!(t(row["event_time"].as_str().unwrap()), at(0));
+        let payload = row["payload"].clone();
         assert_eq!(payload["note"], "n");
         payload["target"].clone()
     };
@@ -348,4 +350,77 @@ async fn feelings_do_not_tell_the_stay_span_over_a_pause() {
     assert_eq!(read().await, span);
     b.pause("location", (at(59), at(70))).await;
     assert_eq!(read().await, bare);
+}
+
+/// 滞在に書いた気持ちの時刻は滞在の始まりの写しなので、始まりが位置を止めた時間の中なら、日の始まりに丸めて渡す。
+/// 期間を狭めて読んでも、続きのページでも、元の時刻は分からない。
+#[tokio::test]
+async fn feelings_do_not_tell_when_a_paused_stay_began() {
+    let b = Bench::new().await;
+    b.w.approve(&b.sat, "subjective").await;
+    let (s, e) = stop();
+    // 1 ページに収まらない数を、止めた時間の中と、再開した時刻ちょうどに置く
+    sqlx::query(
+        "INSERT INTO core.event
+           (id, user_id, logical_source, origin, event_time, tz_offset_min, tz_id, schema_version, content_hash, raw, payload)
+         SELECT gen_random_uuid(), $1, 's01-feeling', 'authored', x.at, 540, 'Asia/Tokyo', 1, gen_random_uuid()::text, '{}',
+                jsonb_build_object('note', x.note, 'target', jsonb_build_object('kind', x.kind, 'start', x.at, 'end', x.at))
+           FROM (SELECT $2 + n * interval '1 second' AS at, 'in' AS note, 'stay' AS kind FROM generate_series(0, 1000) n
+                 UNION ALL VALUES ($3, 'out', 'stay'), ($2 + interval '1 hour', 'other', 'day')) x",
+    )
+    .bind(Uuid::nil())
+    .bind(s)
+    .bind(e)
+    .execute(&b.w.db.owner)
+    .await
+    .unwrap();
+    let read = |from: DateTime<Utc>, to: DateTime<Utc>, cursor: Option<String>| {
+        let z = |x: DateTime<Utc>| x.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+        let more = cursor.map_or(String::new(), |c| format!("&cursor={c}"));
+        let path = format!("{}{more}", uri("subjective", &z(from), &z(to)));
+        let b = &b;
+        async move {
+            let (status, body) = b.w.get(Some(&b.sat.bearer), &path).await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+            let body = json_of(&body);
+            let rows: Vec<(String, DateTime<Utc>, String)> = body["records"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|r| {
+                    (
+                        r["payload"]["note"].as_str().unwrap().to_owned(),
+                        t(r["event_time"].as_str().unwrap()),
+                        r["id"].as_str().unwrap().to_owned(),
+                    )
+                })
+                .collect();
+            (rows, body["next_cursor"].as_str().map(str::to_owned))
+        }
+    };
+    let day = t("2027-06-09T15:00:00Z");
+    assert_eq!(read(s, e + h(1), None).await.0.len(), 1000);
+    b.pause("location", (s, e)).await;
+
+    let (first, cursor) = read(day, day + h(24), None).await;
+    let (rest, end) = read(day, day + h(24), cursor).await;
+    assert_eq!((first.len(), rest.len(), end), (1000, 3, None));
+    let all: Vec<_> = first.into_iter().chain(rest).collect();
+    let ids: std::collections::BTreeSet<_> = all.iter().map(|r| &r.2).collect();
+    assert_eq!(ids.len(), 1003);
+    for (note, at, _) in &all {
+        let want = match note.as_str() {
+            "in" => day,
+            "out" => e,
+            _ => s + h(1),
+        };
+        assert_eq!(*at, want, "{note}");
+    }
+    // 期間は丸めた時刻で当たる
+    let names = |rows: Vec<(String, DateTime<Utc>, String)>| {
+        rows.into_iter().map(|r| r.0).collect::<Vec<_>>()
+    };
+    assert_eq!(names(read(s, e + h(1), None).await.0), ["other", "out"]);
+    assert_eq!(read(day, day + h(1), None).await.0.len(), 1000);
+    assert!(read(day - h(24), day, None).await.0.is_empty());
 }

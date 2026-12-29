@@ -2500,21 +2500,25 @@ async fn a_hidden_record_answers_like_one_never_taken() {
 async fn the_excluded_band_ends_at_the_pause() {
     let noon = t("2026-06-10T03:00:00Z");
     let min = |n: i64| noon + Duration::minutes(n);
-    for (until, want) in [(-5, min(0)), (20, min(20))] {
+    // 3 つ目: 止めた時間をまたいで続いた除外は、再開した後も次の記録まで続く
+    let end_of_day = t("2026-06-10T15:00:00Z");
+    for (from, until, want) in [(-10, -5, min(0)), (-10, 20, min(20)), (30, 200, end_of_day)] {
         let b = Bench::new().await;
         let later = b.at(noon + h(24 * 2));
-        let body = json!({"kind": "excluded", "at": min(-10), "range_end": min(until), "excluded_count": 1});
+        let body = json!({"kind": "excluded", "at": min(from), "range_end": min(until), "excluded_count": 1});
         assert!(is_stored(
-            &later.ingest(b.record("c02-window", min(-10), body)).await
+            &later.ingest(b.record("c02-window", min(from), body)).await
         ));
         b.at(noon).stop(&["pc_window"], None, noon + h(3)).await;
         let day = later.view("/day?date=2026-06-10").await;
         let gaps = day["gaps"].as_array().unwrap();
         assert_eq!(gaps.len(), 1, "{day}");
-        assert_eq!(gaps[0]["start"], json!(min(-10)));
+        assert_eq!(gaps[0]["start"], json!(min(from)));
         assert_eq!(gaps[0]["end"], json!(want));
-        let next = later.view("/day?date=2026-06-11").await;
-        assert_eq!(next["gaps"], json!([]));
+        if want < end_of_day {
+            let next = later.view("/day?date=2026-06-11").await;
+            assert_eq!(next["gaps"], json!([]));
+        }
     }
 }
 
@@ -2525,4 +2529,49 @@ impl Bench {
         assert_eq!(code, StatusCode::OK, "{path}: {body}");
         body
     }
+}
+
+/// 書庫の最終日は、後から届いた停止で隠した記録の日を答えない。早い再開で戻れば、また答える。
+#[tokio::test]
+async fn the_last_day_of_an_archive_skips_hidden_records() {
+    let b = Bench::new().await;
+    let source = "c03-chrome-history";
+    let at = [noon() - h(48), noon() + h(1), noon() + h(24)];
+    let mut requests = Vec::new();
+    let mut outcomes = Vec::new();
+    for (n, at) in at.into_iter().enumerate() {
+        let item = b.record(source, at, json!({"url": n.to_string()}));
+        requests.push(serde_json::from_value::<IngestRequest>(item.clone()).unwrap());
+        outcomes.push(b.archive(source, at, json!({"url": n.to_string()})).await);
+    }
+    let ledger: i64 = sqlx::query_scalar(
+        "INSERT INTO core.archive_ledger (user_id, sha256, parser_version, file_name, discovered_at, finished_at, outcome, unreadable_count)
+         VALUES ($1, $2, '1', 'a.zip', now(), now(), 'read', 0) RETURNING id",
+    )
+    .bind(b.user)
+    .bind(media_tests::sha_of(b.user.as_bytes()))
+    .fetch_one(&b.app.pool)
+    .await
+    .unwrap();
+    let mut conn = b.app.pool.acquire().await.unwrap();
+    crate::archive::worker::record_ledger_sources(&mut conn, ledger, &requests, &outcomes)
+        .await
+        .unwrap();
+    let late = b.at(noon() + h(72));
+    let last = || async {
+        let status = late.view("/archives/status?x=1").await;
+        let sources = status["sources"].as_array().unwrap();
+        let row = sources.iter().find(|s| s["logical_source"] == source);
+        row.unwrap()["last_event_on"].clone()
+    };
+    assert_eq!(last().await, "2027-06-11");
+    let pause = Uuid::new_v4();
+    let mut start = late.phone_op(pause, "start", noon());
+    start["kinds"] = json!(["pc_browser"]);
+    start["end_at"] = json!(noon() + h(30));
+    assert_eq!(late.op(false, start).await["accepted"], true);
+    assert_eq!(last().await, "2027-06-08");
+    let resume = late.phone_op(pause, "resume", noon() + h(12));
+    assert_eq!(late.op(false, resume).await["accepted"], true);
+    assert_eq!(last().await, "2027-06-11");
 }

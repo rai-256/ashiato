@@ -4565,13 +4565,14 @@ async fn latest_archive_for(
     ))
 }
 
-/// 台帳から導くので、後で記録を消しても最終日は戻らない。
+/// 台帳から導くので、後で記録を消しても最終日は戻らない（止めた時間なので隠した時だけは戻る）。
 pub async fn archives_status_for(
     pool: &sqlx::PgPool,
     user_id: uuid::Uuid,
     reading: Option<archive::worker::Reading>,
 ) -> Result<ArchivesStatus, sqlx::Error> {
     let rows: Vec<ArchiveStatusRow> = sqlx::query_as(
+        // 最終日の記録を、止めた時間なので後から隠した時は、隠していない中でいちばん新しい記録の時刻にする
         "SELECT s.logical_source, MAX(ls.max_event_at) AS max_event_at,
                 -- **最終日を運んだ書庫だけを見る**（D11）。絞らないと、そのソースの
                 -- 記録を 1 件も運んでいない書庫の作られた時刻が、1 件も入っていない
@@ -4580,12 +4581,26 @@ pub async fn archives_status_for(
                    FILTER (WHERE ls.max_event_at IS NOT NULL))[1] AS archive_created_at
            FROM core.source s
            LEFT JOIN core.archive_ledger l ON l.user_id = $1 AND l.outcome = 'read'
-           LEFT JOIN core.archive_ledger_source ls ON ls.ledger_id = l.id AND ls.logical_source = s.logical_source
+           LEFT JOIN LATERAL (
+                SELECT CASE WHEN last.hidden
+                            THEN (SELECT e.event_time FROM core.event e
+                                   WHERE e.user_id = $1 AND e.logical_source = r.logical_source
+                                     AND e.event_time < r.max_event_at AND e.deleted_by IS DISTINCT FROM $2
+                                   ORDER BY e.event_time DESC LIMIT 1)
+                            ELSE r.max_event_at END AS max_event_at
+                  FROM core.archive_ledger_source r
+                 CROSS JOIN LATERAL (
+                       SELECT coalesce(bool_and(e.deleted_by IS NOT DISTINCT FROM $2), false) AS hidden
+                         FROM core.event e
+                        WHERE e.user_id = $1 AND e.logical_source = r.logical_source
+                          AND e.event_time = r.max_event_at) last
+                 WHERE r.ledger_id = l.id AND r.logical_source = s.logical_source) ls ON true
           WHERE s.logical_source LIKE 'c03-%'
           GROUP BY s.logical_source
           ORDER BY s.logical_source",
     )
     .bind(user_id)
+    .bind(pause::HIDDEN_BY)
     .fetch_all(pool)
     .await?;
     let latest_archive = latest_archive_for(pool, user_id).await?;
