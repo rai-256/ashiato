@@ -4526,17 +4526,32 @@ async fn latest_archive_for(
         Option<i64>,
         Option<i64>,
     );
-    let row: Option<Row> = sqlx::query_as(
-        "SELECT l.file_name, l.discovered_at, l.outcome, l.unreadable_kind, l.unreadable_count,
+    // 後から届いた停止で見えなくした記録は、先に止めていた時と同じく「止めていた時間」に移す。どの書庫から入ったかは記録の
+    // 解析した値にある。同じ版の読みで入った分は「入った」から、足りない分（前の読みが途中で落ちていた）と前の版で入った分は
+    // 「重複」から引く。読んだ時にもう消えていた記録は、どちらにも数えていない
+    let row: Option<Row> = sqlx::query_as(&format!(
+        "WITH l AS (SELECT * FROM core.archive_ledger WHERE user_id = $1
+                     ORDER BY finished_at DESC, id DESC LIMIT 1),
+              n AS (SELECT r.inserted_count, r.duplicate_count, r.paused_count,
+                           least(h.same, r.inserted_count) AS from_inserted,
+                           least(greatest(h.same - r.inserted_count, 0) + h.older, r.duplicate_count) AS from_duplicate
+                      FROM l JOIN core.archive_ledger_source r ON r.ledger_id = l.id
+                     CROSS JOIN LATERAL (
+                           SELECT count(*) FILTER (WHERE e.payload->>'parser_version' = l.parser_version) AS same,
+                                  count(*) FILTER (WHERE e.payload->>'parser_version' <> l.parser_version) AS older
+                             FROM core.event e
+                            WHERE e.user_id = $1 AND e.logical_source = r.logical_source
+                              AND e.deleted_at > l.finished_at AND e.payload->>'archive_sha256' = l.sha256
+                              AND {}) h)
+         SELECT l.file_name, l.discovered_at, l.outcome, l.unreadable_kind, l.unreadable_count,
                 previous.finished_at,
-                (SELECT sum(inserted_count) FROM core.archive_ledger_source WHERE ledger_id = l.id),
-                (SELECT sum(duplicate_count) FROM core.archive_ledger_source WHERE ledger_id = l.id),
-                (SELECT sum(paused_count) FROM core.archive_ledger_source WHERE ledger_id = l.id)
-           FROM core.archive_ledger l
-           LEFT JOIN core.archive_ledger previous ON previous.id = l.already_read_ledger_id
-          WHERE l.user_id = $1
-          ORDER BY l.finished_at DESC, l.id DESC LIMIT 1",
-    )
+                (SELECT sum(inserted_count - from_inserted)::bigint FROM n),
+                (SELECT sum(duplicate_count - from_duplicate)::bigint FROM n),
+                (SELECT sum(paused_count + from_inserted + from_duplicate)::bigint FROM n)
+           FROM l
+           LEFT JOIN core.archive_ledger previous ON previous.id = l.already_read_ledger_id",
+        pause::taken_out_sql("e")
+    ))
     .bind(user_id)
     .fetch_optional(pool)
     .await?;
@@ -4571,8 +4586,8 @@ pub async fn archives_status_for(
     user_id: uuid::Uuid,
     reading: Option<archive::worker::Reading>,
 ) -> Result<ArchivesStatus, sqlx::Error> {
-    let rows: Vec<ArchiveStatusRow> = sqlx::query_as(
-        // 最終日の記録を、止めた時間なので後から隠した時は、隠していない中でいちばん新しい記録の時刻にする。
+    let rows: Vec<ArchiveStatusRow> = sqlx::query_as(&format!(
+        // 最終日の記録が、止めた時間なので後から見えなくなった時は、隠していない中でいちばん新しい記録の時刻にする。
         // その記録をどの書庫が運んだかは残していないので、作られた時刻は、隠していない最終日を持つ書庫から先に選ぶ
         "SELECT s.logical_source, MAX(ls.max_event_at) AS max_event_at,
                 -- **最終日を運んだ書庫だけを見る**（D11）。絞らないと、そのソースの
@@ -4586,13 +4601,13 @@ pub async fn archives_status_for(
                 SELECT CASE WHEN last.hidden
                             THEN (SELECT e.event_time FROM core.event e
                                    WHERE e.user_id = $1 AND e.logical_source = r.logical_source
-                                     AND e.event_time < r.max_event_at AND e.deleted_by IS DISTINCT FROM $2
+                                     AND e.event_time < r.max_event_at AND NOT {out}
                                    ORDER BY e.event_time DESC LIMIT 1)
                             ELSE r.max_event_at END AS max_event_at,
                        last.hidden
                   FROM core.archive_ledger_source r
                  CROSS JOIN LATERAL (
-                       SELECT coalesce(bool_and(e.deleted_by IS NOT DISTINCT FROM $2), false) AS hidden
+                       SELECT coalesce(bool_and({out}), false) AS hidden
                          FROM core.event e
                         WHERE e.user_id = $1 AND e.logical_source = r.logical_source
                           AND e.event_time = r.max_event_at) last
@@ -4600,9 +4615,9 @@ pub async fn archives_status_for(
           WHERE s.logical_source LIKE 'c03-%'
           GROUP BY s.logical_source
           ORDER BY s.logical_source",
-    )
+        out = pause::taken_out_sql("e")
+    ))
     .bind(user_id)
-    .bind(pause::HIDDEN_BY)
     .fetch_all(pool)
     .await?;
     let latest_archive = latest_archive_for(pool, user_id).await?;

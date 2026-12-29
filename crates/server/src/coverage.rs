@@ -395,9 +395,37 @@ struct RawSource {
 /// （上限に当たることそのものが異常なので、黙って打ち切らない。review/code-r2.md の R12）。
 const CHAIN_MAX_DEPTH: usize = 32;
 
+/// 登録簿の行 `{s}` の収集開始日。利用者は `{user}`（NULL なら全員）。
+///
+/// 登録簿の値は早い方へ動くだけなので、その日の記録を、後から届いた停止で見えなくしても残る。その日に見えない記録があれば、
+/// 残りの記録と生存信号でいちばん早い日を答える（早い再開で記録が戻れば、登録簿の値に戻る）。生存信号の条件は `touch_started_on` と同じ。
+pub(crate) fn started_on_sql(s: &str, user: &str) -> String {
+    let events = format!(
+        "FROM core.event e WHERE ({user}::uuid IS NULL OR e.user_id = {user}) AND e.logical_source = {s}.logical_source
+            AND e.event_time >= ({s}.collection_started_on::timestamp AT TIME ZONE '{DAY_TZ}')"
+    );
+    let out = crate::pause::taken_out_sql("e");
+    format!(
+        "CASE WHEN {s}.started_on_from IS NULL AND {s}.started_on_basis <> 'heartbeat' AND EXISTS (
+                SELECT 1 {events} AND e.event_time < (({s}.collection_started_on + 1)::timestamp AT TIME ZONE '{DAY_TZ}')
+                   AND e.deleted_at IS NOT NULL AND {out})
+              THEN least(
+                (SELECT (e.event_time AT TIME ZONE '{DAY_TZ}')::date {events} AND NOT {out}
+                  ORDER BY e.event_time LIMIT 1),
+                (SELECT (min(h.emitted_at) AT TIME ZONE '{DAY_TZ}')::date FROM core.heartbeat h
+                  WHERE ({user}::uuid IS NULL OR h.user_id = {user}) AND h.logical_source = {s}.logical_source
+                    AND h.emitted_at >= ({s}.collection_started_on::timestamp AT TIME ZONE '{DAY_TZ}')
+                    AND (h.emitted_at AT TIME ZONE '{DAY_TZ}')::date >= ({s}.registered_at AT TIME ZONE '{DAY_TZ}')::date))
+              ELSE {s}.collection_started_on END"
+    )
+}
+
 /// 登録簿を丸ごと引く。**鎖をたどるので、要る行だけを引くことができない**
 /// （引き継ぎ元も後継も別の行にある）。登録簿はソースの本数ぶんしかないので安い。
-async fn registry(pool: &sqlx::PgPool) -> Result<Vec<RawSource>, sqlx::Error> {
+async fn registry(
+    pool: &sqlx::PgPool,
+    user: Option<uuid::Uuid>,
+) -> Result<Vec<RawSource>, sqlx::Error> {
     type Row = (
         String,
         String,
@@ -407,11 +435,13 @@ async fn registry(pool: &sqlx::PgPool) -> Result<Vec<RawSource>, sqlx::Error> {
         Option<String>,
         Option<String>,
     );
-    let rows: Vec<Row> = sqlx::query_as(
-        "SELECT logical_source, display_name, expected_gap_sec,
-                collection_started_on, retired_on, succeeds, started_on_from
-           FROM core.source ORDER BY logical_source",
-    )
+    let rows: Vec<Row> = sqlx::query_as(&format!(
+        "SELECT s.logical_source, s.display_name, s.expected_gap_sec,
+                {}, s.retired_on, s.succeeds, s.started_on_from
+           FROM core.source s ORDER BY s.logical_source",
+        started_on_sql("s", "$1")
+    ))
+    .bind(user)
     .fetch_all(pool)
     .await?;
     Ok(rows
@@ -608,8 +638,12 @@ struct Chain {
 ///
 /// **登録簿に無い名前も落とさない**（review/code.md の R20）—— 画面に 4 本しか並ばず
 /// 5 本目が「無い」ことすら出ないのを防ぐ。
-pub async fn sources(pool: &sqlx::PgPool, only: &[String]) -> Result<Vec<SourceRow>, sqlx::Error> {
-    let reg: std::collections::HashMap<String, RawSource> = registry(pool)
+pub async fn sources(
+    pool: &sqlx::PgPool,
+    user: Option<uuid::Uuid>,
+    only: &[String],
+) -> Result<Vec<SourceRow>, sqlx::Error> {
+    let reg: std::collections::HashMap<String, RawSource> = registry(pool, user)
         .await?
         .into_iter()
         .map(|r| (r.logical_source.clone(), r))
@@ -663,7 +697,7 @@ pub async fn of_sources(
     from: chrono::NaiveDate,
     to: chrono::NaiveDate,
 ) -> Result<Vec<SourceCoverage>, sqlx::Error> {
-    let rows = sources(pool, names).await?;
+    let rows = sources(pool, user, names).await?;
     let mut out = Vec::with_capacity(rows.len());
     for src in &rows {
         out.push(of_source(pool, user, src, from, to).await?);
@@ -735,12 +769,12 @@ async fn facts(
               -- それを書き換えない。丸ごと消した期間は⑤「破棄された期間」が担う。
               c AS (SELECT (event_time AT TIME ZONE '{tz}')::date AS day,
                            count(*)::int AS event_count
-                      FROM core.event
+                      FROM core.event e
                      WHERE ($1::uuid IS NULL OR user_id = $1) AND logical_source = ANY($2)
                        -- 取りこぼしの主張と時計の測定は数えない（D15）。稼働記録の件数には入る
                        AND NOT ((logical_source, coalesce(payload->>'kind', '')) IN ({non_obs}))
-                       -- 止めた時間の記録が、停止の指定より先に届いていて隠した分は数えない（issue #612）
-                       AND deleted_by IS DISTINCT FROM '{hidden}'
+                       -- 止めた時間の記録が、停止の指定より先に届いていた分は数えない（issue #612）
+                       AND NOT {out}
                        AND event_time >= ($3::date::timestamp AT TIME ZONE '{tz}')
                        AND event_time <  (($4::date + 1)::timestamp AT TIME ZONE '{tz}')
                      GROUP BY 1),
@@ -790,7 +824,7 @@ async fn facts(
           ORDER BY d.day",
         tz = DAY_TZ,
         non_obs = non_observation_grid_sql(),
-        hidden = crate::pause::HIDDEN_BY,
+        out = crate::pause::taken_out_sql("e"),
         islands = drop_islands_cte(DAY_TZ)
     );
     let rows: Vec<FactRow> = sqlx::query_as(&sql)
@@ -1117,11 +1151,11 @@ async fn active_days(
     let hi = to + pad;
     let sql = format!(
         "SELECT day FROM (
-           SELECT (event_time AT TIME ZONE '{tz}')::date AS day FROM core.event
+           SELECT (event_time AT TIME ZONE '{tz}')::date AS day FROM core.event e
             WHERE ($1::uuid IS NULL OR user_id = $1) AND logical_source = ANY($2)
               AND NOT ((logical_source, coalesce(payload->>'kind', '')) IN ({non_obs}))
-              -- 止めた時間なので隠した分は、日ごとの件数と同じく数えない
-              AND deleted_by IS DISTINCT FROM '{hidden}'
+              -- 止めた時間なので見えない分は、日ごとの件数と同じく数えない
+              AND NOT {out}
               AND event_time >= ($3::date::timestamp AT TIME ZONE '{tz}')
               AND event_time <  (($4::date + 1)::timestamp AT TIME ZONE '{tz}')
            UNION
@@ -1131,7 +1165,7 @@ async fn active_days(
               AND emitted_at <  (($4::date + 1)::timestamp AT TIME ZONE '{tz}')
          ) t ORDER BY day",
         tz = DAY_TZ,
-        hidden = crate::pause::HIDDEN_BY,
+        out = crate::pause::taken_out_sql("e"),
         non_obs = non_observation_grid_sql()
     );
     let rows: Vec<(chrono::NaiveDate,)> = sqlx::query_as(&sql)
@@ -1412,7 +1446,7 @@ pub async fn achievement(
     let named: Vec<String> = targets.iter().map(|(n, _)| n.clone()).collect();
     // **鎖ごと解決する**（第 8 回 Q31）。古い名前は分母から外れ、後継が窓を引き継ぐ ——
     // ただし数える材料は鎖の全部（review/code-r2.md の R1）。
-    let rows = sources(pool, &named).await?;
+    let rows = sources(pool, user, &named).await?;
 
     let mut out = Vec::with_capacity(targets.len());
     for ((named_source, subject), src) in targets.iter().zip(rows.iter()) {

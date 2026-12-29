@@ -1703,7 +1703,7 @@ async fn st25_browser_through_sql_uses_ingest_index() {
         .execute(&mut *tx)
         .await
         .unwrap();
-    let plan: Vec<(String,)> = sqlx::query_as(&format!("EXPLAIN {}", day::BROWSER_THROUGH_SQL))
+    let plan: Vec<(String,)> = sqlx::query_as(&format!("EXPLAIN {}", day::browser_through_sql()))
         .bind(testdb::user())
         .bind("c02-browser-history")
         .fetch_all(&mut *tx)

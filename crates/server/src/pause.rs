@@ -374,6 +374,30 @@ pub(crate) fn skipped_original_sql(row: &str) -> String {
     )
 }
 
+/// 記録 `{e}`（`core.event` の別名）が、止めた時間なので見えない物か。答えに数えない分の判定で、どの読み出しも同じ式を使う。
+/// 停止で隠した記録と、本人が先に消していて、止めた時間の中にある記録。見えている記録では、いつも偽。
+///
+/// 1 件ごとに全部の停止と比べると、消した記録と停止が多い時に遅い。始まりと終わりで決まる物のほかは、出来事の時刻の直前に
+/// 始まった停止 1 つだけを索引で引く（同じソースの停止は重ならない。`merge` でつないである）。
+pub(crate) fn taken_out_sql(e: &str) -> String {
+    let spans = format!(
+        "SELECT ps.started_at, ps.ended_at FROM core.coverage_span ps
+          WHERE ps.user_id = {e}.user_id AND ps.logical_source = {e}.logical_source
+            AND ps.kind = 'stopped' AND ps.note = '{SPAN_NOTE}'"
+    );
+    let hits = format!(
+        "core.pause_hits({e}.logical_source, {e}.event_time, {e}.end_time, {e}.payload, x.started_at, x.ended_at)"
+    );
+    format!(
+        "coalesce({e}.deleted_by = '{HIDDEN_BY}' OR ({e}.deleted_at IS NOT NULL AND
+           CASE WHEN {e}.logical_source IN ('c03-timeline-visit', 'c03-timeline-move', 'c03-legacy-visit',
+                                            'c03-legacy-activity', 'c01-app-usage-rollup')
+                THEN EXISTS (SELECT 1 FROM ({spans}) x WHERE {hits})
+                ELSE EXISTS (SELECT 1 FROM ({spans} AND ps.started_at <= {e}.event_time
+                                             ORDER BY ps.started_at DESC LIMIT 1) x WHERE {hits}) END), false)"
+    )
+}
+
 /// 台帳から読んだ停止 1 つ。
 #[derive(Debug, Clone)]
 struct Pause {

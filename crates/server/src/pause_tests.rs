@@ -9,6 +9,7 @@ use serde_json::{json, Value};
 use tower::ServiceExt as _;
 use uuid::Uuid;
 
+use crate::media::MediaConfig;
 use crate::pause::{kind_of, merge, overlap, replay, Action, Interval, Op, PauseKind};
 use crate::{media_tests, router, testdb, App, IngestRequest, StoreOutcome};
 
@@ -2414,7 +2415,10 @@ async fn a_hidden_record_answers_like_one_never_taken() {
     let mut got = Vec::new();
     for hide in [true, false] {
         let tmp = media_tests::Tmp::new();
-        let app = media_tests::app_with(tmp.made()).await;
+        // 収集を始めた日は登録簿に 1 つなので、並んで走る試験に動かされないよう、専用の database で見る
+        let db = testdb::isolated().await;
+        let media = MediaConfig::with_dir(tmp.made()).with_free_probe(|_| Some(1 << 40));
+        let app = App::for_test(db.pool().await, TOKEN).with_media(media);
         let mut b = Bench::with(app).await;
         b.app = b.app.with_warmup(std::time::Duration::ZERO);
         let later = b.at(noon + h(24 * 5));
@@ -2427,9 +2431,9 @@ async fn a_hidden_record_answers_like_one_never_taken() {
         {
             later.location(at).await;
             let visit = json!({"url": "https://example.com/", "title": "x"});
-            later
-                .ingest(b.record("c02-browser-history", at, visit))
-                .await;
+            let mut visit = b.record("c02-browser-history", at, visit);
+            visit["external_id"] = json!(Uuid::new_v4());
+            assert_eq!(later.ingest(visit).await["accepted"], true);
             let used = json!({"event_type": 1, "package": "p", "app_label": "a"});
             later.ingest(b.record("c01-app-usage", at, used)).await;
             let bytes = media_tests::unique_bytes("x");
@@ -2584,4 +2588,324 @@ async fn the_last_day_of_an_archive_skips_hidden_records() {
     let resume = late.phone_op(pause, "resume", noon() + h(12));
     assert_eq!(late.op(false, resume).await["accepted"], true);
     assert_eq!(last().await, (json!("2027-06-11"), json!(made[1])));
+}
+
+impl Bench {
+    /// 本人が `from` から `to` まで（両端を含む）の記録を消していた事にする（滞在を消した時の、位置の行と同じ形）。
+    async fn erased_by_owner(&self, source: &str, from: DateTime<Utc>, to: DateTime<Utc>) {
+        sqlx::query(
+            "WITH gone AS (
+                 UPDATE core.event SET deleted_at = now(), deleted_by = 'user:cascade'
+                  WHERE user_id = $1 AND logical_source = $2 AND event_time BETWEEN $3 AND $4
+                 RETURNING id)
+             INSERT INTO core.deletion_ledger (event_id, user_id, logical_source, action, cause_event_id, mark)
+             SELECT id, $1, $2, 'erase', $5, 'user:cascade' FROM gone",
+        )
+        .bind(self.user)
+        .bind(source)
+        .bind(from)
+        .bind(to)
+        .bind(Uuid::new_v4())
+        .execute(&self.app.pool)
+        .await
+        .unwrap();
+    }
+
+    /// 後から届く停止。返した番号で再開も届けられる。
+    async fn late_stop(&self, kind: &str, from: DateTime<Utc>, to: DateTime<Utc>) -> Uuid {
+        let pause = Uuid::new_v4();
+        let mut op = self.phone_op(pause, "start", from);
+        op["kinds"] = json!([kind]);
+        op["end_at"] = json!(to);
+        assert_eq!(self.op(false, op).await["accepted"], true);
+        pause
+    }
+
+    async fn late_resume(&self, pause: Uuid, at: DateTime<Utc>) {
+        let op = self.phone_op(pause, "resume", at);
+        assert_eq!(self.op(false, op).await["accepted"], true);
+    }
+}
+
+/// 本人が先に消していた記録も、止めた時間の中なら、稼働状況・途切れ・書庫の最終日・ブラウザの届いた時刻に数えない。
+/// 止めた時間の外の分は、今までどおり数える。早い再開が届けばまた数えるが、記録は消えたまま。
+#[tokio::test]
+async fn records_erased_before_a_late_pause_are_not_counted() {
+    let mut b = Bench::new().await;
+    b.app = b.app.with_warmup(std::time::Duration::ZERO);
+    let (first, last) = (noon(), noon() + h(30));
+    for source in ["c01-location", "c02-browser-history"] {
+        for at in [first, last] {
+            let body =
+                json!({"lat": 35.0, "lon": 139.0, "url": "https://example.com/", "title": "x"});
+            let mut item = b.record(source, at, body);
+            if source == "c02-browser-history" {
+                item["external_id"] = json!(Uuid::new_v4());
+            }
+            let got = b.ingest(item).await;
+            assert!(is_stored(&got), "{got}");
+        }
+        b.erased_by_owner(source, first, last).await;
+    }
+    let late = b.at(noon() + h(24 * 5));
+    let read = || async {
+        let days = late.view("/coverage?from=2027-06-10&to=2027-06-11").await;
+        let place = |v: &Value| {
+            let all = v.as_array().unwrap();
+            let got = all.iter().find(|s| s["logical_source"] == "c01-location");
+            got.unwrap().clone()
+        };
+        let days = place(&days)["days"].clone();
+        let outages = place(&late.view("/outages?x=1").await["outages"]);
+        let through: Option<DateTime<Utc>> = sqlx::query_scalar(&crate::day::browser_through_sql())
+            .bind(late.user)
+            .bind("c02-browser-history")
+            .fetch_one(&late.app.pool)
+            .await
+            .unwrap();
+        let arrived: Vec<DateTime<Utc>> = sqlx::query_scalar(
+            "SELECT ingest_time FROM core.event WHERE user_id = $1 AND logical_source = 'c02-browser-history' ORDER BY event_time",
+        )
+        .bind(late.user)
+        .fetch_all(&late.app.pool)
+        .await
+        .unwrap();
+        (
+            days[0]["event_count"].clone(),
+            days[1]["event_count"].clone(),
+            t(outages["last_alive_at"].as_str().unwrap()),
+            arrived.iter().position(|a| Some(*a) == through),
+        )
+    };
+    let before = (json!(1), json!(1), last, Some(1));
+    assert_eq!(read().await, before);
+    let mut pauses = Vec::new();
+    for kind in ["location", "pc_browser"] {
+        pauses.push(late.late_stop(kind, noon() + h(24), noon() + h(48)).await);
+    }
+    assert_eq!(read().await, (json!(1), json!(0), first, Some(0)));
+    for pause in pauses {
+        late.late_resume(pause, noon() + h(25)).await;
+    }
+    assert_eq!(read().await, before);
+    for source in ["c01-location", "c02-browser-history"] {
+        assert!(late.live(source).await.is_empty());
+    }
+}
+
+/// 収集を始めた日は、後から届いた停止で見えなくした記録の日を答えない。早い再開で戻れば、また答える。
+/// 停止と無関係に消した記録では動かない。
+#[tokio::test]
+async fn the_first_day_of_collection_skips_hidden_records() {
+    // 始めた日は登録簿に 1 つなので、専用の database で見る
+    let db = testdb::isolated().await;
+    let mut b = Bench::with(App::for_test(db.pool().await, TOKEN)).await;
+    b.app = b.app.with_warmup(std::time::Duration::ZERO);
+    let late = b.at(noon() + h(24 * 9));
+    for source in ["c01-location", "c02-browser-history"] {
+        for day in [1, 3] {
+            let body =
+                json!({"lat": 35.0, "lon": 139.0, "url": "https://example.com/", "title": "x"});
+            let mut item = b.record(source, noon() + h(24 * day), body);
+            if source == "c02-browser-history" {
+                item["external_id"] = json!(Uuid::new_v4());
+            }
+            assert!(is_stored(&late.ingest(item).await));
+        }
+    }
+    let read = |source: &'static str| {
+        let late = &late;
+        async move {
+            let body = late.view("/coverage?from=2027-06-10&to=2027-06-14").await;
+            let all = body.as_array().unwrap();
+            let row = all.iter().find(|s| s["logical_source"] == source).unwrap();
+            let states: Vec<String> = row["days"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|d| d["state"].as_str().unwrap().to_owned())
+                .collect();
+            (row["collection_started_on"].clone(), states)
+        }
+    };
+    let place = "c01-location";
+    let before = read(place).await;
+    assert_eq!(before.0, "2027-06-11");
+    // 停止と無関係に消しても動かない
+    b.erased_by_owner(place, noon(), noon() + h(24)).await;
+    assert_eq!(read(place).await.0, "2027-06-11");
+
+    let pause = late
+        .late_stop("location", noon() + h(12), noon() + h(36))
+        .await;
+    let (day, states) = read(place).await;
+    assert_eq!(day, "2027-06-13");
+    assert_eq!(
+        states[0..3],
+        ["before_start", "before_start", "before_start"]
+    );
+    late.late_resume(pause, noon() + h(13)).await;
+    assert_eq!(read(place).await, before);
+
+    // 始めた日に取得の信号があれば、その日のまま（信号は停止で消えない）
+    let pause = late
+        .late_stop("location", noon() + h(12), noon() + h(36))
+        .await;
+    // ただし、登録より前の信号は数えない
+    testdb::put_heartbeat(
+        &b.app.pool,
+        b.user,
+        place,
+        "2027-06-11T12:00:00+09:00",
+        true,
+    )
+    .await;
+    for (registered, day) in [(noon() + h(24 * 2), "2027-06-13"), (noon(), "2027-06-11")] {
+        sqlx::query("UPDATE core.source SET registered_at = $1")
+            .bind(registered)
+            .execute(&b.app.pool)
+            .await
+            .unwrap();
+        assert_eq!(read(place).await.0, day);
+    }
+    late.late_resume(pause, noon() + h(13)).await;
+
+    // 1 日の画面と途切れの判定も同じ日を使う
+    let browser = "c02-browser-history";
+    let through = || async { late.view("/day?date=2027-06-12").await["browser_through"].clone() };
+    assert!(through().await.is_string());
+    late.late_stop("pc_browser", noon() + h(12), noon() + h(36))
+        .await;
+    assert_eq!(read(browser).await.0, "2027-06-13");
+    assert_eq!(through().await, Value::Null);
+    late.late_stop("pc_browser", noon() + h(36), noon() + h(96))
+        .await;
+    assert_eq!(read(browser).await.0, Value::Null);
+    let mut conn = b.app.pool.acquire().await.unwrap();
+    let inputs = crate::outage_store::inputs(&mut conn, b.user, late.now)
+        .await
+        .unwrap();
+    let input = inputs.iter().find(|i| i.logical_source == browser).unwrap();
+    assert_eq!(input.collection_started_on, None);
+}
+
+/// 直近に置いた書庫の件数は、後から見えなくした記録を「入った」でも「重複」でもなく「止めていた時間」に数える。
+#[tokio::test]
+async fn the_latest_archive_counts_hidden_records_as_paused() {
+    let b = Bench::new().await;
+    let source = "c03-chrome-history";
+    let sha = media_tests::sha_of(b.user.as_bytes());
+    let item = |n: i64, version: &str| {
+        let body = json!({"url": n.to_string(), "archive_sha256": sha, "parser_version": version});
+        let mut item = b.record(source, noon() + h(n), body);
+        // 原文は、どの版で読んでも同じ
+        item["raw"] = json!(n.to_string());
+        item
+    };
+    let put = |ledger_version: &'static str, items: Vec<Value>| {
+        let (b, sha) = (&b, &sha);
+        async move {
+            let mut requests = Vec::new();
+            let mut outcomes = Vec::new();
+            for item in items {
+                let req: IngestRequest = serde_json::from_value(item).unwrap();
+                outcomes.push(crate::store_one(&b.app.pool, req.clone()).await.unwrap());
+                requests.push(req);
+            }
+            let ledger: i64 = sqlx::query_scalar(
+                "INSERT INTO core.archive_ledger (user_id, sha256, parser_version, outcome) VALUES ($1, $2, $3, 'read') RETURNING id",
+            )
+            .bind(b.user)
+            .bind(sha)
+            .bind(ledger_version)
+            .fetch_one(&b.app.pool)
+            .await
+            .unwrap();
+            let mut conn = b.app.pool.acquire().await.unwrap();
+            crate::archive::worker::record_ledger_sources(&mut conn, ledger, &requests, &outcomes)
+                .await
+                .unwrap();
+        }
+    };
+    let late = b.at(noon() + h(72));
+    let read = || async {
+        let body = late.view("/archives/status?x=1").await["latest_archive"].clone();
+        (
+            body["inserted"].as_i64().unwrap(),
+            body["duplicate"].as_i64().unwrap(),
+            body["paused"].as_i64().unwrap(),
+        )
+    };
+    // 前の読みが途中で落ちて、1 件だけ先に入っていた
+    b.ingest(item(1, "1")).await;
+    put("1", (0..5).map(|n| item(n, "1")).collect()).await;
+    assert_eq!(read().await, (4, 1, 0));
+    // 別の書庫の記録は数えない
+    let other = json!({"url": "other", "archive_sha256": "x", "parser_version": "1"});
+    b.ingest(b.record(source, noon() + h(2), other)).await;
+    let pause = late
+        .late_stop("pc_browser", noon() + h(1), noon() + h(4))
+        .await;
+    assert_eq!(read().await, (1, 1, 3));
+    late.late_resume(pause, noon() + h(2)).await;
+    assert_eq!(read().await, (3, 1, 1));
+
+    // 新しい版で読み直した時: 前の版で入った分は「重複」、新しく入った分は「入った」
+    put("2", (0..7).map(|n| item(n, "2")).collect()).await;
+    let (inserted, duplicate, _) = read().await;
+    assert_eq!((inserted, duplicate), (2, 4));
+    late.late_stop("pc_browser", noon() + h(3), noon() + h(6))
+        .await;
+    assert_eq!(read().await, (1, 2, 4));
+}
+
+/// 答えに数えない分の判定は、本人が先に消していた記録を、停止の規則（`core.pause_hits`）を全部の停止に当てた時と同じに分ける。
+/// 見えている記録には当たらない。
+#[tokio::test]
+async fn erased_records_are_judged_by_the_pause_rule() {
+    let b = Bench::new().await;
+    let min = |n: i64| noon() + Duration::minutes(n);
+    let kinds = ["location", "app_usage", "pc_window"];
+    for (from, to) in [(60, 120), (180, 240)] {
+        b.stop(&kinds, Some(min(from)), min(to)).await;
+    }
+    sqlx::query(
+        "INSERT INTO core.event (id, user_id, logical_source, origin, event_time, tz_offset_min, tz_id, schema_version,
+                                 content_hash, raw, payload, deleted_at, deleted_by)
+         SELECT gen_random_uuid(), $1, s.name, 'collected', $2 + n * interval '15 minutes', 540, 'Asia/Tokyo', 1,
+                gen_random_uuid()::text, 'x',
+                CASE s.name WHEN 'c01-app-usage-rollup' THEN jsonb_build_object('begin', $2 + (n - 3) * interval '15 minutes')
+                            WHEN 'c03-timeline-visit' THEN jsonb_build_object('end_time', $2 + (n + 3) * interval '15 minutes')
+                            WHEN 'c02-window' THEN jsonb_build_object('range_end', $2 + (n + 3) * interval '15 minutes')
+                            ELSE '{}' END,
+                CASE WHEN erased THEN now() END, CASE WHEN erased THEN 'user:cascade' END
+           FROM generate_series(0, 20) n, (VALUES (true), (false)) v(erased),
+                (VALUES ('c01-location'), ('c01-app-usage-rollup'), ('c03-timeline-visit'), ('c02-window')) s(name)",
+    )
+    .bind(b.user)
+    .bind(noon())
+    .execute(&b.app.pool)
+    .await
+    .unwrap();
+    let rows: Vec<(String, i64, i64, i64)> = sqlx::query_as(&format!(
+        "SELECT logical_source, count(*) FILTER (WHERE got), count(*) FILTER (WHERE got <> (rule AND erased)),
+                count(*) FILTER (WHERE erased)
+           FROM (SELECT e.logical_source, {} AS got, e.deleted_at IS NOT NULL AS erased,
+                        EXISTS (SELECT 1 FROM core.coverage_span s
+                                 WHERE s.user_id = e.user_id AND s.logical_source = e.logical_source AND s.note = 'pause'
+                                   AND core.pause_hits(e.logical_source, e.event_time, e.end_time, e.payload,
+                                                       s.started_at, s.ended_at)) AS rule
+                   FROM core.event e WHERE e.user_id = $1) r
+          GROUP BY 1 ORDER BY 1",
+        crate::pause::taken_out_sql("e")
+    ))
+    .bind(b.user)
+    .fetch_all(&b.app.pool)
+    .await
+    .unwrap();
+    assert_eq!(rows.len(), 4);
+    for (source, hit, wrong, erased) in rows {
+        assert!(0 < hit && hit < erased, "{source}: {hit}");
+        assert_eq!(wrong, 0, "{source}");
+    }
 }

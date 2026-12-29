@@ -607,11 +607,14 @@ pub(crate) fn gaps(
 
 /// ブラウザ履歴が最後に届いた時刻。`event_by_user_source_ingest` の末尾を 1 つ読むだけにする
 /// （索引が無いと利用者のブラウザ履歴の全行を読む。10 万行で 21〜23 ms の実測。final review R6）。
-pub(crate) const BROWSER_THROUGH_SQL: &str =
-    "SELECT max(ingest_time) FROM core.event WHERE user_id = $1 AND logical_source = $2
-        AND deleted_by IS DISTINCT FROM 'user:pause'";
+pub(crate) fn browser_through_sql() -> String {
+    format!(
+        "SELECT max(e.ingest_time) FROM core.event e WHERE e.user_id = $1 AND e.logical_source = $2 AND NOT {}",
+        crate::pause::taken_out_sql("e")
+    )
+}
 
-/// `c02-browser-history` の `ingest_time` の最大（削除済みを含む。止めた時間なので隠した分は除く）を、「まだ届いていない」を出すべきときだけ返す。
+/// `c02-browser-history` の `ingest_time` の最大（削除済みを含む。止めた時間なので見えない分は除く）を、「まだ届いていない」を出すべきときだけ返す。
 /// 収集を始めた日より前の日と、その日の終わり（今日はいま）以後に届いている日には出さない。
 async fn browser_through(
     pool: &PgPool,
@@ -619,11 +622,11 @@ async fn browser_through(
     date: NaiveDate,
     upper: DateTime<Utc>,
 ) -> sqlx::Result<Option<DateTime<Utc>>> {
-    let started = collection_started_on(pool, BROWSER_SOURCE).await?;
+    let started = collection_started_on(pool, user, BROWSER_SOURCE).await?;
     if started.is_none_or(|d| d > date) {
         return Ok(None);
     }
-    let through: Option<DateTime<Utc>> = sqlx::query_scalar(BROWSER_THROUGH_SQL)
+    let through: Option<DateTime<Utc>> = sqlx::query_scalar(&browser_through_sql())
         .bind(user)
         .bind(BROWSER_SOURCE)
         .fetch_one(pool)
@@ -634,10 +637,16 @@ async fn browser_through(
 // ------------------------------------------------------------------ 記録なしの事情（D11）
 
 /// 論理ソースの収集を始めた日（登録簿。無ければ `None`）。
-async fn collection_started_on(pool: &PgPool, source: &str) -> sqlx::Result<Option<NaiveDate>> {
-    Ok(sqlx::query_scalar(
-        "SELECT collection_started_on FROM core.source WHERE logical_source = $1",
-    )
+async fn collection_started_on(
+    pool: &PgPool,
+    user: Uuid,
+    source: &str,
+) -> sqlx::Result<Option<NaiveDate>> {
+    Ok(sqlx::query_scalar(&format!(
+        "SELECT {} FROM core.source s WHERE s.logical_source = $2",
+        crate::coverage::started_on_sql("s", "$1")
+    ))
+    .bind(user)
     .bind(source)
     .fetch_optional(pool)
     .await?
@@ -761,7 +770,7 @@ pub async fn day(
     let lookback = day_bounds(jst_date(from) - chrono::Days::new(1)).0;
     let norms = day_records::read(pool, user, lookback, to, now).await?;
     // 位置の収集を始めた日は行ごとに変わらないので 1 回だけ読む（R7）
-    let location_started = collection_started_on(pool, LOCATION_SOURCE).await?;
+    let location_started = collection_started_on(pool, user, LOCATION_SOURCE).await?;
     let stops = collection_stops(pool, user, lookback, to).await?;
     let segs = usage_segments(&norms, &stops, now);
 
