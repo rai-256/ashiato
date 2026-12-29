@@ -398,6 +398,28 @@ pub(crate) fn taken_out_sql(e: &str) -> String {
     )
 }
 
+/// `taken_out_sql` と同じ答えの式。止めた時間が 1 つも無い利用者（NULL なら全員）では、隠した印だけを見る短い式にする
+/// （`core.pause_hits` を含む問い合わせは並列に走らないので、何十万件も数える稼働状況が遅くなる）。
+pub(crate) async fn taken_out_sql_for(
+    pool: &sqlx::PgPool,
+    user: Option<Uuid>,
+    e: &str,
+) -> sqlx::Result<String> {
+    let paused: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM core.coverage_span
+                         WHERE ($1::uuid IS NULL OR user_id = $1) AND kind = 'stopped' AND note = $2)",
+    )
+    .bind(user)
+    .bind(SPAN_NOTE)
+    .fetch_one(pool)
+    .await?;
+    Ok(if paused {
+        taken_out_sql(e)
+    } else {
+        format!("coalesce({e}.deleted_by = '{HIDDEN_BY}', false)")
+    })
+}
+
 /// 台帳から読んだ停止 1 つ。
 #[derive(Debug, Clone)]
 struct Pause {

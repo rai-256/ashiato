@@ -824,7 +824,7 @@ async fn facts(
           ORDER BY d.day",
         tz = DAY_TZ,
         non_obs = non_observation_grid_sql(),
-        out = crate::pause::taken_out_sql("e"),
+        out = crate::pause::taken_out_sql_for(pool, user, "e").await?,
         islands = drop_islands_cte(DAY_TZ)
     );
     let rows: Vec<FactRow> = sqlx::query_as(&sql)
@@ -1165,7 +1165,7 @@ async fn active_days(
               AND emitted_at <  (($4::date + 1)::timestamp AT TIME ZONE '{tz}')
          ) t ORDER BY day",
         tz = DAY_TZ,
-        out = crate::pause::taken_out_sql("e"),
+        out = crate::pause::taken_out_sql_for(pool, user, "e").await?,
         non_obs = non_observation_grid_sql()
     );
     let rows: Vec<(chrono::NaiveDate,)> = sqlx::query_as(&sql)

@@ -4526,9 +4526,9 @@ async fn latest_archive_for(
         Option<i64>,
         Option<i64>,
     );
-    // 後から届いた停止で見えなくした記録は、先に止めていた時と同じく「止めていた時間」に移す。どの書庫から入ったかは記録の
+    // 後から届いた停止で見えなくした記録は、その書庫から入った分を「止めていた時間」に移す。どの書庫から入ったかは記録の
     // 解析した値にある。同じ版の読みで入った分は「入った」から、足りない分（前の読みが途中で落ちていた）と前の版で入った分は
-    // 「重複」から引く。読んだ時にもう消えていた記録は、どちらにも数えていない
+    // 「重複」から引く。前の版で入って、読んだ時にもう消えていた記録は、どちらにも数えていない
     let row: Option<Row> = sqlx::query_as(&format!(
         "WITH l AS (SELECT * FROM core.archive_ledger WHERE user_id = $1
                      ORDER BY finished_at DESC, id DESC LIMIT 1),
@@ -4538,11 +4538,16 @@ async fn latest_archive_for(
                       FROM l JOIN core.archive_ledger_source r ON r.ledger_id = l.id
                      CROSS JOIN LATERAL (
                            SELECT count(*) FILTER (WHERE e.payload->>'parser_version' = l.parser_version) AS same,
-                                  count(*) FILTER (WHERE e.payload->>'parser_version' <> l.parser_version) AS older
+                                  count(*) FILTER (WHERE e.payload->>'parser_version' <> l.parser_version
+                                                     AND e.deleted_at > l.finished_at) AS older
                              FROM core.event e
                             WHERE e.user_id = $1 AND e.logical_source = r.logical_source
-                              AND e.deleted_at > l.finished_at AND e.payload->>'archive_sha256' = l.sha256
-                              AND {}) h)
+                              AND e.deleted_at IS NOT NULL AND e.payload->>'archive_sha256' = l.sha256
+                              AND {}
+                              -- 停止が無ければ記録を読まない（書庫のソースは件数が多い）
+                              AND EXISTS (SELECT 1 FROM core.coverage_span p
+                                           WHERE p.user_id = $1 AND p.logical_source = r.logical_source
+                                             AND p.kind = 'stopped' AND p.note = '{}')) h)
          SELECT l.file_name, l.discovered_at, l.outcome, l.unreadable_kind, l.unreadable_count,
                 previous.finished_at,
                 (SELECT sum(inserted_count - from_inserted)::bigint FROM n),
@@ -4550,7 +4555,8 @@ async fn latest_archive_for(
                 (SELECT sum(paused_count + from_inserted + from_duplicate)::bigint FROM n)
            FROM l
            LEFT JOIN core.archive_ledger previous ON previous.id = l.already_read_ledger_id",
-        pause::taken_out_sql("e")
+        pause::taken_out_sql("e"),
+        pause::SPAN_NOTE
     ))
     .bind(user_id)
     .fetch_optional(pool)

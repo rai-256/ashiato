@@ -2407,13 +2407,13 @@ async fn a_clock_fixed_between_presses_keeps_their_order() {
     }
 }
 
-/// 後から届いた停止で隠した時と、先に止めて入れなかった時で、画面の答えが同じになる（隠した記録の時刻・日・件数が、ほかの答えに残らない）。
+/// 後から届いた停止で隠した時（本人が先に消していた時も）と、先に止めて入れなかった時で、画面の答えが同じになる（隠した記録の時刻・日・件数が、ほかの答えに残らない）。
 #[tokio::test]
 async fn a_hidden_record_answers_like_one_never_taken() {
     let noon = t("2026-06-10T03:00:00Z");
     let kinds = ["location", "media", "app_usage", "pc_window", "pc_browser"];
     let mut got = Vec::new();
-    for hide in [true, false] {
+    for (hide, erased) in [(true, false), (true, true), (false, false)] {
         let tmp = media_tests::Tmp::new();
         // 収集を始めた日は登録簿に 1 つなので、並んで走る試験に動かされないよう、専用の database で見る
         let db = testdb::isolated().await;
@@ -2462,6 +2462,11 @@ async fn a_hidden_record_answers_like_one_never_taken() {
             let summary = later.view("/media/summary?x=1").await;
             assert_eq!(summary["sources"][0]["originals_stored"]["count"], 2);
             assert_eq!(summary["sources"][0]["missing"][0]["count"], 1);
+            if erased {
+                for source in ["c01-location", "c01-app-usage", "c02-browser-history"] {
+                    b.erased_by_owner(source, noon, noon + h(47)).await;
+                }
+            }
             b.at(noon).stop(&kinds, None, noon + h(48)).await;
         }
         let mut all = Vec::new();
@@ -2486,8 +2491,10 @@ async fn a_hidden_record_answers_like_one_never_taken() {
         }
         got.push(all);
     }
-    for (hidden, never) in got[0].iter().zip(&got[1]) {
-        assert_eq!(hidden, never);
+    for hidden in &got[..2] {
+        for (hidden, never) in hidden.iter().zip(&got[2]) {
+            assert_eq!(hidden, never);
+        }
     }
     let outages = got[0][1].1["outages"].as_array().unwrap();
     let place = outages
@@ -2538,6 +2545,13 @@ impl Bench {
 /// 書庫の最終日は、後から届いた停止で隠した記録の日を答えない。早い再開で戻れば、また答える。
 #[tokio::test]
 async fn the_last_day_of_an_archive_skips_hidden_records() {
+    // 停止で見えなくした記録でも、本人が先に消していた記録でも同じ
+    for erased in [false, true] {
+        last_day_of_an_archive(erased).await;
+    }
+}
+
+async fn last_day_of_an_archive(erased: bool) {
     let b = Bench::new().await;
     let source = "c03-chrome-history";
     let at = [noon() - h(48), noon() + h(1), noon() + h(24)];
@@ -2566,6 +2580,10 @@ async fn the_last_day_of_an_archive_skips_hidden_records() {
         crate::archive::worker::record_ledger_sources(&mut conn, ledger, requests, outcomes)
             .await
             .unwrap();
+    }
+    drop(conn);
+    if erased {
+        b.erased_by_owner(source, noon(), noon() + h(24)).await;
     }
     let late = b.at(noon() + h(72));
     let last = || async {
@@ -2627,7 +2645,7 @@ impl Bench {
     }
 }
 
-/// 本人が先に消していた記録も、止めた時間の中なら、稼働状況・途切れ・書庫の最終日・ブラウザの届いた時刻に数えない。
+/// 本人が先に消していた記録も、止めた時間の中なら、稼働状況・途切れ・ブラウザの届いた時刻に数えない。
 /// 止めた時間の外の分は、今までどおり数える。早い再開が届けばまた数えるが、記録は消えたまま。
 #[tokio::test]
 async fn records_erased_before_a_late_pause_are_not_counted() {
@@ -2843,6 +2861,14 @@ async fn the_latest_archive_counts_hidden_records_as_paused() {
     // 別の書庫の記録は数えない
     let other = json!({"url": "other", "archive_sha256": "x", "parser_version": "1"});
     b.ingest(b.record(source, noon() + h(2), other)).await;
+    // 台帳を書く前に消えていた分（読んでいる途中に停止が届いた・本人が消していた滞在に入った）も、入った件数から移す
+    sqlx::query("UPDATE core.event SET deleted_at = ingest_time, deleted_by = 'user:cascade' WHERE user_id = $1 AND event_time = $2")
+        .bind(b.user)
+        .bind(noon() + h(3))
+        .execute(&b.app.pool)
+        .await
+        .unwrap();
+    assert_eq!(read().await, (4, 1, 0));
     let pause = late
         .late_stop("pc_browser", noon() + h(1), noon() + h(4))
         .await;
@@ -2907,5 +2933,64 @@ async fn erased_records_are_judged_by_the_pause_rule() {
     for (source, hit, wrong, erased) in rows {
         assert!(0 < hit && hit < erased, "{source}: {hit}");
         assert_eq!(wrong, 0, "{source}");
+    }
+}
+
+/// 今より先の時刻を持つ記録は、届いた時刻が途切れの「最後の記録」になる。止めた時間の中なら、消した印が誰の物でもこれに数えない。
+#[tokio::test]
+async fn a_future_record_inside_a_pause_is_not_the_last_record() {
+    let db = testdb::isolated().await;
+    let mut b = Bench::with(App::for_test(db.pool().await, TOKEN)).await;
+    testdb::set_started_on(&b.app.pool, "c01-location", "2026-06-01").await;
+    b.app = b.app.with_warmup(std::time::Duration::ZERO);
+    // 届いた時刻（本物の今）より前の時計で見る
+    let now = t("2026-06-10T03:00:00Z");
+    let late = b.at(now);
+    testdb::put_event(
+        &b.app.pool,
+        b.user,
+        "c01-location",
+        "2026-06-01T12:00:00+09:00",
+    )
+    .await;
+    let last = || async {
+        let body = late.view("/outages?x=1").await;
+        let all = body["outages"].as_array().unwrap();
+        let row = all.iter().find(|o| o["logical_source"] == "c01-location");
+        row.map(|o| o["last_alive_at"].clone())
+    };
+    let before = Some(json!("2026-06-01T03:00:00Z"));
+    assert_eq!(last().await, before);
+    testdb::put_event(
+        &b.app.pool,
+        b.user,
+        "c01-location",
+        "2026-06-12T12:00:00+09:00",
+    )
+    .await;
+    assert_ne!(last().await, before);
+    testdb::put_span(
+        &b.app.pool,
+        b.user,
+        "c01-location",
+        "stopped",
+        "2026-06-12T00:00:00+09:00",
+        Some("2026-06-13T00:00:00+09:00"),
+    )
+    .await;
+    sqlx::query("UPDATE core.coverage_span SET note = 'pause' WHERE user_id = $1")
+        .bind(b.user)
+        .execute(&b.app.pool)
+        .await
+        .unwrap();
+    for by in ["user:pause", "user:cascade"] {
+        sqlx::query("UPDATE core.event SET deleted_at = now(), deleted_by = $2 WHERE user_id = $1 AND event_time > $3")
+            .bind(b.user)
+            .bind(by)
+            .bind(now)
+            .execute(&b.app.pool)
+            .await
+            .unwrap();
+        assert_eq!(last().await, before, "{by}");
     }
 }
