@@ -316,13 +316,15 @@ WANT = {
     ("label.yml", "record"): key_job("apply", "inputs.op == 'move'", 'tools/release/number.sh tag v "$NUMBER" "$COMMIT" "$LABEL"',
         {"NUMBER": "${{ inputs.number }}", "COMMIT": "${{ needs.apply.outputs.commit }}", "LABEL": "${{ inputs.label }}"}),
     ("label.yml", "publish"): {"needs": ["apply", "record"], "if": "inputs.op == 'move'", "runs-on": "ubuntu-24.04",
-        "permissions": {"contents": "write", "actions": "read", "attestations": "read"}, "timeout-minutes": 20,
+        "permissions": {"contents": "write", "actions": "read", "attestations": "read"}, "timeout-minutes": 30,
         "steps": [CHECKOUT, {"shell": "bash", "run": 'tools/release/label.sh publish "$LABEL" "$NUMBER"', "env": {
             "LABEL": "${{ inputs.label }}", "NUMBER": "${{ inputs.number }}", "GH_TOKEN": "${{ github.token }}", "ASHIATO_LABELS_OPEN": "${{ vars.ASHIATO_LABELS_OPEN }}",
             "ASHIATO_LABEL_COMMIT": "${{ needs.apply.outputs.commit }}", "ASHIATO_LABEL_PLACED": "${{ needs.apply.outputs.placed }}"}}]},
 }
 JOBS = {"number.yml": ["number", "tag", "build-linux", "build-windows", "place"], "label.yml": ["plan", "apply", "record", "publish"]}
 KEY_JOBS = {("number.yml", "tag"), ("label.yml", "record")}
+# 起き方も決まった形だけ（別の workflow から呼べると、run の番号と承認の見え方が変わる）
+STARTS = {"number.yml": {"workflow_run": {"workflows": ["ci"], "types": ["completed"], "branches": ["main"]}}, "label.yml": {"workflow_dispatch"}}
 bad = []
 def strings(value):
     if isinstance(value, dict):
@@ -337,6 +339,8 @@ for path in map(Path, sys.argv[1:]):
         # workflow の単位の env と defaults は、決まった形の job の中身も変える（殻が先に読むファイル・作業フォルダ・git の設定）
         for key in set(map(str, doc)) - {"name", "run-name", "True", "on", "concurrency", "permissions", "jobs"}:
             bad.append("%s の workflow の単位に、決まった形に無い %s がある" % (path.name, key))
+        start = doc.get(True, doc.get("on"))
+        if (set(start) if path.name == "label.yml" and isinstance(start, dict) else start) != STARTS[path.name]: bad.append("%s の起き方が決まった形でない" % path.name)
         if list(jobs) != JOBS[path.name]: bad.append("%s の job の並びが決まった形でない: %s" % (path.name, "・".join(jobs)))
         # 書く権限の token を作業木に残す checkout を置かない
         for name, job in jobs.items():
@@ -353,11 +357,12 @@ for path in map(Path, sys.argv[1:]):
             # 式の中の secrets は、secrets.<名前> の形だけを許す
             if "${{" in text and re.search(r"\bsecrets\b(?!\.[A-Za-z_])", text, re.I): bad.append("%s の %s が secrets を名前なしで渡す" % (path.name, where))
         if where == "job の外": continue
+        part = {str(k).lower(): v for k, v in part.items()}
         # 別の repo の workflow の中身は、ここから見えない
-        if "uses" in part and not str(part["uses"]).startswith("./"): bad.append("%s の %s が別の repo の workflow を呼ぶ" % (path.name, where))
+        if "uses" in part and not re.fullmatch(r"\./\.github/workflows/[A-Za-z0-9_-]+\.ya?ml", str(part["uses"])): bad.append("%s の %s が別の repo の workflow を呼ぶ" % (path.name, where))
         if str(part.get("secrets", "")).strip().lower() == "inherit": bad.append("%s の %s が secrets の全部を渡す" % (path.name, where))
         env = part.get("environment")
-        if isinstance(env, dict) and not set(env) <= {"name", "url"}: bad.append("%s の %s の Environment の書き方が読めない" % (path.name, where))
+        if not (env is None or isinstance(env, str) or isinstance(env, dict) and set(env) <= {"name", "url"}): bad.append("%s の %s の Environment の書き方が読めない" % (path.name, where))
         env = str((env.get("name") if isinstance(env, dict) else env) or "")
         if env.strip().lower() == "number" or "${{" in env: bad.append("%s の %s が Environment number を使うか、Environment の名前を式で決める" % (path.name, where))
 print("\n".join(dict.fromkeys(bad)))
@@ -1428,6 +1433,8 @@ EOF
   number_mutant environment-in-build -e '/^  build-linux:$/a\    environment: Number'
   number_mutant environment-by-expression -e '/^  place:$/a\    environment: "${{ github.event.workflow_run.head_branch }}"'
   # workflow の単位の設定は、決まった形の job の中身も変える
+  number_mutant more-starts -e 's/^  workflow_run:$/  workflow_dispatch:\n&/'
+  label_mutant more-starts -e 's/^  workflow_dispatch:$/  workflow_call:\n&/'
   number_mutant workflow-directory -e 's/^jobs:$/defaults: { run: { shell: bash, working-directory: web } }\n&/'
   number_mutant workflow-env -e 's/^jobs:$/env: { ASHIATO_NUMBER_REMOTE: web }\n&/'
   label_mutant workflow-directory -e 's/^jobs:$/defaults: { run: { working-directory: web } }\n&/'
@@ -1446,7 +1453,8 @@ EOF
   label_mutant publish-unchecked -e '/^          ASHIATO_LABEL_PLACED: /d'
   # ほかの workflow からの参照と、名前を隠して渡す形
   for planted in 'env:\n  K: ${{ secrets.ASHIATO_TAG_KEY }}' 'env:\n  K: ${{ format("{0}", secrets) }}' "env:\n  K: \"\${{ format('}}{0}', join(secrets.*, ' ')) }}\"" 'jobs:\n  x:\n    uses: o/r/.github/workflows/w.yml@main' \
-      'jobs:\n  x:\n    uses: ./.github/workflows/w.yml\n    secrets: "inherit"' 'jobs:\n  x:\n    runs-on: ubuntu-24.04\n    environment: "number "\n    steps: []' 'jobs:\n  x:\n    runs-on: ubuntu-24.04\n    environment: number\n    steps: []'; do
+      'jobs:\n  x:\n    uses: ./.github/workflows/w.yml\n    secrets: "inherit"' 'jobs:\n  x:\n    runs-on: ubuntu-24.04\n    environment: "number "\n    steps: []' 'jobs:\n  x:\n    Uses: o/r/.github/workflows/w.yml@main' 'jobs:\n  x:\n    uses: ./.github/workflows/../../web/w.yml' \
+      'jobs:\n  x:\n    runs-on: ubuntu-24.04\n    environment: [number]\n    steps: []' 'jobs:\n  x:\n    runs-on: ubuntu-24.04\n    environment: number\n    steps: []'; do
     printf 'name: x\non: workflow_dispatch\n%b\n' "$planted" >"$fake_root/.github/workflows/x.yml"
     if out=$(CHECK_GUARDS_ROOT="$fake_root" "$0" workflows 2>&1); then die "別の workflow が印を作る鍵を参照するのを通した: $planted"; fi
     grep -q '印を作る鍵の渡し方' <<<"$out" || die "別の workflow の鍵の参照を別の理由で落とした: $out"

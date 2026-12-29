@@ -113,7 +113,7 @@ tools/release/check-guards.sh agent-credential --repo rai-256/ashiato
 
   出た公開鍵の 1 行を、画面（Settings → Deploy keys → Add deploy key）で「Allow write access」に印を付けて足す。`gh repo deploy-key add` は使わない（gh の認証を取り消すと、gh で足した鍵も消えて番号付けが止まる）。途中で落ちたら、残った `$key_dir` を消して 2 からやり直す
 
-  鍵を替えるときは、先に古いデプロイ鍵を消し、同じ 2 で作り直す（書き込みできる鍵を 2 本にしない）。GitHub がホスト鍵を替えると印の push が止まるので、公式の文書の指紋と見比べて `number.sh` の値を PR で替える
+  鍵を替えるときは、先に古いデプロイ鍵を消し、同じ 2 で作り直す（書き込みできる鍵を 2 本にしない）。鍵を持つ job の action の版は、40 桁の commit で止めてある事だけを検査が見る。版を上げる PR では、その commit が公式の action の物かを見る。GitHub がホスト鍵を替えると印の push が止まるので、公式の文書の指紋と見比べて `number.sh` の値を PR で替える
 - ルールセット: 印 `v*` と `build-*` に、2 つに分けて入れる。作成を拒むルール（`creation` だけ）は、例外を「Deploy keys」だけにする。削除と付け替えを拒むルール（`deletion` と、`update` か `non_fast_forward`）には、例外を付けない。1 つに合わせると、例外が削除と付け替えにも効く。2 つがそろうまで、ラベルの操作は守りの確かめで止まる。入れた後に 1 本マージし、その番号が付く事を見てから、その番号を配る。開発版の印 `nightly` は毎回付け替えるので対象にしない
 - Environment `release`: 承認者は本人。管理者が飛ばせない設定にし、自分の承認を禁じない。**配る対象は枝 `main` だけ**（旧い印 `v*` ではない）。`nightly` Environment は今のまま枝 `main` だけ
 - 枝 `main` のルール: 配布の台本と CI の設定（`.github/CODEOWNERS` に並べた場所）の変更に、本人の承認を必須にする。GitHub では PR を出した人は自分の PR を承認できないので、エージェントの PR を本人と別の名義で出すようにした後（§3.1）に入れる。`.github/CODEOWNERS` が main に入った後、Settings → Rules → Rulesets の main のルールの「Require a pull request before merging」で、「Require review from Code Owners」「Dismiss stale pull request approvals when new commits are pushed」「Require approval of the most recent reviewable push」を入れる（2 つ目は、承認の後に足された commit を、承認し直すまで入れないため）。「Required approvals」の数は今のまま変えない（並べた場所に触れない PR の扱いを変えない）。入れた後、並べた場所に触れる PR が本人の承認の前にはマージできないことと、触れない PR が今までどおりマージできることを、画面で 1 本ずつ見る。触れない PR まで止まるなら、「Require approval of the most recent reviewable push」だけを外す（「Dismiss stale…」は残す）
@@ -152,10 +152,12 @@ tools/release/check-guards.sh owner --repo rai-256/ashiato
 
 1. Actions から `label.yml` を起こす。入力は `op`（`move`＝ラベルを番号へ動かす・`retract`＝取り下げ）・`label`（`official` / `beta`）・`number`（例 `0.4.1`）。起こすのは本人でもエージェントでも操作盤でもよい
 2. `plan` の job が、書かずに判定して run の要約に出す: ラベル・今の番号・次の番号・前の番号へ戻すか・ベータ版も動くか・付けられるか・その番号の依存の脆弱性の検査で効いた例外。下書きから取り寄せた 5 つの配布物は、中身を開く前に出どころの証明と照らす（`.github/workflows/attest.yml`・枝 `main`・番号の commit・配布物の名前と SHA-256）。要約の「次の番号の commit」の日時が、出したい版の頃かを見る。`plan` は Environment も鍵も持たず、main から起こしたときだけ走る（ほかの枝を選ぶと飛ばされ、`apply` も始まらない）
-3. 要約を見て、`apply` の job を承認する（Environment `release`。本人）。`apply` は `check-guards.sh rules`・`environments`・`approvals` を走らせ、判定をもう一度行う。続けて、照合番号のファイル（§5）があることを確かめ、下書きの配布物を取り寄せ直して出どころを照らし、その照らした物だけを使う。公開リリースの下書きに決めた名前でない物があれば止まり、公開の直前にも、置いた物が手元の物と同じかを見る。初めて付けるときだけ署名して、配布物を検査してから、公開リリースの**下書き**に置く。落ちれば鍵を使わず何も書かない
+3. 要約を見て、`apply` の job を承認する（Environment `release`。本人）。`apply` は `check-guards.sh rules`・`environments`・`approvals` を走らせ、判定をもう一度行う。続けて、照合番号のファイル（§5）があることを確かめ、下書きの配布物を取り寄せ直して出どころを照らし、その照らした物だけを使う。公開リリースの下書きに決めた名前でない物があれば止まる。初めて付けるときだけ署名して、配布物を検査してから、公開リリースの**下書き**に置く。落ちれば鍵を使わず何も書かない
 4. `apply` が通ると、続けて 2 つの job が走る（承認はもう要らない）。`record` が、印を作る鍵（§3.2）で記録のタグ `v<番号>` を作る（もうあれば何もしない）。`publish` が、変数・守りの確かめ・`plan` の判定をもう一度通し、2 つの印が承認した commit を指すこと・置いた物が照らした物と同じことを見てから、公開してラベルの行を書く
    - `record` か `publish` が一時的な理由で落ちたら、「Re-run failed jobs」で落ちた所から走らせ直せる（承認は取り直さない）。その間にラベルの別の操作が終わっていれば、古い承認では書かずに止まる。`label.yml` を新しく起こす
    - `publish` が「置いた配布物が違う」で止まったときは、下書き `v<番号>` の、名前の出た配布物を消し、`label.yml` を新しく起こす（記録のタグは残してよい）
+   - `publish` が判定（脆弱性など）で止まったときは、main で直してから `label.yml` を新しく起こす（走らせ直しは、元の run と同じ commit の台本と例外の表を使う）
+   - 90 日の期限（下の「番号が消えた」）は承認の後の `apply` で見る。`apply` が期限の中で通っていれば、`record`・`publish` の走らせ直しが期限を越えても公開できる（配布物が消えていれば止まる）
    - `publish` は書いた後に `tools/release/label.sh verify-labels` を走らせる。見るのは公開リリースの説明文の行 `ashiato-labels:` の数の決まりだけ（`official` は通常のリリースがあればちょうど 1 つ・無ければ 0、`beta` は 1 つまで）。記録のタグ `v<番号>` との突き合わせはしない。手元から `tools/release/label.sh verify-labels` を走らせても同じものを見る
 5. 公開した配布物を手元で確かめるときは、最新の main を checkout した手元で取り寄せて検査する（`--channel` は `official` なら `release`、`beta` なら `beta`）。検査の台本は main の物を使う（記録のタグの commit には照合番号のファイルが無いことがある）。検査は APK の署名が正式な鍵かを見るので、次の 2 つが要る（無いと落ち、配布物が壊れて見える）
    - Android SDK の build-tools と cmdline-tools（`apksigner`・`aapt2`・`apkanalyzer`）。PATH に無ければ `ANDROID_HOME` で SDK を指す（`tools/release/android-tools.sh` が探す）

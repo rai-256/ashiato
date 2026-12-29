@@ -1268,7 +1268,8 @@ EOF
 
   echo "== Scenario: 記録のタグの後で止まった操作は、公開の段だけを走らせ直せる"
   # 2 回目の run。後から起こしたラベルの操作が終わっていれば、古い承認では書かない
-  local runs_file="$state/api/$(printf '%s' 'repos/o/throwaway/actions/workflows/label.yml/runs?per_page=100' | tr '/?=&' '____')"
+  local runs_file
+  runs_file="$state/api/$(printf '%s' 'repos/o/throwaway/actions/workflows/label.yml/runs?per_page=100' | tr '/?=&' '____')"
   export GITHUB_RUN_ATTEMPT=2 GITHUB_RUN_NUMBER=7
   publish_refuses '一覧を読めない' || return 1
   echo '{"workflow_runs":[{"run_number":8,"status":"completed"},{"run_number":7,"status":"in_progress"}]}' >"$runs_file"

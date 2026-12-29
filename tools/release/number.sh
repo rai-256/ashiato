@@ -527,6 +527,12 @@ EOF
   [[ "$(git -C "$bare" rev-parse refs/tags/build-0.2.9)" == "$c_b" ]] || { echo "手元の印の commit で作った"; return 1; }
   git -C "$d" tag -d build-0.2.9 >/dev/null; git -C "$bare" tag -d build-0.2.9 >/dev/null
 
+  echo "== 配布元が push を受けたのに印が無ければ、できた事にしない"
+  mkdir -p "$bare/hooks"; printf '#!/bin/sh\ngit update-ref -d refs/tags/build-0.2.9\n' >"$bare/hooks/post-receive"; chmod +x "$bare/hooks/post-receive"
+  if out=$(run_tag build 0.2.9 "$c_b" 2>&1); then echo "$out"; echo "無い印を、できた事にした"; return 1; fi
+  grep -q '配布元で番号の commit を指していない' <<<"$out" || { echo "$out"; return 1; }
+  rm "$bare/hooks/post-receive"
+
   echo "== Scenario: 番号を付けても main の commit は増えない"
   # 製品に触れる merge を足した木で、判定（version.sh number）→ 印 → 置くを走らせ、main は前と同じ
   git -C "$d" checkout -q -b feat/p
