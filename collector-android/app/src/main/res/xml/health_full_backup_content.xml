@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-ashiato-play-services -->
-<!-- design D14（仮）: Android 11 以前の自動バックアップ。health_permission の置き場だけを外す。 -->
+<!-- Android 11 以前の自動バックアップ。外す物は health_data_extraction_rules.xml と同じ。 -->
 <full-backup-content>
+    <exclude domain="file" path="." />
     <exclude domain="sharedpref" path="health_permission.xml" />
     <exclude domain="sharedpref" path="collector_setup.xml" />
     <exclude domain="sharedpref" path="update_check.xml" />
