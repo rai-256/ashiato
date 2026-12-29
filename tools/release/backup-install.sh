@@ -34,7 +34,7 @@ scenario_names=(
   'ST30 より前のインストールを更新すると、設定と役割が足される'
   'ST30 より前のインストールを更新しても、記録は変わらない'
   '更新と走らせ直しの後に、合言葉なしの入口と一時の番号が残らない'
-  '組の置き場はサーバのサービスだけが書け、本人が読める'
+  '組の置き場は、サーバのサービスと管理者だけが開ける'
   '別のドライブのフォルダを選ぶと、組の置き場と印ができ、サーバが起き直す'
   '選んだ置き場の権限は既定の置き場と同じになる'
   '権限を付けられない置き場は選ばせない'
@@ -50,7 +50,7 @@ scenario_names=(
   '更新しても、選んだ置き場の設定は変わらない'
   'repair で設定を作り直すと、置き場の選び直しを示す'
   '消すと、選んだバックアップの置き場の場所も示し、その組は残る'
-  '選んだ置き場も、サーバのサービスだけが書け、本人が読める'
+  '選んだ置き場も、サーバのサービスと管理者だけが開ける'
   'NTFS のドライブを選ぶと、置き場と印ができ、次の組はそこに取る'
   '画面で作った置き場の権限は、既定の置き場と同じ項目を持つ'
   '権限を持たないファイルシステムのドライブは、一覧で選べず、保存しても断る'
@@ -61,6 +61,9 @@ scenario_names=(
   '画面で予定と送り先を変えた後に backup-encrypt を走らせても、画面の値は消えない'
   'backup-dir で選んだ後に、画面で暗号化を入れても置き場は変わらない'
   '画面で変えた値は、更新と走らせ直しで変わらない'
+  '閉じる途中で止まっても、走らせ直すと中身のフォルダが全部閉じる'
+  '前の版で作った置き場は、画面で選び直すと中まで閉じる'
+  '別のドライブの置き場は自動では替えず、本人が打つ命令で閉じる'
   'repair の後も、予定と入切は変わらず、案内に画面が出る'
   '記録を残して消して入れ直しても、予定と入切は変わらない'
   '予定と入切のファイルは、サーバだけが書ける'
@@ -209,25 +212,23 @@ acl_lines() {
 }
 
 # 状態の置き場（$1）は上のフォルダから受け継がず、組の置き場（$2）はサーバのサービス（$3）が書け、
-# 本人（$4）は読めて書けず、ほかの主体の項目が無い。$1・$2 は acl_lines の形
+# ほかは管理者と SYSTEM だけで、本人を含むほかの主体の項目が無い（issue #627）。$1・$2 は acl_lines の形
 assert_sets_acl() {
-  local root_lines="$1" lines="$2" server="$3" me="$4" principal perms server_write=0 me_read=0
+  local root_lines="$1" lines="$2" server="$3" principal perms server_write=0 admins=0
   [[ -n "$root_lines" ]] || die '状態の置き場の権限を読めない'
   ! grep -Fq '(I)' <<<"$root_lines" || die_seen '状態の置き場が上のフォルダの権限を受け継いでいる' "$root_lines"
   [[ -n "$lines" ]] || die '組の置き場の権限を読めない'
   while IFS=$'\t' read -r principal perms; do
     if [[ "${principal,,}" == "${server,,}" ]]; then
       grep -Eq '\((M|F)\)' <<<"$perms" && server_write=1
-    elif [[ "${principal,,}" == "${me,,}" ]]; then
-      grep -Eq '\(RX?\)' <<<"$perms" && me_read=1
-      ! grep -Eq '[(,](F|M|W|D|WD|AD|DE|DC|WDAC|WO|WA|WEA|GA|GW)[,)]' <<<"$perms" ||
-        die_seen '本人が組の置き場に書ける' "$lines"
+    elif [[ "${principal,,}" == 'builtin\administrators' || "${principal,,}" == 'nt authority\system' ]]; then
+      grep -Fq '(F)' <<<"$perms" && admins=$((admins + 1))
     else
       die_seen "組の置き場に余計な主体がある: $principal" "$lines"
     fi
   done <<<"$lines"
   (( server_write )) || die_seen 'サーバのサービスが組の置き場に書けない' "$lines"
-  (( me_read )) || die_seen '本人が組の置き場を読めない' "$lines"
+  (( admins == 2 )) || die_seen '管理者と SYSTEM が組の置き場を開けない' "$lines"
 }
 
 # 選んだ置き場（$2）は上から受け継がず、項目が既定の置き場（$1）と同じ。どちらも acl_lines の形
@@ -239,13 +240,13 @@ assert_chosen_acl() {
     die_seen '選んだ置き場の権限が既定の置き場と違う' "$chosen_lines"
 }
 
-# $1（acl_lines の形）で書きを持つのは、2 つのサービスのアカウントだけ。$2 はどの置き場か
+# $1（acl_lines の形）で書きを持つのは、2 つのサービスのアカウントと管理者・SYSTEM だけ。$2 はどの置き場か
 assert_only_services_write() {
   local lines="$1" what="$2" principal perms
   [[ -n "$lines" ]] || die "$what の権限を読めない"
   while IFS=$'\t' read -r principal perms; do
     case "${principal,,}" in
-      'nt service\ashiato-server' | 'nt service\ashiato-db') continue ;;
+      'nt service\ashiato-server' | 'nt service\ashiato-db' | 'builtin\administrators' | 'nt authority\system') continue ;;
     esac
     ! grep -Eq '[(,](F|M|W|D|WD|AD|DE|DC|WDAC|WO|WA|WEA|GA|GW)[,)]' <<<"$perms" ||
       die_seen "$what に 2 つのサービスのほかの書きがある: $principal" "$lines"
@@ -662,7 +663,7 @@ make_pre_st30() {
   for file in "$conf" "$hba"; do icacls.exe "$(win "$file")" /reset /L >/dev/null; done
   with_settings_write delete_setting "$BACKUP_KEY"
   rm -rf "$LP_STATE/status-reader"
-  lp_make_old_settings
+  lp_make_old_state
   takeown.exe /F "$(win "$SETS")" /A /R /D Y >/dev/null
   icacls.exe "$(win "$SETS")" /grant '*S-1-5-32-544:(OI)(CI)F' /T /C /L >/dev/null
   rm -rf "$SETS"
@@ -756,7 +757,7 @@ check_update_unrepresentable() {
   # 様子を読む役割も同じ段で飛ばす（役割もファイルも作らない）。設定のフォルダは、飛ばした回でも絞る
   assert_equal "$(status_role_count)" 0 '飛ばした更新の後の様子を読む役割の数'
   [[ ! -e "$LP_READER" ]] || die '飛ばした更新の後に、様子を読む接続のファイルがある'
-  lp_assert_settings_closed '飛ばした更新の後'
+  lp_assert_closed '飛ばした更新の後'
   for file in temporary-db repair.pg_hba.conf repair.pg_ident.conf repair-db.log; do
     [[ ! -e "$STATE/settings/$file" ]] || die "飛ばした更新の後に一時のファイルがある: $file"
   done
@@ -783,6 +784,14 @@ check_update() {
   assert_pre_st30
 
   unpack "$2" new
+  # DB の置き場だけを閉じた所で電源が切れた形。サービスは前の版のまま動き、走らせ直しで残りも閉じる
+  if run_setup "$WORK/update-crash.out" install ASHIATO_SETUP_TEST_TRACE=1 ASHIATO_SETUP_TEST_CRASH_AT=content-closing; then
+    die '閉じる途中で止まるはずの更新が終わった'
+  fi
+  assert_contains "$(tr -d '\r' <"$WORK/update-crash.out")" 'content-closing で止まりました' '途中で止めた更新の出力'
+  grep -Fq lp-old.jpg <<<"$(lp_content_offenders "$(lp_service_sid ashiato-server)" "$STATE/media")" ||
+    die '途中で止まった形になっていない（確かめの前提が無い）'
+  wait_healthz
   must_setup '更新' "$update_out" install ASHIATO_SETUP_TEST_TRACE=1
   wait_healthz
 
@@ -794,7 +803,8 @@ check_update() {
   assert_replication_works
 
   # issue #620: 前の版からの更新でも、設定のフォルダが絞られ、様子を読む役割ができる
-  lp_assert_settings_closed '前の版からの更新の後'
+  lp_assert_closed '前の版からの更新の後'
+  echo '== Scenario: 閉じる途中で止まっても、走らせ直すと中身のフォルダが全部閉じる'
   lp_assert_status_role '前の版からの更新の後' "$(windows_whoami /user /fo csv /nh | tr -d '\r' | grep -Eo 'S-1-[0-9-]+' | awk -v n=1 'NR<=n')" "$update_out"
 
   echo '== Scenario: ST30 より前のインストールを更新しても、記録は変わらない'
@@ -850,7 +860,7 @@ take_a_set() { # 組の置き場 増える前の目録 [ドライブの大きさ
 }
 
 check_service_takes_a_set() {
-  local manifest set_dir restored me
+  local manifest set_dir restored
   # 差し込みは組がまだ無いときに取る。予定の仕事が先に取っていれば、その組を見る
   manifest="$(taken_set)"
   # 差し込む前の実際の C: の大きさと空き（余白に足りないから差し込む、という見立ての記録）
@@ -859,11 +869,10 @@ check_service_takes_a_set() {
   manifest="${manifest:-$TAKEN}"
   set_dir="${manifest%/manifest.json}"
 
-  echo '== Scenario: 組の置き場はサーバのサービスだけが書け、本人が読める'
-  me="$(windows_whoami | tr -d '\r')"
-  assert_sets_acl "$(acl_of "$STATE")" "$(acl_of "$SETS")" 'NT SERVICE\ashiato-server' "$me"
+  echo '== Scenario: 組の置き場は、サーバのサービスと管理者だけが開ける'
+  assert_sets_acl "$(acl_of "$STATE")" "$(acl_of "$SETS")" 'NT SERVICE\ashiato-server'
   # 取れた組の中も同じ主体だけ
-  assert_sets_acl "$(acl_of "$STATE")" "$(acl_of "$set_dir")" 'NT SERVICE\ashiato-server' "$me"
+  assert_sets_acl "$(acl_of "$STATE")" "$(acl_of "$set_dir")" 'NT SERVICE\ashiato-server'
 
   # 目録のある組が、配った道具だけで組み直せる（premises P3・P6・D30（仮））
   [[ "$set_dir" == *-full && -f "$set_dir/db/backup_manifest" ]] || die "取れた組の形が違う: $set_dir"
@@ -949,6 +958,12 @@ run_backup_dir() {
   local output="$1" target="$2" rc=0
   shift 2
   timeout -k 10 600 env "$@" "$SETUP" backup-dir "$target" >"$output" 2>&1 </dev/null || rc=$?
+  return "$rc"
+}
+# $1 = 出力のファイル、$2 = 閉じるフォルダ。本人が管理者の PowerShell で打つ命令と同じ口
+run_close_folder() {
+  local rc=0
+  timeout -k 10 600 "$SETUP" close-folder "$2" >"$1" 2>&1 </dev/null || rc=$?
   return "$rc"
 }
 must_choose() { # 出力のファイル 引数
@@ -1066,7 +1081,20 @@ PY
 
   echo '== Scenario: 画面で作った置き場の権限は、既定の置き場と同じ項目を持つ'
   assert_chosen_acl "$(acl_of "$SETS")" "$(acl_of "$e")"
-  assert_sets_acl "$(acl_of "$STATE")" "$(acl_of "$e")" 'NT SERVICE\ashiato-server' "$(windows_whoami | tr -d '\r')"
+  assert_sets_acl "$(acl_of "$STATE")" "$(acl_of "$e")" 'NT SERVICE\ashiato-server'
+
+  # 前の版の画面で作り、更新のときに繋がっていなかったドライブ
+  lp_make_old_place "$e"
+  code="$(web_put /backup/settings/local "{\"place\":\"$DRIVE_E:\",\"password\":\"$SCREEN_PASSWORD\"}" "$body")"
+  [[ "$code" == 200 ]] || die "前の版で作った置き場を画面で選び直せない（HTTP $code・error: $(web_error "$body")）"
+  lp_assert_content_closed '前の版の置き場を画面で選び直した後' "ashiato-server=$e"
+  # 途中で止まって、根だけが閉じて中が開いたままの形
+  MSYS2_ARG_CONV_EXCL='*' icacls.exe "$(win "$e")\\place.json" /grant "*$(lp_current_sid):R" /L >/dev/null ||
+    die '根だけが閉じた置き場の形にできない'
+  code="$(web_put /backup/settings/local "{\"place\":\"$DRIVE_E:\",\"password\":\"$SCREEN_PASSWORD\"}" "$body")"
+  [[ "$code" == 200 ]] || die "根だけが閉じた置き場を画面で選び直せない（HTTP $code・error: $(web_error "$body")）"
+  lp_assert_content_closed '根だけが閉じた置き場を画面で選び直した後' "ashiato-server=$e"
+  echo '== Scenario: 前の版で作った置き場は、画面で選び直すと中まで閉じる'
 
   echo '== Scenario: 状態の置き場と同じドライブも選べ、そう示す'
   code="$(web_get /backup/drives "$body")"
@@ -1167,7 +1195,7 @@ duplicate_default_set() {
 
 # $1 = 試験の新 zip（check_service_takes_a_set が使ったインストールの上で走らせる）
 check_backup_dir() {
-  local out="$WORK/backup-dir.out" e f x media before pid output old_mark new_mark directory me set_dir keys default_sets
+  local out="$WORK/backup-dir.out" e f x media before pid output old_mark new_mark directory set_dir keys default_sets
   unpack "$1" new
   e="$(sets_of "$DRIVE_E")"
   f="$(sets_of "$DRIVE_F")"
@@ -1193,24 +1221,23 @@ check_backup_dir() {
   assert_no_password "$(cat "$out")" 'backup-dir の出力' "$new_mark"
 
   echo '== Scenario: 選んだ置き場の権限は既定の置き場と同じになる'
-  me="$(windows_whoami | tr -d '\r')"
   assert_chosen_acl "$(acl_of "$SETS")" "$(acl_of "$e")"
-  assert_sets_acl "$(acl_of "$STATE")" "$(acl_of "$e")" 'NT SERVICE\ashiato-server' "$me"
+  assert_sets_acl "$(acl_of "$STATE")" "$(acl_of "$e")" 'NT SERVICE\ashiato-server'
 
   echo '== Scenario: 置き場を選んだ後に、書きの権限が残らない'
   for directory in "$STATE" "$STATE/backups" "$STATE/backups/pre-migrate" "$SETS" "$e"; do
     assert_only_services_write "$(acl_of "$directory")" "$directory"
   done
   # 設定のフォルダは管理者と SYSTEM の項目を持つ。余分な項目が 1 つも無いことを形の全部で見る（issue #620）
-  lp_assert_settings_closed '置き場を選んだ後'
+  lp_assert_closed '置き場を選んだ後'
 
   take_a_set "$e" ''
   set_dir="${TAKEN%/manifest.json}"
 
-  echo '== Scenario: 選んだ置き場も、サーバのサービスだけが書け、本人が読める'
+  echo '== Scenario: 選んだ置き場も、サーバのサービスと管理者だけが開ける'
   assert_chosen_acl "$(acl_of "$SETS")" "$(acl_of "$e")"
-  assert_sets_acl "$(acl_of "$STATE")" "$(acl_of "$set_dir")" 'NT SERVICE\ashiato-server' "$me"
-  [[ -r "$set_dir/manifest.json" && -n "$(cat "$set_dir/manifest.json")" ]] || die '本人が選んだ置き場の組を読めない'
+  assert_sets_acl "$(acl_of "$STATE")" "$(acl_of "$set_dir")" 'NT SERVICE\ashiato-server'
+  lp_assert_content_closed '選んだ置き場に組を取った後' "ashiato-server=$e"
 
   old_mark="$(mark_of "$e")"
   before="$(sets_fingerprint "$e")"
@@ -1237,7 +1264,81 @@ check_backup_dir() {
   # 特権を自分で有効にする `takeown`（/A なし = 今の利用者が持ち主）を使う。
   takeown.exe /F "$(win "$SETS")" >/dev/null || die '既定の置き場の持ち主を替えられない'
   [[ "$(owner_of "$SETS")" != S-1-5-32-544 ]] || die '既定の置き場の持ち主が替わっていない'
+  # 前の版の形の、選んでいる置き場・画面で前に選んでいた置き場・手で移した原本。写しの置き場は、ほかの物も入ったフォルダ
+  # 前に選んでいた置き場（$f。サーバの控えに載っている物）も、前の版の形にする
+  local moved="$DRIVE_E:/moved-media" mixed="$DRIVE_E:/mixed" folder
+  local mixed_acl before_acl='' after_acl=''
+  lp_make_old_place "$e"
+  lp_make_old_place "$f"
+  # 控えはサーバが画面で開いたときに書く。ここまで画面を開いていないので、サーバと同じ形で置く
+  [[ ! -e "$STATE/backups/controls.json" ]] || die 'サーバの控えがもうある（確かめの前提が違う）'
+  PY - "$STATE/backups/controls.json" "$(win "$f")" <<'PY' || die 'サーバの控えに前の置き場を書けない'
+import json, sys
+with open(sys.argv[1], "w", encoding="utf-8") as out:
+    json.dump({"frequency": "daily", "hour": 2, "full_weekday": "sun",
+               "retained": [{"place": sys.argv[2], "repository": ""}]}, out)
+PY
+  mkdir -p "$moved/2026/01" "$mixed/0a" "$mixed/family"
+  printf 'x' >"$moved/2026/01/20260101-120000_a.jpg"
+  # 手で移したときと同じく、サービスに変更の権限を付ける（docs/storage.md §2）
+  for folder in "$moved" "$mixed"; do
+    MSYS2_ARG_CONV_EXCL='*' icacls.exe "$(win "$folder")" /grant "*$(lp_service_sid ashiato-server):(OI)(CI)M" >/dev/null ||
+      die "移した先の権限を作れない: $folder"
+  done
+  # 手で復元したときに退けた、前の中身
+  mkdir -p "$STATE/media.before-restore/2026"
+  printf 'x' >"$STATE/media.before-restore/2026/x.jpg"
+  with_settings_write set_setting ASHIATO_MEDIA_DIR "$DRIVE_E:\\moved-media"
+  with_settings_write set_setting ASHIATO_ARCHIVE_COPY_DIR "$DRIVE_E:\\mixed"
+  # 1 回目の走らせ直しより前に控える（途中で止めた回が替えても見えるように）
+  for folder in "$e" "$f"; do
+    [[ "$(owner_of "$folder")" == S-1-5-32-544 || "$(owner_of "$folder")" == "$(lp_service_sid ashiato-server)" ]] &&
+      acl_of "$folder" | grep -Fi 'ashiato-server' >/dev/null &&
+      ! acl_of "$folder" | grep -Fi 'BUILTIN\Administrators' >/dev/null || die "前の版の形になっていない: $folder"
+  done
+  for folder in "$e" "$f" "$moved" "$mixed"; do before_acl+="$(acl_of "$folder")"$'\n'; done
+  # DB の設定を書く間に電源が切れた形。書く間だけ付けた権限も、走らせ直しで消える
+  if run_setup "$WORK/database-crash.out" install ASHIATO_SETUP_TEST_TRACE=1 ASHIATO_SETUP_TEST_CRASH_AT=database-write; then
+    die 'DB の設定を書く間に止まるはずの走らせ直しが終わった'
+  fi
+  assert_contains "$(tr -d '\r' <"$WORK/database-crash.out")" 'database-write で止まりました' '途中で止めた走らせ直しの出力'
+  # 閉じきれなかった回も、サービスは起こしてから失敗を返す
+  if run_setup "$WORK/close-fail.out" install ASHIATO_SETUP_TEST_TRACE=1 'ASHIATO_SETUP_TEST_CLOSE_FAIL=閉じきれなかった試験'; then
+    die '閉じきれなかった走らせ直しが成功で終わった'
+  fi
+  assert_contains "$(tr -d '\r' <"$WORK/close-fail.out")" '閉じきれなかった試験' '閉じきれなかった走らせ直しの出力'
+  wait_healthz
   must_setup '置き場を選んだ後の走らせ直し' "$out" install ASHIATO_SETUP_TEST_TRACE=1
+  wait_healthz
+  lp_assert_content_closed '置き場を選んだ後の走らせ直しの後' "ashiato-server=$STATE/media.before-restore"
+  rm -rf "$STATE/media.before-restore"
+  output="$(tr -d '\r' <"$out")"
+  for folder in "$e" "$f" "$moved" "$mixed"; do
+    after_acl+="$(acl_of "$folder")"$'\n'
+    assert_contains "$output" "close-folder '$(win "$folder")'" '別のドライブの置き場を閉じる命令'
+  done
+  assert_equal "$after_acl" "$before_acl" '走らせ直しの後の、別のドライブの置き場の権限'
+  for folder in "$e" "$f" "$moved"; do
+    run_close_folder "$WORK/close-folder.out" "$(win "$folder")" ||
+      { ng_report "close-folder が失敗: $folder" '' 2 "$WORK/close-folder.out"; exit 1; } # ng-observations: 直前の ng_report が理由と出力を出す
+    assert_contains "$(tr -d '\r' <"$WORK/close-folder.out")" "閉じました: $(win "$folder")" '閉じた知らせ'
+  done
+  lp_assert_content_closed '本人の命令の後' "ashiato-server=$e" "ashiato-server=$f" "ashiato-server=$moved"
+  mixed_acl="$(acl_of "$mixed")"
+  if run_close_folder "$WORK/close-folder.out" "$(win "$mixed")"; then die 'ほかの物も入ったフォルダを閉じた'; fi
+  assert_contains "$(tr -d '\r' <"$WORK/close-folder.out")" 'ほかの物も入っています' '閉じなかったフォルダの知らせ'
+  if ASHIATO_SETUP_TEST_DRIVE_TYPE=Network run_close_folder "$WORK/close-folder.out" "$(win "$mixed")"; then die 'ネットワークのドライブを閉じた'; fi
+  assert_contains "$(tr -d '\r' <"$WORK/close-folder.out")" 'ネットワークのドライブは選べません' 'ネットワークのドライブの断り'
+  assert_equal "$(acl_of "$mixed")" "$mixed_acl" 'ほかの物も入ったフォルダの権限'
+  if run_close_folder "$WORK/close-folder.out" '\\nas\ashiato-backups\sets'; then die 'ネットワークの場所を閉じようとした'; fi
+  assert_contains "$(tr -d '\r' <"$WORK/close-folder.out")" 'ネットワークの場所は選べません' 'ネットワークの場所の断り'
+  wait_healthz
+  echo '== Scenario: 別のドライブの置き場は自動では替えず、本人が打つ命令で閉じる'
+  with_settings_write delete_setting ASHIATO_MEDIA_DIR
+  with_settings_write delete_setting ASHIATO_ARCHIVE_COPY_DIR
+  stop_service ashiato-server
+  rm -f "$STATE/backups/controls.json"
+  start_service ashiato-server
   wait_healthz
   # 作った直後に止まって持ち主が管理者に替わらなかった既定の置き場も、走らせ直しで替わる（code.md R29）
   assert_equal "$(owner_of "$SETS")" S-1-5-32-544 '走らせ直しの後の既定の置き場の持ち主'
@@ -1653,25 +1754,25 @@ self_test() {
   expect_fail assert_only_listener '0.0.0.0:55400'
   expect_fail assert_only_listener ''
 
-  local server='NT SERVICE\ashiato-server' me='runner\admin' root_acl good
+  local server='NT SERVICE\ashiato-server' root_acl good
   root_acl="$(acl_lines $'. NT SERVICE\\ashiato-server:(OI)(CI)(M)\r\n  runner\\admin:(OI)(CI)(RX)\r\n\r\n1 個のファイル' .)"
-  good="$(acl_lines $'. NT SERVICE\\ashiato-server:(I)(OI)(CI)(M)\n  runner\\admin:(I)(OI)(CI)(RX)' .)"
-  assert_sets_acl "$root_acl" "$good" "$server" "$me"
-  expect_fail assert_sets_acl "$good" "$good" "$server" "$me"
-  expect_fail assert_sets_acl "$root_acl" '' "$server" "$me"
-  expect_fail assert_sets_acl "$root_acl" "$good"$'\n''BUILTIN\Users'$'\t''(I)(OI)(CI)(RX)' "$server" "$me"
-  expect_fail assert_sets_acl "$root_acl" "${good/(RX)/(M)}" "$server" "$me"
-  expect_fail assert_sets_acl "$root_acl" "${good/(M)/(RX)}" "$server" "$me"
-  expect_fail assert_sets_acl "$root_acl" "$server"$'\t''(I)(OI)(CI)(M)' "$server" "$me"
+  good="$(acl_lines $'. NT SERVICE\\ashiato-server:(I)(OI)(CI)(M)\n  BUILTIN\\Administrators:(I)(OI)(CI)(F)\n  NT AUTHORITY\\SYSTEM:(I)(OI)(CI)(F)' .)"
+  assert_sets_acl "$root_acl" "$good" "$server"
+  expect_fail assert_sets_acl "$good" "$good" "$server"
+  expect_fail assert_sets_acl "$root_acl" '' "$server"
+  expect_fail assert_sets_acl "$root_acl" "$good"$'\n''runner\admin'$'\t''(I)(OI)(CI)(RX)' "$server"
+  expect_fail assert_sets_acl "$root_acl" "${good/(F)/(RX)}" "$server"
+  expect_fail assert_sets_acl "$root_acl" "${good/(M)/(RX)}" "$server"
+  expect_fail assert_sets_acl "$root_acl" "$server"$'\t''(I)(OI)(CI)(M)' "$server"
 
   local default_acl chosen_acl
   default_acl="$good"
-  chosen_acl="$(acl_lines $'. runner\\admin:(OI)(CI)(RX)\n  NT SERVICE\\ashiato-server:(OI)(CI)(M)' .)"
+  chosen_acl="$(acl_lines $'. NT AUTHORITY\\SYSTEM:(OI)(CI)(F)\n  BUILTIN\\Administrators:(OI)(CI)(F)\n  NT SERVICE\\ashiato-server:(OI)(CI)(M)' .)"
   assert_chosen_acl "$default_acl" "$chosen_acl"
   expect_fail assert_chosen_acl "$default_acl" "$default_acl"
   expect_fail assert_chosen_acl "$default_acl" ''
   expect_fail assert_chosen_acl "$default_acl" "$chosen_acl"$'\n''Everyone'$'\t''(OI)(CI)(RX)'
-  expect_fail assert_chosen_acl "$default_acl" "${chosen_acl/(RX)/(M)}"
+  expect_fail assert_chosen_acl "$default_acl" "${chosen_acl/(F)/(RX)}"
 
   assert_only_services_write "$root_acl"$'\n''NT SERVICE\ashiato-db'$'\t''(OI)(CI)(M)' '置き場'
   assert_only_services_write "$chosen_acl" '置き場'

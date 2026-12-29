@@ -25,15 +25,15 @@ pub struct DriveInfo {
     pub kind: String,
 }
 
-fn wide(value: &OsStr) -> Vec<u16> {
+pub(crate) fn wide(value: &OsStr) -> Vec<u16> {
     value.encode_wide().chain(iter::once(0)).collect()
 }
 
-fn wide_str(value: &str) -> Vec<u16> {
+pub(crate) fn wide_str(value: &str) -> Vec<u16> {
     wide(OsStr::new(value))
 }
 
-struct LocalAlloc(*mut core::ffi::c_void);
+pub(crate) struct LocalAlloc(pub(crate) *mut core::ffi::c_void);
 
 impl Drop for LocalAlloc {
     fn drop(&mut self) {

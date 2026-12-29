@@ -48,6 +48,84 @@ lp_assert_settings_closed() {
   lp_assert_trusted_owner "$LP_STATE/settings/server.json" "$when"
 }
 
+# 記録・原本・写し・組が入るフォルダは、中の既存のファイルまで、書くサービス・管理者・SYSTEM だけが開ける（issue #627）。
+# 全部のファイルとフォルダの、項目の並びと持ち主を見る。$1 = いつの後か、残り = 別の場所の「サービス=フォルダ」
+LP_CONTENT=(ashiato-db=db ashiato-server=backups ashiato-server=media ashiato-server=archive-copies ashiato-server=offsite)
+lp_content_offenders() { # サービスの SID フォルダ
+  LP_SID="$1" LP_PATH="$2" powershell.exe -NoProfile -NonInteractive -Command '
+    $ErrorActionPreference = "Stop"
+    $sid = $env:LP_SID; $count = 0
+    $trusted = @("S-1-5-32-544", "S-1-5-18", $sid)
+    function Wanted($flags) { @("(A;$flags;0x1301bf;;;$sid)", "(A;$flags;FA;;;BA)", "(A;$flags;FA;;;SY)") | Sort-Object }
+    $root = Get-Item -LiteralPath $env:LP_PATH -Force
+    foreach ($item in @($root) + @(Get-ChildItem -LiteralPath $env:LP_PATH -Recurse -Force)) {
+      # 動いている DB とサーバが消したファイルは飛ばす
+      try { $acl = $item.GetAccessControl("Access, Owner") } catch { if (Test-Path -LiteralPath $item.FullName) { throw }; continue }
+      $count++
+      $isRoot = $item.FullName -eq $root.FullName
+      $flags = if ($isRoot) { "OICI" } elseif ($item.PSIsContainer) { "OICIID" } else { "ID" }
+      $sddl = $acl.GetSecurityDescriptorSddlForm("Access")
+      $entries = [regex]::Matches($sddl, "\([^)]*\)") | ForEach-Object { $_.Value } | Sort-Object
+      $owner = $acl.GetOwner([System.Security.Principal.SecurityIdentifier]).Value
+      if ($acl.AreAccessRulesProtected -ne $isRoot -or ($entries -join "") -ne ((Wanted $flags) -join "") -or $trusted -notcontains $owner) {
+        "{0} {1} {2}" -f $item.FullName, $owner, $sddl
+      }
+    }
+    "seen $count"' | tr -d '\r'
+}
+lp_assert_content_offenders() { # 出力 何の
+  local seen
+  seen="$(sed -n 's/^seen \([0-9][0-9]*\)$/\1/p' <<<"$1")"
+  [[ -n "$seen" && "$seen" -ge 1 ]] || die "$2 の権限を見られない"$'\n'"$1"
+  [[ "$(grep -c . <<<"$1")" == 1 ]] || die "$2 に、決めた形でない物がある"$'\n'"$(awk 'NR<=20' <<<"$1")"
+}
+lp_assert_content_closed() {
+  local when="$1" pair path out; shift
+  for pair in "${LP_CONTENT[@]}" "$@"; do
+    path="${pair#*=}"
+    [[ "$path" == ?:* ]] || path="$LP_STATE/$path"
+    [[ -d "$path" ]] || die "$when: フォルダが無い: $path"
+    out="$(lp_content_offenders "$(lp_service_sid "${pair%%=*}")" "$path")" || die "$when: 権限を読めない: $path"$'\n'"$out"
+    lp_assert_content_offenders "$out" "$when: $path"
+  done
+}
+lp_assert_closed() { # いつの後か 別の場所の「サービス=フォルダ」…
+  lp_assert_settings_closed "$1"
+  lp_assert_content_closed "$@"
+}
+
+# 前の版の形にする: 中身のフォルダは本人（走らせている利用者）が読め、原本の 1 つは本人の持ち物で、受け継ぎも切れている。
+# 先に管理者の項目がある間に、中の持ち主と項目をそろえる
+lp_make_old_content() {
+  local owner directory service sample="$LP_STATE/media/2024/01/lp-old.jpg" out
+  owner="$(lp_current_sid)"
+  mkdir -p "${sample%/*}"
+  printf 'old original' >"$sample"
+  for directory in db backups media archive-copies offsite; do
+    service=ashiato-server; [[ "$directory" != db ]] || service=ashiato-db
+    directory="${LP_STATE//\//\\}\\$directory"
+    MSYS2_ARG_CONV_EXCL='*' icacls.exe "$directory" /inheritance:r /grant:r "*$(lp_service_sid "$service"):(OI)(CI)M" \
+      "*$owner:(OI)(CI)RX" /L >/dev/null || die "前の版の形にできない: $directory"
+    MSYS2_ARG_CONV_EXCL='*' icacls.exe "$directory" /remove:g "*$LP_ADMINISTRATORS" "*$LP_SYSTEM" /L >/dev/null ||
+      die "前の版の形にできない（管理者の項目）: $directory"
+  done
+  MSYS2_ARG_CONV_EXCL='*' takeown.exe /F "${sample//\//\\}" >/dev/null || die '前の版の原本を本人の持ち物にできない'
+  MSYS2_ARG_CONV_EXCL='*' icacls.exe "${sample//\//\\}" /inheritance:r /grant:r "*$owner:F" /L >/dev/null ||
+    die '前の版の原本の権限を作れない'
+  out="$(lp_content_offenders "$(lp_service_sid ashiato-server)" "$LP_STATE/media")"
+  grep -Fq 'lp-old.jpg' <<<"$out" || die '前の版の形にならない（確かめの前提が無い）'
+}
+# 別のドライブの置き場を、前の版が作った形（受け継がず、サービスの書きと本人の読みだけ）にする。中も受け継ぎで替わる
+lp_make_old_place() {
+  local path="${1//\//\\}" owner
+  owner="$(lp_current_sid)"
+  MSYS2_ARG_CONV_EXCL='*' icacls.exe "$path" /inheritance:r /grant:r "*$(lp_service_sid ashiato-server):(OI)(CI)M" \
+    "*$owner:(OI)(CI)RX" /L >/dev/null || die "前の版の置き場の形にできない: $1"
+  MSYS2_ARG_CONV_EXCL='*' icacls.exe "$path" /remove:g "*$LP_ADMINISTRATORS" "*$LP_SYSTEM" /L >/dev/null ||
+    die "前の版の置き場の形にできない（管理者の項目）: $1"
+}
+lp_make_old_state() { lp_make_old_settings; lp_make_old_content; }
+
 # 前の版で、サーバが設定を書き直した後（画面で合言葉を変えた後など）の形にする: フォルダは根（本人が読める）を受け継ぎ、
 # server.json の持ち主はサーバのサービスで、管理者の項目が無い。持ち主を先に替える（根の形では管理者に替える権限が無い）
 lp_make_old_settings() {
@@ -159,6 +237,10 @@ lp_self_test() {
   ( lp_assert_shape "$good" "$good" x ) || die '正しい形で落ちた'
   for bad in "$good"$'\nAllow S-1-5-21-7 1179817 3' "${good/protected/inherits}" '' "${good/2032127/1179817}"; do
     ! ( lp_assert_shape "$bad" "$good" x ) >/dev/null 2>&1 || die "違う形で落ちない: $bad"
+  done
+  ( lp_assert_content_offenders 'seen 3' x ) || die '全部合っている答えで落ちた'
+  for bad in '' 'seen 0' $'C:\\x S-1-5-21-7 D:\nseen 3' 'C:\x S-1-5-21-7 D:'; do
+    ! ( lp_assert_content_offenders "$bad" x ) >/dev/null 2>&1 || die "合わない物があるのに落ちない: $bad"
   done
   ( lp_assert_refused 'ERROR:  42501' 1 x ) || die '権限で断られた答えで落ちた'
   ! ( lp_assert_refused '1' 0 x ) 2>/dev/null || die '通った文で落ちない'

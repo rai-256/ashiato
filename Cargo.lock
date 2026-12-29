@@ -251,6 +251,7 @@ dependencies = [
  "ashiato-build-stamp",
  "ashiato-offsite-key",
  "ashiato-update-check",
+ "ashiato-winsvc",
  "base64 0.22.1",
  "chrono",
  "hkdf",
@@ -296,6 +297,7 @@ dependencies = [
 name = "ashiato-winsvc"
 version = "0.0.1"
 dependencies = [
+ "tempfile",
  "windows-service",
  "windows-sys 0.61.2",
 ]
