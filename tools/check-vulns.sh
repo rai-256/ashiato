@@ -318,7 +318,8 @@ PY
     python3 - "$nart" "$1" "$SCRIPT_DIR/.." <<'PY'
 import sys, io, re, tarfile, zipfile, pathlib
 out = pathlib.Path(sys.argv[1]); extra = sys.argv[2]
-rust = "== rust-std 1.0.0\nLicense: MIT\n\n== ashiato-self-test-safe 1.0.0\nLicense: MIT\n" + extra
+# 見出しの形は notices.sh が書く物（rustc --version の版と、括弧の中の commit と日付）
+rust = "== rust-std 1.101.0 (4fe83d837 2026-12-22)\nLicense: MIT\n\n== ashiato-self-test-safe 1.0.0\nLicense: MIT\n" + extra
 node = "== ms 2.1.3\nLicense: MIT\n"
 android = "== com.example:safe 1.0.0\nLicense: Apache-2.0\n\n(gms の中の第三者)\nx\n"
 # Windows の zip の非ロックの見出しは build.sh の windows_notices が書くものをそのまま写す（食い違えば rc=2 で落ちる）

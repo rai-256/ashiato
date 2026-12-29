@@ -266,13 +266,12 @@ def shipped_headings(artifacts: Path) -> list[tuple[str, str]]:
             if not line.startswith("== "):
                 continue
             heading = line[3:].strip()
-            if heading in NON_LOCK_HEADINGS:
+            # rust-std の見出しは rustc の版をそのまま持つ（1.101.0 (4fe83d837 2026-12-22)。版の中に空白がある）
+            if heading in NON_LOCK_HEADINGS or heading.split(" ", 1)[0] in NON_LOCK_NAMES:
                 continue
             name, _, version = heading.rpartition(" ")
             if not name or not version:
                 raise NumberCheckError(f"{artifact.name} の見出しを名前と版に分けられない: == {heading}")
-            if name in NON_LOCK_NAMES:
-                continue
             found[(name, version)] = None
     return list(found)
 

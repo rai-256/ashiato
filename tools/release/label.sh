@@ -282,7 +282,7 @@ plan() {
   "$ROOT/tools/check-contract-version.sh" --candidate "$tag_commit" >/dev/null || die "送信契約の版の検査に落ちた"
   git -C "$ROOT" archive "$tag_commit" | tar -x -C "$tree" || die "番号の commit の木を取り出せない"
   check_label_key_commit "$tree"
-  vulns_out=$("$ROOT/tools/check-vulns.sh" --number "$number" --artifacts "$dir" --tree "$tree") || die "配る物に入る依存の脆弱性の検査に落ちた"
+  vulns_out=$("$ROOT/tools/check-vulns.sh" --number "$number" --artifacts "$dir" --tree "$tree") || die "配る物に入る依存の脆弱性の検査に落ちた"$'\n'"$vulns_out"
 
   # 今のラベルの行（D10・D11）
   current=$(number_of_label "$label")
