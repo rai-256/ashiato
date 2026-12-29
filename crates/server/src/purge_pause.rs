@@ -17,7 +17,7 @@ use crate::pause::{self, Interval};
 use crate::stay_store::{self, LocationScope};
 
 /// 一緒に消す止めた時間 1 つ。
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, utoipa::ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, utoipa::ToSchema)]
 pub struct PurgePause {
     /// 止めた時間の始まり
     pub start: DateTime<Utc>,
@@ -42,13 +42,17 @@ pub(crate) struct Beside {
 const TICK: Duration = Duration::microseconds(1);
 
 struct Scope {
+    now: DateTime<Utc>,
     user: Uuid,
     stay: Uuid,
     points: Vec<String>,
     intervals: Vec<String>,
+    /// 位置の停止が止める論理ソース。ほかの種類の停止で隠れた物は、位置を持っていても一緒に消さない
+    paused: Vec<String>,
     /// 滞在の判定に使うソースと、使う精度の上限
     base: Vec<String>,
     radius_m: f64,
+    gap: Duration,
 }
 
 /// 止めたことだけで隠れていて、本文が残る記録か（`$1` は利用者）。見えている記録ではいつも偽。
@@ -81,16 +85,21 @@ const OWN: &str = "EXISTS (SELECT 1 FROM core.deletion_ledger d
 
 impl Scope {
     /// `[from, to]` に、滞在の判定に使える位置の記録があるか（消した物も数える。止めたことだけで隠れた物は数えない）。
+    /// 滞在の途切れの長さ以上に空いている時は、書庫の位置も数える（端末の位置が無いだけで、別の場所に居た事が分かる）。
     async fn between(
         &self,
         conn: &mut PgConnection,
         from: DateTime<Utc>,
         to: DateTime<Utc>,
     ) -> sqlx::Result<bool> {
+        let mut sources = self.base.clone();
+        if to - from >= self.gap {
+            sources.extend(self.points.iter().chain(&self.intervals).cloned());
+        }
         sqlx::query_scalar(&format!(
             "SELECT EXISTS (SELECT 1 FROM core.event e
               WHERE {within} AND e.logical_source = ANY($7) AND NOT {only_paused} AND NOT {OWN}
-                AND (e.raw = '' OR
+                AND (e.raw = '' OR NOT e.logical_source = ANY($9) OR
                      (jsonb_typeof(e.payload->'lat') = 'number' AND jsonb_typeof(e.payload->'lon') = 'number'
                       AND CASE WHEN jsonb_typeof(e.payload->'acc_m') = 'number'
                                THEN (e.payload->>'acc_m')::float8 <= $8 ELSE true END)))",
@@ -103,14 +112,14 @@ impl Scope {
         .bind(from)
         .bind(to)
         .bind(self.stay)
-        .bind(&self.base)
+        .bind(&sources)
         .bind(self.radius_m)
+        .bind(&self.base)
         .fetch_one(conn)
         .await
     }
 
     /// `[from, to]` の、一緒には消さない位置の記録の、いちばん早い始まりと、いちばん遅い終わり。
-    /// ほかの本文ごと消した時間帯も数える（同じ時間を 2 つの滞在の分にしない）。
     async fn others(
         &self,
         conn: &mut PgConnection,
@@ -119,13 +128,8 @@ impl Scope {
     ) -> sqlx::Result<Option<Interval>> {
         let (first, last): (Option<DateTime<Utc>>, Option<DateTime<Utc>>) =
             sqlx::query_as(&format!(
-                "SELECT min(s), max(u) FROM (
-                 SELECT e.event_time AS s, {end} AS u FROM core.event e
-                  WHERE {within} AND e.raw <> '' AND NOT {only_paused} AND NOT {OWN}
-                 UNION ALL
-                 SELECT p.start_at, p.end_at FROM core.stay_erased_purge p
-                  WHERE p.user_id = $1 AND p.purged AND p.operation_id IS NOT NULL AND p.id <> $6
-                    AND p.start_at <= $5 AND p.end_at >= $4) x",
+                "SELECT min(e.event_time), max({end}) FROM core.event e
+                  WHERE {within} AND e.raw <> '' AND NOT {only_paused} AND NOT {OWN}",
                 end = stay_store::event_end_sql("e"),
                 within = within(),
                 only_paused = only_paused(),
@@ -148,7 +152,8 @@ impl Scope {
         (from, to): Interval,
     ) -> sqlx::Result<Vec<(Uuid, DateTime<Utc>)>> {
         sqlx::query_as(&format!(
-            "SELECT e.id, {end} FROM core.event e WHERE {within} AND {only_paused} ORDER BY e.id",
+            "SELECT e.id, {end} FROM core.event e
+              WHERE {within} AND e.logical_source = ANY($6) AND {only_paused} ORDER BY e.id",
             end = stay_store::event_end_sql("e"),
             within = within(),
             only_paused = only_paused(),
@@ -158,19 +163,23 @@ impl Scope {
         .bind(&self.intervals)
         .bind(from)
         .bind(to)
+        .bind(&self.paused)
         .fetch_all(conn)
         .await
     }
 
-    /// `at` から後に、位置の記録が 1 件でも届いているか（止めた時間がもう過ぎたことの印）。
+    /// `at` から今までに、位置の記録が 1 件でも届いているか（止めた時間がもう過ぎたことの印）。
+    /// 今より先の時刻の記録（端末の時計が進んでいた物）は印にしない。
     async fn any_after(&self, conn: &mut PgConnection, at: DateTime<Utc>) -> sqlx::Result<bool> {
         sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM core.event e
-              WHERE e.user_id = $1 AND e.logical_source = ANY($2) AND e.event_time >= $3)",
+              WHERE e.user_id = $1 AND e.logical_source = ANY($2) AND e.event_time >= $3
+                AND e.event_time <= $4)",
         )
         .bind(self.user)
         .bind(&self.points)
         .bind(at)
+        .bind(self.now)
         .fetch_one(conn)
         .await
     }
@@ -182,6 +191,7 @@ pub(crate) async fn beside(
     user: Uuid,
     stay: Uuid,
     (start, end): Interval,
+    now: DateTime<Utc>,
 ) -> sqlx::Result<Beside> {
     let mut out = Beside {
         erased: (start, end),
@@ -204,15 +214,18 @@ pub(crate) async fn beside(
         .await?,
     );
     let LocationScope { points, intervals } = LocationScope::of_user(&mut *conn, user).await?;
+    let gap = Duration::minutes(i64::from(criteria.gap_minutes));
     let scope = Scope {
+        now,
         user,
         stay,
         points,
         intervals,
+        paused: pause::location_sources(&mut *conn).await?,
+        gap,
         base: criteria.sources,
         radius_m: f64::from(criteria.radius_m),
     };
-    let gap = Duration::minutes(i64::from(criteria.gap_minutes));
 
     // 後ろへ。`reach` は、後から届いた分も消す時間帯を、まだ続けて延ばせるか
     let (mut at, mut reach) = (end, true);

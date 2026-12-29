@@ -1264,6 +1264,7 @@ async fn mark_late_arrivals(
     // 位置を持つ項目（マイアクティビティ・YouTube・Chrome）も同じ印の対象（design D22-b / D22-d。位置を持たない項目は下の条件で外れる）
     let mut sources = sources.to_vec();
     sources.extend(item_sources(&mut **tx).await?);
+    let paused = crate::pause::location_sources(&mut *tx).await?;
     let live = if purge_bodies {
         format!("(e.deleted_at IS NULL OR (e.deleted_by = '{USER_LATE}' AND e.raw <> ''))")
     } else {
@@ -1274,8 +1275,9 @@ async fn mark_late_arrivals(
         "SELECT DISTINCT ON (e.id) e.id AS event_id, e.logical_source,
                 s.id, s.start_at, s.end_at, s.purged, s.operation_id
            FROM core.event e
-           JOIN core.stay_erased_purge s
+           JOIN {ERASED_LATE} s
              ON s.user_id = e.user_id
+            AND (NOT s.paused OR e.logical_source = ANY($6))
             AND {erased}
             AND e.event_time <= s.end_at
             AND {end} >= s.start_at
@@ -1294,6 +1296,7 @@ async fn mark_late_arrivals(
     .bind(from)
     .bind(to)
     .bind(format!("{REBUILD_PREFIX}%"))
+    .bind(&paused)
     .try_map(|row: sqlx::postgres::PgRow| {
         use sqlx::Row;
         Ok((
@@ -1409,6 +1412,17 @@ async fn ledger_late(
     Ok(())
 }
 
+/// 後から届いた記録を隠す時間帯。消した滞在の時間と、本文ごと消した時に続けて消した隣の止めた時間（`paused`。操作の行が持つ）。
+/// `paused` の側は、位置の停止が止めるソースだけに使う（止めた間も集めていた種類の記録を巻き込まない）。
+const ERASED_LATE: &str = "(
+    SELECT id, user_id, start_at, end_at, deleted_by, purged, operation_id, false AS paused
+      FROM core.stay_erased_purge
+    UNION ALL
+    SELECT v.id, v.user_id, o.start_at, o.end_at, v.deleted_by, v.purged, v.operation_id, true
+      FROM core.erasure_operation o
+      JOIN core.stay_erased_purge v ON v.id = o.stay_id AND v.operation_id = o.id AND v.purged
+     WHERE o.kind = 'user' AND (o.start_at < v.start_at OR o.end_at > v.end_at))";
+
 #[derive(sqlx::FromRow)]
 struct LateCause {
     #[sqlx(rename = "id")]
@@ -1456,12 +1470,14 @@ pub(crate) async fn settle_arrival(
         return Ok(());
     }
     lock(tx, stored.user_id).await?;
+    let paused = crate::pause::location_sources(&mut *tx).await?;
     // 本文を消した滞在を先に選ぶ（重なる滞在が複数あっても、本文を消す側を原因にする）
     let cause: Option<LateCause> = sqlx::query_as(&format!(
         "SELECT s.id, s.start_at, s.end_at, s.purged, s.operation_id
                FROM core.event e
-               JOIN core.stay_erased_purge s
+               JOIN {ERASED_LATE} s
                  ON s.user_id = e.user_id
+                AND (NOT s.paused OR e.logical_source = ANY($3))
                 AND {erased}
                 AND e.event_time <= s.end_at
                 AND {end} >= s.start_at
@@ -1476,6 +1492,7 @@ pub(crate) async fn settle_arrival(
     ))
     .bind(stored.id)
     .bind(format!("{REBUILD_PREFIX}%"))
+    .bind(&paused)
     .fetch_optional(&mut **tx)
     .await?;
     let Some(cause) = cause else {

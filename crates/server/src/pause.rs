@@ -551,6 +551,20 @@ async fn sync_spans(
     Ok((wanted.into_iter().collect(), gone))
 }
 
+/// 位置の停止が止める論理ソース。
+pub(crate) async fn location_sources(conn: &mut PgConnection) -> sqlx::Result<Vec<String>> {
+    let sources: Vec<(String, String)> = sqlx::query_as(
+        "SELECT s.logical_source, k.name FROM core.source s JOIN core.data_kind k ON k.id = s.kind_id",
+    )
+    .fetch_all(conn)
+    .await?;
+    Ok(sources
+        .into_iter()
+        .filter(|(source, kind)| kind_of(source, kind) == Some(PauseKind::Location))
+        .map(|(source, _)| source)
+        .collect())
+}
+
 /// 論理ソースが増えた・種類が選び直された後に、止めている時間の写しを合わせる。
 /// 前から入っている記録は隠さない（種類の選び直しは、記録を隠す操作ではない）。
 pub(crate) async fn resync_all(conn: &mut PgConnection) -> sqlx::Result<()> {

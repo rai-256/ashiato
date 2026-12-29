@@ -624,7 +624,8 @@ pub struct PurgeScope {
     pub visible_overlaps: u32,
     /// 隣り合う止めた時間と、そこで一緒に本文が消える記録の数（`counts` に入っている。issue #612）
     pub pauses: Vec<PurgePause>,
-    /// 本文を消した時間帯として残す時間。滞在の時間と、続けて消す隣の止めた時間
+    /// 後から届いた位置の本文も消す時間（操作の行に残す）。滞在の時間と、続けて消す隣の止めた時間。
+    /// 滞在の行・書き出し・衛星が見る「本文ごと消した時間帯」は、滞在の時間のまま（止めた間の写真などを巻き込まない）
     erased: (DateTime<Utc>, DateTime<Utc>),
     members: Vec<Member>,
     versions: Vec<VersionRow>,
@@ -655,9 +656,12 @@ struct ScopeEventRow {
 /// 3. 時間が重なる滞在のうち作り直しの印のもの（端が触れるだけは入れない。本人が別に消したものと印の無いものは入れない）
 ///    （止めた時間の分も含む）
 /// 4. 1〜3 の前の版すべて。どの組にも入らない論理ソースが混ざっていたら `UnknownSource`。
+///
+/// `now` は、隣り合う止めた時間がもう過ぎたかを見る時刻。
 pub async fn purge_scope(
     tx: &mut Transaction<'_, Postgres>,
     stay_id: uuid::Uuid,
+    now: DateTime<Utc>,
 ) -> Result<PurgeScope, PurgeError> {
     let stay: ScopeStayRow = sqlx::query_as(
         "SELECT e.user_id, e.event_time, e.raw, e.payload, e.deleted_at, e.deleted_by,
@@ -728,7 +732,7 @@ pub async fn purge_scope(
     }
 
     // 隣り合う止めた時間に隠れていた位置も、この滞在の分として消す
-    let beside = purge_pause::beside(&mut *tx, scope.user_id, stay_id, (start, end)).await?;
+    let beside = purge_pause::beside(&mut *tx, scope.user_id, stay_id, (start, end), now).await?;
     scope.erased = beside.erased;
     scope.pauses = beside.pauses;
 
@@ -736,7 +740,7 @@ pub async fn purge_scope(
         id: stay_id,
         logical_source: stay::SOURCE.to_owned(),
         group: Group::Stay,
-        span: Some(scope.erased),
+        span: Some((start, end)),
         swallowed: false,
     });
 
@@ -924,10 +928,11 @@ pub async fn purged_without_span(pool: &PgPool) -> sqlx::Result<i64> {
 }
 
 /// 本文ごと消す前の確認。範囲を消す口と同じ `purge_scope` で数え、何も書かずに返す（design D1）。
-pub async fn purge_preview(
+pub async fn purge_preview_at(
     pool: &PgPool,
     stay_id: uuid::Uuid,
     requested_user: Option<uuid::Uuid>,
+    now: DateTime<Utc>,
 ) -> Result<PurgeScope, PurgeError> {
     let mut tx = pool.begin().await?;
     // 消す口と同じ順で断る: 滞在でない・無い → 404、利用者違い → 404、その後に 409
@@ -942,7 +947,7 @@ pub async fn purge_preview(
     if requested_user.is_some_and(|user| user != owner) {
         return Err(PurgeError::UserMismatch);
     }
-    let scope = purge_scope(&mut tx, stay_id).await?;
+    let scope = purge_scope(&mut tx, stay_id, now).await?;
     // 読むだけ。巻き戻して何も残さない。
     tx.rollback().await?;
     Ok(scope)
@@ -951,14 +956,37 @@ pub async fn purge_preview(
 /// 消した滞在を、その場面の記録と前の版ごと本文を消す（design D3 の順。1 つの transaction）。
 ///
 /// すでに本文を消した滞在は `expected` を比べずに件数 0 で返す（2 度押しは成功）。
-/// 確認で見せた `expected` と数え直した件数が 1 つでも違えば、何も書かずに `CountsChanged`。
+/// 確認で見せた `expected` と数え直した件数か、確認で見せた隣の止めた時間（`shown`）が 1 つでも違えば、何も書かずに `CountsChanged`。
+pub async fn purge_at(
+    pool: &PgPool,
+    stay_id: uuid::Uuid,
+    requested_user: Option<uuid::Uuid>,
+    expected: PurgeCounts,
+    shown: &[PurgePause],
+    now: DateTime<Utc>,
+) -> Result<PurgeOutcome, PurgeError> {
+    let shown = (expected, shown, now);
+    purge_using_span_scope(pool, stay_id, requested_user, shown, "event").await
+}
+
+/// 止めた時間の無い試験のための、今の時刻で呼ぶ口。
+#[cfg(test)]
+pub async fn purge_preview(
+    pool: &PgPool,
+    stay_id: uuid::Uuid,
+    requested_user: Option<uuid::Uuid>,
+) -> Result<PurgeScope, PurgeError> {
+    purge_preview_at(pool, stay_id, requested_user, Utc::now()).await
+}
+
+#[cfg(test)]
 pub async fn purge(
     pool: &PgPool,
     stay_id: uuid::Uuid,
     requested_user: Option<uuid::Uuid>,
     expected: PurgeCounts,
 ) -> Result<PurgeOutcome, PurgeError> {
-    purge_using_span_scope(pool, stay_id, requested_user, expected, "event").await
+    purge_at(pool, stay_id, requested_user, expected, &[], Utc::now()).await
 }
 
 /// 範囲の行（台帳の最後の書き込み）の CHECK 違反を起こし、本文が空になった後でも全部 rollback されることを試す口。
@@ -970,14 +998,15 @@ pub(crate) async fn purge_with_span_scope(
     expected: PurgeCounts,
     span_scope: &str,
 ) -> Result<PurgeOutcome, PurgeError> {
-    purge_using_span_scope(pool, stay_id, requested_user, expected, span_scope).await
+    let shown = (expected, &[][..], Utc::now());
+    purge_using_span_scope(pool, stay_id, requested_user, shown, span_scope).await
 }
 
 async fn purge_using_span_scope(
     pool: &PgPool,
     stay_id: uuid::Uuid,
     requested_user: Option<uuid::Uuid>,
-    expected: PurgeCounts,
+    (expected, shown, now): (PurgeCounts, &[PurgePause], DateTime<Utc>),
     span_scope: &str,
 ) -> Result<PurgeOutcome, PurgeError> {
     let mut tx = pool.begin().await?;
@@ -994,7 +1023,7 @@ async fn purge_using_span_scope(
         .bind(stay_id)
         .execute(&mut *tx)
         .await?;
-    let scope = purge_scope(&mut tx, stay_id).await?;
+    let scope = purge_scope(&mut tx, stay_id, now).await?;
     if scope.already_purged {
         tx.commit().await?;
         return Ok(PurgeOutcome {
@@ -1003,7 +1032,7 @@ async fn purge_using_span_scope(
             operation_id: None,
         });
     }
-    if scope.counts != expected {
+    if scope.counts != expected || scope.pauses != shown {
         return Err(PurgeError::CountsChanged(scope.counts));
     }
 
@@ -1522,8 +1551,11 @@ async fn remedy_user(
         left = candidates.len();
         // 本文ごと消した操作（本人の操作）と、その時間帯
         let windows: Vec<(uuid::Uuid, uuid::Uuid, DateTime<Utc>, DateTime<Utc>)> = sqlx::query_as(
-            "SELECT id, stay_id, start_at, end_at FROM core.erasure_operation
-              WHERE user_id = $1 AND kind = 'user'",
+            "SELECT o.id, o.stay_id, s.start_at, s.end_at
+               FROM core.erasure_operation o
+               JOIN core.erasure_span s
+                 ON s.operation_id = o.id AND s.event_id = o.stay_id AND s.scope = 'event'
+              WHERE o.user_id = $1 AND o.kind = 'user'",
         )
         .bind(user)
         .fetch_all(&mut *tx)

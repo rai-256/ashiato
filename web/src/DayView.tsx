@@ -587,7 +587,7 @@ function PurgeControl({ stayId, viewing, scheme, onPurged }: { stayId: string; v
     fetch("/api/stays/purge", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ stay_id: stayId, expected: preview.counts }),
+      body: JSON.stringify({ stay_id: stayId, expected: preview.counts, pauses: preview.pauses }),
     })
       .then(async (res) => {
         if (res.ok) {

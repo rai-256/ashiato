@@ -7887,7 +7887,7 @@
       },
       "PurgeRequest": {
         "type": "object",
-        "description": "`POST /stays/purge` の本文。`expected` は確認で見せた件数。",
+        "description": "`POST /stays/purge` の本文。`expected` は確認で見せた件数、`pauses` は確認で見せた隣の止めた時間（無ければ省ける）。",
         "required": [
           "stay_id",
           "expected"
@@ -7895,6 +7895,12 @@
         "properties": {
           "expected": {
             "$ref": "#/components/schemas/PurgeCounts"
+          },
+          "pauses": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PurgePause"
+            }
           },
           "stay_id": {
             "type": "string",

@@ -3404,13 +3404,15 @@ pub struct PurgePreview {
     purged: bool,
 }
 
-/// `POST /stays/purge` の本文。`expected` は確認で見せた件数。
+/// `POST /stays/purge` の本文。`expected` は確認で見せた件数、`pauses` は確認で見せた隣の止めた時間（無ければ省ける）。
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PurgeRequest {
     pub stay_id: uuid::Uuid,
     pub user_id: Option<uuid::Uuid>,
     pub expected: deletion::PurgeCounts,
+    #[serde(default)]
+    pub pauses: Vec<purge_pause::PurgePause>,
 }
 
 /// `POST /stays/purge` の成功の応答。すでに本文ごと消した滞在は件数 0・`operation_id` なし。
@@ -3476,7 +3478,7 @@ pub async fn stays_purge_preview_get(
     authorize(&app, &headers)
         .await
         .map_err(|e| PurgeHttpError(Box::new(e.into_response())))?;
-    let scope = deletion::purge_preview(&app.pool, q.stay_id, q.user_id)
+    let scope = deletion::purge_preview_at(&app.pool, q.stay_id, q.user_id, app.now())
         .await
         .map_err(|e| purge_refusal(e, "stays.purge_preview"))?;
     let copies = deletion::kept_archive_copies(&app.pool, scope.user_id, &scope.archive_sources())
@@ -3508,9 +3510,16 @@ pub async fn stays_purge(
     authorize(&app, &headers)
         .await
         .map_err(|e| PurgeHttpError(Box::new(e.into_response())))?;
-    let outcome = deletion::purge(&app.pool, req.stay_id, req.user_id, req.expected)
-        .await
-        .map_err(|e| purge_refusal(e, "stays.purge"))?;
+    let outcome = deletion::purge_at(
+        &app.pool,
+        req.stay_id,
+        req.user_id,
+        req.expected,
+        &req.pauses,
+        app.now(),
+    )
+    .await
+    .map_err(|e| purge_refusal(e, "stays.purge"))?;
     let c = &outcome.counts;
     tracing::info!(
         kind = "stays.purge",
