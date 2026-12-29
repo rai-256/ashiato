@@ -37,17 +37,9 @@ DCO（`Signed-off-by`）だけでは足りません。DCO は「自分が書い�
 
 ## 送る前に
 
-```bash
-cargo fmt --all --check
-cargo clippy --workspace --all-targets -- -D warnings
-docker compose up -d --wait db && cargo test --workspace          # テストは本物の PostgreSQL を使う
-./tools/check-migrations.sh && ./tools/check-boundaries.sh && ./tools/check-openapi.sh
-(cd web && npm ci && ../tools/check-licenses.sh rust node && npx tsc -b && npm run lint && npm run test && npm run build)
-(cd collector-android && ./gradlew :app:assembleDebug :app:testDebugUnitTest)
-cargo clippy -p ashiato-collector-windows --all-targets --target x86_64-pc-windows-gnu -- -D warnings
-./tools/smoke.sh && ./tools/check-panic-log.sh && ./tools/check-immutable.sh
-```
+走らせる命令は [`docs/testing.md` の §8](docs/testing.md#8-送る前に走らせるものci-と同じ) にあります。CI が走らせるものと同じです。
+初めてのときは、[README の「0 から動かす」](README.md#0-から動かす)で `.env` を作って読み込んでおきます。
+テストは本物の PostgreSQL を使うので、DB を起こした後に `./tools/db-roles.sh` で DB の役割を作ります。
 
-CI が走らせるのと同じコマンドです（`.github/workflows/ci.yml`）。OS を触る部分は Windows の上で
-`cargo test -p ashiato-collector-windows`、Android は `./tools/android-emulator.sh` で（CI でも走ります）。
-テスト全体の書き方は `docs/testing.md`。
+全部を手元で走らせられなくてもかまいません。走らせていないものを PR に書いてください（CI でも走ります）。
+テスト全体の書き方も `docs/testing.md` にあります。
