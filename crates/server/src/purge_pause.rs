@@ -9,7 +9,8 @@
 //! 隣り合う = 滞在の端から止めた時間までに、滞在の判定に使える位置の記録が無い（続く停止も同じ決まりでたどる）。
 //! 別に消した滞在の位置も「有る」と数えるので、その向こうの停止までは届かない。
 //!
-//! 消すのは、止めたことだけで隠れている記録。本人が別に消した記録は、同じ時間にあっても消さない。
+//! 消すのは、押した時に、止めたことだけで隠れている記録。本人が別に消した記録は、同じ時間にあっても消さない。
+//! 止めた時間へ後から新しく届く記録も消さない（後から届く分も消す時間帯は、滞在の時間だけ）。
 
 use std::collections::BTreeSet;
 
@@ -38,9 +39,7 @@ pub struct PurgePause {
 /// 止めた時間から集めた、一緒に消す分と、残る分。
 #[derive(Debug)]
 pub(crate) struct Beside {
-    /// 後から届いた分も消す時間帯（滞在の時間と、続けて消した止めた時間）
-    pub(crate) erased: Interval,
-    /// 隠れた滞在を探す時間帯（`erased` と、位置を消した止めた時間）
+    /// 隠れた滞在を探す時間帯（滞在の時間と、位置を消した止めた時間）
     pub(crate) spans: Vec<Interval>,
     pub(crate) pauses: Vec<PurgePause>,
     /// 前後の次の滞在までの間で、隠れたまま残る分
@@ -49,10 +48,7 @@ pub(crate) struct Beside {
     pub(crate) ids: BTreeSet<Uuid>,
 }
 
-const TICK: Duration = Duration::microseconds(1);
-
 struct Scope {
-    now: DateTime<Utc>,
     user: Uuid,
     stay: Uuid,
     points: Vec<String>,
@@ -132,32 +128,6 @@ impl Scope {
         .await
     }
 
-    /// `[from, to]` の、一緒には消さない位置の記録の、いちばん早い始まりと、いちばん遅い終わり。
-    async fn others(
-        &self,
-        conn: &mut PgConnection,
-        from: DateTime<Utc>,
-        to: DateTime<Utc>,
-    ) -> sqlx::Result<Option<Interval>> {
-        let (first, last): (Option<DateTime<Utc>>, Option<DateTime<Utc>>) =
-            sqlx::query_as(&format!(
-                "SELECT min(e.event_time), max({end}) FROM core.event e
-                  WHERE {within} AND e.raw <> '' AND NOT {only_paused} AND NOT {OWN}",
-                end = stay_store::event_end_sql("e"),
-                within = within(),
-                only_paused = only_paused(),
-            ))
-            .bind(self.user)
-            .bind(&self.points)
-            .bind(&self.intervals)
-            .bind(from)
-            .bind(to)
-            .bind(self.stay)
-            .fetch_one(conn)
-            .await?;
-        Ok(first.zip(last))
-    }
-
     /// 止めた時間に隠れている `sources` の記録。
     async fn hidden(
         &self,
@@ -166,9 +136,8 @@ impl Scope {
         sources: &[&[String]],
     ) -> sqlx::Result<Vec<Hidden>> {
         sqlx::query_as(&format!(
-            "SELECT e.id, {end} AS end_at, e.logical_source = ANY($7) AS history FROM core.event e
+            "SELECT e.id, e.logical_source = ANY($7) AS history FROM core.event e
               WHERE {within} AND e.logical_source = ANY($6) AND {only_paused} ORDER BY e.id",
-            end = stay_store::event_end_sql("e"),
             within = within(),
             only_paused = only_paused(),
         ))
@@ -215,28 +184,11 @@ impl Scope {
         .fetch_optional(conn)
         .await
     }
-
-    /// `at` から今までに、位置の記録が 1 件でも届いているか（止めた時間がもう過ぎたことの印）。
-    /// 今より先の時刻の記録（端末の時計が進んでいた物）は印にしない。
-    async fn any_after(&self, conn: &mut PgConnection, at: DateTime<Utc>) -> sqlx::Result<bool> {
-        sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM core.event e
-              WHERE e.user_id = $1 AND e.logical_source = ANY($2) AND e.event_time >= $3
-                AND e.event_time <= $4)",
-        )
-        .bind(self.user)
-        .bind(&self.points)
-        .bind(at)
-        .bind(self.now)
-        .fetch_one(conn)
-        .await
-    }
 }
 
 #[derive(sqlx::FromRow)]
 struct Hidden {
     id: Uuid,
-    end_at: DateTime<Utc>,
     history: bool,
 }
 
@@ -265,11 +217,9 @@ pub(crate) async fn beside(
     user: Uuid,
     stay: Uuid,
     (start, end): Interval,
-    now: DateTime<Utc>,
 ) -> sqlx::Result<Beside> {
     let mut out = Beside {
-        erased: (start, end),
-        spans: Vec::new(),
+        spans: vec![(start, end)],
         pauses: Vec::new(),
         remaining: Vec::new(),
         ids: BTreeSet::new(),
@@ -279,83 +229,41 @@ pub(crate) async fn beside(
         .unwrap_or_else(crate::stay::Criteria::default_values);
     let located = stopped(conn, user, &criteria.sources).await?;
     let LocationScope { points, intervals } = LocationScope::of_user(&mut *conn, user).await?;
-    let gap = Duration::minutes(i64::from(criteria.gap_minutes));
     let scope = Scope {
-        now,
         user,
         stay,
         points,
         intervals,
         located: pause::sources_of(&mut *conn, PauseKind::Location).await?,
         histories: pause::sources_of(&mut *conn, PauseKind::PcBrowser).await?,
-        gap,
+        gap: Duration::minutes(i64::from(criteria.gap_minutes)),
         base: criteria.sources,
         radius_m: f64::from(criteria.radius_m),
     };
 
-    // 後ろへ。`reach` は、後から届いた分も消す時間帯を、まだ続けて延ばせるか
-    let (mut at, mut reach) = (end, true);
+    // 後ろへ
+    let mut at = end;
     let both = [&scope.located[..], &scope.histories[..]];
     for (s, u) in located.iter().copied().filter(|(_, u)| *u > end) {
         if s > at && scope.between(conn, at, s).await? {
             break;
         }
         let rows = scope.hidden(conn, (s, u), &both).await?;
-        // まだ終わっていないかもしれない停止は、隠れている記録のある所まで（これから届く分を先に消さない）
-        // 今より先の時刻の記録は、消すが、時間を延ばす根拠にしない
-        let upto = if scope.any_after(conn, u).await? {
-            Some(u - TICK)
-        } else {
-            rows.iter()
-                .filter(|r| !r.history)
-                .map(|r| r.end_at.min(u - TICK))
-                .filter(|t| *t <= now)
-                .max()
-        };
-        if let Some(upto) = upto {
-            reach &= s - at < gap;
-            if reach {
-                let to = match scope.others(conn, at, upto).await? {
-                    Some((first, _)) => {
-                        reach = false;
-                        upto.min(first - TICK)
-                    }
-                    None => upto,
-                };
-                if to >= s {
-                    out.erased.1 = out.erased.1.max(to);
-                }
-            }
-        }
         out.take((s, u), rows);
         at = u;
     }
 
     // 前へ
-    let (mut at, mut reach) = (start, true);
+    let mut at = start;
     for (s, u) in located.iter().copied().rev().filter(|(s, _)| *s < start) {
         if u < at && scope.between(conn, u, at).await? {
             break;
         }
         let rows = scope.hidden(conn, (s, u), &both).await?;
-        reach &= at - u < gap;
-        if reach {
-            let from = match scope.others(conn, s, at).await? {
-                Some((_, last)) => {
-                    reach = false;
-                    s.max(last + TICK)
-                }
-                None => s,
-            };
-            if from < u {
-                out.erased.0 = out.erased.0.min(from);
-            }
-        }
         out.take((s, u), rows);
         at = s;
     }
     // 前と後ろの、次の滞在までの間。相手がもう本文ごと消してあれば一緒に消し、そうでなければ残る分として数える。
-    // 新しく届く記録まで消す時間（`erased`）は広げない
     let browsing = stopped(conn, user, &scope.histories).await?;
     let mut kept = BTreeSet::new();
     for before in [true, false] {
@@ -386,7 +294,6 @@ pub(crate) async fn beside(
     }
     out.pauses.sort_by_key(|p| (p.start, p.end));
     out.remaining.sort_by_key(|p| (p.start, p.end));
-    out.spans.push(out.erased);
     Ok(out)
 }
 

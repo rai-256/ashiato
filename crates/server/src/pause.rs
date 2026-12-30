@@ -551,11 +551,6 @@ async fn sync_spans(
     Ok((wanted.into_iter().collect(), gone))
 }
 
-/// 位置の停止が止める論理ソース。
-pub(crate) async fn location_sources(conn: &mut PgConnection) -> sqlx::Result<Vec<String>> {
-    sources_of(conn, PauseKind::Location).await
-}
-
 /// 種類 `wanted` の停止が止める論理ソース。
 pub(crate) async fn sources_of(
     conn: &mut PgConnection,

@@ -3482,7 +3482,7 @@ pub async fn stays_purge_preview_get(
     authorize(&app, &headers)
         .await
         .map_err(|e| PurgeHttpError(Box::new(e.into_response())))?;
-    let scope = deletion::purge_preview_at(&app.pool, q.stay_id, q.user_id, app.now())
+    let scope = deletion::purge_preview(&app.pool, q.stay_id, q.user_id)
         .await
         .map_err(|e| purge_refusal(e, "stays.purge_preview"))?;
     let copies = deletion::kept_archive_copies(&app.pool, scope.user_id, &scope.archive_sources())
@@ -3515,13 +3515,12 @@ pub async fn stays_purge(
     authorize(&app, &headers)
         .await
         .map_err(|e| PurgeHttpError(Box::new(e.into_response())))?;
-    let outcome = deletion::purge_at(
+    let outcome = deletion::purge_shown(
         &app.pool,
         req.stay_id,
         req.user_id,
         req.expected,
         [&req.pauses, &req.remaining],
-        app.now(),
     )
     .await
     .map_err(|e| purge_refusal(e, "stays.purge"))?;

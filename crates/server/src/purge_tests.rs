@@ -827,9 +827,7 @@ pub(crate) async fn purge_now(pool: &PgPool, stay: Uuid) -> deletion::PurgeOutco
 
 pub(crate) async fn scope_counts(pool: &PgPool, stay: Uuid) -> PurgeCounts {
     let mut tx = pool.begin().await.unwrap();
-    let scope = deletion::purge_scope(&mut tx, stay, Utc::now())
-        .await
-        .unwrap();
+    let scope = deletion::purge_scope(&mut tx, stay).await.unwrap();
     tx.rollback().await.unwrap();
     scope.counts
 }
@@ -1502,7 +1500,7 @@ async fn purge_scope_unknown_source_is_refused_and_nothing_is_written() {
     .unwrap();
 
     let mut tx = pool.begin().await.unwrap();
-    let scoped = deletion::purge_scope(&mut tx, stay, Utc::now()).await;
+    let scoped = deletion::purge_scope(&mut tx, stay).await;
     tx.rollback().await.unwrap();
     assert!(matches!(scoped, Err(PurgeError::UnknownSource)));
     let result = deletion::purge(&pool, stay, None, PurgeCounts::default()).await;
