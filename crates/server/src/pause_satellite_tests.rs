@@ -229,6 +229,87 @@ async fn stays_given_to_the_satellite_never_span_a_pause() {
     assert_eq!(read().await, [(at(0), at(19)), (at(28), at(59))]);
 }
 
+/// 止めた時間の位置を滞在と一緒に本文ごと消しても、止めた間に撮った写真は衛星に渡す。
+// Scenario: 日をまたぐ停止で前後の場所が違っても、間の分が消える
+#[tokio::test]
+async fn photos_in_a_purged_pause_still_reach_the_satellite() {
+    let b = Bench::new().await;
+    let at = |n: i64| stop().0 + Duration::minutes(n);
+    let item = |source: &str, at: DateTime<Utc>, payload: Value| {
+        json!({"id": Uuid::new_v4(), "user_id": Uuid::nil(), "logical_source": source, "external_id": null,
+               "device_id": "phone-01", "origin": "collected", "event_time": at, "tz_offset_min": 540,
+               "tz_id": "Asia/Tokyo", "schema_version": 1, "raw": payload.to_string(), "payload": payload})
+    };
+    for n in 0..60 {
+        b.post(
+            "/ingest",
+            item("c01-location", at(n), json!({"lat": 35.0, "lon": 139.0})),
+        )
+        .await;
+    }
+    let mut photo = item("c01-photo", at(24), json!({"file_name": "a.jpg"}));
+    photo["external_id"] = json!("a".repeat(64));
+    photo["payload"]["sha256"] = photo["external_id"].clone();
+    photo["raw"] = json!(photo["payload"].to_string());
+    b.post("/ingest", photo.clone()).await;
+    let kind: String = sqlx::query_scalar(
+        "SELECT k.name FROM core.source s JOIN core.data_kind k ON k.id = s.kind_id WHERE s.logical_source = 'c01-photo'",
+    )
+    .fetch_one(&b.w.db.owner)
+    .await
+    .unwrap();
+    b.w.approve(&b.sat, &kind).await;
+    let read = || async {
+        let path = uri(&kind, "2027-01-01T00:00:00Z", "2028-01-01T00:00:00Z");
+        b.call(&Method::GET, &path).await["body"]["records"].clone()
+    };
+    let before = read().await;
+    assert_eq!(before[0]["id"], photo["id"]);
+
+    b.pause("location", (at(20), at(28))).await;
+    let stay: Uuid = sqlx::query_scalar(
+        "SELECT id FROM core.event_live WHERE logical_source = 's01-stay' ORDER BY event_time LIMIT 1",
+    )
+    .fetch_one(&b.w.db.owner)
+    .await
+    .unwrap();
+    let cookie = crate::testdb::web_cookie(&b.w.app, &b.w.password).await;
+    let web = |method: Method, uri: String, body: Value| {
+        let req = Request::builder()
+            .method(method)
+            .uri(uri)
+            .header(header::COOKIE, &cookie)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(if body.is_null() {
+                Body::empty()
+            } else {
+                Body::from(body.to_string())
+            })
+            .unwrap();
+        async {
+            let res = router(b.w.app.clone()).oneshot(req).await.unwrap();
+            assert_eq!(res.status(), StatusCode::OK);
+            json_of(&body_string(res).await)
+        }
+    };
+    web(
+        Method::POST,
+        "/stays/erase".into(),
+        json!({"stay_id": stay}),
+    )
+    .await;
+    let shown = web(
+        Method::GET,
+        format!("/stays/purge/preview?stay_id={stay}"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(shown["pauses"][0]["records"], 8);
+    let ask = json!({"stay_id": stay, "expected": shown["counts"], "pauses": shown["pauses"]});
+    web(Method::POST, "/stays/purge".into(), ask).await;
+    assert_eq!(read().await, before);
+}
+
 /// まだ終わっていない停止と、延ばした分も、重なれば渡さない。先の予定だけなら渡す。
 #[tokio::test]
 async fn open_and_extended_pauses_count_too() {
@@ -303,6 +384,7 @@ async fn withheld_totals_do_not_open_another_page() {
 }
 
 /// 気持ちの記録が写し取った滞在の幅は、位置を止めた時間にかかれば衛星に渡さない。中身と、どの滞在かは渡す。早い再開が届けば幅も渡す。
+// Scenario: 気持ちの記録は、位置を止めた時間にかかる滞在の幅を渡さない
 #[tokio::test]
 async fn feelings_do_not_tell_the_stay_span_over_a_pause() {
     use crate::feelings_ingest_tests::{item, nonce_for, valence};
@@ -359,6 +441,7 @@ async fn feelings_do_not_tell_the_stay_span_over_a_pause() {
 
 /// 滞在に書いた気持ちの時刻は滞在の始まりの写しなので、始まりが位置を止めた時間の中なら、日の始まりに丸めて渡す。
 /// 期間を狭めて読んでも、続きのページでも、元の時刻は分からない。
+// Scenario: 滞在の始まりが位置を止めた時間の中なら、気持ちの記録の時刻は日の始まりになる
 #[tokio::test]
 async fn feelings_do_not_tell_when_a_paused_stay_began() {
     let b = Bench::new().await;

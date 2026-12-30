@@ -1099,6 +1099,7 @@ async fn a_late_pause_splits_a_stay_and_an_early_resume_joins_it() {
 /// 滞在は、止めた時間をまたいでつながらない。止めた時間が短くて、前後の位置の間隔が「記録が無い」とみなす幅に届かなくても、
 /// 隠れる位置が 1 件も無くても同じ。1 日の画面でも、止めた時間を挟む間は「記録なし」になる。
 // Scenario: 短く止めても、滞在は止めた時間をまたがない
+// Scenario: 短く止めた時間は移動でなく記録なしになる
 #[tokio::test]
 async fn stays_never_span_a_pause() {
     let sec = |n: i64| noon() + Duration::seconds(n);
@@ -1798,6 +1799,8 @@ async fn purging_a_stay_reaches_locations_hidden_by_a_pause() {
 
 /// 止めた所で分かれた滞在の、前だけ・後だけを本文ごと消しても、間の位置の本文は全部消える。もう片方の滞在は残る。
 /// 確認には、止めた時間と件数が出る。その件数は消える件数に入っている。
+// Scenario: 止めた時間の前後の片方だけを消しても、間の位置の本文が消える
+// Scenario: 続けて消した止めた時間に後から届いた位置も本文が消える
 #[tokio::test]
 async fn purging_either_side_takes_the_paused_middle() {
     for second in [false, true] {
@@ -1858,6 +1861,8 @@ async fn purging_either_side_takes_the_paused_middle() {
 }
 
 /// 前後を両方とも本文ごと消した後に、早い再開が後から届いても、間の位置は見えるようにならない。
+// Scenario: 前後を本文ごと消した後に早い再開が届いても、間の位置は出ない
+// Scenario: 止めた時間を続けて消しても、1 日の並びの行は滞在の時間のまま
 #[tokio::test]
 async fn an_early_resume_after_purging_both_sides_shows_nothing() {
     let b = Bench::new().await;
@@ -1900,6 +1905,7 @@ async fn an_early_resume_after_purging_both_sides_shows_nothing() {
 
 /// 日をまたぐ長い停止で、前後の場所が違っても、間の位置は全部消える。止めた時間に丸ごと入って隠れた滞在も、
 /// 書庫の位置も同じ。写真とアプリ利用、本人が別に消した記録は消さない。
+// Scenario: 日をまたぐ停止で前後の場所が違っても、間の分が消える
 #[tokio::test]
 async fn purging_reaches_across_a_long_pause_between_two_places() {
     let b = Bench::new().await;
@@ -2030,6 +2036,7 @@ async fn purging_is_refused_when_the_paused_middle_changed() {
 }
 
 /// 確認の後に止めた時間が延びたら、消える件数が同じでも断る。
+// Scenario: 確認の後に止めた時間が延びたら、件数が同じでも断る
 #[tokio::test]
 async fn purging_is_refused_when_the_pause_grew() {
     let b = Bench::new().await;
@@ -2100,6 +2107,7 @@ async fn purging_stops_at_an_archived_position_in_a_gap() {
 
 /// 間に見える位置があれば、その向こうの停止までは消さない。滞在に使えない粗い位置は、間に数えない。
 /// どちらでも、見えている位置は消えない。
+// Scenario: 間に見える位置があれば、その向こうの停止には届かない
 #[tokio::test]
 async fn purging_stops_at_a_position_between() {
     for (acc, hidden_left, before) in [
@@ -2217,6 +2225,7 @@ async fn purging_keeps_a_position_at_the_end_of_the_pause() {
 }
 
 /// まだ終わっていない停止では、隠れている位置のある所までを消す。早い再開の後に届く位置は、消さずに入る。
+// Scenario: まだ終わっていない停止の後の位置は残る
 #[tokio::test]
 async fn purging_beside_an_open_pause_leaves_later_records() {
     let b = Bench::new().await;
@@ -2908,6 +2917,7 @@ async fn a_clock_fixed_between_presses_keeps_their_order() {
 }
 
 /// 後から届いた停止で隠した時（本人が先に消していた時も）と、先に止めて入れなかった時で、画面の答えが同じになる（隠した記録の時刻・日・件数が、ほかの答えに残らない）。
+// Scenario: 後から見えなくした記録は、初めから入れなかった時と同じ答えになる
 #[tokio::test]
 async fn a_hidden_record_answers_like_one_never_taken() {
     let noon = t("2026-06-10T03:00:00Z");
@@ -3007,6 +3017,7 @@ async fn a_hidden_record_answers_like_one_never_taken() {
 }
 
 /// 除外の帯は、収集を止めた所で終わる。止めた時間に入っても、記録が持つ終わりまでは出す。
+// Scenario: 除外の行は収集を止めた所で終わる
 #[tokio::test]
 async fn the_excluded_band_ends_at_the_pause() {
     let noon = t("2026-06-10T03:00:00Z");
@@ -3213,6 +3224,7 @@ async fn records_erased_before_a_late_pause_are_not_counted() {
 
 /// 収集を始めた日は、後から届いた停止で見えなくした記録の日を答えない。早い再開で戻れば、また答える。
 /// 停止と無関係に消した記録では動かない。
+// Scenario: 収集を始めた日の記録を後から見えなくすると、次の記録の日から始まる
 #[tokio::test]
 async fn the_first_day_of_collection_skips_hidden_records() {
     // 始めた日は登録簿に 1 つなので、専用の database で見る

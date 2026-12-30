@@ -64,7 +64,10 @@ if [ "${1:-}" = "--self-test" ]; then
         cp "$src/$CONFIG_REL" "$work/$CONFIG_REL"
     }
     must_fail() {
-        if check_rules "$work" 2>/dev/null; then fail "壊した写しを検出できない: $1"; fi
+        local said
+        if said="$(check_rules "$work" 2>&1)"; then fail "壊した写しを検出できない: $1"; fi
+        # 2 つ目を渡したら、足りない規則の名前がその文に出る事も見る
+        [ -z "${2:-}" ] || grep -F "$2" <<<"$said" >/dev/null || fail "足りない規則の名前が出ない: $1: $said"
     }
     full="$work/$APP_REL/res/xml/health_full_backup_content.xml"
     extraction="$work/$APP_REL/res/xml/health_data_extraction_rules.xml"
@@ -104,15 +107,15 @@ if [ "${1:-}" = "--self-test" ]; then
     for section in full-backup-content cloud-backup device-transfer; do
         for to in '' '<exclude domain="file" path="outbox" />'; do
             reset
-            target="$extraction"
-            [ "$section" = full-backup-content ] && target="$full"
+            target="$extraction" name="$section "
+            [ "$section" = full-backup-content ] && target="$full" name="full backup 規則"
             awk -v s="$section" -v to="$to" '
                 $0 ~ "<" s "[ >]" { inside=1 }
                 inside && /domain="file" path="\."/ { if (to != "") print to; next }
                 $0 ~ "</" s ">" { inside=0 }
                 { print }
             ' "$target" > "$target.tmp" && mv "$target.tmp" "$target"
-            must_fail "$section の file の行を ${to:-消した}"
+            must_fail "$section の file の行を ${to:-消した}" "${name}で domain=\"file\""
         done
     done
 
