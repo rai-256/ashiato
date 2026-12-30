@@ -1960,9 +1960,25 @@ async fn purging_an_adjacent_pause_keeps_what_arrives_later() {
         }
         let mut want = new.to_vec();
         want.extend(located.then_some(minute(100)));
+        // 書庫から届く分も同じ。滞在そのものの時間の分だけは、今までどおり消える
+        let place = json!({"lat": 35.0, "lon": 139.0});
+        let item = json!({"title": "x", "locationInfos": [{"name": "n"}]});
+        late.archive_and_mark(&[
+            ("c03-legacy-location", minute(10), place.clone()),
+            ("c03-legacy-location", minute(41), place),
+            ("c03-chrome-history", minute(11), item.clone()),
+            ("c03-chrome-history", minute(42), item),
+        ])
+        .await;
+        let mut read = vec![minute(42)];
+        read.extend((!located).then_some(minute(100)));
         for _ in 0..2 {
             assert_eq!(b.live("c01-location").await, want, "{stop}");
             assert_eq!(b.bodies("c01-location").await, want, "{stop}");
+            assert_eq!(b.live("c03-legacy-location").await, [minute(41)]);
+            assert_eq!(b.bodies("c03-legacy-location").await, [minute(41)]);
+            assert_eq!(b.live("c03-chrome-history").await, read);
+            assert_eq!(b.bodies("c03-chrome-history").await, read);
             crate::stay_store::mark_late_for_user(&b.app.pool, b.user)
                 .await
                 .unwrap();
@@ -1994,6 +2010,18 @@ impl Copy {
 }
 
 impl Bench {
+    /// 書庫の読み手と同じに、格納してから、後から届いた分の印付けと消去までする。
+    async fn archive_and_mark(&self, items: &[(&str, DateTime<Utc>, Value)]) {
+        let mut rows: Vec<IngestRequest> = Vec::new();
+        for (source, at, payload) in items {
+            self.archive(source, *at, payload.clone()).await;
+            rows.push(serde_json::from_value(self.record(source, *at, payload.clone())).unwrap());
+        }
+        crate::stay_store::mark_archive_arrivals(&self.app.pool, self.user, &rows, &[])
+            .await
+            .unwrap();
+    }
+
     /// まとめて送る。
     async fn ingest_all(&self, items: &[Value]) -> Vec<Value> {
         let (_, got) = self
@@ -2231,13 +2259,13 @@ async fn random_scene(scene: u64) -> [usize; 5] {
     late.ingest_all(&again).await;
     let inside = |spans: &[Interval], at| spans.iter().any(|(s, e)| *s <= at && at <= *e);
     let hidden: Vec<Interval> = erased.iter().map(|x| (x.1, x.2)).collect();
-    let (mut new, mut sent) = (Vec::new(), Vec::new());
+    let (mut new, mut sent, mut read) = (Vec::new(), Vec::new(), Vec::new());
     for i in 0..24 {
         let n = rng.gen_range(0..210);
         let at = minute(n) + Duration::seconds(30 + i);
         let paused = pauses.iter().any(|(_, s, e)| *s <= n && n < *e);
         if i % 4 == 0 {
-            late.archive("c03-legacy-location", at, place.clone()).await;
+            read.push(("c03-legacy-location", at, place.clone()));
         } else {
             sent.push((b.record("c01-location", at, place.clone()), paused));
         }
@@ -2249,6 +2277,7 @@ async fn random_scene(scene: u64) -> [usize; 5] {
     for (got, paused) in late.ingest_all(&batch).await.iter().zip(paused) {
         assert_eq!(is_stored(got), !paused, "{scene}: {got}");
     }
+    late.archive_and_mark(&read).await;
     for rebuilt in [false, true] {
         crate::stay_store::mark_late_for_user(&b.app.pool, b.user)
             .await
@@ -2267,9 +2296,7 @@ async fn random_scene(scene: u64) -> [usize; 5] {
                     ("", false),
                     "{scene}: {old:?}"
                 );
-            } else if !(old.logical_source == "s01-stay"
-                || old.by_pause && inside(&purged, old.event_time))
-            {
+            } else if old.logical_source != "s01-stay" {
                 assert_eq!(now.body(), old.body(), "{scene}");
                 assert!(now.live || !old.live, "{scene}: {old:?}");
             }
@@ -2280,12 +2307,11 @@ async fn random_scene(scene: u64) -> [usize; 5] {
         for r in &added {
             let at = r.event_time;
             assert!(new.contains(&at), "{scene}: 消した記録が増えた {r:?}");
-            let phone = r.logical_source == "c01-location";
             assert_eq!(r.live, !inside(&hidden, at), "{scene}: {r:?} {hidden:?}");
             if !inside(&purged, at) {
                 assert!(!r.raw.is_empty(), "{scene}: {r:?}");
                 seen[1] += 1;
-            } else if phone {
+            } else {
                 assert!(r.raw.is_empty(), "{scene}: {r:?}");
                 seen[2] += 1;
             }
