@@ -1870,7 +1870,7 @@ async fn purging_either_side_takes_the_paused_middle() {
 
 /// 前後を両方とも本文ごと消した後に、早い再開が後から届いても、消した間の位置は見えるようにならない。その後に新しく届いた位置は残る。
 // Scenario: 前後を本文ごと消した後に早い再開が届いても、間の位置は出ない
-// Scenario: 止めた時間を続けて消しても、1 日の並びの行は滞在の時間のまま
+// Scenario: 止めた時間の分を一緒に消しても、1 日の並びの行は滞在の時間のまま
 #[tokio::test]
 async fn an_early_resume_after_purging_both_sides_shows_nothing() {
     let b = Bench::new().await;
