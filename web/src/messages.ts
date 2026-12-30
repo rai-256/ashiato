@@ -435,7 +435,7 @@ const ja = {
   /** 収集を種類と時刻を選んで止める（PausePanel.tsx / pauses.ts。issue #612） */
   pause: {
     title: "収集を止める",
-    lead: "止めた時間の記録は残しません。再開した後にも入りません。",
+    lead: "止めた時間の記録は残しません。再開した後にも入りません。ただし、止めた事が届く前にサーバに入っていた記録は、隠れるだけで、本文は残ります。",
     notes: [
       "写真と動画は携帯に残ります。Google の書き出しファイルから後で入る同じ種類の分も入りません。",
       "位置だけを止めても、写真に付いた撮影位置と、Google のほかの履歴（検索など）に付いた位置は、その記録と一緒に残ります。",
@@ -671,9 +671,15 @@ const ja = {
     purgeLoading: "消える件数を数えています…",
     purgeFailed: "消える件数を数えられませんでした。何も消していません。",
     purgeRefused: "消せませんでした。何も消していません。もう一度お試しください。",
-    purgeChanged: "件数が変わりました。数え直した件数です。",
+    purgeChanged: "件数か止めた時間が変わりました。数え直した確認です。",
     purgeLabel: "本文ごと消す確認",
     purgeRange: (range: string): string => `${range} の本文を消します。戻せません。`,
+    /** 止めた時間に隠れていて、一緒に消える記録（件数は `purgeCounts` に入っている） */
+    purgePause: (range: string, p: { locations: number; histories: number; stays: number }): string =>
+      `止めた時間 ${range} に隠れていた、位置 ${p.locations} 件・履歴 ${p.histories} 件・滞在 ${p.stays} 件も一緒に消えます。戻せません。`,
+    /** 止めた時間に隠れたまま残る記録（件数は `purgeCounts` に入っていない） */
+    purgeKept: (range: string, p: { locations: number; histories: number; stays: number }): string =>
+      `止めた時間 ${range} に隠れている、位置 ${p.locations} 件・履歴 ${p.histories} 件・滞在 ${p.stays} 件は残ります。停止の反対側に滞在があれば、それも本文ごと消した時に、一緒に消えます。`,
     purgeCounts: (c: { stays: number; locations: number; archive_locations: number; archive_items: number; versions: number }): string =>
       `消えるもの: 滞在 ${c.stays} 件・位置 ${c.locations} 件・書庫の位置 ${c.archive_locations} 件・書庫の項目 ${c.archive_items} 件（前の版 ${c.versions} 件）。`,
     /** 消えずに残るもの（確認の `remains` の名前を引く。D16） */

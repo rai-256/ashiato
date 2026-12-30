@@ -7755,6 +7755,47 @@
           }
         }
       },
+      "PurgePause": {
+        "type": "object",
+        "description": "止めた時間 1 つと、そこに隠れている記録の数。",
+        "required": [
+          "start",
+          "end",
+          "locations",
+          "histories",
+          "stays"
+        ],
+        "properties": {
+          "end": {
+            "type": "string",
+            "format": "date-time",
+            "description": "止めた時間の終わり"
+          },
+          "histories": {
+            "type": "integer",
+            "format": "int32",
+            "description": "場所の付いた書庫の Chrome の履歴",
+            "minimum": 0
+          },
+          "locations": {
+            "type": "integer",
+            "format": "int32",
+            "description": "位置（書庫の位置を含む）",
+            "minimum": 0
+          },
+          "start": {
+            "type": "string",
+            "format": "date-time",
+            "description": "止めた時間の始まり"
+          },
+          "stays": {
+            "type": "integer",
+            "format": "int32",
+            "description": "隠れた滞在。2 つ以上の止めた時間にかかる物は、始めの 1 つにだけ数える",
+            "minimum": 0
+          }
+        }
+      },
       "PurgePreview": {
         "type": "object",
         "description": "`GET /stays/purge/preview` の応答（design D1）。記録の値は含めない。",
@@ -7762,6 +7803,8 @@
           "counts",
           "visible_overlaps",
           "range",
+          "pauses",
+          "remaining",
           "copies",
           "remains",
           "purged"
@@ -7776,12 +7819,26 @@
           "counts": {
             "$ref": "#/components/schemas/PurgeCounts"
           },
+          "pauses": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PurgePause"
+            },
+            "description": "止めた時間と、そこに隠れていて一緒に本文が消える記録の数（`counts` に入っている）。無ければ空"
+          },
           "purged": {
             "type": "boolean",
             "description": "すでに本文ごと消した滞在（件数はすべて 0）"
           },
           "range": {
             "$ref": "#/components/schemas/PurgeRange"
+          },
+          "remaining": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PurgePause"
+            },
+            "description": "前後の次の滞在までの間の止めた時間と、そこに隠れたまま残る記録の数（`counts` の外）。無ければ空"
           },
           "remains": {
             "type": "array",
@@ -7852,7 +7909,7 @@
       },
       "PurgeRequest": {
         "type": "object",
-        "description": "`POST /stays/purge` の本文。`expected` は確認で見せた件数。",
+        "description": "`POST /stays/purge` の本文。`expected` は確認で見せた件数、`pauses` と `remaining` は確認で見せた止めた時間（無ければ省ける）。",
         "required": [
           "stay_id",
           "expected"
@@ -7860,6 +7917,18 @@
         "properties": {
           "expected": {
             "$ref": "#/components/schemas/PurgeCounts"
+          },
+          "pauses": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PurgePause"
+            }
+          },
+          "remaining": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PurgePause"
+            }
           },
           "stay_id": {
             "type": "string",
