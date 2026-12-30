@@ -15,6 +15,11 @@
 |---|---|---|
 | `crates/server` | S-01 バックエンド（Rust）。API・取り込み（`ingest.rs`）・滞在（`stay*.rs`）・稼働状況（`coverage*`）・属性・削除（`deletion.rs`）・破棄の報告（`drops.rs`。ST04）・画面のログイン（`web_session.rs`）・読み出しの記録（`access_log.rs`）・待ち受けと DB の接続先の検査（`net_guard.rs`）。`src/lib.rs` が router を持ち、`MIGRATIONS`（当てる版の配列）は `build.rs` が `migrations/ORDER` から組む。`src/bin/openapi.rs` が API 契約を生成する | 同じ `src/` の `*_tests.rs`（`testdb.rs` がテスト用 DB） |
 | `crates/installer` | `ashiato-setup.exe`（Rust）の Windows インストーラ。配布版の PostgreSQL とサーバのサービス登録、秘密の初期化・修復・削除、状態の配置を担う | `src/` の `#[cfg(test)]`（命令を組む純粋な関数） |
+| `crates/updater` | 更新係 `ashiato-updater`（Rust。Windows のサービス）。新しい版があるかを配布元に確かめ、結果を残す | `src/` の `#[cfg(test)]` と `tests/` |
+| `crates/update-check` | 更新の確認の共通部分（Rust）。版の比べ方と、ラベルの署名の検証。サーバ・PC の収集アプリ・インストーラ・更新係が使う | `src/` の `#[cfg(test)]` |
+| `crates/winsvc` | Windows のサービスの入口・資格情報・フォルダの操作（Rust。`unsafe` をここに閉じ込める） | `src/tree_tests.rs` と、`src/` の `#[cfg(test)]` |
+| `crates/offsite-key` | 拠点外の写しに使う鍵の形・生成・指紋（Rust） | —（使う側のサーバとインストーラで見る） |
+| `crates/build-stamp` | 組み立ての印 `<版番号>+<commit>[.dirty][.debug]` を組む（Rust。各 `build.rs` が使う） | `src/` の `#[cfg(test)]`、`tools/check-build-stamp.sh` |
 | `crates/collector-windows` | C-02 PC の収集アプリ（Rust）。前景の窓・入力・ブラウザのアドレスバー（`platform.rs` `browsers.rs`）→ `engine.rs` → 送信（`outbox.rs` `sender.rs`）。`runtime.rs` が組み立て | 各モジュールの `#[cfg(test)]`、本物の Windows で走る `tests/runtime_windows.rs` |
 | `collector-android` | C-01 携帯の収集アプリ（Kotlin / Android）。`app/src/main/kotlin/dev/ashiato/collector/` | `app/src/test`（JUnit4 + Robolectric）、`app/src/androidTest`（エミュレータ・実機の計測テスト） |
 | `migrations` | D-01 PostgreSQL の移行。`YYYYMMDDHHMM_<slug>.sql` と `.down.sql` の対。足したら **`migrations/ORDER`（適用順の正本）の末尾へ 1 行**。`LINEAGE` は旧名の移行の対応（`renamed` / `removed` / `rewritten`）を記録する | `tools/check-migrations.sh`・`tools/check-immutable.sh` |
@@ -31,6 +36,7 @@
 | `docs/` | フローが作る成果物（`docs/changes/CH<NN>.md` は change の依頼と完了の判定。`hx change` が置く） | する |
 | `docs/adr/` | Story をまたぐ判断の記録 | する |
 | `openspec/` | Story ごとの設計と正典（`openspec` CLI が管理） | する |
+| `docs/audit/` `docs/verify/` `openspec/changes/archive/` | 過去の記録（監査・確認バッチ・終わった change）。**普段は読まない。** 決定の根拠をたどる時だけ、名指しされた所を開く。今の決まりは `docs/decisions.md` と `openspec/specs/` | 直さない |
 | `.harness2` | harness2 を指す唯一のリンク（gitignore。`init.py` / `prepare.sh` が張る） | 作らない |
 | `scripts` `.claude/skills` `.claude/agents` `.agents/skills` `openspec/schemas/story` | `.harness2/…` への symlink | harness2 側で直す |
 | `.githooks/*` | commit と push の前の検査（この repo の実物。harness2 の link が無い作業ツリーでも効く） | する |
