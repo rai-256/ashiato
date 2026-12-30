@@ -304,8 +304,8 @@ async fn photos_in_a_purged_pause_still_reach_the_satellite() {
         Value::Null,
     )
     .await;
-    assert_eq!(shown["pauses"][0]["records"], 8);
-    let ask = json!({"stay_id": stay, "expected": shown["counts"], "pauses": shown["pauses"]});
+    assert_eq!(shown["pauses"][0]["locations"], 8);
+    let ask = json!({"stay_id": stay, "expected": shown["counts"], "pauses": shown["pauses"], "remaining": shown["remaining"]});
     web(Method::POST, "/stays/purge".into(), ask).await;
     assert_eq!(read().await, before);
 }

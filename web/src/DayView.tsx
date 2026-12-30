@@ -587,7 +587,7 @@ function PurgeControl({ stayId, viewing, scheme, onPurged }: { stayId: string; v
     fetch("/api/stays/purge", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ stay_id: stayId, expected: preview.counts, pauses: preview.pauses }),
+      body: JSON.stringify({ stay_id: stayId, expected: preview.counts, pauses: preview.pauses, remaining: preview.remaining }),
     })
       .then(async (res) => {
         if (res.ok) {
@@ -625,7 +625,10 @@ function PurgeControl({ stayId, viewing, scheme, onPurged }: { stayId: string; v
           {state.changed && <p data-testid="purge-changed" style={{ margin: 0 }}>{m.purgeChanged}</p>}
           <p style={{ margin: 0 }}>{m.purgeRange(m.range(clock(state.preview.range.start, viewing), clock(state.preview.range.end, viewing)))}</p>
           {state.preview.pauses.map((p) => (
-            <p key={p.start} data-testid="purge-pause" style={{ margin: 0 }}>{m.purgePause(m.range(clock(p.start, viewing), clock(p.end, viewing)), p.records)}</p>
+            <p key={`${p.start}-${p.end}`} data-testid="purge-pause" style={{ margin: 0 }}>{m.purgePause(m.range(clock(p.start, viewing), clock(p.end, viewing)), p)}</p>
+          ))}
+          {state.preview.remaining.map((p) => (
+            <p key={`${p.start}-${p.end}`} data-testid="purge-kept" style={{ margin: 0 }}>{m.purgeKept(m.range(clock(p.start, viewing), clock(p.end, viewing)), p)}</p>
           ))}
           <p data-testid="purge-counts" style={{ margin: 0 }}>{m.purgeCounts(state.preview.counts)}</p>
           {(state.preview.visible_overlaps ?? 0) > 0 && (

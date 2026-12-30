@@ -553,6 +553,14 @@ async fn sync_spans(
 
 /// 位置の停止が止める論理ソース。
 pub(crate) async fn location_sources(conn: &mut PgConnection) -> sqlx::Result<Vec<String>> {
+    sources_of(conn, PauseKind::Location).await
+}
+
+/// 種類 `wanted` の停止が止める論理ソース。
+pub(crate) async fn sources_of(
+    conn: &mut PgConnection,
+    wanted: PauseKind,
+) -> sqlx::Result<Vec<String>> {
     let sources: Vec<(String, String)> = sqlx::query_as(
         "SELECT s.logical_source, k.name FROM core.source s JOIN core.data_kind k ON k.id = s.kind_id",
     )
@@ -560,7 +568,7 @@ pub(crate) async fn location_sources(conn: &mut PgConnection) -> sqlx::Result<Ve
     .await?;
     Ok(sources
         .into_iter()
-        .filter(|(source, kind)| kind_of(source, kind) == Some(PauseKind::Location))
+        .filter(|(source, kind)| kind_of(source, kind) == Some(wanted))
         .map(|(source, _)| source)
         .collect())
 }

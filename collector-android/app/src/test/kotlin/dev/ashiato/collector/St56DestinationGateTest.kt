@@ -382,6 +382,31 @@ class St56DestinationGateTest {
     }
 
     @Test
+    fun `承認した送り先が無いまま B を保存すると 未送信 3 件は送らず 設定画面に 3 件と出る`() {
+        // Scenario: 承認した送り先が分からないまま未送信があっても、押すまで送らない
+        try {
+            val service = Robolectric.buildService(TestableLocationService::class.java, Intent()).create().get()
+            repeat(3) { n ->
+                val fix = testFix(35.68, 139.76, 10f, old.plusSeconds(n * 60L))
+                service.outboxForTest.add(
+                    fix.toIngestRequest("q$n", Config.DEFAULT_USER_ID, "d", java.time.ZoneId.of("Asia/Tokyo"))
+                )
+            }
+            // 手元の組み立てが送り先を持っていても、承認の無い所から始める
+            prefs.edit().remove(DestinationGate.APPROVED_URL).commit()
+            val saved = SetupStore(app).save(buildSetupString("https://b.example/api", "token-for-test-0123456789"))
+            assertEquals(SetupSaveResult.SAVED, saved)
+            service.onStartCommand(Intent().apply { action = LocationService.ACTION_SETUP_CHANGED }, 0, 2)
+            service.scheduler.fire()
+            assertTrue(service.posted.none { it.first == "/ingest" })
+            val activity = Robolectric.buildActivity(SetupActivity::class.java).create().resume().get()
+            val root = activity.findViewById<ViewGroup>(android.R.id.content).getChildAt(0) as ViewGroup
+            val texts = (0 until root.childCount).map(root::getChildAt).filterIsInstance<TextView>().map { it.text }
+            assertTrue("$texts", texts.any { "未送信 3 件" in it })
+        } finally { Config.clearOverrideForTest() }
+    }
+
+    @Test
     fun `空の未送信ならサービスの送信が直ちに通る`() {
         // Scenario: 未送信が無ければ、保存した送り先へそのまま送る
         Config.overrideForTest("https://b.example/api", "token-for-test-0123456789", "u")

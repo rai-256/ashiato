@@ -3394,8 +3394,10 @@ pub struct PurgePreview {
     /// 指定した滞在の時間と重なる、一覧に出ている滞在の数。`counts` の外（本文は消えない。消す口は比べない。design D7）
     visible_overlaps: u32,
     range: PurgeRange,
-    /// 隣り合う止めた時間と、そこに隠れていて一緒に本文が消える記録の数（`counts` に入っている）。無ければ空
+    /// 止めた時間と、そこに隠れていて一緒に本文が消える記録の数（`counts` に入っている）。無ければ空
     pauses: Vec<purge_pause::PurgePause>,
+    /// 前後の次の滞在までの間の止めた時間と、そこに隠れたまま残る記録の数（`counts` の外）。無ければ空
+    remaining: Vec<purge_pause::PurgePause>,
     /// 範囲の記録が入っている可能性のある、残している書庫の写しの数（design D10）
     copies: u32,
     /// 本文ごと消しても消えずに残るもの（いつも 4 つすべて）
@@ -3404,7 +3406,7 @@ pub struct PurgePreview {
     purged: bool,
 }
 
-/// `POST /stays/purge` の本文。`expected` は確認で見せた件数、`pauses` は確認で見せた隣の止めた時間（無ければ省ける）。
+/// `POST /stays/purge` の本文。`expected` は確認で見せた件数、`pauses` と `remaining` は確認で見せた止めた時間（無ければ省ける）。
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PurgeRequest {
@@ -3413,6 +3415,8 @@ pub struct PurgeRequest {
     pub expected: deletion::PurgeCounts,
     #[serde(default)]
     pub pauses: Vec<purge_pause::PurgePause>,
+    #[serde(default)]
+    pub remaining: Vec<purge_pause::PurgePause>,
 }
 
 /// `POST /stays/purge` の成功の応答。すでに本文ごと消した滞在は件数 0・`operation_id` なし。
@@ -3492,6 +3496,7 @@ pub async fn stays_purge_preview_get(
             end: scope.end,
         },
         pauses: scope.pauses,
+        remaining: scope.remaining,
         copies,
         remains: PURGE_REMAINS.to_vec(),
         purged: scope.already_purged,
@@ -3515,7 +3520,7 @@ pub async fn stays_purge(
         req.stay_id,
         req.user_id,
         req.expected,
-        &req.pauses,
+        [&req.pauses, &req.remaining],
         app.now(),
     )
     .await

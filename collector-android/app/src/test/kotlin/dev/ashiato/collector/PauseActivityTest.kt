@@ -81,6 +81,13 @@ class PauseActivityTest {
         assertTrue(shared.views().isEmpty() && s.texts().any { it.startsWith("再開しました") })
     }
 
+    // Scenario: 携帯の止める画面に、先に入っていた記録は隠れるだけと出る
+    @Test
+    fun `止める前から 先に入っていた記録は隠れるだけで本文は残ると読める`() {
+        val want = "止めた事が届く前にサーバに入っていた記録は、隠れるだけで、本文は残ります。"
+        assertTrue(shared.views().isEmpty() && open().texts().any { want in it })
+    }
+
     @Test
     fun `これからの停止は取り消せる`() {
         shared.start(listOf(PauseKind.MEDIA), clock.wall + hour, clock.wall + 2 * hour)

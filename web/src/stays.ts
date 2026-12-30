@@ -182,6 +182,15 @@ export interface PurgeCounts {
   versions: number;
 }
 
+/** 止めた時間 1 つと、そこに隠れている記録の数。 */
+export interface PurgePause {
+  start: string;
+  end: string;
+  locations: number;
+  histories: number;
+  stays: number;
+}
+
 /** 本文ごと消す前の確認の口の応答。 */
 export interface PurgePreview {
   counts: PurgeCounts;
@@ -193,8 +202,10 @@ export interface PurgePreview {
   purged: boolean;
   /** 時間が重なる一覧に出ている滞在の数（消えない。確認の一文に使う） */
   visible_overlaps?: number;
-  /** 隣り合う止めた時間と、そこで一緒に消える記録の数（`counts` に入っている） */
-  pauses: { start: string; end: string; records: number }[];
+  /** 止めた時間と、そこで一緒に消える記録の数（`counts` に入っている） */
+  pauses: PurgePause[];
+  /** 止めた時間と、そこに隠れたまま残る記録の数（`counts` に入っていない） */
+  remaining: PurgePause[];
 }
 
 const COUNT_KEYS = ["stays", "locations", "archive_locations", "archive_items", "versions"] as const;
@@ -203,6 +214,21 @@ export function isPurgeCounts(v: unknown): v is PurgeCounts {
   if (typeof v !== "object" || v === null) return false;
   const o = v as Record<string, unknown>;
   return COUNT_KEYS.every((k) => typeof o[k] === "number");
+}
+
+function isPurgePauses(v: unknown): v is PurgePause[] {
+  return (
+    Array.isArray(v) &&
+    v.every((p: unknown) => {
+      if (typeof p !== "object" || p === null) return false;
+      const x = p as Record<string, unknown>;
+      return (
+        typeof x.start === "string" &&
+        typeof x.end === "string" &&
+        [x.locations, x.histories, x.stays].every((n) => typeof n === "number")
+      );
+    })
+  );
 }
 
 /** 応答が確認の口の形をしているか。形が違えば失敗として出す（`isDayView` と同じ理由）。 */
@@ -221,11 +247,7 @@ export function isPurgePreview(v: unknown): v is PurgePreview {
     o.remains.every((r) => typeof r === "string") &&
     typeof o.purged === "boolean" &&
     (o.visible_overlaps === undefined || typeof o.visible_overlaps === "number") &&
-    Array.isArray(o.pauses) &&
-    o.pauses.every((p: unknown) => {
-      if (typeof p !== "object" || p === null) return false;
-      const x = p as Record<string, unknown>;
-      return typeof x.start === "string" && typeof x.end === "string" && typeof x.records === "number";
-    })
+    isPurgePauses(o.pauses) &&
+    isPurgePauses(o.remaining)
   );
 }
