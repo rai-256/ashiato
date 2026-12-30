@@ -517,7 +517,13 @@ fn clip(
 /// 除外の記録を、続くものを 1 つにまとめた塊にする（PC の端末ごと）。
 /// 塊の終わりは「次の前景の記録」（無ければ次の停止の始まり）。`range_end` は下限（D9）。
 /// 前景を挟まず、前の `range_end` までに始まる記録は同じ塊（送る契機の区間切り。数えが 0 の続きは記録にならない）。
-fn excluded_gaps(norms: &[Norm], d0: DateTime<Utc>, upper: DateTime<Utc>) -> Vec<Gap> {
+/// 記録が持つ終わりより後に収集を止めていれば、その先は何が前にあったか分からないので、止め始めで打ち切る。
+fn excluded_gaps(
+    norms: &[Norm],
+    stops: &[Span],
+    d0: DateTime<Utc>,
+    upper: DateTime<Utc>,
+) -> Vec<Gap> {
     let mut out = Vec::new();
     for (device, list) in by_device(norms, Origin::Pc) {
         // (始まり, range_end の最大, 件数)
@@ -547,7 +553,8 @@ fn excluded_gaps(norms: &[Norm], d0: DateTime<Utc>, upper: DateTime<Utc>) -> Vec
                 .iter()
                 .find(|m| matches!(m.kind, Kind::Foreground | Kind::Stopped) && m.start > start)
                 .map_or(upper, |m| m.start);
-            if let Some((s, e)) = clip(start, boundary.max(range_end), d0, upper) {
+            let end = cut_at(stops, range_end, boundary).max(range_end);
+            if let Some((s, e)) = clip(start, end, d0, upper) {
                 out.push(Gap {
                     kind: GapKind::Excluded,
                     start: s,
@@ -563,8 +570,13 @@ fn excluded_gaps(norms: &[Norm], d0: DateTime<Utc>, upper: DateTime<Utc>) -> Vec
 }
 
 /// その日の取れていない時間（離席・PC の停止・除外・スマホ）。`[d0, upper)` で切る。始まりの時刻順。
-pub(crate) fn gaps(norms: &[Norm], d0: DateTime<Utc>, upper: DateTime<Utc>) -> Vec<Gap> {
-    let mut out = excluded_gaps(norms, d0, upper);
+pub(crate) fn gaps(
+    norms: &[Norm],
+    stops: &CollectionStops,
+    d0: DateTime<Utc>,
+    upper: DateTime<Utc>,
+) -> Vec<Gap> {
+    let mut out = excluded_gaps(norms, &stops.pc, d0, upper);
     for n in norms {
         let end = n.end.unwrap_or(n.start);
         let (kind, reason) = match n.kind {
@@ -595,10 +607,14 @@ pub(crate) fn gaps(norms: &[Norm], d0: DateTime<Utc>, upper: DateTime<Utc>) -> V
 
 /// ブラウザ履歴が最後に届いた時刻。`event_by_user_source_ingest` の末尾を 1 つ読むだけにする
 /// （索引が無いと利用者のブラウザ履歴の全行を読む。10 万行で 21〜23 ms の実測。final review R6）。
-pub(crate) const BROWSER_THROUGH_SQL: &str =
-    "SELECT max(ingest_time) FROM core.event WHERE user_id = $1 AND logical_source = $2";
+pub(crate) fn browser_through_sql() -> String {
+    format!(
+        "SELECT max(e.ingest_time) FROM core.event e WHERE e.user_id = $1 AND e.logical_source = $2 AND NOT {}",
+        crate::pause::taken_out_sql("e")
+    )
+}
 
-/// `c02-browser-history` の `ingest_time` の最大（削除済みを含む）を、「まだ届いていない」を出すべきときだけ返す。
+/// `c02-browser-history` の `ingest_time` の最大（削除済みを含む。止めた時間なので見えない分は除く）を、「まだ届いていない」を出すべきときだけ返す。
 /// 収集を始めた日より前の日と、その日の終わり（今日はいま）以後に届いている日には出さない。
 async fn browser_through(
     pool: &PgPool,
@@ -606,11 +622,11 @@ async fn browser_through(
     date: NaiveDate,
     upper: DateTime<Utc>,
 ) -> sqlx::Result<Option<DateTime<Utc>>> {
-    let started = collection_started_on(pool, BROWSER_SOURCE).await?;
+    let started = collection_started_on(pool, user, BROWSER_SOURCE).await?;
     if started.is_none_or(|d| d > date) {
         return Ok(None);
     }
-    let through: Option<DateTime<Utc>> = sqlx::query_scalar(BROWSER_THROUGH_SQL)
+    let through: Option<DateTime<Utc>> = sqlx::query_scalar(&browser_through_sql())
         .bind(user)
         .bind(BROWSER_SOURCE)
         .fetch_one(pool)
@@ -621,10 +637,16 @@ async fn browser_through(
 // ------------------------------------------------------------------ 記録なしの事情（D11）
 
 /// 論理ソースの収集を始めた日（登録簿。無ければ `None`）。
-async fn collection_started_on(pool: &PgPool, source: &str) -> sqlx::Result<Option<NaiveDate>> {
-    Ok(sqlx::query_scalar(
-        "SELECT collection_started_on FROM core.source WHERE logical_source = $1",
-    )
+async fn collection_started_on(
+    pool: &PgPool,
+    user: Uuid,
+    source: &str,
+) -> sqlx::Result<Option<NaiveDate>> {
+    Ok(sqlx::query_scalar(&format!(
+        "SELECT {} FROM core.source s WHERE s.logical_source = $2",
+        crate::coverage::started_on_sql("s", "$1")
+    ))
+    .bind(user)
     .bind(source)
     .fetch_optional(pool)
     .await?
@@ -748,7 +770,7 @@ pub async fn day(
     let lookback = day_bounds(jst_date(from) - chrono::Days::new(1)).0;
     let norms = day_records::read(pool, user, lookback, to, now).await?;
     // 位置の収集を始めた日は行ごとに変わらないので 1 回だけ読む（R7）
-    let location_started = collection_started_on(pool, LOCATION_SOURCE).await?;
+    let location_started = collection_started_on(pool, user, LOCATION_SOURCE).await?;
     let stops = collection_stops(pool, user, lookback, to).await?;
     let segs = usage_segments(&norms, &stops, now);
 
@@ -802,7 +824,7 @@ pub async fn day(
         date,
         criteria: view.criteria,
         entries,
-        gaps: gaps(&norms, d0, upper),
+        gaps: gaps(&norms, &stops, d0, upper),
         browser_through: browser_through(pool, user, date, upper).await?,
     })
 }

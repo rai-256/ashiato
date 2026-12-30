@@ -108,10 +108,13 @@ pub(crate) async fn source_summaries(
     .await
     .map_err(|e| internal_at("media_summary.records", e))?;
 
-    let stored: Vec<(String, i64, i64)> = sqlx::query_as(
-        "SELECT logical_source, count(*), coalesce(sum(size_bytes), 0)::bigint
-           FROM core.media_original WHERE user_id = $1 GROUP BY logical_source",
-    )
+    // 止めた時間なので隠した写真・動画の分は、記録の数と同じく、原本にも欠けにも数えない
+    let stored: Vec<(String, i64, i64)> = sqlx::query_as(&format!(
+        "SELECT o.logical_source, count(*), coalesce(sum(o.size_bytes), 0)::bigint
+           FROM core.media_original o WHERE o.user_id = $1 AND NOT {skipped}
+          GROUP BY o.logical_source",
+        skipped = crate::pause::skipped_original_sql("o")
+    ))
     .bind(user)
     .fetch_all(&app.pool)
     .await
@@ -134,13 +137,15 @@ pub(crate) async fn source_summaries(
     .await
     .map_err(|e| internal_at("media_summary.waiting", e))?;
 
-    let missing: Vec<(String, String, i64)> = sqlx::query_as(
+    let missing: Vec<(String, String, i64)> = sqlx::query_as(&format!(
         "SELECT m.logical_source, m.reason, count(*)
            FROM core.media_missing m WHERE m.user_id = $1
             AND NOT EXISTS (SELECT 1 FROM core.media_original o
                              WHERE o.user_id = m.user_id AND o.sha256 = m.sha256)
+            AND NOT {skipped}
           GROUP BY m.logical_source, m.reason ORDER BY m.reason",
-    )
+        skipped = crate::pause::skipped_original_sql("m")
+    ))
     .bind(user)
     .fetch_all(&app.pool)
     .await

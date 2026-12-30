@@ -1222,6 +1222,29 @@ async fn st25_browser_not_yet_arrived_is_a_row() {
     assert_eq!(v.browser_through, Some(t("2026-09-06T09:00:00+09:00")));
 }
 
+/// 止めた時間なので後から隠した分は、届いた時刻に数えない（いつ使っていたかが分かるため。issue #612）。
+#[tokio::test]
+async fn browser_rows_hidden_by_a_pause_do_not_count_as_arrived() {
+    let _serial = BROWSER_STARTED_ON.lock().await;
+    let pool = testdb::pool().await;
+    let u = testdb::user();
+    for (at, arrived) in [
+        ("2026-09-06T08:50:00+09:00", "2026-09-06T09:00:00+09:00"),
+        ("2026-09-06T10:50:00+09:00", "2026-09-06T11:00:00+09:00"),
+    ] {
+        visit_ingested(&pool, u, at, arrived).await;
+    }
+    sqlx::query("UPDATE core.event SET deleted_at = now(), deleted_by = $2 WHERE user_id = $1 AND ingest_time > '2026-09-06T10:00:00+09:00'")
+        .bind(u)
+        .bind(crate::pause::HIDDEN_BY)
+        .execute(&pool)
+        .await
+        .unwrap();
+    testdb::set_started_on(&pool, BROWSER, "2026-09-01").await;
+    let v = view(&pool, u, DATE, t("2026-09-07T15:00:00+09:00")).await;
+    assert_eq!(v.browser_through, Some(t("2026-09-06T09:00:00+09:00")));
+}
+
 #[tokio::test]
 async fn st25_browser_deleted_rows_still_count_as_arrived() {
     let _serial = BROWSER_STARTED_ON.lock().await;
@@ -1680,7 +1703,7 @@ async fn st25_browser_through_sql_uses_ingest_index() {
         .execute(&mut *tx)
         .await
         .unwrap();
-    let plan: Vec<(String,)> = sqlx::query_as(&format!("EXPLAIN {}", day::BROWSER_THROUGH_SQL))
+    let plan: Vec<(String,)> = sqlx::query_as(&format!("EXPLAIN {}", day::browser_through_sql()))
         .bind(testdb::user())
         .bind("c02-browser-history")
         .fetch_all(&mut *tx)
@@ -1688,7 +1711,8 @@ async fn st25_browser_through_sql_uses_ingest_index() {
         .unwrap();
     let plan = plan.into_iter().map(|r| r.0).collect::<Vec<_>>().join("\n");
     assert!(plan.contains("event_by_user_source_ingest"), "{plan}");
-    assert!(plan.contains("Index Only Scan Backward"), "{plan}");
+    // 止めた時間なので隠した分を除くために行も読む（索引だけでは済まない）。末尾から読む事は変わらない
+    assert!(plan.contains("Index Scan Backward"), "{plan}");
 }
 
 // ------------------------------------------------------------------ ST24: 1 日の並びの滞在の行が印を持つ（D9）

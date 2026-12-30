@@ -51,6 +51,13 @@ async function stopNow(page: Page, kinds: string[], length: string): Promise<voi
   await expect(panel(page).getByTestId("pause-open").getByRole("listitem")).toHaveCount(1);
 }
 
+// Scenario: 止める画面に、先に入っていた記録は隠れるだけと出る
+test("止める前から、先に入っていた記録は隠れるだけで本文は残ると読める", async ({ page }) => {
+  await page.goto("/#/settings/pause");
+  await expect(panel(page).getByTestId("pause-none")).toBeVisible();
+  await expect(panel(page)).toContainText("止めた事が届く前にサーバに入っていた記録は、隠れるだけで、本文は残ります。");
+});
+
 test("選んだ種類だけが止まり、延ばして、途中で再開すると入るようになる", async ({ page }) => {
   // 位置の記録はここでは入れない（途切れの帯の spec が、位置が途切れている DB を前提にしている）
   await stopNow(page, ["PC のウィンドウ", "位置"], "3 時間");

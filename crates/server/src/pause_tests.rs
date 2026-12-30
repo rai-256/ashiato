@@ -9,6 +9,7 @@ use serde_json::{json, Value};
 use tower::ServiceExt as _;
 use uuid::Uuid;
 
+use crate::media::MediaConfig;
 use crate::pause::{kind_of, merge, overlap, replay, Action, Interval, Op, PauseKind};
 use crate::{media_tests, router, testdb, App, IngestRequest, StoreOutcome};
 
@@ -1098,6 +1099,7 @@ async fn a_late_pause_splits_a_stay_and_an_early_resume_joins_it() {
 /// 滞在は、止めた時間をまたいでつながらない。止めた時間が短くて、前後の位置の間隔が「記録が無い」とみなす幅に届かなくても、
 /// 隠れる位置が 1 件も無くても同じ。1 日の画面でも、止めた時間を挟む間は「記録なし」になる。
 // Scenario: 短く止めても、滞在は止めた時間をまたがない
+// Scenario: 短く止めた時間は移動でなく記録なしになる
 #[tokio::test]
 async fn stays_never_span_a_pause() {
     let sec = |n: i64| noon() + Duration::seconds(n);
@@ -1708,11 +1710,84 @@ impl Bench {
     }
 }
 
-/// 滞在を本文ごと消すと、停止でも隠れていた位置の本文も消える。停止で分かれた滞在を戻して消し直した時は、
-/// 止めた時間はどの滞在の中でもないので、その分だけは停止で隠れたまま残る。
+impl Bench {
+    /// 本人が消した滞在（消していない本文のある物）を、始まりの順に。
+    async fn erased_stays(&self) -> Vec<Uuid> {
+        sqlx::query_scalar(
+            "SELECT id FROM core.event WHERE user_id = $1 AND logical_source = 's01-stay' AND deleted_by = 'user'
+                AND raw <> '' ORDER BY event_time",
+        )
+        .bind(self.user)
+        .fetch_all(&self.app.pool)
+        .await
+        .unwrap()
+    }
+
+    async fn purge_preview(&self, stay: Uuid) -> Value {
+        let uri = format!("/stays/purge/preview?stay_id={stay}&user_id={}", self.user);
+        let (code, got) = self.send(true, Method::GET, &uri, Value::Null).await;
+        assert_eq!(code, StatusCode::OK, "{got}");
+        got
+    }
+
+    /// 確認で見せた件数と止めた時間を添えて、本文ごと消す。
+    async fn purge_expecting(&self, stay: Uuid, shown: &Value) -> (StatusCode, Value) {
+        let body = json!({"stay_id": stay, "user_id": self.user,
+                          "expected": shown["counts"], "pauses": shown["pauses"],
+                          "remaining": shown["remaining"]});
+        self.send(true, Method::POST, "/stays/purge", body).await
+    }
+
+    /// 確認で見せた件数で本文ごと消す。確認の答えを返す。
+    async fn purge(&self, stay: Uuid) -> Value {
+        let preview = self.purge_preview(stay).await;
+        let (code, got) = self.purge_expecting(stay, &preview).await;
+        assert_eq!(code, StatusCode::OK, "{got}");
+        assert_eq!(got["counts"], preview["counts"]);
+        preview
+    }
+
+    /// 本文が残っている記録の時刻。
+    async fn bodies(&self, source: &str) -> Vec<DateTime<Utc>> {
+        sqlx::query_scalar(
+            "SELECT event_time FROM core.event WHERE user_id = $1 AND logical_source = $2 AND raw <> ''
+              ORDER BY event_time",
+        )
+        .bind(self.user)
+        .bind(source)
+        .fetch_all(&self.app.pool)
+        .await
+        .unwrap()
+    }
+
+    /// `from` から `every` 分おきに `count` 件、同じ場所の位置。
+    async fn dwell(&self, from: DateTime<Utc>, every: i64, count: i64, lat: f64) {
+        for n in 0..count {
+            let at = from + Duration::minutes(n * every);
+            let item = self.record("c01-location", at, json!({"lat": lat, "lon": 139.0}));
+            let got = self.ingest(item).await;
+            assert!(is_stored(&got), "{got}");
+        }
+    }
+}
+
+fn minute(n: i64) -> DateTime<Utc> {
+    noon() + Duration::minutes(n)
+}
+
+/// 確認に出る止めた時間 1 つ。
+fn stopped(
+    start: DateTime<Utc>,
+    end: DateTime<Utc>,
+    [locations, histories, stays]: [u32; 3],
+) -> Value {
+    json!({"start": start, "end": end, "locations": locations, "histories": histories, "stays": stays})
+}
+
+/// 滞在を本文ごと消すと、停止でも隠れていた位置の本文も消える（消す → 停止が届く → 戻す → もう一度消す の後でも）。
 #[tokio::test]
 async fn purging_a_stay_reaches_locations_hidden_by_a_pause() {
-    for (again, left) in [(false, 0), (true, 5)] {
+    for again in [false, true] {
         let b = Bench::new().await;
         b.hour_at_one_place().await;
         b.erase_all().await;
@@ -1724,30 +1799,1352 @@ async fn purging_a_stay_reaches_locations_hidden_by_a_pause() {
             b.restore_all().await;
             b.erase_all().await;
         }
-        let stays: Vec<Uuid> = sqlx::query_scalar(
-        "SELECT id FROM core.event WHERE user_id = $1 AND logical_source = 's01-stay' AND deleted_by = 'user'",
+        for stay in b.erased_stays().await {
+            b.at(noon() + h(10)).purge(stay).await;
+        }
+        assert_eq!(b.bodies("c01-location").await.len(), 0, "{again}");
+        assert_eq!(b.live("c01-location").await.len(), 0);
+    }
+}
+
+/// 止めた所で分かれた滞在の、前だけ・後だけを本文ごと消しても、間の位置の本文は全部消える。もう片方の滞在は残る。
+/// 確認には、止めた時間と件数が出る。その件数は消える件数に入っている。
+// Scenario: 止めた時間の前後の片方だけを消しても、間の位置の本文が消える
+#[tokio::test]
+async fn purging_either_side_takes_the_paused_middle() {
+    for second in [false, true] {
+        let b = Bench::new().await;
+        b.hour_at_one_place().await;
+        let pause = Uuid::new_v4();
+        b.late(pause, "start").await;
+        b.late(pause, "resume").await;
+        assert_eq!(b.stays().await.len(), 2);
+        let (from, to) = if second { (25, 60) } else { (0, 20) };
+        let stay: Uuid = sqlx::query_scalar(
+            "SELECT id FROM core.event_live WHERE user_id = $1 AND logical_source = 's01-stay' AND event_time = $2",
+        )
+        .bind(b.user)
+        .bind(minute(from))
+        .fetch_one(&b.app.pool)
+        .await
+        .unwrap();
+        b.erase(stay).await;
+        let preview = b.at(noon() + h(10)).purge(stay).await;
+        assert_eq!(
+            preview["pauses"],
+            json!([stopped(minute(20), minute(25), [5, 0, 0])])
+        );
+        assert_eq!(preview["counts"]["locations"], to - from + 5);
+        assert_eq!(preview["counts"]["stays"], 1);
+        // もう片方の滞在の分だけが、見えるまま残る
+        let rest: Vec<_> = if second { 0..20 } else { 25..60 }.map(minute).collect();
+        assert_eq!(b.bodies("c01-location").await, rest, "{second}");
+        assert_eq!(b.live("c01-location").await, rest);
+        assert_eq!(b.stays().await.len(), 1);
+
+        // 早い再開の後に新しく届いた位置は、間でも、もう片方の滞在の時間でも残る。消した分は出ない
+        let late = b.at(noon() + h(10));
+        late.late_resume(pause, minute(21)).await;
+        let between = minute(23) + Duration::seconds(30);
+        let other = if second { minute(5) } else { minute(50) } + Duration::seconds(30);
+        let mut rest = rest;
+        for at in [between, other] {
+            assert!(is_stored(&late.location(at).await));
+            rest.push(at);
+        }
+        rest.sort();
+        let place = json!({"lat": 35.0, "lon": 139.0});
+        late.archive("c03-legacy-location", minute(24), place).await;
+        crate::stay_store::mark_late_for_user(&b.app.pool, b.user)
+            .await
+            .unwrap();
+        assert_eq!(b.live("c03-legacy-location").await, [minute(24)]);
+        // その日を作り直しても変わらない（止めた時間の終わりちょうどの位置も、もう片方の滞在の分）
+        crate::stay_store::rebuild_day(&b.app.pool, b.user, crate::stay_store::jst_date(noon()))
+            .await
+            .unwrap();
+        assert_eq!(b.bodies("c01-location").await, rest, "{second}");
+        assert_eq!(b.live("c01-location").await, rest);
+    }
+}
+
+/// 前後を両方とも本文ごと消した後に、早い再開が後から届いても、消した間の位置は見えるようにならない。その後に新しく届いた位置は残る。
+// Scenario: 前後を本文ごと消した後に早い再開が届いても、間の位置は出ない
+// Scenario: 止めた時間の分を一緒に消しても、1 日の並びの行は滞在の時間のまま
+#[tokio::test]
+async fn an_early_resume_after_purging_both_sides_shows_nothing() {
+    let b = Bench::new().await;
+    b.hour_at_one_place().await;
+    let pause = Uuid::new_v4();
+    b.late(pause, "start").await; // 20〜30 分
+    b.erase_all().await;
+    let stays = b.erased_stays().await;
+    assert_eq!(stays.len(), 2);
+    let first = b.at(noon() + h(10)).purge(stays[0]).await;
+    let second = b.at(noon() + h(10)).purge(stays[1]).await;
+    assert_eq!(first["pauses"][0]["locations"], 10);
+    // 先に消した方が間を消しているので、後の方では数えない
+    assert_eq!(second["pauses"], json!([]));
+
+    let late = b.at(noon() + h(10));
+    late.late_resume(pause, minute(22)).await;
+    let new = minute(27) + Duration::seconds(30);
+    assert!(is_stored(&late.location(new).await));
+    crate::stay_store::rebuild_day(&b.app.pool, b.user, crate::stay_store::jst_date(noon()))
+        .await
+        .unwrap();
+    assert_eq!(b.live("c01-location").await, [new]);
+    assert_eq!(b.bodies("c01-location").await, [new]);
+    assert_eq!(b.stays().await.len(), 0);
+    let day = crate::stay_store::jst_date(noon());
+    let view = crate::stay_store::day_view(&b.app.pool, b.user, day, noon() + h(48))
+        .await
+        .unwrap();
+    let rows: Vec<_> = view
+        .entries
+        .iter()
+        .filter(|e| e.purged)
+        .map(|e| (e.start, e.end))
+        .collect();
+    // 行の時間は滞在の時間のまま。止めた時間を「本文ごと消した」と言わない
+    assert_eq!(rows, [(minute(0), minute(19)), (minute(30), minute(59))]);
+}
+
+/// 隣の滞在を本文ごと消した後に、早い再開と新しい位置が届くと、消した分は（同じ記録が送り直されても）出ず、新しい位置は本文ごと残る。
+/// 停止の終わりより後に、先に何が届いていても同じ。
+// Scenario: 隣り合う停止でも、消した後に早い再開と新しい記録が届けば、消した分は出ず、新しい記録は残る
+// Scenario: 停止の後の位置が先に届いていても、消した後に新しく届いた記録は残る
+#[tokio::test]
+async fn purging_an_adjacent_pause_keeps_what_arrives_later() {
+    for (stop, located) in [(25, false), (20, true)] {
+        let b = Bench::new().await;
+        b.dwell(noon(), 1, stop, 35.0).await;
+        let hidden: Vec<Value> = (stop..stop + 3)
+            .map(|n| {
+                b.record(
+                    "c01-location",
+                    minute(n),
+                    json!({"lat": 35.0, "lon": 139.0}),
+                )
+            })
+            .collect();
+        for item in &hidden {
+            assert!(is_stored(&b.ingest(item.clone()).await));
+        }
+        if located {
+            b.location(minute(100)).await;
+        } else {
+            b.chrome(minute(100), "after", false).await;
+        }
+        let late = b.at(noon() + h(10));
+        let pause = late.late_stop("location", minute(stop), minute(80)).await;
+        b.erase_all().await;
+        let got = late.purge(b.erased_at(noon()).await).await;
+        assert_eq!(
+            got["pauses"],
+            json!([stopped(minute(stop), minute(80), [3, 0, 0])])
+        );
+
+        // 早い再開が届くまでは、止めた時間の記録は入らない
+        let new = [40, 50, 60].map(minute);
+        assert!(!is_stored(&late.location(new[0]).await));
+        // 止めていない種類の記録は、場所が付いていても入り、残る
+        let item = json!({"title": "x", "locationInfos": [{"name": "n"}]});
+        late.archive_and_mark(&[("c03-chrome-history", minute(43), item.clone())])
+            .await;
+        assert!(b.live("c03-chrome-history").await.contains(&minute(43)));
+        late.late_resume(pause, minute(stop + 3)).await;
+        for at in new {
+            assert!(is_stored(&late.location(at).await));
+        }
+        for item in &hidden {
+            late.ingest(item.clone()).await;
+            let mut again = item.clone();
+            again["id"] = json!(Uuid::new_v4());
+            late.ingest(again).await;
+        }
+        let mut want = new.to_vec();
+        want.extend(located.then_some(minute(100)));
+        // 書庫から届く分も同じ。滞在そのものの時間の分だけは、今までどおり消える
+        let place = json!({"lat": 35.0, "lon": 139.0});
+        late.archive_and_mark(&[
+            ("c03-legacy-location", minute(10), place.clone()),
+            ("c03-legacy-location", minute(41), place),
+            ("c03-chrome-history", minute(11), item.clone()),
+            ("c03-chrome-history", minute(42), item),
+        ])
+        .await;
+        let mut read = vec![minute(42), minute(43)];
+        read.extend((!located).then_some(minute(100)));
+        for _ in 0..2 {
+            assert_eq!(b.live("c01-location").await, want, "{stop}");
+            assert_eq!(b.bodies("c01-location").await, want, "{stop}");
+            assert_eq!(b.live("c03-legacy-location").await, [minute(41)]);
+            assert_eq!(b.bodies("c03-legacy-location").await, [minute(41)]);
+            assert_eq!(b.live("c03-chrome-history").await, read);
+            assert_eq!(b.bodies("c03-chrome-history").await, read);
+            crate::stay_store::mark_late_for_user(&b.app.pool, b.user)
+                .await
+                .unwrap();
+            let day = crate::stay_store::jst_date(noon());
+            crate::stay_store::rebuild_day(&b.app.pool, b.user, day)
+                .await
+                .unwrap();
+        }
+    }
+}
+
+/// 記録 1 件の、比べるための写し。
+#[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
+struct Copy {
+    id: Uuid,
+    logical_source: String,
+    event_time: DateTime<Utc>,
+    raw: String,
+    live: bool,
+    by_pause: bool,
+    versions: Vec<String>,
+}
+
+impl Copy {
+    /// 本文と時刻と前の版。
+    fn body(&self) -> (DateTime<Utc>, &str, &[String]) {
+        (self.event_time, &self.raw, &self.versions)
+    }
+}
+
+impl Bench {
+    /// 書庫の読み手と同じに、格納してから、後から届いた分の印付けと消去までする。
+    async fn archive_and_mark(&self, items: &[(&str, DateTime<Utc>, Value)]) {
+        let mut rows: Vec<IngestRequest> = Vec::new();
+        for (source, at, payload) in items {
+            self.archive(source, *at, payload.clone()).await;
+            rows.push(serde_json::from_value(self.record(source, *at, payload.clone())).unwrap());
+        }
+        crate::stay_store::mark_archive_arrivals(&self.app.pool, self.user, &rows, &[])
+            .await
+            .unwrap();
+    }
+
+    /// まとめて送る。
+    async fn ingest_all(&self, items: &[Value]) -> Vec<Value> {
+        let (_, got) = self
+            .send(false, Method::POST, "/ingest", json!(items))
+            .await;
+        got.as_array().unwrap().clone()
+    }
+
+    /// 一覧に出ている滞在のうち、`at` に始まる物。
+    async fn stay_at(&self, at: DateTime<Utc>) -> Option<Uuid> {
+        sqlx::query_scalar(
+            "SELECT id FROM core.event_live WHERE user_id = $1 AND logical_source = 's01-stay' AND event_time = $2",
+        )
+        .bind(self.user)
+        .bind(at)
+        .fetch_optional(&self.app.pool)
+        .await
+        .unwrap()
+    }
+
+    /// この利用者の全部の記録。
+    async fn copies(&self) -> std::collections::BTreeMap<Uuid, Copy> {
+        let rows: Vec<Copy> = sqlx::query_as(
+            "SELECT e.id, e.logical_source, e.event_time, e.raw, e.deleted_at IS NULL AS live,
+                    coalesce(e.deleted_by = 'user:pause', false) AS by_pause,
+                    ARRAY(SELECT v.raw FROM core.event_version v WHERE v.event_id = e.id ORDER BY v.version_no) AS versions
+               FROM core.event e WHERE e.user_id = $1",
+        )
+        .bind(self.user)
+        .fetch_all(&self.app.pool)
+        .await
+        .unwrap();
+        rows.into_iter().map(|r| (r.id, r)).collect()
+    }
+}
+
+/// 種を固定した乱数で場面を 80 通り作り、本文ごと消す時の約束だけを見る。
+/// - 消えるのは、消す滞在の時間の位置と、停止で隠れていた位置・場所の付いた履歴（と、隠れた滞在）だけ。ほかの記録は本文も時刻も前の版も同じ
+/// - 確認の件数と、本文が消えた数が同じ
+/// - 消した記録は、早い再開や送り直しの後も出ない。新しく届いた位置の本文が消えるのは、消した滞在そのものの時間の中だけ
+#[tokio::test]
+async fn purging_keeps_its_promises_in_random_scenes() {
+    let mut seen = [0; 5];
+    for first in (0..80).step_by(8) {
+        let scenes = tokio::task::LocalSet::new();
+        let running: Vec<_> = (first..first + 8)
+            .map(|scene| scenes.spawn_local(random_scene(scene)))
+            .collect();
+        scenes.await;
+        for scene in running {
+            for (all, n) in seen.iter_mut().zip(scene.await.unwrap()) {
+                *all += n;
+            }
+        }
+    }
+    // 見たい場面が本当に混ざったか
+    assert!(seen.iter().all(|n| *n > 10), "{seen:?}");
+}
+
+/// 場面 1 つ。止めた時間の分が消えた・新しい記録が残った・新しい位置の本文が消えた・重なる滞在・接する滞在の数を返す。
+async fn random_scene(scene: u64) -> [usize; 5] {
+    use rand::{rngs::StdRng, seq::SliceRandom, Rng, SeedableRng};
+    let mut rng = StdRng::seed_from_u64(scene);
+    let mut seen = [0; 5];
+    let b = Bench::new().await;
+    let late = b.at(noon() + h(10));
+    let other = Bench {
+        user: Uuid::new_v4(),
+        ..b.at(noon() + h(10))
+    };
+
+    // 位置: 所々で途切れ、場所が変わる
+    let (mut items, mut n, mut lat) = (Vec::new(), 0, 35.0);
+    while n < 200 {
+        let place = json!({"lat": lat, "lon": 139.0});
+        items.push(b.record("c01-location", minute(n), place));
+        n += if rng.gen_bool(0.05) {
+            15
+        } else {
+            rng.gen_range(2..5)
+        };
+        if rng.gen_bool(0.06) {
+            lat += 0.5;
+        }
+    }
+    for who in [&b, &other] {
+        let mut batch = items[..if who.user == b.user { items.len() } else { 15 }].to_vec();
+        for item in &mut batch {
+            item["user_id"] = json!(who.user);
+            if who.user != b.user {
+                item["id"] = json!(Uuid::new_v4());
+            }
+        }
+        assert!(who.ingest_all(&batch).await.iter().all(is_stored));
+        who.photo(minute(rng.gen_range(0..200)), "a.jpg").await;
+        for (located, second) in [(true, 10), (true, 11), (false, 12)] {
+            let at = minute(rng.gen_range(0..200)) + Duration::seconds(second);
+            who.chrome(at, "x", located).await;
+            who.older_version("c03-chrome-history", at).await;
+        }
+    }
+    let place = json!({"lat": 35.0, "lon": 139.0});
+    for second in 20..23 {
+        let at = minute(rng.gen_range(0..200)) + Duration::seconds(second);
+        late.archive("c03-legacy-location", at, place.clone()).await;
+    }
+    let versioned = rng.gen_range(0..items.len());
+    let at = serde_json::from_value(items[versioned]["event_time"].clone()).unwrap();
+    b.older_version("c01-location", at).await;
+    // 別に消した記録
+    let from = rng.gen_range(0..190);
+    b.erased_by_owner("c01-location", minute(from), minute(from + 4))
+        .await;
+    let apart: Vec<Uuid> = (b.copies().await.into_values())
+        .filter(|r| !r.live)
+        .map(|r| r.id)
+        .collect();
+
+    // 停止
+    let mut pauses = Vec::new();
+    for _ in 0..rng.gen_range(1..4) {
+        let start = rng.gen_range(5..170);
+        let end = start + rng.gen_range(2..60);
+        let pause = late.late_stop("location", minute(start), minute(end)).await;
+        pauses.push((pause, start, end));
+        if rng.gen_bool(0.5) {
+            late.late_stop("pc_browser", minute(start), minute(end))
+                .await;
+        }
+    }
+    other
+        .late_stop("location", minute(pauses[0].1), minute(pauses[0].2))
+        .await;
+    let day = crate::stay_store::jst_date(noon());
+    for who in [&b, &other] {
+        crate::stay_store::rebuild_day(&b.app.pool, who.user, day)
+            .await
+            .unwrap();
+    }
+
+    // 消す滞在。所々で、時間が重なる滞在か、端で接する滞在も消す（消す度に作り直しが走るので、足したらすぐに消す）
+    let theirs = other.copies().await;
+    let mut erased: Vec<(Uuid, DateTime<Utc>, DateTime<Utc>)> = Vec::new();
+    for (start, end) in b.stays().await {
+        if !rng.gen_bool(0.85) {
+            continue;
+        }
+        // 前の滞在に足した滞在で隠れた物は飛ばす
+        let Some(stay) = b.stay_at(start).await else {
+            continue;
+        };
+        b.erase(stay).await;
+        erased.push((stay, start, end));
+        if rng.gen_bool(0.4) {
+            let back = [0, 5][rng.gen_range(0..2)];
+            let from = end - Duration::minutes(back);
+            let to = end + Duration::minutes(rng.gen_range(5..15));
+            let stay = crate::purge_tests::scene_stay(
+                &b.app.pool,
+                b.user,
+                &from.to_rfc3339(),
+                &to.to_rfc3339(),
+            )
+            .await;
+            b.erase(stay).await;
+            erased.push((stay, from, to));
+            seen[if back > 0 { 3 } else { 4 }] += 1;
+        }
+    }
+    erased.shuffle(&mut rng);
+    let (mut purged, mut gone) = (Vec::new(), Vec::new());
+    for stay in &erased {
+        if !rng.gen_bool(0.75) {
+            continue;
+        }
+        let before = b.copies().await;
+        let shown = late.purge(stay.0).await;
+        purged.push((stay.1, stay.2));
+        let after = b.copies().await;
+        let (mut records, mut versions) = (0, 0);
+        for (id, old) in &before {
+            let new = &after[id];
+            if old.body() == new.body() {
+                continue;
+            }
+            assert_eq!(
+                (new.raw.as_str(), new.live),
+                ("", false),
+                "{scene}: {old:?}"
+            );
+            assert!(!old.raw.is_empty(), "{scene}: {old:?}");
+            let own = old.event_time >= stay.1 && old.event_time <= stay.2;
+            // 別に消した記録でも、消した滞在そのものの時間の中なら、その滞在の分になっている
+            assert!(own || !apart.contains(id), "{scene}: {old:?}");
+            let may = match old.logical_source.as_str() {
+                "c01-location" | "c03-legacy-location" => own || old.by_pause,
+                "c03-chrome-history" => old.raw.contains("locationInfos") && (own || old.by_pause),
+                source => source == "s01-stay",
+            };
+            assert!(may && !old.live, "{scene}: {old:?}");
+            seen[0] += usize::from(!own && old.logical_source == "c01-location");
+            records += 1;
+            versions += old.versions.iter().filter(|v| !v.is_empty()).count();
+            gone.push(*id);
+        }
+        let counts = &shown["counts"];
+        let sum: u64 = ["stays", "locations", "archive_locations", "archive_items"]
+            .iter()
+            .map(|k| counts[*k].as_u64().unwrap())
+            .sum();
+        assert_eq!(
+            (sum, counts["versions"].as_u64().unwrap()),
+            (records, versions as u64),
+            "{scene}: {shown}"
+        );
+    }
+
+    // 早い再開・消した記録の送り直し・新しい記録
+    let before = b.copies().await;
+    for (pause, start, end) in &mut pauses {
+        if rng.gen_bool(0.7) {
+            *end = rng.gen_range(*start..*end);
+            late.late_resume(*pause, minute(*end)).await;
+        }
+    }
+    let mut again = Vec::new();
+    for item in &items {
+        let id: Uuid = serde_json::from_value(item["id"].clone()).unwrap();
+        if gone.contains(&id) {
+            again.push(item.clone());
+            again.push(item.clone());
+            again.last_mut().unwrap()["id"] = json!(Uuid::new_v4());
+        }
+    }
+    late.ingest_all(&again).await;
+    let inside = |spans: &[Interval], at| spans.iter().any(|(s, e)| *s <= at && at <= *e);
+    let hidden: Vec<Interval> = erased.iter().map(|x| (x.1, x.2)).collect();
+    let (mut new, mut sent, mut read) = (Vec::new(), Vec::new(), Vec::new());
+    for i in 0..24 {
+        let n = rng.gen_range(0..210);
+        let at = minute(n) + Duration::seconds(30 + i);
+        let paused = pauses.iter().any(|(_, s, e)| *s <= n && n < *e);
+        if i % 4 == 0 {
+            read.push(("c03-legacy-location", at, place.clone()));
+        } else {
+            sent.push((b.record("c01-location", at, place.clone()), paused));
+        }
+        if !paused {
+            new.push(at);
+        }
+    }
+    let (batch, paused): (Vec<Value>, Vec<bool>) = sent.into_iter().unzip();
+    for (got, paused) in late.ingest_all(&batch).await.iter().zip(paused) {
+        assert_eq!(is_stored(got), !paused, "{scene}: {got}");
+    }
+    late.archive_and_mark(&read).await;
+    for rebuilt in [false, true] {
+        crate::stay_store::mark_late_for_user(&b.app.pool, b.user)
+            .await
+            .unwrap();
+        if rebuilt {
+            crate::stay_store::rebuild_day(&b.app.pool, b.user, day)
+                .await
+                .unwrap();
+        }
+        let after = b.copies().await;
+        for (id, old) in &before {
+            let now = &after[id];
+            if gone.contains(id) {
+                assert_eq!(
+                    (now.raw.as_str(), now.live),
+                    ("", false),
+                    "{scene}: {old:?}"
+                );
+            } else if old.logical_source != "s01-stay" {
+                assert_eq!(now.body(), old.body(), "{scene}");
+                assert!(now.live || !old.live, "{scene}: {old:?}");
+            }
+        }
+        let added: Vec<&Copy> = (after.values())
+            .filter(|r| !before.contains_key(&r.id) && r.logical_source != "s01-stay")
+            .collect();
+        for r in &added {
+            let at = r.event_time;
+            assert!(new.contains(&at), "{scene}: 消した記録が増えた {r:?}");
+            assert_eq!(r.live, !inside(&hidden, at), "{scene}: {r:?} {hidden:?}");
+            let gone = inside(&purged, at);
+            assert_eq!(r.raw.is_empty(), gone, "{scene}: {r:?}");
+            seen[if gone { 2 } else { 1 }] += 1;
+        }
+        assert_eq!(added.len(), new.len(), "{scene}");
+    }
+    assert_eq!(other.copies().await, theirs, "{scene}");
+    seen
+}
+
+/// 日をまたぐ長い停止で、前後の場所が違っても、間の位置は全部消える。止めた時間に丸ごと入って隠れた滞在も、
+/// 書庫の位置と、停止で隠れた場所の付いた書庫の Chrome の履歴も同じ。写真とアプリ利用、本人が別に消した記録は消さない。
+// Scenario: 日をまたぐ停止で前後の場所が違っても、間の分が消える
+#[tokio::test]
+async fn purging_reaches_across_a_long_pause_between_two_places() {
+    let b = Bench::new().await;
+    let late = b.at(noon() + h(80));
+    late.dwell(noon(), 1, 30, 35.0).await;
+    // 間: 2 日目に別の場所の滞在（31 件）、その前後に 1 件ずつ
+    late.dwell(noon() + h(24), 1, 31, 36.0).await;
+    late.location(noon() + h(5)).await;
+    late.location(noon() + h(47)).await;
+    late.dwell(noon() + h(48), 1, 30, 37.0).await;
+    let place = json!({"lat": 36.0, "lon": 139.0});
+    late.archive("c03-legacy-location", noon() + h(20), place.clone())
+        .await;
+    late.photo(noon() + h(20), "a.jpg").await;
+    let usage = late.record(
+        "c01-app-usage",
+        noon() + h(20),
+        json!({"kind": "foreground"}),
+    );
+    assert!(is_stored(&late.ingest(usage).await));
+    late.archive(
+        "c03-timeline-visit",
+        noon() + h(19),
+        json!({"end_time": noon() + h(21), "lat": 36.0, "lon": 139.0}),
+    )
+    .await;
+    // 本人が別に消した 1 件
+    late.location(noon() + h(40)).await;
+    late.erased_by_owner("c01-location", noon() + h(40), noon() + h(40))
+        .await;
+    // PC のブラウザの停止で隠れた、場所の付いた書庫の項目
+    let item = json!({"title": "x", "locationInfos": [{"name": "n"}]});
+    late.archive("c03-chrome-history", noon() + h(21), item)
+        .await;
+    late.late_stop("pc_browser", noon() + h(20), noon() + h(22))
+        .await;
+    let kept_photo = b.bodies("c01-photo").await;
+    let kept_usage = b.bodies("c01-app-usage").await;
+    assert_eq!((kept_photo.len(), kept_usage.len()), (1, 1));
+    late.late_stop("location", minute(30), noon() + h(48)).await;
+    assert_eq!(b.stays().await.len(), 2);
+
+    b.erase_all().await;
+    let stays = b.erased_stays().await;
+    let preview = late.purge(stays[0]).await;
+    assert_eq!(
+        preview["pauses"],
+        json!([stopped(minute(30), noon() + h(48), [35, 1, 1])])
+    );
+    assert_eq!(
+        preview["counts"],
+        json!({"stays": 2, "locations": 63, "archive_locations": 2, "archive_items": 1, "versions": preview["counts"]["versions"]})
+    );
+    let mut rest = vec![noon() + h(40)];
+    rest.extend((0..30).map(|n| noon() + h(48) + Duration::minutes(n)));
+    assert_eq!(b.bodies("c01-location").await, rest);
+    assert_eq!(b.bodies("c03-legacy-location").await.len(), 0);
+    assert_eq!(b.bodies("c03-timeline-visit").await.len(), 0);
+    assert_eq!(b.bodies("c01-photo").await, kept_photo);
+    assert_eq!(b.bodies("c01-app-usage").await, kept_usage);
+    // 本文の残る滞在は、消しただけの後ろの滞在だけ
+    assert_eq!(b.bodies("s01-stay").await, [noon() + h(48)]);
+    assert_eq!(b.bodies("c03-chrome-history").await.len(), 0);
+    // 止めた間に見えていた記録は、書き出しと衛星から除く時間に入らない
+    let x = crate::export::excluded_sql("now()");
+    let excluded: Vec<String> = sqlx::query_scalar(&format!(
+        "WITH {} SELECT e.logical_source FROM {} x JOIN core.event e ON e.id = x.id WHERE e.user_id = $1",
+        x.ctes(),
+        crate::export::EXCLUDED_EVENT
+    ))
+    .bind(b.user)
+    .fetch_all(&b.app.pool)
+    .await
+    .unwrap();
+    assert_eq!(excluded, Vec::<String>::new());
+}
+
+/// 確認の後に、間に隠れた位置の数が変わったら断って、何も消さない。数え直した件数で消せる。
+#[tokio::test]
+async fn purging_is_refused_when_the_paused_middle_changed() {
+    let b = Bench::new().await;
+    b.hour_at_one_place().await;
+    let pause = Uuid::new_v4();
+    b.late(pause, "start").await; // 20〜30 分
+    let first: Uuid = sqlx::query_scalar(
+        "SELECT id FROM core.event_live WHERE user_id = $1 AND logical_source = 's01-stay' AND event_time = $2",
+    )
+    .bind(b.user)
+    .bind(noon())
+    .fetch_one(&b.app.pool)
+    .await
+    .unwrap();
+    b.erase(first).await;
+    let before = b.at(noon() + h(10)).purge_preview(first).await;
+    assert_eq!(before["pauses"][0]["locations"], 10);
+    b.late(pause, "resume").await; // 25 分で再開。5 件が見えるように戻る
+    let (code, got) = b.at(noon() + h(10)).purge_expecting(first, &before).await;
+    assert_eq!(
+        (code, &got["reason"]),
+        (StatusCode::CONFLICT, &json!("counts_changed"))
+    );
+    assert_eq!(b.bodies("c01-location").await.len(), 60);
+    let now = b.at(noon() + h(10)).purge(first).await;
+    assert_eq!(got["counts"], now["counts"]);
+    assert_eq!(now["pauses"][0]["locations"], 5);
+    assert_eq!(b.bodies("c01-location").await.len(), 35);
+}
+
+/// 確認の後に止めた時間が延びたら、消える件数が同じでも断る。
+// Scenario: 確認の後に止めた時間が延びたら、件数が同じでも断る
+#[tokio::test]
+async fn purging_is_refused_when_the_pause_grew() {
+    let b = Bench::new().await;
+    b.dwell(noon(), 1, 20, 35.0).await;
+    b.location(minute(40)).await;
+    let late = b.at(noon() + h(10));
+    late.late_stop("location", minute(15), minute(20)).await;
+    b.erase_all().await;
+    let stay = b.erased_stays().await[0];
+    let before = late.purge_preview(stay).await;
+    late.late_stop("location", minute(20), minute(30)).await;
+    let (code, got) = late.purge_expecting(stay, &before).await;
+    assert_eq!(
+        (code, &got["counts"]),
+        (StatusCode::CONFLICT, &before["counts"])
+    );
+    assert_eq!(b.bodies("c01-location").await.len(), 21);
+    let now = late.purge(stay).await;
+    assert_eq!(
+        now["pauses"],
+        json!([stopped(minute(15), minute(30), [5, 0, 0])])
+    );
+}
+
+/// 起動時の手当ては、止めた時間だけに重なる隠れた滞在の本文を消さない（消した時間帯は滞在の時間のまま）。
+#[tokio::test]
+async fn purging_does_not_widen_the_startup_remedy() {
+    use crate::purge_tests::{kept, scene_mark_rebuild, scene_stay};
+    let b = Bench::new().await;
+    b.dwell(noon(), 1, 20, 35.0).await;
+    b.location(minute(40)).await;
+    let late = b.at(noon() + h(10));
+    late.late_stop("location", minute(15), minute(30)).await;
+    b.erase_all().await;
+    late.purge(b.erased_stays().await[0]).await;
+    for (from, to, left) in [(20, 28, true), (10, 28, false)] {
+        let (from, to) = (minute(from).to_rfc3339(), minute(to).to_rfc3339());
+        let stay = scene_stay(&b.app.pool, b.user, &from, &to).await;
+        scene_mark_rebuild(&b.app.pool, stay, "rebuild:absorbed").await;
+        crate::deletion::purge_hidden_overlap_remedy_for_user(&b.app.pool, b.user, "event").await;
+        assert_eq!(kept(&b.app.pool, stay).await, left);
+    }
+}
+
+/// 端末の位置が途切れている間に書庫の位置が見えていれば、その向こうの停止までは消さない。
+/// 途切れとみなさない短い間なら、書庫の位置があっても隣り合う。
+#[tokio::test]
+async fn purging_stops_at_an_archived_position_in_a_gap() {
+    for (at, stop, taken) in [(22, 25, true), (25, 28, true), (25, 40, false)] {
+        let b = Bench::new().await;
+        b.dwell(noon(), 1, 20, 35.0).await;
+        b.dwell(minute(stop), 1, 5, 35.0).await;
+        let late = b.at(noon() + h(10));
+        let place = json!({"source": "WIFI"});
+        late.archive("c03-legacy-location", minute(at), place).await;
+        late.late_stop("location", minute(stop), minute(stop + 5))
+            .await;
+        b.erase_all().await;
+        let preview = late.purge(b.erased_stays().await[0]).await;
+        assert_eq!(
+            preview["counts"]["locations"],
+            if taken { 25 } else { 20 },
+            "{at}"
+        );
+        assert_eq!(b.live("c03-legacy-location").await, [minute(at)]);
+    }
+}
+
+/// 間に見える位置があれば、その向こうの停止までは消さない。滞在に使えない粗い位置は、間に数えない。
+/// どちらでも、見えている位置は消えない。
+// Scenario: 片方の滞在だけを消したときは、見える位置の向こうの停止には届かない
+#[tokio::test]
+async fn purging_stops_at_a_position_between() {
+    for (acc, hidden_left, before) in [
+        (10, 5, false),
+        (5_000, 0, false),
+        (10, 5, true),
+        (5_000, 0, true),
+    ] {
+        let b = Bench::new().await;
+        // 滞在・間の位置・停止の順か、その逆
+        let (stay, between, stop) = if before { (20, 17, 10) } else { (0, 22, 25) };
+        b.dwell(minute(stay), 1, 20, 35.0).await;
+        let between = minute(between);
+        let item = json!({"lat": 35.5, "lon": 139.0, "acc_m": acc});
+        assert!(is_stored(
+            &b.ingest(b.record("c01-location", between, item)).await
+        ));
+        b.dwell(minute(stop), 1, 5, 35.0).await;
+        let late = b.at(noon() + h(10));
+        late.late_stop("location", minute(stop), minute(stop + 5))
+            .await;
+        b.erase_all().await;
+        let preview = late.purge(b.erased_stays().await[0]).await;
+        assert_eq!(preview["counts"]["locations"], 25 - hidden_left);
+        // 届かなかった分は、残る件数に出る。先に滞在が無くても数える
+        let there = json!([stopped(minute(stop), minute(stop + 5), [5, 0, 0])]);
+        let (taken, left) = if hidden_left == 0 {
+            (there, json!([]))
+        } else {
+            (json!([]), there)
+        };
+        assert_eq!((&preview["pauses"], &preview["remaining"]), (&taken, &left));
+        assert_eq!(
+            b.bodies("c01-location").await.len(),
+            1 + hidden_left as usize
+        );
+        crate::stay_store::rebuild_day(&b.app.pool, b.user, crate::stay_store::jst_date(noon()))
+            .await
+            .unwrap();
+        assert_eq!(b.live("c01-location").await, [between], "{acc} {before}");
+    }
+}
+
+/// 別に消した滞在の向こうの停止までは消さない。
+#[tokio::test]
+async fn purging_does_not_pass_another_erased_stay() {
+    let b = Bench::new().await;
+    b.hour_at_one_place().await;
+    let late = b.at(noon() + h(10));
+    late.late_stop("location", minute(15), minute(18)).await;
+    late.late_stop("location", minute(40), minute(45)).await;
+    b.erase_all().await;
+    let stays = b.erased_stays().await;
+    assert_eq!(stays.len(), 3);
+    let preview = late.purge(stays[0]).await;
+    assert_eq!(preview["counts"]["locations"], 15 + 3);
+    assert_eq!(b.bodies("c01-location").await.len(), 60 - 18);
+    // 真ん中の滞在は、残っている後ろの停止だけを一緒に消す
+    let preview = late.purge(stays[1]).await;
+    assert_eq!(
+        preview["pauses"],
+        json!([stopped(minute(40), minute(45), [5, 0, 0])])
+    );
+    assert_eq!(b.bodies("c01-location").await.len(), 15);
+
+    // 間の滞在が、もう本文ごと消してあっても同じ
+    let b = Bench::new().await;
+    b.hour_at_one_place().await;
+    let late = b.at(noon() + h(10));
+    late.late_stop("location", minute(15), minute(18)).await;
+    late.late_stop("location", minute(40), minute(41)).await;
+    b.erase_all().await;
+    let stays = b.erased_stays().await;
+    late.purge(stays[1]).await;
+    late.late_stop("location", minute(41), minute(45)).await;
+    b.restore(stays[2]).await;
+    let preview = late.purge(stays[0]).await;
+    assert_eq!(preview["pauses"], json!([]));
+    assert_eq!(
+        b.bodies("c01-location").await,
+        (41..60).map(minute).collect::<Vec<_>>()
+    );
+}
+
+/// 滞在から離れた停止でも、間に位置が無ければ隠れていた分は消す。ただし、間の時間に後から届く位置は消さない。
+#[tokio::test]
+async fn purging_a_distant_pause_keeps_what_arrives_between() {
+    for before in [false, true] {
+        let b = Bench::new().await;
+        // 滞在は 60〜80 分。停止は、その 20 分前までか、30 分後から
+        let stop = if before { 25 } else { 110 };
+        b.dwell(minute(60), 1, 20, 35.0).await;
+        // 止めた時間に丸ごと入って隠れる滞在
+        b.dwell(minute(stop), 1, 15, 35.0).await;
+        b.location(noon() + h(5)).await;
+        let late = b.at(noon() + h(10));
+        late.late_stop("location", minute(stop), minute(stop + 15))
+            .await;
+        b.erase_all().await;
+        let preview = late.purge(b.erased_stays().await[0]).await;
+        assert_eq!(preview["pauses"][0]["locations"], 15);
+        assert_eq!(preview["counts"]["stays"], 2);
+        assert_eq!(b.bodies("s01-stay").await.len(), 0);
+        let between = minute(if before { 50 } else { 95 });
+        assert!(is_stored(&late.location(between).await));
+        assert_eq!(b.live("c01-location").await, [between, noon() + h(5)]);
+        assert_eq!(b.bodies("c01-location").await.len(), 2);
+    }
+}
+
+/// まだ終わっていない停止でも、隠れている位置は消し、早い再開の後に届く位置は、消さずに入る。
+// Scenario: まだ終わっていない停止の後の位置は残る
+#[tokio::test]
+async fn purging_beside_an_open_pause_leaves_later_records() {
+    let b = Bench::new().await;
+    b.dwell(noon(), 1, 40, 35.0).await;
+    let late = b.at(minute(40));
+    // 時計の進んだ端末の記録は、止めた時間の中なら消し、外なら残す
+    late.location(noon() + h(30)).await;
+    late.location(noon() + h(5)).await;
+    let pause = late.late_stop("location", minute(20), noon() + h(9)).await;
+    b.erase_all().await;
+    late.purge(b.erased_stays().await[0]).await;
+    assert_eq!(b.bodies("c01-location").await, [noon() + h(30)]);
+    let later = b.at(noon() + h(2));
+    later.late_resume(pause, minute(45)).await;
+    assert!(is_stored(&later.location(minute(50)).await));
+    assert_eq!(b.live("c01-location").await, [minute(50), noon() + h(30)]);
+}
+
+/// 止めた時間に、今より先の時刻の記録だけが隠れている時も、その記録と、それでできた滞在は消す。
+#[tokio::test]
+async fn purging_takes_a_future_record_hidden_alone() {
+    let b = Bench::new().await;
+    b.dwell(noon(), 1, 20, 35.0).await;
+    let late = b.at(minute(25));
+    late.dwell(noon() + h(5), 1, 20, 35.0).await;
+    late.late_stop("location", minute(20), noon() + h(9)).await;
+    b.erase_all().await;
+    let preview = late.purge(b.erased_stays().await[0]).await;
+    assert_eq!(preview["pauses"][0]["locations"], 20);
+    assert_eq!(b.bodies("c01-location").await.len(), 0);
+    // その記録だけでできた滞在も同じ
+    assert_eq!(b.bodies("s01-stay").await.len(), 0);
+}
+
+impl Bench {
+    /// 位置 1 件。滞在になる所から離れた、移動の途中。
+    async fn walk(&self, at: DateTime<Utc>) {
+        self.dwell(at, 1, 1, 35.5).await;
+    }
+
+    async fn photo(&self, at: DateTime<Utc>, name: &str) {
+        let sha = media_tests::sha_of(at.to_string().as_bytes());
+        let at = at.to_rfc3339();
+        let place = json!({"lat": 36.0, "lon": 139.0});
+        let item = media_tests::record(self.user, "c01-photo", &sha, name, &at, place);
+        let got = self.ingest(item).await;
+        assert!(is_stored(&got), "{got}");
+    }
+
+    /// `at` の記録に、本文の違う前の版を 1 つ積む。
+    async fn older_version(&self, source: &str, at: DateTime<Utc>) {
+        sqlx::query(
+            "INSERT INTO core.event_version
+               (event_id, user_id, logical_source, version_no, event_time, content_hash, raw, payload)
+             SELECT id, user_id, logical_source, 1, event_time, content_hash, 'older' || raw, payload
+               FROM core.event WHERE user_id = $1 AND logical_source = $2 AND event_time = $3",
+        )
+        .bind(self.user)
+        .bind(source)
+        .bind(at)
+        .execute(&self.app.pool)
+        .await
+        .unwrap();
+    }
+
+    /// 書庫の Chrome の履歴。
+    async fn chrome(&self, at: DateTime<Utc>, title: &str, located: bool) {
+        let mut item = json!({"title": title, "url": "https://example.com/"});
+        if located {
+            item["locationInfos"] = json!([{"name": "n"}]);
+        }
+        self.archive("c03-chrome-history", at, item).await;
+    }
+
+    /// 12:00〜12:29 と 13:20〜13:49 の滞在の間に、12:35 と 13:15 の移動の位置と、12:40〜13:10 の位置 30 件。
+    async fn two_places(&self) {
+        self.dwell(noon(), 1, 30, 35.0).await;
+        self.walk(minute(35)).await;
+        self.dwell(minute(40), 1, 30, 36.0).await;
+        self.walk(minute(75)).await;
+        self.dwell(minute(80), 1, 30, 37.0).await;
+    }
+
+    /// 消した滞在のうち、`at` に始まる物。
+    async fn erased_at(&self, at: DateTime<Utc>) -> Uuid {
+        sqlx::query_scalar(
+            "SELECT id FROM core.event WHERE user_id = $1 AND logical_source = 's01-stay' AND deleted_by = 'user'
+                AND event_time = $2",
+        )
+        .bind(self.user)
+        .bind(at)
+        .fetch_one(&self.app.pool)
+        .await
+        .unwrap()
+    }
+
+    /// `from` から `to` までの記録の、本文・時刻・削除の印・前の版。
+    async fn rows(&self, source: &str, from: DateTime<Utc>, to: DateTime<Utc>) -> Vec<String> {
+        sqlx::query_scalar(
+            "SELECT e.logical_source || jsonb_build_array(e.id, e.event_time, e.raw, e.payload, e.deleted_at, e.deleted_by,
+                      (SELECT jsonb_agg(jsonb_build_array(v.version_no, v.event_time, v.raw, v.payload) ORDER BY v.version_no)
+                         FROM core.event_version v WHERE v.event_id = e.id))::text
+               FROM core.event e WHERE e.user_id = $1 AND e.logical_source = $2 AND e.event_time BETWEEN $3 AND $4
+              ORDER BY e.event_time, e.id",
+        )
+        .bind(self.user)
+        .bind(source)
+        .bind(from)
+        .bind(to)
+        .fetch_all(&self.app.pool)
+        .await
+        .unwrap()
+    }
+}
+
+/// 見える位置を挟んだ停止は、片方の滞在だけを本文ごと消しても残り、残る件数が確認に出る。
+/// もう片方も本文ごと消すと、その確認に出て、一緒に消える。どちらを先に消しても同じ。見えている移動の位置は消えない。
+// Scenario: 片方の滞在だけを消したときは、見える位置の向こうの停止には届かない
+// Scenario: 前後の滞在を両方とも消すと、見える位置を挟んだ停止の分も消える
+#[tokio::test]
+async fn purging_both_sides_takes_the_middle_past_visible_positions() {
+    for order in [[0, 80], [80, 0]] {
+        let b = Bench::new().await;
+        b.two_places().await;
+        let late = b.at(noon() + h(10));
+        late.late_stop("location", minute(40), minute(70)).await;
+        assert_eq!(
+            b.stays().await,
+            [(minute(0), minute(29)), (minute(80), minute(109))]
+        );
+        let walked = [
+            b.rows("c01-location", minute(35), minute(35)).await,
+            b.rows("c01-location", minute(75), minute(75)).await,
+        ];
+        b.erase_all().await;
+        let middle = json!([stopped(minute(40), minute(70), [30, 0, 1])]);
+
+        let first = late.purge(b.erased_at(minute(order[0])).await).await;
+        assert_eq!(
+            (&first["pauses"], &first["remaining"]),
+            (&json!([]), &middle)
+        );
+        assert_eq!(first["counts"]["locations"], 30);
+        assert_eq!(first["counts"]["stays"], 1);
+        assert_eq!(b.bodies("c01-location").await.len(), 62);
+
+        let second = late.purge(b.erased_at(minute(order[1])).await).await;
+        assert_eq!(
+            (&second["pauses"], &second["remaining"]),
+            (&middle, &json!([]))
+        );
+        assert_eq!(second["counts"]["locations"], 60);
+        assert_eq!(second["counts"]["stays"], 2);
+        assert_eq!(b.bodies("c01-location").await, [minute(35), minute(75)]);
+        assert_eq!(b.live("c01-location").await, [minute(35), minute(75)]);
+        assert_eq!(b.bodies("s01-stay").await.len(), 0);
+        let after = [
+            b.rows("c01-location", minute(35), minute(35)).await,
+            b.rows("c01-location", minute(75), minute(75)).await,
+        ];
+        assert_eq!(after, walked);
+    }
+}
+
+/// 間に別の滞在があれば、それが一覧に出ていても、消しただけでも、間の停止の分は残る。それも本文ごと消すと、両側が消える。
+// Scenario: 間に別の滞在があれば、前後を消しても間の停止の分は残る
+#[tokio::test]
+async fn purging_both_sides_stops_at_a_stay_between() {
+    for erased in [false, true] {
+        let b = Bench::new().await;
+        for n in [0, 60, 120] {
+            b.dwell(minute(n), 1, 20, 35.0).await;
+        }
+        for n in [40, 100] {
+            b.walk(minute(n - 10)).await;
+            b.dwell(minute(n), 1, 10, 36.0).await;
+            b.walk(minute(n + 15)).await;
+        }
+        let late = b.at(noon() + h(10));
+        for n in [40, 100] {
+            late.late_stop("location", minute(n), minute(n + 10)).await;
+        }
+        assert_eq!(b.stays().await.len(), 3);
+        b.erase_all().await;
+        let [first, between, last] = [0, 60, 120].map(minute);
+        let ids = [
+            b.erased_at(first).await,
+            b.erased_at(between).await,
+            b.erased_at(last).await,
+        ];
+        if !erased {
+            b.restore(ids[1]).await;
+        }
+        let left = |n| stopped(minute(n), minute(n + 10), [10, 0, 0]);
+        let shown = [late.purge(ids[0]).await, late.purge(ids[2]).await];
+        for (got, n) in shown.iter().zip([40, 100]) {
+            assert_eq!(
+                (&got["pauses"], &got["remaining"]),
+                (&json!([]), &json!([left(n)]))
+            );
+        }
+        // 間の滞在の 20 件・移動の 4 件・止めた時間の 20 件
+        assert_eq!(b.bodies("c01-location").await.len(), 44, "{erased}");
+        if !erased {
+            b.erase(ids[1]).await;
+        }
+        let got = late.purge(ids[1]).await;
+        assert_eq!(got["pauses"], json!([left(40), left(100)]));
+        assert_eq!(
+            b.bodies("c01-location").await,
+            [30, 55, 90, 115].map(minute),
+            "{erased}"
+        );
+    }
+}
+
+/// 間の停止が 2 つでも、日をまたいでも、前後を両方とも本文ごと消せば全部消える。
+// Scenario: 間に停止が 2 つあっても、日をまたいでも、前後を両方消せば全部消える
+#[tokio::test]
+async fn purging_both_sides_takes_every_pause_between_across_days() {
+    let b = Bench::new().await;
+    let late = b.at(noon() + h(80));
+    late.dwell(noon(), 1, 20, 35.0).await;
+    late.dwell(noon() + h(48), 1, 20, 37.0).await;
+    let walks = [noon() + h(1), noon() + h(20), noon() + h(47)];
+    for at in walks {
+        late.walk(at).await;
+    }
+    let stops = [noon() + h(5), noon() + h(29)];
+    for at in stops {
+        late.dwell(at, 1, 5, 36.0).await;
+        late.late_stop("location", at, at + h(1)).await;
+    }
+    b.erase_all().await;
+    let both = json!(stops.map(|at| stopped(at, at + h(1), [5, 0, 0])));
+    let first = late.purge(b.erased_at(noon()).await).await;
+    assert_eq!((&first["pauses"], &first["remaining"]), (&json!([]), &both));
+    let second = late.purge(b.erased_at(noon() + h(48)).await).await;
+    assert_eq!(second["pauses"], both);
+    assert_eq!(b.bodies("c01-location").await, walks);
+    assert_eq!(b.live("c01-location").await, walks);
+}
+
+/// 消した滞在を戻していれば、もう片方を本文ごと消しても、間の停止の分は残る。
+// Scenario: 片方を戻していれば、もう片方を消しても間の停止の分は残る
+#[tokio::test]
+async fn purging_one_side_after_restoring_the_other_keeps_the_middle() {
+    let b = Bench::new().await;
+    b.two_places().await;
+    let late = b.at(noon() + h(10));
+    late.late_stop("location", minute(40), minute(70)).await;
+    b.erase_all().await;
+    let first = b.erased_at(minute(0)).await;
+    b.restore(first).await;
+    let got = late.purge(b.erased_at(minute(80)).await).await;
+    let middle = json!([stopped(minute(40), minute(70), [30, 0, 1])]);
+    assert_eq!((&got["pauses"], &got["remaining"]), (&json!([]), &middle));
+    assert_eq!(b.bodies("c01-location").await.len(), 62);
+    assert_eq!(b.stays().await, [(minute(0), minute(29))]);
+}
+
+/// 位置とブラウザ履歴を両方止めた時間の、場所の付いた書庫の履歴は、隣の滞在と一緒に前の版まで消える。付いていない物は残る。
+/// 早い再開が届いても、消した分は出ない。
+// Scenario: 位置とブラウザ履歴を止めた時間の、場所の付いた Chrome の履歴も一緒に消える
+#[tokio::test]
+async fn purging_takes_hidden_histories_with_a_place() {
+    let b = Bench::new().await;
+    b.hour_at_one_place().await;
+    b.chrome(minute(22), "two", true).await;
+    b.older_version("c03-chrome-history", minute(22)).await;
+    b.chrome(minute(27), "three", true).await;
+    b.chrome(minute(28), "four", false).await;
+    let late = b.at(noon() + h(10));
+    let pause = Uuid::new_v4();
+    let mut op = late.phone_op(pause, "start", minute(20));
+    op["kinds"] = json!(["location", "pc_browser"]);
+    op["end_at"] = json!(minute(30));
+    assert_eq!(late.op(false, op).await["accepted"], true);
+    assert!(b.live("c03-chrome-history").await.is_empty());
+    let plain = b.rows("c03-chrome-history", minute(28), minute(28)).await;
+    b.erase_all().await;
+    let got = late.purge(b.erased_at(minute(0)).await).await;
+    assert_eq!(
+        got["pauses"],
+        json!([stopped(minute(20), minute(30), [10, 2, 0])])
+    );
+    assert_eq!(got["remaining"], json!([]));
+    assert_eq!(got["counts"]["archive_items"], 2);
+    assert_eq!(b.bodies("c03-chrome-history").await, [minute(28)]);
+    let versions: Vec<String> = sqlx::query_scalar(
+        "SELECT raw || payload::text FROM core.event_version WHERE user_id = $1 AND logical_source = 'c03-chrome-history'",
     )
     .bind(b.user)
     .fetch_all(&b.app.pool)
     .await
     .unwrap();
-        for stay in stays {
-            let uri = format!("/stays/purge/preview?stay_id={stay}&user_id={}", b.user);
-            let (_, preview) = b.send(true, Method::GET, &uri, Value::Null).await;
-            let body = json!({"stay_id": stay, "user_id": b.user, "expected": preview["counts"]});
-            let (code, got) = b.send(true, Method::POST, "/stays/purge", body).await;
-            assert_eq!(code, StatusCode::OK, "{got}");
+    assert_eq!(versions, ["{}"]);
+    assert_eq!(
+        b.rows("c03-chrome-history", minute(28), minute(28)).await,
+        plain
+    );
+    late.late_resume(pause, minute(20)).await;
+    assert_eq!(b.live("c03-chrome-history").await, [minute(28)]);
+}
+
+/// 位置だけを止めた時間の履歴は隠れていないので、場所が付いていても、前後を両方とも消しても残る。
+// Scenario: 位置だけを止めた時間の履歴は、見えたまま残る
+#[tokio::test]
+async fn purging_keeps_visible_histories() {
+    let b = Bench::new().await;
+    b.hour_at_one_place().await;
+    b.chrome(minute(25), "two", true).await;
+    b.older_version("c03-chrome-history", minute(25)).await;
+    let before = b.rows("c03-chrome-history", minute(25), minute(25)).await;
+    let late = b.at(noon() + h(10));
+    late.late_stop("location", minute(20), minute(30)).await;
+    b.erase_all().await;
+    let stays = b.erased_stays().await;
+    assert_eq!(stays.len(), 2);
+    for (stay, taken) in stays.into_iter().zip([true, false]) {
+        let got = late.purge(stay).await;
+        assert_eq!(got["counts"]["archive_items"], 0);
+        let middle = json!([stopped(minute(20), minute(30), [10, 0, 0])]);
+        let want = if taken { middle } else { json!([]) };
+        assert_eq!((&got["pauses"], &got["remaining"]), (&want, &json!([])));
+    }
+    assert_eq!(b.live("c03-chrome-history").await, [minute(25)]);
+    assert_eq!(
+        b.rows("c03-chrome-history", minute(25), minute(25)).await,
+        before
+    );
+    assert_eq!(b.bodies("c01-location").await.len(), 0);
+}
+
+/// ブラウザ履歴だけを止めた時間の、場所の付いた履歴は、前後の滞在を両方とも消した時だけ消える。
+/// 滞在の時間まで続く停止なら、滞在の間の分だけを数える（滞在の時間の分は、その滞在と一緒に消える）。
+// Scenario: ブラウザ履歴だけを止めた時間の場所の付いた履歴は、前後を両方消したときだけ消える
+#[tokio::test]
+async fn purging_both_sides_takes_histories_of_a_browser_pause() {
+    for (from, to) in [(40, 70), (10, 70)] {
+        let b = Bench::new().await;
+        b.dwell(noon(), 1, 30, 35.0).await;
+        let walks = [35, 50, 75].map(minute);
+        for at in walks {
+            b.walk(at).await;
         }
-        let bodies: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM core.event WHERE user_id = $1 AND logical_source = 'c01-location' AND raw <> ''",
+        b.dwell(minute(80), 1, 30, 37.0).await;
+        b.chrome(minute(15), "x", true).await;
+        b.chrome(minute(45), "one", true).await;
+        b.chrome(minute(46), "two", false).await;
+        let late = b.at(noon() + h(10));
+        late.late_stop("pc_browser", minute(from), minute(to)).await;
+        b.erase_all().await;
+        let middle = json!([stopped(minute(from.max(29)), minute(to), [0, 1, 0])]);
+        let first = late.purge(b.erased_at(minute(0)).await).await;
+        assert_eq!(
+            (&first["pauses"], &first["remaining"]),
+            (&json!([]), &middle)
+        );
+        assert_eq!(first["counts"]["archive_items"], 1);
+        assert_eq!(
+            b.bodies("c03-chrome-history").await,
+            [minute(45), minute(46)]
+        );
+        let second = late.purge(b.erased_at(minute(80)).await).await;
+        assert_eq!(
+            (&second["pauses"], &second["remaining"]),
+            (&middle, &json!([]))
+        );
+        assert_eq!(b.bodies("c03-chrome-history").await, [minute(46)]);
+        assert_eq!(b.live("c01-location").await, walks);
+        assert_eq!(b.bodies("c01-location").await, walks);
+    }
+}
+
+/// 位置とブラウザ履歴の停止がずれて重なっていても、記録は 1 度だけ数える。履歴は、位置の停止にかかる分をそちらに数える。
+#[tokio::test]
+async fn purging_counts_each_record_once_when_pauses_overlap() {
+    let b = Bench::new().await;
+    b.dwell(noon(), 1, 30, 35.0).await;
+    b.walk(minute(35)).await;
+    b.dwell(minute(40), 1, 20, 36.0).await;
+    b.walk(minute(75)).await;
+    b.dwell(minute(80), 1, 30, 37.0).await;
+    for n in [45, 55, 65] {
+        b.chrome(minute(n), "x", true).await;
+    }
+    let late = b.at(noon() + h(10));
+    late.late_stop("location", minute(40), minute(60)).await;
+    late.late_stop("pc_browser", minute(50), minute(70)).await;
+    b.erase_all().await;
+    let middle = json!([
+        stopped(minute(40), minute(60), [20, 1, 1]),
+        stopped(minute(50), minute(70), [0, 1, 0])
+    ]);
+    let first = late.purge(b.erased_at(minute(0)).await).await;
+    assert_eq!(first["remaining"], middle);
+    let second = late.purge(b.erased_at(minute(80)).await).await;
+    assert_eq!(second["pauses"], middle);
+    assert_eq!(second["counts"]["archive_items"], 2);
+    assert_eq!(b.bodies("c03-chrome-history").await, [minute(45)]);
+}
+
+/// 前後を両方とも本文ごと消しても、間の写真（見えている物・写真の停止で隠れた物）・アプリ利用・本人が別に消した位置は、
+/// 本文・時刻・前の版・削除の印のどれも変わらない。
+// Scenario: 前後を両方消しても、間の写真・アプリ利用・別に消した記録は残る
+#[tokio::test]
+async fn purging_both_sides_keeps_everything_else_between() {
+    let b = Bench::new().await;
+    b.two_places().await;
+    b.photo(minute(45), "a.jpg").await;
+    b.older_version("c01-photo", minute(45)).await;
+    b.photo(minute(52), "c.jpg").await;
+    let usage = b.record("c01-app-usage", minute(45), json!({"kind": "foreground"}));
+    assert!(is_stored(&b.ingest(usage).await));
+    b.erased_by_owner("c01-location", minute(55), minute(55))
+        .await;
+    // アプリ利用の停止で隠れた書庫の項目は、場所が付いていても一緒に消さない
+    sqlx::query(
+        "INSERT INTO core.source (logical_source, display_name, expected_gap_sec, external_id_kind)
+         VALUES ('c03-myactivity-android', 'c03-myactivity-android', 86400, 'none') ON CONFLICT DO NOTHING",
     )
-    .bind(b.user)
-    .fetch_one(&b.app.pool)
+    .execute(&b.app.pool)
     .await
     .unwrap();
-        assert_eq!(bodies, left);
-        assert_eq!(b.live("c01-location").await.len(), 0);
+    let place = json!({"title": "x", "locationInfos": [{"name": "n"}]});
+    b.archive("c03-myactivity-android", minute(52), place).await;
+    let late = b.at(noon() + h(10));
+    late.late_stop("app_usage", minute(50), minute(54)).await;
+    late.late_stop("media", minute(50), minute(54)).await;
+    late.late_stop("location", minute(40), minute(70)).await;
+    let others = || async {
+        let mut rows = b.rows("c01-photo", minute(40), minute(70)).await;
+        rows.extend(b.rows("c01-app-usage", minute(40), minute(70)).await);
+        rows.extend(b.rows("c01-location", minute(55), minute(55)).await);
+        rows.extend(
+            b.rows("c03-myactivity-android", minute(52), minute(52))
+                .await,
+        );
+        rows
+    };
+    let before = others().await;
+    assert_eq!(before.len(), 5);
+    assert!(b.live("c03-myactivity-android").await.is_empty());
+    assert!(before[0].contains("older"));
+    assert_eq!(b.live("c01-photo").await, [minute(45)]);
+    b.erase_all().await;
+    for at in [0, 80] {
+        late.purge(b.erased_at(minute(at)).await).await;
     }
+    assert_eq!(others().await, before);
+    assert_eq!(b.bodies("c01-location").await, [35, 55, 75].map(minute));
+}
+
+/// 前後を両方とも消した後に早い再開が届いても、消した分は出ない。見える位置を挟んだ停止へ新しく届いた位置は、消さずに入る。
+// Scenario: 前後を両方消した後に早い再開が届いても、消した分は出ず、後から届いた分は残る
+#[tokio::test]
+async fn an_early_resume_after_purging_past_visible_positions_shows_only_new_records() {
+    let b = Bench::new().await;
+    b.two_places().await;
+    let late = b.at(noon() + h(10));
+    let pause = late.late_stop("location", minute(40), minute(70)).await;
+    b.erase_all().await;
+    for at in [0, 80] {
+        late.purge(b.erased_at(minute(at)).await).await;
+    }
+    late.late_resume(pause, minute(50)).await;
+    let new = minute(60) + Duration::seconds(30);
+    assert!(is_stored(&late.location(new).await));
+    crate::stay_store::rebuild_day(&b.app.pool, b.user, crate::stay_store::jst_date(noon()))
+        .await
+        .unwrap();
+    let left = [minute(35), new, minute(75)];
+    assert_eq!(b.live("c01-location").await, left);
+    assert_eq!(b.bodies("c01-location").await, left);
+    assert!(b.stays().await.is_empty());
+}
+
+/// 確認の後に、一緒に消える履歴か、隠れたまま残る件数が変わったら、断って何も消さない。
+// Scenario: 確認の後に、消える履歴か残る件数が変わったら断る
+#[tokio::test]
+async fn purging_is_refused_when_histories_or_the_rest_changed() {
+    let b = Bench::new().await;
+    b.two_places().await;
+    b.chrome(minute(45), "one", true).await;
+    let late = b.at(noon() + h(10));
+    let pause = late.late_stop("location", minute(40), minute(70)).await;
+    late.late_stop("pc_browser", minute(40), minute(50)).await;
+    b.erase_all().await;
+    let first = b.erased_at(minute(0)).await;
+    let refused = |stay: Uuid, shown: Value| {
+        let (late, b) = (&late, &b);
+        async move {
+            let before = (
+                b.bodies("c01-location").await,
+                b.bodies("c03-chrome-history").await,
+            );
+            let (code, got) = late.purge_expecting(stay, &shown).await;
+            assert_eq!(
+                (code, &got["reason"]),
+                (StatusCode::CONFLICT, &json!("counts_changed"))
+            );
+            let after = (
+                b.bodies("c01-location").await,
+                b.bodies("c03-chrome-history").await,
+            );
+            assert_eq!(after, before);
+        }
+    };
+    // 残る位置が 1 件減る（13:09 に再開していた）。消える件数は変わらない
+    let shown = late.purge_preview(first).await;
+    assert_eq!(
+        shown["remaining"],
+        json!([stopped(minute(40), minute(70), [30, 1, 1])])
+    );
+    late.late_resume(pause, minute(69)).await;
+    assert_eq!(late.purge_preview(first).await["counts"], shown["counts"]);
+    refused(first, shown).await;
+    late.purge(first).await;
+    // 一緒に消える履歴が 1 件増える（ブラウザの停止が延びていた）
+    b.chrome(minute(55), "two", true).await;
+    let last = b.erased_at(minute(80)).await;
+    let shown = late.purge_preview(last).await;
+    assert_eq!(shown["counts"]["archive_items"], 1);
+    late.late_stop("pc_browser", minute(50), minute(60)).await;
+    refused(last, shown).await;
+    assert_eq!(late.purge(last).await["counts"]["archive_items"], 2);
 }
 
 /// 多くの記録を隠す・戻すのも、過ぎた停止が多い時の取り込みも、数に比例を超えて遅くならない。
@@ -2403,5 +3800,807 @@ async fn a_clock_fixed_between_presses_keeps_their_order() {
                 "ずれ {skew} 分・画面で延長 {web_extends}"
             );
         }
+    }
+}
+
+/// 後から届いた停止で隠した時（本人が先に消していた時も）と、先に止めて入れなかった時で、画面の答えが同じになる（隠した記録の時刻・日・件数が、ほかの答えに残らない）。
+// Scenario: 後から見えなくした記録は、初めから入れなかった時と同じ答えになる
+#[tokio::test]
+async fn a_hidden_record_answers_like_one_never_taken() {
+    let noon = t("2026-06-10T03:00:00Z");
+    let kinds = ["location", "media", "app_usage", "pc_window", "pc_browser"];
+    let mut got = Vec::new();
+    for (hide, erased) in [(true, false), (true, true), (false, false)] {
+        let tmp = media_tests::Tmp::new();
+        // 収集を始めた日は登録簿に 1 つなので、並んで走る試験に動かされないよう、専用の database で見る
+        let db = testdb::isolated().await;
+        let media = MediaConfig::with_dir(tmp.made()).with_free_probe(|_| Some(1 << 40));
+        let app = App::for_test(db.pool().await, TOKEN).with_media(media);
+        let mut b = Bench::with(app).await;
+        b.app = b.app.with_warmup(std::time::Duration::ZERO);
+        let later = b.at(noon + h(24 * 5));
+        if !hide {
+            b.at(noon).stop(&kinds, None, noon + h(48)).await;
+        }
+        for (n, at) in [noon - h(1), noon + h(1), noon + h(45)]
+            .into_iter()
+            .enumerate()
+        {
+            later.location(at).await;
+            let visit = json!({"url": "https://example.com/", "title": "x"});
+            let mut visit = b.record("c02-browser-history", at, visit);
+            visit["external_id"] = json!(Uuid::new_v4());
+            assert_eq!(later.ingest(visit).await["accepted"], true);
+            let used = json!({"event_type": 1, "package": "p", "app_label": "a"});
+            later.ingest(b.record("c01-app-usage", at, used)).await;
+            let bytes = media_tests::unique_bytes("x");
+            let sha = media_tests::sha_of(&bytes);
+            let photo = media_tests::record(
+                b.user,
+                "c01-photo",
+                &sha,
+                "a.jpg",
+                &at.to_rfc3339(),
+                json!({}),
+            );
+            later.ingest(photo).await;
+            if n == 2 {
+                let missing = json!([{"id": Uuid::new_v4(), "user_id": b.user, "logical_source": "c01-photo", "device_id": "d",
+                                      "sha256": sha, "reason": "vanished", "noticed_at": noon}]);
+                later
+                    .send(false, Method::POST, "/media/missing", missing)
+                    .await;
+            } else {
+                let uri = format!("/media/originals/{sha}?user_id={}", b.user);
+                later.original(Method::PUT, &uri, &bytes).await;
+            }
+        }
+        if hide {
+            let summary = later.view("/media/summary?x=1").await;
+            assert_eq!(summary["sources"][0]["originals_stored"]["count"], 2);
+            assert_eq!(summary["sources"][0]["missing"][0]["count"], 1);
+            if erased {
+                for source in ["c01-location", "c01-app-usage", "c02-browser-history"] {
+                    b.erased_by_owner(source, noon, noon + h(47)).await;
+                }
+            }
+            b.at(noon).stop(&kinds, None, noon + h(48)).await;
+        }
+        let mut all = Vec::new();
+        for path in [
+            "/coverage?from=2026-06-09&to=2026-06-15",
+            "/outages?x=1",
+            "/media/summary?x=1",
+            "/day?date=2026-06-10",
+            "/day?date=2026-06-11",
+            "/day?date=2026-06-12",
+        ] {
+            let mut body = later.view(path).await;
+            for o in body
+                .get_mut("outages")
+                .and_then(Value::as_array_mut)
+                .into_iter()
+                .flatten()
+            {
+                o.as_object_mut().unwrap().remove("episode_id");
+            }
+            all.push((path, body));
+        }
+        got.push(all);
+    }
+    for hidden in &got[..2] {
+        for (hidden, never) in hidden.iter().zip(&got[2]) {
+            assert_eq!(hidden, never);
+        }
+    }
+    let outages = got[0][1].1["outages"].as_array().unwrap();
+    let place = outages
+        .iter()
+        .find(|o| o["logical_source"] == "c01-location");
+    assert_eq!(place.unwrap()["last_alive_at"], json!(noon - h(1)));
+    let photos = &got[0][2].1["sources"][0];
+    assert_eq!(photos["originals_stored"]["count"], 1);
+    assert_eq!(photos["missing"], json!([]));
+}
+
+/// 除外の帯は、収集を止めた所で終わる。止めた時間に入っても、記録が持つ終わりまでは出す。
+// Scenario: 除外の行は収集を止めた所で終わる
+#[tokio::test]
+async fn the_excluded_band_ends_at_the_pause() {
+    let noon = t("2026-06-10T03:00:00Z");
+    let min = |n: i64| noon + Duration::minutes(n);
+    // 3 つ目: 止めた時間をまたいで続いた除外は、再開した後も次の記録まで続く
+    let end_of_day = t("2026-06-10T15:00:00Z");
+    for (from, until, want) in [(-10, -5, min(0)), (-10, 20, min(20)), (30, 200, end_of_day)] {
+        let b = Bench::new().await;
+        let later = b.at(noon + h(24 * 2));
+        let body = json!({"kind": "excluded", "at": min(from), "range_end": min(until), "excluded_count": 1});
+        assert!(is_stored(
+            &later.ingest(b.record("c02-window", min(from), body)).await
+        ));
+        b.at(noon).stop(&["pc_window"], None, noon + h(3)).await;
+        let day = later.view("/day?date=2026-06-10").await;
+        let gaps = day["gaps"].as_array().unwrap();
+        assert_eq!(gaps.len(), 1, "{day}");
+        assert_eq!(gaps[0]["start"], json!(min(from)));
+        assert_eq!(gaps[0]["end"], json!(want));
+        if want < end_of_day {
+            let next = later.view("/day?date=2026-06-11").await;
+            assert_eq!(next["gaps"], json!([]));
+        }
+    }
+}
+
+impl Bench {
+    async fn view(&self, path: &str) -> Value {
+        let uri = format!("{path}&user_id={}", self.user);
+        let (code, body) = self.send(true, Method::GET, &uri, Value::Null).await;
+        assert_eq!(code, StatusCode::OK, "{path}: {body}");
+        body
+    }
+}
+
+/// 書庫の最終日は、後から届いた停止で隠した記録の日を答えない。早い再開で戻れば、また答える。
+#[tokio::test]
+async fn the_last_day_of_an_archive_skips_hidden_records() {
+    // 停止で見えなくした記録でも、本人が先に消していた記録でも同じ
+    for erased in [false, true] {
+        last_day_of_an_archive(erased).await;
+    }
+}
+
+async fn last_day_of_an_archive(erased: bool) {
+    let b = Bench::new().await;
+    let source = "c03-chrome-history";
+    let at = [noon() - h(48), noon() + h(1), noon() + h(24)];
+    let mut requests = Vec::new();
+    let mut outcomes = Vec::new();
+    for (n, at) in at.into_iter().enumerate() {
+        let item = b.record(source, at, json!({"url": n.to_string()}));
+        requests.push(serde_json::from_value::<IngestRequest>(item.clone()).unwrap());
+        outcomes.push(b.archive(source, at, json!({"url": n.to_string()})).await);
+    }
+    // 1 冊目は 6/8 まで、後で作られた 2 冊目は残りを運ぶ
+    let made = [noon(), noon() + h(48)];
+    let mut conn = b.app.pool.acquire().await.unwrap();
+    for (made, part) in made.into_iter().zip([0..1, 1..3]) {
+        let ledger: i64 = sqlx::query_scalar(
+            "INSERT INTO core.archive_ledger (user_id, sha256, parser_version, created_at, outcome)
+             VALUES ($1, $2, '1', $3, 'read') RETURNING id",
+        )
+        .bind(b.user)
+        .bind(media_tests::sha_of(made.to_string().as_bytes()))
+        .bind(made)
+        .fetch_one(&mut *conn)
+        .await
+        .unwrap();
+        let (requests, outcomes) = (&requests[part.clone()], &outcomes[part]);
+        crate::archive::worker::record_ledger_sources(&mut conn, ledger, requests, outcomes)
+            .await
+            .unwrap();
+    }
+    drop(conn);
+    if erased {
+        b.erased_by_owner(source, noon(), noon() + h(24)).await;
+    }
+    let late = b.at(noon() + h(72));
+    let last = || async {
+        let status = late.view("/archives/status?x=1").await;
+        let sources = status["sources"].as_array().unwrap();
+        let row = sources.iter().find(|s| s["logical_source"] == source);
+        let row = row.unwrap();
+        (
+            row["last_event_on"].clone(),
+            row["last_archive_created_at"].clone(),
+        )
+    };
+    assert_eq!(last().await, (json!("2027-06-11"), json!(made[1])));
+    let pause = Uuid::new_v4();
+    let mut start = late.phone_op(pause, "start", noon());
+    start["kinds"] = json!(["pc_browser"]);
+    start["end_at"] = json!(noon() + h(30));
+    assert_eq!(late.op(false, start).await["accepted"], true);
+    assert_eq!(last().await, (json!("2027-06-08"), json!(made[0])));
+    let resume = late.phone_op(pause, "resume", noon() + h(12));
+    assert_eq!(late.op(false, resume).await["accepted"], true);
+    assert_eq!(last().await, (json!("2027-06-11"), json!(made[1])));
+}
+
+impl Bench {
+    /// 本人が `from` から `to` まで（両端を含む）の記録を消していた事にする（滞在を消した時の、位置の行と同じ形）。
+    async fn erased_by_owner(&self, source: &str, from: DateTime<Utc>, to: DateTime<Utc>) {
+        sqlx::query(
+            "WITH gone AS (
+                 UPDATE core.event SET deleted_at = now(), deleted_by = 'user:cascade'
+                  WHERE user_id = $1 AND logical_source = $2 AND event_time BETWEEN $3 AND $4
+                 RETURNING id)
+             INSERT INTO core.deletion_ledger (event_id, user_id, logical_source, action, cause_event_id, mark)
+             SELECT id, $1, $2, 'erase', $5, 'user:cascade' FROM gone",
+        )
+        .bind(self.user)
+        .bind(source)
+        .bind(from)
+        .bind(to)
+        .bind(Uuid::new_v4())
+        .execute(&self.app.pool)
+        .await
+        .unwrap();
+    }
+
+    /// 後から届く停止。返した番号で再開も届けられる。
+    async fn late_stop(&self, kind: &str, from: DateTime<Utc>, to: DateTime<Utc>) -> Uuid {
+        let pause = Uuid::new_v4();
+        let mut op = self.phone_op(pause, "start", from);
+        op["kinds"] = json!([kind]);
+        op["end_at"] = json!(to);
+        assert_eq!(self.op(false, op).await["accepted"], true);
+        pause
+    }
+
+    async fn late_resume(&self, pause: Uuid, at: DateTime<Utc>) {
+        let op = self.phone_op(pause, "resume", at);
+        assert_eq!(self.op(false, op).await["accepted"], true);
+    }
+}
+
+/// 本人が先に消していた記録も、止めた時間の中なら、稼働状況・途切れ・ブラウザの届いた時刻に数えない。
+/// 止めた時間の外の分は、今までどおり数える。早い再開が届けばまた数えるが、記録は消えたまま。
+#[tokio::test]
+async fn records_erased_before_a_late_pause_are_not_counted() {
+    let mut b = Bench::new().await;
+    b.app = b.app.with_warmup(std::time::Duration::ZERO);
+    let (first, last) = (noon(), noon() + h(30));
+    for source in ["c01-location", "c02-browser-history"] {
+        for at in [first, last] {
+            let body =
+                json!({"lat": 35.0, "lon": 139.0, "url": "https://example.com/", "title": "x"});
+            let mut item = b.record(source, at, body);
+            if source == "c02-browser-history" {
+                item["external_id"] = json!(Uuid::new_v4());
+            }
+            let got = b.ingest(item).await;
+            assert!(is_stored(&got), "{got}");
+        }
+        b.erased_by_owner(source, first, last).await;
+    }
+    let late = b.at(noon() + h(24 * 5));
+    let read = || async {
+        let days = late.view("/coverage?from=2027-06-10&to=2027-06-11").await;
+        let place = |v: &Value| {
+            let all = v.as_array().unwrap();
+            let got = all.iter().find(|s| s["logical_source"] == "c01-location");
+            got.unwrap().clone()
+        };
+        let days = place(&days)["days"].clone();
+        let outages = place(&late.view("/outages?x=1").await["outages"]);
+        let through: Option<DateTime<Utc>> = sqlx::query_scalar(&crate::day::browser_through_sql())
+            .bind(late.user)
+            .bind("c02-browser-history")
+            .fetch_one(&late.app.pool)
+            .await
+            .unwrap();
+        let arrived: Vec<DateTime<Utc>> = sqlx::query_scalar(
+            "SELECT ingest_time FROM core.event WHERE user_id = $1 AND logical_source = 'c02-browser-history' ORDER BY event_time",
+        )
+        .bind(late.user)
+        .fetch_all(&late.app.pool)
+        .await
+        .unwrap();
+        (
+            days[0]["event_count"].clone(),
+            days[1]["event_count"].clone(),
+            t(outages["last_alive_at"].as_str().unwrap()),
+            arrived.iter().position(|a| Some(*a) == through),
+        )
+    };
+    let before = (json!(1), json!(1), last, Some(1));
+    assert_eq!(read().await, before);
+    let mut pauses = Vec::new();
+    for kind in ["location", "pc_browser"] {
+        pauses.push(late.late_stop(kind, noon() + h(24), noon() + h(48)).await);
+    }
+    assert_eq!(read().await, (json!(1), json!(0), first, Some(0)));
+    for pause in pauses {
+        late.late_resume(pause, noon() + h(25)).await;
+    }
+    assert_eq!(read().await, before);
+    for source in ["c01-location", "c02-browser-history"] {
+        assert!(late.live(source).await.is_empty());
+    }
+}
+
+/// 収集を始めた日は、後から届いた停止で見えなくした記録の日を答えない。早い再開で戻れば、また答える。
+/// 停止と無関係に消した記録では動かない。
+// Scenario: 収集を始めた日の記録を後から見えなくすると、次の記録の日から始まる
+#[tokio::test]
+async fn the_first_day_of_collection_skips_hidden_records() {
+    // 始めた日は登録簿に 1 つなので、専用の database で見る
+    let db = testdb::isolated().await;
+    let mut b = Bench::with(App::for_test(db.pool().await, TOKEN)).await;
+    b.app = b.app.with_warmup(std::time::Duration::ZERO);
+    let late = b.at(noon() + h(24 * 9));
+    for source in ["c01-location", "c02-browser-history"] {
+        for day in [1, 3] {
+            let body =
+                json!({"lat": 35.0, "lon": 139.0, "url": "https://example.com/", "title": "x"});
+            let mut item = b.record(source, noon() + h(24 * day), body);
+            if source == "c02-browser-history" {
+                item["external_id"] = json!(Uuid::new_v4());
+            }
+            assert!(is_stored(&late.ingest(item).await));
+        }
+    }
+    let read = |source: &'static str| {
+        let late = &late;
+        async move {
+            let body = late.view("/coverage?from=2027-06-10&to=2027-06-14").await;
+            let all = body.as_array().unwrap();
+            let row = all.iter().find(|s| s["logical_source"] == source).unwrap();
+            let states: Vec<String> = row["days"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|d| d["state"].as_str().unwrap().to_owned())
+                .collect();
+            (row["collection_started_on"].clone(), states)
+        }
+    };
+    let place = "c01-location";
+    let before = read(place).await;
+    assert_eq!(before.0, "2027-06-11");
+    // 停止と無関係に消しても動かない
+    b.erased_by_owner(place, noon(), noon() + h(24)).await;
+    assert_eq!(read(place).await.0, "2027-06-11");
+
+    let pause = late
+        .late_stop("location", noon() + h(12), noon() + h(36))
+        .await;
+    let (day, states) = read(place).await;
+    assert_eq!(day, "2027-06-13");
+    assert_eq!(
+        states[0..3],
+        ["before_start", "before_start", "before_start"]
+    );
+    late.late_resume(pause, noon() + h(13)).await;
+    assert_eq!(read(place).await, before);
+
+    // 始めた日に取得の信号があれば、その日のまま（信号は停止で消えない）
+    let pause = late
+        .late_stop("location", noon() + h(12), noon() + h(36))
+        .await;
+    // ただし、登録より前の信号は数えない
+    testdb::put_heartbeat(
+        &b.app.pool,
+        b.user,
+        place,
+        "2027-06-11T12:00:00+09:00",
+        true,
+    )
+    .await;
+    for (registered, day) in [(noon() + h(24 * 2), "2027-06-13"), (noon(), "2027-06-11")] {
+        sqlx::query("UPDATE core.source SET registered_at = $1")
+            .bind(registered)
+            .execute(&b.app.pool)
+            .await
+            .unwrap();
+        assert_eq!(read(place).await.0, day);
+    }
+    late.late_resume(pause, noon() + h(13)).await;
+
+    // 1 日の画面と途切れの判定も同じ日を使う
+    let browser = "c02-browser-history";
+    let through = || async { late.view("/day?date=2027-06-12").await["browser_through"].clone() };
+    assert!(through().await.is_string());
+    late.late_stop("pc_browser", noon() + h(12), noon() + h(36))
+        .await;
+    assert_eq!(read(browser).await.0, "2027-06-13");
+    assert_eq!(through().await, Value::Null);
+    late.late_stop("pc_browser", noon() + h(36), noon() + h(96))
+        .await;
+    assert_eq!(read(browser).await.0, Value::Null);
+    let mut conn = b.app.pool.acquire().await.unwrap();
+    let inputs = crate::outage_store::inputs(&mut conn, b.user, late.now)
+        .await
+        .unwrap();
+    let input = inputs.iter().find(|i| i.logical_source == browser).unwrap();
+    assert_eq!(input.collection_started_on, None);
+}
+
+impl Bench {
+    /// 書庫の 1 項目。原文は、どの版で読んでも同じ。
+    fn archive_item(&self, n: i64, version: &str) -> Value {
+        let sha = media_tests::sha_of(self.user.as_bytes());
+        let body = json!({"url": n.to_string(), "archive_sha256": sha, "parser_version": version});
+        let mut item = self.record("c03-chrome-history", noon() + h(n), body);
+        item["raw"] = json!(n.to_string());
+        item
+    }
+
+    async fn read_archive_items(
+        &self,
+        ns: impl IntoIterator<Item = i64>,
+        version: &str,
+    ) -> Vec<(IngestRequest, StoreOutcome)> {
+        let mut got = Vec::new();
+        for n in ns {
+            let req: IngestRequest = serde_json::from_value(self.archive_item(n, version)).unwrap();
+            let outcome = crate::store_one(&self.app.pool, req.clone()).await.unwrap();
+            got.push((req, outcome));
+        }
+        got
+    }
+
+    async fn db_clock(&self) -> DateTime<Utc> {
+        sqlx::query_scalar("SELECT clock_timestamp()")
+            .fetch_one(&self.app.pool)
+            .await
+            .unwrap()
+    }
+
+    /// 読み終えた書庫の台帳。`started` は読み始めの時刻（前からの行には無い）。
+    async fn finish_archive(
+        &self,
+        version: &str,
+        started: Option<DateTime<Utc>>,
+        got: Vec<(IngestRequest, StoreOutcome)>,
+    ) {
+        let ledger: i64 = sqlx::query_scalar(
+            "INSERT INTO core.archive_ledger (user_id, sha256, parser_version, outcome, started_at) VALUES ($1, $2, $3, 'read', $4) RETURNING id",
+        )
+        .bind(self.user)
+        .bind(media_tests::sha_of(self.user.as_bytes()))
+        .bind(version)
+        .bind(started)
+        .fetch_one(&self.app.pool)
+        .await
+        .unwrap();
+        let (requests, outcomes): (Vec<_>, Vec<_>) = got.into_iter().unzip();
+        let mut conn = self.app.pool.acquire().await.unwrap();
+        crate::archive::worker::record_ledger_sources(&mut conn, ledger, &requests, &outcomes)
+            .await
+            .unwrap();
+    }
+
+    /// 直近に置いた書庫の（入った・既にあった・止めていた時間）の件数。
+    async fn latest_archive(&self) -> (i64, i64, i64) {
+        let body = self.view("/archives/status?x=1").await["latest_archive"].clone();
+        let n = |k: &str| body[k].as_i64().unwrap();
+        (n("inserted"), n("duplicate"), n("paused"))
+    }
+}
+
+/// 直近に置いた書庫の件数は、後から見えなくした記録を「入った」でも「重複」でもなく「止めていた時間」に数える。
+#[tokio::test]
+async fn the_latest_archive_counts_hidden_records_as_paused() {
+    // 読み始めの時刻がある行と、無い行（前からの行）
+    for known in [true, false] {
+        let b = Bench::new().await;
+        let source = "c03-chrome-history";
+        let late = b.at(noon() + h(72));
+        let start = || async {
+            if known {
+                Some(b.db_clock().await)
+            } else {
+                None
+            }
+        };
+        // どちらかの形で答えが違う所は、(ある, 無い) で書く
+        let either = |with, without| if known { with } else { without };
+        // 前の読みが途中で落ちて、1 件だけ先に入っていた
+        b.ingest(b.archive_item(1, "1")).await;
+        let started = start().await;
+        let got = b.read_archive_items(0..5, "1").await;
+        b.finish_archive("1", started, got).await;
+        assert_eq!(late.latest_archive().await, (4, 1, 0));
+        // 別の書庫の記録は数えない
+        let other = json!({"url": "other", "archive_sha256": "x", "parser_version": "1"});
+        b.ingest(b.record(source, noon() + h(2), other)).await;
+        if known {
+            // 台帳を書く前に消えていた分（本人が消していた滞在に入った）も、入った件数から移す
+            b.erased_by_owner(source, noon() + h(3), noon() + h(3))
+                .await;
+            sqlx::query("UPDATE core.event SET deleted_at = ingest_time WHERE user_id = $1 AND event_time = $2")
+                .bind(b.user)
+                .bind(noon() + h(3))
+                .execute(&b.app.pool)
+                .await
+                .unwrap();
+            assert_eq!(late.latest_archive().await, (4, 1, 0));
+        }
+        let pause = late
+            .late_stop("pc_browser", noon() + h(1), noon() + h(4))
+            .await;
+        // 読み始めの時刻が無いと、先に入っていた 1 件を見分けられず、「入った」から先に引く
+        assert_eq!(late.latest_archive().await, either((2, 0, 3), (1, 1, 3)));
+        late.late_resume(pause, noon() + h(2)).await;
+        let resumed = either((4, 0, 1), (3, 1, 1));
+        assert_eq!(late.latest_archive().await, resumed);
+        // 全部が見えなくなれば、「重複」からも引く
+        let all = late
+            .late_stop("pc_browser", noon() - h(1), noon() + h(5))
+            .await;
+        assert_eq!(late.latest_archive().await, (0, 0, 5));
+        late.late_resume(all, noon() - Duration::minutes(30)).await;
+        assert_eq!(late.latest_archive().await, resumed);
+        // ほかの利用者が同じ書庫を置いていても、その記録は数えない
+        sqlx::query(
+            "INSERT INTO core.event (id, user_id, logical_source, origin, event_time, tz_offset_min, tz_id, schema_version,
+                                     content_hash, raw, payload, deleted_at, deleted_by)
+             SELECT gen_random_uuid(), $2, logical_source, origin, event_time, tz_offset_min, tz_id, schema_version,
+                    content_hash, raw, payload, now(), 'user:pause' FROM core.event WHERE user_id = $1",
+        )
+        .bind(b.user)
+        .bind(Uuid::new_v4())
+        .execute(&b.app.pool)
+        .await
+        .unwrap();
+        assert_eq!(late.latest_archive().await, resumed);
+        // 新しい版が読まなくなった項目
+        b.ingest(b.archive_item(9, "1")).await;
+
+        // 新しい版で読み直した時: 前の版で入った分は「重複」、新しく入った分は「入った」
+        let started = start().await;
+        let got = b.read_archive_items(0..7, "2").await;
+        b.finish_archive("2", started, got).await;
+        // 本人が消していた 1 件は、どちらにも数えない
+        assert_eq!(late.latest_archive().await, either((2, 3, 1), (2, 4, 1)));
+        late.late_stop("pc_browser", noon() + h(3), noon() + h(6))
+            .await;
+        assert_eq!(late.latest_archive().await, either((1, 2, 3), (1, 2, 4)));
+        // 読まなかった項目まで見えなくなっても、件数は 0 より小さくならない
+        late.late_stop("pc_browser", noon(), noon() + h(10)).await;
+        assert_eq!(late.latest_archive().await, either((0, 0, 6), (0, 0, 7)));
+    }
+}
+
+/// 読みが途中で落ち、読み直す前に停止が届いた時、その分は読み直しで「止めていた時間」に数えてある。もう一度は数えない。
+#[tokio::test]
+async fn records_hidden_before_a_reread_are_counted_once() {
+    // 読み始めの時刻が無い行（前からの行）でも、台帳の件数より悪くしない
+    for known in [true, false] {
+        let b = Bench::new().await;
+        let late = b.at(noon() + h(72));
+        b.read_archive_items(0..5, "1").await;
+        late.late_stop("pc_browser", noon(), noon() + h(3)).await;
+        b.erased_by_owner("c03-chrome-history", noon() + h(4), noon() + h(4))
+            .await;
+        let started = if known {
+            Some(b.db_clock().await)
+        } else {
+            None
+        };
+        let got = b.read_archive_items(0..10, "1").await;
+        b.finish_archive("1", started, got).await;
+        assert_eq!(late.latest_archive().await, (5, 1, 3), "{known}");
+        // 本人が消していた 4 時の分は、初めから数えていないので移さない
+        late.late_stop("pc_browser", noon() + h(4), noon() + h(6))
+            .await;
+        assert_eq!(late.latest_archive().await, (4, 1, 4), "{known}");
+    }
+}
+
+/// 新しい版で読み直している途中に停止が届いた時、もう数えた分だけを「止めていた時間」へ移す。
+#[tokio::test]
+async fn a_pause_in_the_middle_of_a_reread_moves_what_was_counted() {
+    for known in [true, false] {
+        let b = Bench::new().await;
+        let late = b.at(noon() + h(72));
+        let got = b.read_archive_items([0, 1, 2, 3, 5], "1").await;
+        b.finish_archive("1", None, got).await;
+        let started = if known {
+            Some(b.db_clock().await)
+        } else {
+            None
+        };
+        let mut got = b.read_archive_items([0, 1, 2, 4], "2").await;
+        let pause = late
+            .late_stop("pc_browser", noon() - h(1), noon() + h(5))
+            .await;
+        got.extend(b.read_archive_items([3, 5, 6, 7], "2").await);
+        b.finish_archive("2", started, got).await;
+        // 読み始めの時刻が無い行は、台帳の件数のまま
+        let counted = (3, 4, 1);
+        let want = if known { (2, 1, 5) } else { counted };
+        assert_eq!(late.latest_archive().await, want);
+        late.late_resume(pause, noon() - Duration::minutes(30))
+            .await;
+        assert_eq!(late.latest_archive().await, counted);
+    }
+}
+
+/// 答えに数えない分の判定は、本人が先に消していた記録を、停止の規則（`core.pause_hits`）を全部の停止に当てた時と同じに分ける。
+/// 見えている記録には当たらない。
+#[tokio::test]
+async fn erased_records_are_judged_by_the_pause_rule() {
+    let b = Bench::new().await;
+    let min = |n: i64| noon() + Duration::minutes(n);
+    // PC のウィンドウは 1 回だけ止める（ほかの種類の停止と取り違えない事も見る）
+    b.stop(
+        &["location", "app_usage", "pc_window"],
+        Some(min(60)),
+        min(120),
+    )
+    .await;
+    b.stop(&["location", "app_usage"], Some(min(180)), min(240))
+        .await;
+    sqlx::query(
+        "INSERT INTO core.event (id, user_id, logical_source, origin, event_time, tz_offset_min, tz_id, schema_version,
+                                 content_hash, raw, payload, deleted_at, deleted_by)
+         SELECT gen_random_uuid(), $1, s.name, 'collected', $2 + n * interval '15 minutes', 540, 'Asia/Tokyo', 1,
+                gen_random_uuid()::text, 'x',
+                CASE s.name WHEN 'c01-app-usage-rollup' THEN jsonb_build_object('begin', $2 + (n - 3) * interval '15 minutes')
+                            WHEN 'c03-timeline-visit' THEN jsonb_build_object('end_time', $2 + (n + 3) * interval '15 minutes')
+                            WHEN 'c02-window' THEN jsonb_build_object('range_end', $2 + (n + 3) * interval '15 minutes')
+                            ELSE '{}' END,
+                CASE WHEN erased THEN now() END, CASE WHEN erased THEN 'user:cascade' END
+           FROM generate_series(0, 20) n, (VALUES (true), (false)) v(erased),
+                (VALUES ('c01-location'), ('c01-app-usage-rollup'), ('c03-timeline-visit'), ('c02-window')) s(name)",
+    )
+    .bind(b.user)
+    .bind(noon())
+    .execute(&b.app.pool)
+    .await
+    .unwrap();
+    let rows: Vec<(String, i64, i64, i64)> = sqlx::query_as(&format!(
+        "SELECT logical_source, count(*) FILTER (WHERE got), count(*) FILTER (WHERE got <> (rule AND erased)),
+                count(*) FILTER (WHERE erased)
+           FROM (SELECT e.logical_source, {} AS got, e.deleted_at IS NOT NULL AS erased,
+                        EXISTS (SELECT 1 FROM core.coverage_span s
+                                 WHERE s.user_id = e.user_id AND s.logical_source = e.logical_source AND s.note = 'pause'
+                                   AND core.pause_hits(e.logical_source, e.event_time, e.end_time, e.payload,
+                                                       s.started_at, s.ended_at)) AS rule
+                   FROM core.event e WHERE e.user_id = $1) r
+          GROUP BY 1 ORDER BY 1",
+        crate::pause::taken_out_sql("e")
+    ))
+    .bind(b.user)
+    .fetch_all(&b.app.pool)
+    .await
+    .unwrap();
+    assert_eq!(rows.len(), 4);
+    for (source, hit, wrong, erased) in rows {
+        assert!(0 < hit && hit < erased, "{source}: {hit}");
+        assert_eq!(wrong, 0, "{source}");
+    }
+}
+
+/// 今より先の時刻を持つ記録は、届いた時刻が途切れの「最後の記録」になる。止めた時間の中なら、消した印が誰の物でもこれに数えない。
+#[tokio::test]
+async fn a_future_record_inside_a_pause_is_not_the_last_record() {
+    let db = testdb::isolated().await;
+    let mut b = Bench::with(App::for_test(db.pool().await, TOKEN)).await;
+    testdb::set_started_on(&b.app.pool, "c01-location", "2026-06-01").await;
+    b.app = b.app.with_warmup(std::time::Duration::ZERO);
+    // 届いた時刻（本物の今）より前の時計で見る
+    let now = t("2026-06-10T03:00:00Z");
+    let late = b.at(now);
+    testdb::put_event(
+        &b.app.pool,
+        b.user,
+        "c01-location",
+        "2026-06-01T12:00:00+09:00",
+    )
+    .await;
+    let last = || async {
+        let body = late.view("/outages?x=1").await;
+        let all = body["outages"].as_array().unwrap();
+        let row = all.iter().find(|o| o["logical_source"] == "c01-location");
+        row.map(|o| o["last_alive_at"].clone())
+    };
+    let before = Some(json!("2026-06-01T03:00:00Z"));
+    assert_eq!(last().await, before);
+    testdb::put_event(
+        &b.app.pool,
+        b.user,
+        "c01-location",
+        "2026-06-12T12:00:00+09:00",
+    )
+    .await;
+    assert_ne!(last().await, before);
+    testdb::put_span(
+        &b.app.pool,
+        b.user,
+        "c01-location",
+        "stopped",
+        "2026-06-12T00:00:00+09:00",
+        Some("2026-06-13T00:00:00+09:00"),
+    )
+    .await;
+    sqlx::query("UPDATE core.coverage_span SET note = 'pause' WHERE user_id = $1")
+        .bind(b.user)
+        .execute(&b.app.pool)
+        .await
+        .unwrap();
+    for by in ["user:pause", "user:cascade"] {
+        sqlx::query("UPDATE core.event SET deleted_at = now(), deleted_by = $2 WHERE user_id = $1 AND event_time > $3")
+            .bind(b.user)
+            .bind(by)
+            .bind(now)
+            .execute(&b.app.pool)
+            .await
+            .unwrap();
+        assert_eq!(last().await, before, "{by}");
+    }
+}
+
+/// 停止で隠した印のある記録は、写しの停止が見つからなくても数えない。本人が消しただけの記録は、停止が無ければ数える。
+#[tokio::test]
+async fn the_mark_of_a_pause_is_enough() {
+    let b = Bench::new().await;
+    for (at, by) in [
+        ("2027-06-10T12:00:00+09:00", "user:pause"),
+        ("2027-06-10T13:00:00+09:00", "user:cascade"),
+    ] {
+        testdb::put_event(&b.app.pool, b.user, "c01-location", at).await;
+        sqlx::query("UPDATE core.event SET deleted_at = now(), deleted_by = $2 WHERE user_id = $1 AND deleted_at IS NULL")
+            .bind(b.user)
+            .bind(by)
+            .execute(&b.app.pool)
+            .await
+            .unwrap();
+    }
+    let short = crate::pause::taken_out_sql_for(&b.app.pool, Some(b.user), "e")
+        .await
+        .unwrap();
+    for sql in [crate::pause::taken_out_sql("e"), short] {
+        let out: Vec<bool> = sqlx::query_scalar(&format!(
+            "SELECT {sql} FROM core.event e WHERE e.user_id = $1 ORDER BY e.event_time"
+        ))
+        .bind(b.user)
+        .fetch_all(&b.app.pool)
+        .await
+        .unwrap();
+        assert_eq!(out, [true, false], "{sql}");
+    }
+}
+
+/// 収集を始めた日は、自分の記録と生存信号だけで見直す。記録の日を始まりにしないソース（写真・アプリ利用の集計）は動かさない。
+#[tokio::test]
+async fn the_first_day_is_judged_by_own_records_and_only_where_records_decide() {
+    let db = testdb::isolated().await;
+    let pool = db.pool().await;
+    let (me, other) = (Uuid::new_v4(), Uuid::new_v4());
+    sqlx::query("UPDATE core.source SET registered_at = '2027-06-01T00:00:00+09:00'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let sources = ["c01-location", "c01-photo", "c01-app-usage-rollup"];
+    for source in sources {
+        testdb::put_event(&pool, me, source, "2027-06-11T12:00:00+09:00").await;
+        sqlx::query("UPDATE core.event SET deleted_at = now(), deleted_by = 'user:pause' WHERE deleted_at IS NULL")
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+    for source in sources {
+        testdb::put_event(&pool, me, source, "2027-06-14T12:00:00+09:00").await;
+        testdb::set_started_on(&pool, source, "2027-06-11").await;
+    }
+    let first = |source: &'static str, user: Option<Uuid>| {
+        let pool = &pool;
+        async move {
+            let sql = format!(
+                "SELECT {}::text FROM core.source s WHERE s.logical_source = $2",
+                crate::coverage::started_on_sql("s", "$1")
+            );
+            let day: Option<String> = sqlx::query_scalar(&sql)
+                .bind(user)
+                .bind(source)
+                .fetch_one(pool)
+                .await
+                .unwrap();
+            day.unwrap()
+        }
+    };
+    let place = "c01-location";
+    assert_eq!(first(place, Some(me)).await, "2027-06-14");
+    testdb::put_event(&pool, other, place, "2027-06-13T12:00:00+09:00").await;
+    assert_eq!(first(place, Some(me)).await, "2027-06-14");
+    assert_eq!(first(place, None).await, "2027-06-13");
+    testdb::put_heartbeat(&pool, other, place, "2027-06-12T12:00:00+09:00", true).await;
+    assert_eq!(first(place, Some(me)).await, "2027-06-14");
+    assert_eq!(first(place, None).await, "2027-06-12");
+    for source in ["c01-photo", "c01-app-usage-rollup"] {
+        assert_eq!(first(source, Some(me)).await, "2027-06-11", "{source}");
     }
 }

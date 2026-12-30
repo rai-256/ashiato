@@ -872,8 +872,9 @@ THE SYSTEM SHALL 出来事の時刻が期間に入らない記録を、終わり
 THE SYSTEM SHALL 1 回のリクエストで指定できる種類を 1 つにし、期間の長さに上限を置かない（件数は 1,000 件ごとのページで区切る）。
 THE SYSTEM SHALL 画面が 1 件にまとめて表示する重複の行（同じ内容ハッシュの行・2 台の PC から届いた同じ訪問）を、まとめずに 1 行ずつ返す（どの行も印を持たないとき）。
 THE SYSTEM SHALL レスポンスの本文を `{"records": [<記録>…], "next_cursor": <文字列 か null>}` にし、ほかのフィールド（件数・返さなかった記録の数・承認・衛星の情報）を持たせない。
+THE SYSTEM SHALL このエンドポイントの契約の説明に、記録が無い事は出来事や利用が無かった事を意味しない事と、返さなかった記録があっても知らせない事を書く。
 THE SYSTEM SHALL 次のページがあるときだけ `next_cursor` に文字列を入れ、無いときは `null` にする。次のページのあるレスポンスはどれも 1,000 件ちょうどを持たせ、記録の無いレスポンスに次のページを持たせない。
-THE SYSTEM SHALL `next_cursor` を衛星が中身を解釈しない不透明な文字列にし、衛星が同じ `kind`・`from`・`to` と一緒に `cursor` に渡すと、前のレスポンスの最後の記録の次から返す。
+THE SYSTEM SHALL `next_cursor` を衛星が中身を解釈しない不透明な文字列にし、衛星が同じ `kind`・`from`・`to` と一緒に `cursor` に渡すと、前のレスポンスの最後の記録の次から返す。記録の時刻は読むたびに決まる（作り直した滞在・`data-sensitivity` の丸めた時刻）ので、読む途中でそれが変わった分は、抜けることも、もう一度返ることもある。
 THE SYSTEM SHALL 承認・「出さない」の印・消した状態を、リクエストごとにそのときの状態で確かめる（カーソルを付けたリクエストも同じ。途中で承認を取り消されたら、次のリクエストは拒否する）。
 THE SYSTEM SHALL 次のリクエストを、記録を返さずにエラーレスポンスで拒否する（上から順に当てる）:
 `kind`・`from`・`to` のどれかが無い・時刻が読めないかオフセットを持たない・`from` が `to` より前でないリクエストは 400 `{"error": "invalid_query"}`。
@@ -976,7 +977,7 @@ THE SYSTEM SHALL 衛星の資格情報でないリクエスト・資格情報の
 
 ### Requirement: 衛星に渡す記録は、版 1 の記録の形だけを持つ
 
-THE SYSTEM SHALL 記録を読むエンドポイントが返す記録 1 件を、次のフィールドだけを持つ JSON にする: `id`（記録の識別子）・`logical_source`（論理ソースの名前）・`kind`（論理ソースの今の種類の名前）・`event_time`（出来事の時刻）・`end_time`（終わりの時刻。記録が終わりの時刻の列に値を持たなければ `null`）・`tz_offset_min`（出来事の時刻の UTC からのずれ。分）・`tz_id`（タイムゾーンの識別子）・`origin`（`collected` / `authored` / `derived`）・`schema_version`（記録が書かれた時点の形の版）・`payload`（解析した値から、`data-sensitivity` の規則で欄を除いたもの）。
+THE SYSTEM SHALL 記録を読むエンドポイントが返す記録 1 件を、次のフィールドだけを持つ JSON にする: `id`（記録の識別子）・`logical_source`（論理ソースの名前）・`kind`（論理ソースの今の種類の名前）・`event_time`（出来事の時刻）・`end_time`（終わりの時刻。記録が終わりの時刻の列に値を持たないか、`data-sensitivity` の規則で除いたときは `null`）・`tz_offset_min`（出来事の時刻の UTC からのずれ。分）・`tz_id`（タイムゾーンの識別子）・`origin`（`collected` / `authored` / `derived`）・`schema_version`（記録が書かれた時点の形の版）・`payload`（解析した値から、`data-sensitivity` の規則で欄を除いたもの）。
 THE SYSTEM SHALL `event_time` と `end_time` を、UTC で、秒の小数を 6 桁ちょうど持ち `Z` で終わる RFC 3339 の文字列（例 `2026-11-10T00:00:00.000000Z`）にする。`end_time` は記録の終わりの時刻の列だけから作り、解析した値のキー（`duration_ms` など）からは作らない。
 THE SYSTEM SHALL 記録の原文・端末の識別子・取り込みの時刻・内容ハッシュ・外部サービスの識別子・感度・「出さない」の印・消した状態・送信契約の版・本体の中の番号を、記録に持たせない。
 THE SYSTEM SHALL 欄を除いたかどうか・除いた欄の名前を、記録にもレスポンスにも添えない。

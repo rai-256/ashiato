@@ -20,7 +20,7 @@ async fn pair(pool: &sqlx::PgPool, lender_started: &str) -> (String, String) {
 }
 
 async fn started_on(pool: &sqlx::PgPool, name: &str) -> Option<chrono::NaiveDate> {
-    sources(pool, &[name.to_string()]).await.unwrap()[0].collection_started_on
+    sources(pool, None, &[name.to_string()]).await.unwrap()[0].collection_started_on
 }
 
 async fn touch_record(pool: &sqlx::PgPool, name: &str, at: &str) {
@@ -42,7 +42,7 @@ async fn st14_rollup_started_follows_app_usage() {
         Some(testdb::date("2026-09-20")),
         "集計の収集開始日がアプリ利用のものになっていない"
     );
-    let got = sources(&pool, std::slice::from_ref(&borrower))
+    let got = sources(&pool, None, std::slice::from_ref(&borrower))
         .await
         .unwrap();
     let u = testdb::user();

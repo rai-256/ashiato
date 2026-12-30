@@ -570,14 +570,15 @@ function PurgeControl({ stayId, viewing, scheme, onPurged }: { stayId: string; v
     if (confirmingNow) dialog.current?.focus();
   }, [confirmingNow]);
 
-  const begin = (): void => {
+  /** 確認の口で数えて、確認を開く。`changed` は、件数が変わって断られた後の出し直し。 */
+  const begin = (changed: boolean): void => {
     setState({ at: "loading" });
     fetch(`/api/stays/purge/preview?stay_id=${encodeURIComponent(stayId)}`)
       .then(async (res) => {
         if (!res.ok) throw new Error(`status_${res.status}`);
         const body = await readJson(res);
         if (!isPurgePreview(body)) throw new Error("unexpected_shape");
-        setState({ at: "confirm", preview: body, changed: false });
+        setState({ at: "confirm", preview: body, changed });
       })
       .catch((e: unknown) => setState({ at: "failed", message: m.purgeFailed, why: e instanceof Error ? e.message : "unknown" }));
   };
@@ -586,7 +587,7 @@ function PurgeControl({ stayId, viewing, scheme, onPurged }: { stayId: string; v
     fetch("/api/stays/purge", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ stay_id: stayId, expected: preview.counts }),
+      body: JSON.stringify({ stay_id: stayId, expected: preview.counts, pauses: preview.pauses, remaining: preview.remaining }),
     })
       .then(async (res) => {
         if (res.ok) {
@@ -596,7 +597,8 @@ function PurgeControl({ stayId, viewing, scheme, onPurged }: { stayId: string; v
         }
         const body = (await readJson(res)) as { reason?: unknown; counts?: unknown } | null;
         if (res.status === 409 && body?.reason === "counts_changed" && isPurgeCounts(body.counts)) {
-          setState({ at: "confirm", preview: { ...preview, counts: body.counts }, changed: true });
+          // 止めた時間の範囲と件数も変わりうるので、確認の口から数え直す
+          begin(true);
           return;
         }
         throw new Error(`status_${res.status}`);
@@ -606,7 +608,7 @@ function PurgeControl({ stayId, viewing, scheme, onPurged }: { stayId: string; v
 
   return (
     <>
-      <button type="button" {...{ [FOCUS_ATTR]: "" }} onClick={begin} disabled={state.at === "loading"} style={destructiveStyle(c)}>
+      <button type="button" {...{ [FOCUS_ATTR]: "" }} onClick={() => begin(false)} disabled={state.at === "loading"} style={destructiveStyle(c)}>
         {m.purge}
       </button>
       {state.at === "loading" && <p style={{ width: "100%", margin: 0 }}>{m.purgeLoading}</p>}
@@ -622,6 +624,12 @@ function PurgeControl({ stayId, viewing, scheme, onPurged }: { stayId: string; v
         >
           {state.changed && <p data-testid="purge-changed" style={{ margin: 0 }}>{m.purgeChanged}</p>}
           <p style={{ margin: 0 }}>{m.purgeRange(m.range(clock(state.preview.range.start, viewing), clock(state.preview.range.end, viewing)))}</p>
+          {state.preview.pauses.map((p) => (
+            <p key={`${p.start}-${p.end}`} data-testid="purge-pause" style={{ margin: 0 }}>{m.purgePause(m.range(clock(p.start, viewing), clock(p.end, viewing)), p)}</p>
+          ))}
+          {state.preview.remaining.map((p) => (
+            <p key={`${p.start}-${p.end}`} data-testid="purge-kept" style={{ margin: 0 }}>{m.purgeKept(m.range(clock(p.start, viewing), clock(p.end, viewing)), p)}</p>
+          ))}
           <p data-testid="purge-counts" style={{ margin: 0 }}>{m.purgeCounts(state.preview.counts)}</p>
           {(state.preview.visible_overlaps ?? 0) > 0 && (
             <p data-testid="purge-visible" style={{ margin: 0 }}>{m.purgeVisible(state.preview.visible_overlaps ?? 0)}</p>

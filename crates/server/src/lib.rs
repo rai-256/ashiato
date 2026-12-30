@@ -268,6 +268,7 @@ mod purge_late_tests;
 /// 1 日の並びの入れ子の項目と、後から本文を消した件数の足し込みを本物の DB で見る（CH08 Task 5 / design D6）。
 #[cfg(test)]
 mod purge_nested_day_tests;
+mod purge_pause;
 /// 起動時の手当て（本文ごと消した後に作り直しで隠れた重なる滞在の本文を消す）を本物の DB で見る（CH08 Task 2 / design D5）。
 #[cfg(test)]
 mod purge_remedy_tests;
@@ -3393,6 +3394,10 @@ pub struct PurgePreview {
     /// 指定した滞在の時間と重なる、一覧に出ている滞在の数。`counts` の外（本文は消えない。消す口は比べない。design D7）
     visible_overlaps: u32,
     range: PurgeRange,
+    /// 止めた時間と、そこに隠れていて一緒に本文が消える記録の数（`counts` に入っている）。無ければ空
+    pauses: Vec<purge_pause::PurgePause>,
+    /// 前後の次の滞在までの間の止めた時間と、そこに隠れたまま残る記録の数（`counts` の外）。無ければ空
+    remaining: Vec<purge_pause::PurgePause>,
     /// 範囲の記録が入っている可能性のある、残している書庫の写しの数（design D10）
     copies: u32,
     /// 本文ごと消しても消えずに残るもの（いつも 4 つすべて）
@@ -3401,13 +3406,17 @@ pub struct PurgePreview {
     purged: bool,
 }
 
-/// `POST /stays/purge` の本文。`expected` は確認で見せた件数。
+/// `POST /stays/purge` の本文。`expected` は確認で見せた件数、`pauses` と `remaining` は確認で見せた止めた時間（無ければ省ける）。
 #[derive(Debug, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PurgeRequest {
     pub stay_id: uuid::Uuid,
     pub user_id: Option<uuid::Uuid>,
     pub expected: deletion::PurgeCounts,
+    #[serde(default)]
+    pub pauses: Vec<purge_pause::PurgePause>,
+    #[serde(default)]
+    pub remaining: Vec<purge_pause::PurgePause>,
 }
 
 /// `POST /stays/purge` の成功の応答。すでに本文ごと消した滞在は件数 0・`operation_id` なし。
@@ -3486,6 +3495,8 @@ pub async fn stays_purge_preview_get(
             start: scope.start,
             end: scope.end,
         },
+        pauses: scope.pauses,
+        remaining: scope.remaining,
         copies,
         remains: PURGE_REMAINS.to_vec(),
         purged: scope.already_purged,
@@ -3504,9 +3515,15 @@ pub async fn stays_purge(
     authorize(&app, &headers)
         .await
         .map_err(|e| PurgeHttpError(Box::new(e.into_response())))?;
-    let outcome = deletion::purge(&app.pool, req.stay_id, req.user_id, req.expected)
-        .await
-        .map_err(|e| purge_refusal(e, "stays.purge"))?;
+    let outcome = deletion::purge_shown(
+        &app.pool,
+        req.stay_id,
+        req.user_id,
+        req.expected,
+        [&req.pauses, &req.remaining],
+    )
+    .await
+    .map_err(|e| purge_refusal(e, "stays.purge"))?;
     let c = &outcome.counts;
     tracing::info!(
         kind = "stays.purge",
@@ -4526,17 +4543,45 @@ async fn latest_archive_for(
         Option<i64>,
         Option<i64>,
     );
-    let row: Option<Row> = sqlx::query_as(
-        "SELECT l.file_name, l.discovered_at, l.outcome, l.unreadable_kind, l.unreadable_count,
+    // 後から届いた停止で見えなくした記録は、その書庫から入った分を「止めていた時間」に移す。どの書庫から入ったかは記録の
+    // 解析した値にある。読み始めより後に入った分は「入った」から、
+    // 前に入っていた分は「重複」から引く。読み始めの前に消えていた分は、どちらにも数えていない。
+    // 前に入っていて、読んでいる途中に消えた分は、消えた後に読んだなら「止めていた時間」に数えてあるので、その件数を超えた分だけ引く。
+    // 読み始めの時刻が無い行（前からの行）は、入った時の版で分け、読み終えた後に消えた分だけを移す
+    let row: Option<Row> = sqlx::query_as(&format!(
+        "WITH l AS (SELECT * FROM core.archive_ledger WHERE user_id = $1
+                     ORDER BY finished_at DESC, id DESC LIMIT 1),
+              n AS (SELECT r.inserted_count, r.duplicate_count, r.paused_count,
+                           least(h.fresh, r.inserted_count) AS from_inserted,
+                           least(greatest(h.fresh - r.inserted_count, 0) + h.older
+                                 + greatest(h.meanwhile - r.paused_count, 0), r.duplicate_count) AS from_duplicate
+                      FROM l JOIN core.archive_ledger_source r ON r.ledger_id = l.id
+                     CROSS JOIN LATERAL (
+                           SELECT count(*) FILTER (WHERE k.fresh AND (l.started_at IS NOT NULL OR k.after)) AS fresh,
+                                  count(*) FILTER (WHERE NOT k.fresh AND k.after) AS older,
+                                  count(*) FILTER (WHERE NOT k.fresh AND NOT k.after AND e.deleted_at >= l.started_at) AS meanwhile
+                             FROM core.event e
+                            CROSS JOIN LATERAL (
+                                  SELECT CASE WHEN l.started_at IS NULL THEN e.payload->>'parser_version' = l.parser_version
+                                              ELSE e.ingest_time >= l.started_at END AS fresh,
+                                         e.deleted_at > l.finished_at AS after) k
+                            WHERE e.user_id = $1 AND e.logical_source = r.logical_source
+                              AND e.deleted_at IS NOT NULL AND e.payload->>'archive_sha256' = l.sha256
+                              AND {}
+                              -- 停止が無ければ記録を読まない（書庫のソースは件数が多い）
+                              AND EXISTS (SELECT 1 FROM core.coverage_span p
+                                           WHERE p.user_id = $1 AND p.logical_source = r.logical_source
+                                             AND p.kind = 'stopped' AND p.note = '{}')) h)
+         SELECT l.file_name, l.discovered_at, l.outcome, l.unreadable_kind, l.unreadable_count,
                 previous.finished_at,
-                (SELECT sum(inserted_count) FROM core.archive_ledger_source WHERE ledger_id = l.id),
-                (SELECT sum(duplicate_count) FROM core.archive_ledger_source WHERE ledger_id = l.id),
-                (SELECT sum(paused_count) FROM core.archive_ledger_source WHERE ledger_id = l.id)
-           FROM core.archive_ledger l
-           LEFT JOIN core.archive_ledger previous ON previous.id = l.already_read_ledger_id
-          WHERE l.user_id = $1
-          ORDER BY l.finished_at DESC, l.id DESC LIMIT 1",
-    )
+                (SELECT sum(inserted_count - from_inserted)::bigint FROM n),
+                (SELECT sum(duplicate_count - from_duplicate)::bigint FROM n),
+                (SELECT sum(paused_count + from_inserted + from_duplicate)::bigint FROM n)
+           FROM l
+           LEFT JOIN core.archive_ledger previous ON previous.id = l.already_read_ledger_id",
+        pause::taken_out_sql("e"),
+        pause::SPAN_NOTE
+    ))
     .bind(user_id)
     .fetch_optional(pool)
     .await?;
@@ -4565,26 +4610,43 @@ async fn latest_archive_for(
     ))
 }
 
-/// 台帳から導くので、後で記録を消しても最終日は戻らない。
+/// 台帳から導くので、後で記録を消しても最終日は戻らない（止めた時間なので隠した時だけは戻る）。
 pub async fn archives_status_for(
     pool: &sqlx::PgPool,
     user_id: uuid::Uuid,
     reading: Option<archive::worker::Reading>,
 ) -> Result<ArchivesStatus, sqlx::Error> {
-    let rows: Vec<ArchiveStatusRow> = sqlx::query_as(
+    let rows: Vec<ArchiveStatusRow> = sqlx::query_as(&format!(
+        // 最終日の記録が、止めた時間なので後から見えなくなった時は、隠していない中でいちばん新しい記録の時刻にする。
+        // その記録をどの書庫が運んだかは残していないので、作られた時刻は、隠していない最終日を持つ書庫から先に選ぶ
         "SELECT s.logical_source, MAX(ls.max_event_at) AS max_event_at,
                 -- **最終日を運んだ書庫だけを見る**（D11）。絞らないと、そのソースの
                 -- 記録を 1 件も運んでいない書庫の作られた時刻が、1 件も入っていない
                 -- ソースに付く（最終日は無いのに「いつまでの書庫か」だけ出る）。
-                (array_agg(l.created_at ORDER BY ls.max_event_at DESC, l.created_at DESC)
+                (array_agg(l.created_at ORDER BY ls.max_event_at DESC, ls.hidden, l.created_at DESC)
                    FILTER (WHERE ls.max_event_at IS NOT NULL))[1] AS archive_created_at
            FROM core.source s
            LEFT JOIN core.archive_ledger l ON l.user_id = $1 AND l.outcome = 'read'
-           LEFT JOIN core.archive_ledger_source ls ON ls.ledger_id = l.id AND ls.logical_source = s.logical_source
+           LEFT JOIN LATERAL (
+                SELECT CASE WHEN last.hidden
+                            THEN (SELECT e.event_time FROM core.event e
+                                   WHERE e.user_id = $1 AND e.logical_source = r.logical_source
+                                     AND e.event_time < r.max_event_at AND NOT {out}
+                                   ORDER BY e.event_time DESC LIMIT 1)
+                            ELSE r.max_event_at END AS max_event_at,
+                       last.hidden
+                  FROM core.archive_ledger_source r
+                 CROSS JOIN LATERAL (
+                       SELECT coalesce(bool_and({out}), false) AS hidden
+                         FROM core.event e
+                        WHERE e.user_id = $1 AND e.logical_source = r.logical_source
+                          AND e.event_time = r.max_event_at) last
+                 WHERE r.ledger_id = l.id AND r.logical_source = s.logical_source) ls ON true
           WHERE s.logical_source LIKE 'c03-%'
           GROUP BY s.logical_source
           ORDER BY s.logical_source",
-    )
+        out = pause::taken_out_sql("e")
+    ))
     .bind(user_id)
     .fetch_all(pool)
     .await?;
@@ -6210,6 +6272,7 @@ pub(crate) async fn run_inner() -> anyhow::Result<()> {
         RestoreResponse,
         RestoredCounts,
         deletion::PurgeCounts,
+        purge_pause::PurgePause,
         PurgePreview,
         PurgeRemain,
         PurgeRange,

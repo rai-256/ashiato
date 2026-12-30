@@ -18,7 +18,9 @@ async fn succession_inherits_started_on() {
     testdb::set_started_on(&pool, &new, "2026-09-01").await;
     testdb::set_succeeds(&pool, &new, &old).await;
 
-    let got = sources(&pool, std::slice::from_ref(&new)).await.unwrap();
+    let got = sources(&pool, None, std::slice::from_ref(&new))
+        .await
+        .unwrap();
     assert_eq!(
         got[0].collection_started_on,
         Some(testdb::date("2026-04-01")),
@@ -52,7 +54,7 @@ async fn retired_days() {
     testdb::put_coverage(&pool, u, &s.logical_source, "2026-05-10", 2).await;
     testdb::retire(&pool, &s.logical_source, "2026-05-10").await;
 
-    let s = sources(&pool, std::slice::from_ref(&s.logical_source))
+    let s = sources(&pool, None, std::slice::from_ref(&s.logical_source))
         .await
         .unwrap()
         .remove(0);
@@ -219,7 +221,9 @@ async fn chain_counts_the_predecessor_days() {
     );
 
     // **格子の側も鎖で引く**（読み出し口が達成と別のものを見ていないこと）
-    let rows = sources(&pool, std::slice::from_ref(&old)).await.unwrap();
+    let rows = sources(&pool, None, std::slice::from_ref(&old))
+        .await
+        .unwrap();
     let cov = of_source(
         &pool,
         Some(u),
@@ -285,7 +289,9 @@ async fn chain_started_on_is_the_oldest_in_the_chain() {
     testdb::retire(&pool, &mid, "2026-09-03").await;
 
     // 3 本の鎖をたどり切って、いちばん古い日を継ぐ（`tip` 自身は NULL のまま）
-    let rows = sources(&pool, std::slice::from_ref(&root)).await.unwrap();
+    let rows = sources(&pool, None, std::slice::from_ref(&root))
+        .await
+        .unwrap();
     assert_eq!(
         rows[0].logical_source, tip,
         "3 本の鎖の先端まで届いていない"
@@ -313,7 +319,9 @@ async fn a_cycle_in_the_chain_terminates() {
     testdb::retire(&pool, &b, "2026-05-03").await;
 
     // 回り続けない。名前は重複せず、深さの上限も超えない
-    let rows = sources(&pool, std::slice::from_ref(&a)).await.unwrap();
+    let rows = sources(&pool, None, std::slice::from_ref(&a))
+        .await
+        .unwrap();
     assert!(rows[0].chain.len() <= 2, "輪を回って鎖が伸びている");
     let mut uniq = rows[0].chain.clone();
     uniq.sort();
