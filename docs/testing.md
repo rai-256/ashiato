@@ -20,38 +20,19 @@ testdb.rs の docstring に散っている」と出たので、ここに寄せ�
 飛ばした job は `skipped` になり、run 全体は success のままなので `merge_gate.sh` はそのまま通る。
 **base が引けないときは全部走らせる**（黙って飛ばさない）。
 
-> 実測 2026-09-19: Actions の 2,000 分/月を使い切った。**1 PR = 約 52 分**
-> （課金は Linux 1x / **Windows 2x** / macOS 10x）。内訳は android-instrumented 22 /
-> collector-windows-runtime 12 / e2e 4.5 / rust 4 / android 4 / smoke 3 / web・collector-windows 2 / chain 0.2。
-> ST06 の PR #65 は `docs/` と `openspec/` だけでコードを 1 行も触っていないのに **9 job 全部が走った**。
-> 上流の PR は毎回これになる。**docs だけの PR は 52 分 → 0.5 分。**
+出し分けるのは待ち時間を短くするため。この repo は公開なので、GitHub の標準の runner に料金と月の分数の上限は無い
+（[GitHub の公式文書](https://docs.github.com/en/billing/concepts/product-billing/github-actions)）。非公開に戻すと、分数と Windows の割り増しが効く。
+コードを変えた PR の CI は 1 回 約 2 時間。
 
-**CI が走らせる job**（正本は `.github/workflows/ci.yml`）:
+**job の一覧・走る条件・中身の正本は `.github/workflows/ci.yml`**（job ごとの理由も、そこの注釈にある）。ここには写さない。
+ci.yml を読んだだけでは気づきにくい事だけを置く:
 
-| job | 走るとき | 中身 |
-|---|---|---|
-| `rust` | `code` か `satellite`（衛星向けの契約の置き場・README・CONTRIBUTING・その検査と出し分けの台本。ST42） | DB を立てて役割を整える（`ci-db-env.sh` → `docker compose up` → `db-roles.sh`）→ fmt / clippy / test → 検査（test-db-growth の self-test・lint・本体 / migrations / contract-version の self-test と本体（ST50） / satellite-contract の self-test と本体（ST42。比べる相手は `changes` の job と同じ） / boundaries / openapi / offsite ×2 / exposure / private の self-test / no-time-server ×2 / ports の self-test / check-verify-env-reset の self-test と本体 / satellite-boundary ×2 / CH05 の 4 本: check-test-db-killed の self-test・docker-tidy の self-test と `--verify-env-check`・check-test-db-killed の本体 / CH11 の 3 本: `tools/check-vulns-wiring.sh` の self-test と本体・`tools/check-pg-minor.sh --self-test`） / ST30: `tools/backup-roundtrip.sh`（本物の PostgreSQL 17 でバックアップを組み直す。`--list` の全部が記録に印を持つことも見る） |
-| `collector-windows` | `code` | windows 向けクロスの clippy |
-| `collector-windows-runtime` | `windows` | windows-latest で `--lib` と実行時テスト（走った本数も確かめる） |
-| `web` | `code` | `tools/check-licenses.sh` / tsc / lint / vitest / build |
-| **`e2e`** | `code` | playwright + 本物の Chromium（`STACK_RESET=1`） |
-| `android` | `android` | lint（detekt + ktlint。★ 2026-10-11: 既存の違反は `config/detekt-baseline.xml` に凍結し、新しい違反で落ちる）/ `tools/check-gradle-locks.sh --self-test` と本体 / assembleDebug / 単体 |
-| `android-instrumented` | `android` | エミュレータ。3 つの組を別々の端末で同時に走らせる: `retention`（未送信を大量に置く `RetentionInstrumentedTest`）/ `reinstall`（入れ直しの予行）/ `rest`（ほかの全部。**足した計測テストは何もしなくてもここに入る**） |
-| `android-tests-ran` | `android` | 3 つの組の結果を合わせ、runner が数えた全部の計測テストが走って通ったかを見る（`tools/android-tests-ran.py`。飛ばした試験も落とす）。1 本ごとの時間の上位 10 本を job の summary に出す（全部は成果物 `android-tests-*` の XML） |
-| `build-stamp` | `stamp`（印の作り方を触ったとき。ST49） | `tools/check-build-stamp.sh tool` / `server` / `windows` / `android` |
-| `package-windows` | 配布物の流れ（`package` の run） | Windows の 2 つの配布物（`package-windows-release` / `package-windows-test`）を組む。**前の組み立てを使い回す**（CH17）: 鍵は `tools/release/windows-build-key.sh` が、git の木から「組み立てが読まないパス」（試験の台本 3 つ・`docs/`・`openspec/`・`*.md`。台本の `EXCLUDE_PATHS`）を除いた木の行と、道具の版・走っている run の CI の定義から出す。**PR の run だけ**が前の組み立てを引き、鍵が**完全に一致**したときだけ使う（`restore-keys` は書かない）。引けたら組み立ての step を飛ばして同じ成果物の名前で上げ、引けなければ組んで同じ鍵で保存する。Rust の依存のビルド（`target` など）は、ビルドするときだけキャッシュから戻す。**使い回しを止めたいとき**: キャッシュの `windows-package-` の項目を `gh cache delete` で消す（`EXCLUDE_PATHS` を空にしても止まらない —— 同じ木の Re-run は鍵が完全に一致して引き、自己試験は除くパスが spec の 6 つちょうどでないと落ちる）。鍵の台本の自己試験（`--self-test`）と使い回しの形の検査（`--check-workflow`）は `chain` の job（Linux）で走る。**印の見方**: 使い回した run の `release-package` の Windows の 2 つの zip の印と `SOURCE.txt` は、前の commit（それを組んだ commit）を指す（design D3。手順は `docs/release.md` §11.1） |
-| `install-windows` | 配布物の流れ | `package-windows` の成果物を受け取り、Windows でインストールと更新の Scenario を通す（使い回しの影響は受けない。成果物の名前が同じ）。毎日のバックアップに要る整えと、サービスのサーバが取る組、`backup-dir` の置き場の選び直し（diskpart で作る VHD の NTFS・exFAT のドライブ）は `tools/release/backup-install.sh`（ST30。出た印が `--list` と一致すること）。最後に置く段（配る形を外につながる状態で入れて 5 分置き、起こし直し・止まり・同じ誤りの続き・panic・更新係が配布元に確かめた記録・送り先を設定しない PC の収集アプリの問い合わせ 0 件を見る）を走らせる |
-| `install-windows-update-apply` | 配布物の流れ | 更新の適用と戻しの試験（`tools/release/update-apply-install.sh`）だけを、`install-windows` と同時に別の runner で走らせる（時間の半分を占めるため。2026-12-27）。場面ごとに PC を空に戻すので前の段に頼らない（空に戻しても残る拠点外の鍵は、先に `backup-install.sh --leave-offsite-key` で置く）。段を足すときは、前の段の残りに頼る物と置く段の前に要る物を `install-windows` に置く |
-| `install-windows-restore` | 配布物の流れ | 手で戻す手順（`docs/backup-restore.md`）を、`tools/release/restore-install.sh` が手順書から命令を取り出して最初から最後まで打つ。組を取る → 戻す → 起こす → 記録・原本・書庫の写しが組の時点と合う・権限の形・次の組が取れるまで。今の権限の形・合言葉が替わって `repair` が要る形・中身のフォルダを閉じた形（途中でやめて帰る所も）の 3 回（出た印が `--list` と一致すること）。手順書だけを変えた PR でも走る |
-| `vulns` | `PR` かつ `deps` | `tools/check-vulns.sh --self-test` / `--base` / `allow-ghsas` / dependency-review（依存を変えた PR のみ） |
-| `vulns-nightly.yml`（別の workflow） | 毎晩（UTC 15:30）と手動 | `tools/check-vulns.sh nightly` と `tools/check-pg-minor.sh --findings` が材料を書き、`issues` の job だけが `tools/check-vulns.sh file-issues` で issue（ラベル `脆弱性`）にする。`file-issues` が落ちた夜は同じ job の `tools/check-vulns.sh report-unfiled` が題 `脆弱性: 毎晩の知らせを issue にできなかった` の issue（ラベル無し）で知らせる。公開の流れ（`nightly.yml`）とは独立 |
-| `smoke` | `code` | 縦串 + panic-log + immutable |
-| `required` | **毎回**（`always()`） | ほかの全 job の結果をまとめる。落ちた・取り消された job があれば赤、飛ばした job は通す。**main のルールセットが必須にするのはこれ 1 つ**。job を足したら `needs` にも足す（`check-ci-required.sh` が `chain` で見る） |
-| `chain` | **毎回**（出し分けの対象外） | `check-private.sh`・`check-secrets.sh`（gitleaks）・`check-log-private.sh` ×2・`check-tmp-hygiene.sh` ×2・`check-db-secret.sh` は**毎回**走る。token（`HARNESS2_TOKEN`）が無いときに飛ぶのは `check_chain.py` だけ |
-
-> ★ 2026-10-11 訂正（2026-10-11 の整合の確認）。従来は 1 行で「`rust`（… + 検査 4 本）」「`chain`（token があるとき）」と
-> 書いていた。rust の検査は 9 本に増えていて、chain は token が無くても毎回走り、私的データの検査（網の名前・ログ・
-> DB の合言葉）を持っている。「token が無いから chain は飛ぶ」と読むと、これらの検査も飛ぶと読み違える。
+- **main のルールセットが必須にするのは `required` 1 つ。** ほかの全 job の結果をまとめ、落ちた・取り消された job があれば赤、飛ばした job は通す。job を足したら `needs` にも足す（`check-ci-required.sh` が `chain` で見る）
+- **`chain` は毎回走り、私的データの検査を持つ。** token（`HARNESS2_TOKEN`）が無いときに飛ぶのは `check_chain.py` だけ
+- **計測テストを足すと、何もしなくても `android-instrumented` の `rest` の組に入る。** 走らなかった試験は `android-tests-ran` が落とす
+- **`package-windows` は、PR の run だけが前の組み立てを使い回す**（CH17。鍵は `tools/release/windows-build-key.sh`）。止めたいときは、キャッシュの `windows-package-` の項目を `gh cache delete` で消す（`EXCLUDE_PATHS` を空にしても止まらない）。使い回した run の zip の印と `SOURCE.txt` は、それを組んだ前の commit を指す（`docs/release.md` §11.1）
+- **`install-windows` に段を足すとき**は、前の段の残りに頼る物をここに置き、PC を空に戻してから始める更新の試験は `install-windows-update-apply` に置く
+- **毎晩走るのは別の workflow**: `vulns-nightly.yml`（依存の脆弱性と PostgreSQL の小さい版。見つけると issue を立てる）と `runtime-nightly.yml`（本番相当の実行時試験。§5.5）
 
 ## 1.5 一時フォルダ（CH03）
 
