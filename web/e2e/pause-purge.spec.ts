@@ -146,7 +146,7 @@ test("見える移動を挟んだ停止は、片方の滞在だけなら残る�
     };
     await purge(0, 29);
     await expect(dialog.getByTestId("purge-kept")).toHaveText(
-      `${middle}隠れている、位置 30 件・履歴 0 件・滞在 1 件は残ります。停止の反対側の滞在も本文ごと消すと、一緒に消えます。`,
+      `${middle}隠れている、位置 30 件・履歴 0 件・滞在 1 件は残ります。停止の反対側に滞在があれば、それも本文ごと消した時に、一緒に消えます。`,
     );
     await expect(dialog.getByTestId("purge-pause")).toHaveCount(0);
     await expect(dialog.getByTestId("purge-counts")).toContainText("滞在 1 件・位置 30 件");

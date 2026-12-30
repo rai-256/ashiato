@@ -2611,6 +2611,34 @@ async fn purging_both_sides_takes_histories_of_a_browser_pause() {
     }
 }
 
+/// 位置とブラウザ履歴の停止がずれて重なっていても、記録は 1 度だけ数える。履歴は、位置の停止にかかる分をそちらに数える。
+#[tokio::test]
+async fn purging_counts_each_record_once_when_pauses_overlap() {
+    let b = Bench::new().await;
+    b.dwell(noon(), 1, 30, 35.0).await;
+    b.walk(minute(35)).await;
+    b.dwell(minute(40), 1, 20, 36.0).await;
+    b.walk(minute(75)).await;
+    b.dwell(minute(80), 1, 30, 37.0).await;
+    for n in [45, 55, 65] {
+        b.chrome(minute(n), "x", true).await;
+    }
+    let late = b.at(noon() + h(10));
+    late.late_stop("location", minute(40), minute(60)).await;
+    late.late_stop("pc_browser", minute(50), minute(70)).await;
+    b.erase_all().await;
+    let middle = json!([
+        stopped(minute(40), minute(60), [20, 1, 1]),
+        stopped(minute(50), minute(70), [0, 1, 0])
+    ]);
+    let first = late.purge(b.erased_at(minute(0)).await).await;
+    assert_eq!(first["remaining"], middle);
+    let second = late.purge(b.erased_at(minute(80)).await).await;
+    assert_eq!(second["pauses"], middle);
+    assert_eq!(second["counts"]["archive_items"], 2);
+    assert_eq!(b.bodies("c03-chrome-history").await, [minute(45)]);
+}
+
 /// 前後を両方とも本文ごと消しても、間の写真（見えている物・写真の停止で隠れた物）・アプリ利用・本人が別に消した位置は、
 /// 本文・時刻・前の版・削除の印のどれも変わらない。
 // Scenario: 前後を両方消しても、間の写真・アプリ利用・別に消した記録は残る
