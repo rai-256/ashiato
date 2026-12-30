@@ -34,7 +34,11 @@ async function ingestBodyOf(page: Page, press: () => Promise<void>): Promise<{ c
   return JSON.parse(req.postData() ?? "[]") as { client_version?: unknown }[];
 }
 
-/** 偽データより前の日に、自分の居た所を 1 か所作る（places.spec.ts の seedVisits と同じ作り）。中心を返す。 */
+/**
+ * 偽データより前の日に、自分の居た所を 1 か所作る（places.spec.ts の seedVisits と同じ作り）。
+ * 返すのは送った座標でなく、`/api/places/candidates` が返した中心。サーバは中心を 6 桁に丸め、画面はそれを 4 桁に丸めるので、
+ * 送った座標を直に 4 桁へ丸めると、時々画面の文字と食い違う（#659）。
+ */
 async function seedVisit(request: APIRequestContext): Promise<{ lat: number; lon: number }> {
   const lat = round7(rand(5, 25));
   const lon = round7(rand(100, 125));
@@ -61,7 +65,12 @@ async function seedVisit(request: APIRequestContext): Promise<{ lat: number; lon
   });
   const res = await request.post("/api/ingest", { data: items, headers: BEARER });
   expect(res.ok()).toBe(true);
-  return { lat, lon };
+  const read = await request.get("/api/places/candidates");
+  expect(read.ok()).toBe(true);
+  const { candidates } = (await read.json()) as { candidates: { lat: number; lon: number }[] };
+  const hit = candidates.find((c) => Math.abs(c.lat - lat) < 0.001 && Math.abs(c.lon - lon) < 0.001);
+  if (hit === undefined) throw new Error("送った位置から居た所ができていない（滞在の作り直しが走っていない）");
+  return hit;
 }
 
 // Scenario: 画面が送る気分・場所・個人属性の主張の 1 件は、画面の組み立ての印を持つ
