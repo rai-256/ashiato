@@ -2559,8 +2559,12 @@ async fn purging_keeps_visible_histories() {
     b.erase_all().await;
     let stays = b.erased_stays().await;
     assert_eq!(stays.len(), 2);
-    for stay in stays {
-        assert_eq!(late.purge(stay).await["counts"]["archive_items"], 0);
+    for (stay, taken) in stays.into_iter().zip([true, false]) {
+        let got = late.purge(stay).await;
+        assert_eq!(got["counts"]["archive_items"], 0);
+        let middle = json!([stopped(minute(20), minute(30), [10, 0, 0])]);
+        let want = if taken { middle } else { json!([]) };
+        assert_eq!((&got["pauses"], &got["remaining"]), (&want, &json!([])));
     }
     assert_eq!(b.live("c03-chrome-history").await, [minute(25)]);
     assert_eq!(
