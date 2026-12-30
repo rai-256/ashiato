@@ -1948,6 +1948,11 @@ async fn purging_an_adjacent_pause_keeps_what_arrives_later() {
         // 早い再開が届くまでは、止めた時間の記録は入らない
         let new = [40, 50, 60].map(minute);
         assert!(!is_stored(&late.location(new[0]).await));
+        // 止めていない種類の記録は、場所が付いていても入り、残る
+        let item = json!({"title": "x", "locationInfos": [{"name": "n"}]});
+        late.archive_and_mark(&[("c03-chrome-history", minute(43), item.clone())])
+            .await;
+        assert!(b.live("c03-chrome-history").await.contains(&minute(43)));
         late.late_resume(pause, minute(stop + 3)).await;
         for at in new {
             assert!(is_stored(&late.location(at).await));
@@ -1962,7 +1967,6 @@ async fn purging_an_adjacent_pause_keeps_what_arrives_later() {
         want.extend(located.then_some(minute(100)));
         // 書庫から届く分も同じ。滞在そのものの時間の分だけは、今までどおり消える
         let place = json!({"lat": 35.0, "lon": 139.0});
-        let item = json!({"title": "x", "locationInfos": [{"name": "n"}]});
         late.archive_and_mark(&[
             ("c03-legacy-location", minute(10), place.clone()),
             ("c03-legacy-location", minute(41), place),
@@ -1970,7 +1974,7 @@ async fn purging_an_adjacent_pause_keeps_what_arrives_later() {
             ("c03-chrome-history", minute(42), item),
         ])
         .await;
-        let mut read = vec![minute(42)];
+        let mut read = vec![minute(42), minute(43)];
         read.extend((!located).then_some(minute(100)));
         for _ in 0..2 {
             assert_eq!(b.live("c01-location").await, want, "{stop}");
@@ -2308,13 +2312,9 @@ async fn random_scene(scene: u64) -> [usize; 5] {
             let at = r.event_time;
             assert!(new.contains(&at), "{scene}: 消した記録が増えた {r:?}");
             assert_eq!(r.live, !inside(&hidden, at), "{scene}: {r:?} {hidden:?}");
-            if !inside(&purged, at) {
-                assert!(!r.raw.is_empty(), "{scene}: {r:?}");
-                seen[1] += 1;
-            } else {
-                assert!(r.raw.is_empty(), "{scene}: {r:?}");
-                seen[2] += 1;
-            }
+            let gone = inside(&purged, at);
+            assert_eq!(r.raw.is_empty(), gone, "{scene}: {r:?}");
+            seen[if gone { 2 } else { 1 }] += 1;
         }
         assert_eq!(added.len(), new.len(), "{scene}");
     }
