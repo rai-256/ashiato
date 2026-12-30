@@ -29,7 +29,9 @@ async fn clock_skew_does_not_move_started_on() {
     .await
     .unwrap();
 
-    let got = sources(&pool, std::slice::from_ref(&name)).await.unwrap();
+    let got = sources(&pool, None, std::slice::from_ref(&name))
+        .await
+        .unwrap();
     assert_eq!(
         got[0].collection_started_on, None,
         "登録より前の信号が収集開始日を動かした（1999 年に落ちると前にしか動かないので戻せない）"
@@ -54,7 +56,9 @@ async fn clock_skew_does_not_move_started_on() {
     )
     .await
     .unwrap();
-    let got = sources(&pool, std::slice::from_ref(&name)).await.unwrap();
+    let got = sources(&pool, None, std::slice::from_ref(&name))
+        .await
+        .unwrap();
     assert_eq!(
         got[0].collection_started_on,
         Some(testdb::date("2026-04-05")),
@@ -138,7 +142,9 @@ async fn a_record_on_the_registration_day_starts_collection() {
     )
     .await
     .unwrap();
-    let got = sources(&pool, std::slice::from_ref(&name)).await.unwrap();
+    let got = sources(&pool, None, std::slice::from_ref(&name))
+        .await
+        .unwrap();
     assert_eq!(
         got[0].collection_started_on,
         Some(testdb::date("2026-04-01")),
@@ -155,7 +161,9 @@ async fn a_record_on_the_registration_day_starts_collection() {
     )
     .await
     .unwrap();
-    let got = sources(&pool, std::slice::from_ref(&other)).await.unwrap();
+    let got = sources(&pool, None, std::slice::from_ref(&other))
+        .await
+        .unwrap();
     assert_eq!(
         got[0].collection_started_on, None,
         "登録日の前日が通っている"
@@ -227,7 +235,9 @@ async fn an_old_record_starts_collection_even_before_registration() {
     .await
     .unwrap();
 
-    let got = sources(&pool, std::slice::from_ref(&name)).await.unwrap();
+    let got = sources(&pool, None, std::slice::from_ref(&name))
+        .await
+        .unwrap();
     assert_eq!(
         got[0].collection_started_on,
         Some(testdb::date("2024-05-20")),
@@ -252,7 +262,9 @@ async fn an_old_record_starts_collection_even_before_registration() {
     )
     .await
     .unwrap();
-    let got = sources(&pool, std::slice::from_ref(&beat)).await.unwrap();
+    let got = sources(&pool, None, std::slice::from_ref(&beat))
+        .await
+        .unwrap();
     assert_eq!(
         got[0].collection_started_on, None,
         "生存信号にまで閾値が効かなくなっている（Q29 が塞いだ穴が開く）"

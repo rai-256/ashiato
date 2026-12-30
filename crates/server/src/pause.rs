@@ -360,6 +360,66 @@ pub(crate) async fn original_was_skipped(
     .await
 }
 
+/// `{row}`（`user_id` と `sha256` を持つ行）が、止めた時間なので入れなかったか隠した写真・動画の物か。[`original_was_skipped`] と同じ判定。
+pub(crate) fn skipped_original_sql(row: &str) -> String {
+    format!(
+        "(EXISTS (SELECT 1 FROM core.pause_skipped_original p
+                   WHERE p.user_id = {row}.user_id AND p.sha256 = {row}.sha256)
+          AND NOT EXISTS (SELECT 1 FROM core.event x
+                           WHERE x.user_id = {row}.user_id AND x.external_id = {row}.sha256
+                             AND x.deleted_at IS NULL AND x.logical_source IN ({sources})))",
+        sources = crate::media::ORIGINAL_SOURCES
+            .map(|s| format!("'{s}'"))
+            .join(", ")
+    )
+}
+
+/// 記録 `{e}`（`core.event` の別名）が、止めた時間なので見えない物か。答えに数えない分の判定で、どの読み出しも同じ式を使う。
+/// 停止で隠した記録と、本人が先に消していて、止めた時間の中にある記録。見えている記録では、いつも偽。
+///
+/// 1 件ごとに全部の停止と比べると、消した記録と停止が多い時に遅い。始まりと終わりで決まる物のほかは、出来事の時刻の直前に
+/// 始まった停止 1 つだけを索引で引く（同じソースの停止は重ならない。`merge` でつないである）。
+pub(crate) fn taken_out_sql(e: &str) -> String {
+    let spans = format!(
+        "SELECT ps.started_at, ps.ended_at FROM core.coverage_span ps
+          WHERE ps.user_id = {e}.user_id AND ps.logical_source = {e}.logical_source
+            AND ps.kind = 'stopped' AND ps.note = '{SPAN_NOTE}'"
+    );
+    let hits = format!(
+        "core.pause_hits({e}.logical_source, {e}.event_time, {e}.end_time, {e}.payload, x.started_at, x.ended_at)"
+    );
+    format!(
+        "coalesce({e}.deleted_by = '{HIDDEN_BY}' OR ({e}.deleted_at IS NOT NULL AND
+           CASE WHEN {e}.logical_source IN ('c03-timeline-visit', 'c03-timeline-move', 'c03-legacy-visit',
+                                            'c03-legacy-activity', 'c01-app-usage-rollup')
+                THEN EXISTS (SELECT 1 FROM ({spans}) x WHERE {hits})
+                ELSE EXISTS (SELECT 1 FROM ({spans} AND ps.started_at <= {e}.event_time
+                                             ORDER BY ps.started_at DESC LIMIT 1) x WHERE {hits}) END), false)"
+    )
+}
+
+/// `taken_out_sql` と同じ答えの式。止めた時間が 1 つも無い利用者（NULL なら全員）では、隠した印だけを見る短い式にする
+/// （`core.pause_hits` を含む問い合わせは並列に走らないので、何十万件も数える稼働状況が遅くなる）。
+pub(crate) async fn taken_out_sql_for(
+    pool: &sqlx::PgPool,
+    user: Option<Uuid>,
+    e: &str,
+) -> sqlx::Result<String> {
+    let paused: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM core.coverage_span
+                         WHERE ($1::uuid IS NULL OR user_id = $1) AND kind = 'stopped' AND note = $2)",
+    )
+    .bind(user)
+    .bind(SPAN_NOTE)
+    .fetch_one(pool)
+    .await?;
+    Ok(if paused {
+        taken_out_sql(e)
+    } else {
+        format!("coalesce({e}.deleted_by = '{HIDDEN_BY}', false)")
+    })
+}
+
 /// 台帳から読んだ停止 1 つ。
 #[derive(Debug, Clone)]
 struct Pause {
@@ -491,6 +551,23 @@ async fn sync_spans(
     Ok((wanted.into_iter().collect(), gone))
 }
 
+/// 種類 `wanted` の停止が止める論理ソース。
+pub(crate) async fn sources_of(
+    conn: &mut PgConnection,
+    wanted: PauseKind,
+) -> sqlx::Result<Vec<String>> {
+    let sources: Vec<(String, String)> = sqlx::query_as(
+        "SELECT s.logical_source, k.name FROM core.source s JOIN core.data_kind k ON k.id = s.kind_id",
+    )
+    .fetch_all(conn)
+    .await?;
+    Ok(sources
+        .into_iter()
+        .filter(|(source, kind)| kind_of(source, kind) == Some(wanted))
+        .map(|(source, _)| source)
+        .collect())
+}
+
 /// 論理ソースが増えた・種類が選び直された後に、止めている時間の写しを合わせる。
 /// 前から入っている記録は隠さない（種類の選び直しは、記録を隠す操作ではない）。
 pub(crate) async fn resync_all(conn: &mut PgConnection) -> sqlx::Result<()> {
@@ -513,7 +590,7 @@ const OPEN_CAUSE: &str =
 ///
 /// **`NOT EXISTS` で書かない。** 結合に組み替えられ、台帳をまとめて書いた直後（統計がまだ無い）は件数の 2 乗の総当たりになる
 /// （3 万件で 60 秒を超えた）。`DISTINCT ON` を持つ問い合わせの値は組み替えられず、1 件ごとに索引で引く。
-fn no_open_cause(event: &str, only: &str) -> String {
+pub(crate) fn no_open_cause(event: &str, only: &str) -> String {
     format!(
         "(SELECT count(*) FROM (
              SELECT DISTINCT ON (d.cause_event_id) d.action FROM core.deletion_ledger d
@@ -522,7 +599,7 @@ fn no_open_cause(event: &str, only: &str) -> String {
     )
 }
 /// 停止を原因とする行か（`$1` は利用者）。
-const BY_PAUSE: &str =
+pub(crate) const BY_PAUSE: &str =
     "d.cause_event_id IN (SELECT pause_id FROM core.pause_op WHERE user_id = $1 AND action = 'start')";
 
 /// 停止の指定が後から届いた分: もう入っていた記録を隠し、止めないことになった記録を戻す。

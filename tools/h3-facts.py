@@ -11,6 +11,7 @@ import json
 import re
 import subprocess
 import sys
+from pathlib import Path
 
 REPO = "rai-256/ashiato"
 SEEN = re.compile(r"レビューが見た commit[*\s]*[:：][*\s`]*([0-9a-f]{7,40})")
@@ -56,6 +57,55 @@ def cut_checks(files: list[dict]) -> str:
     return ("、".join(names) or "見つからない（本体と同じファイルの試験は、試験の印か assert のある行だけを見た）") + (f"（差分が大きくて見られない: {'、'.join(unknown)}）" if unknown else "")
 
 
+def squash(text: str) -> str:
+    return re.sub(r"\s", "", text)
+
+
+def scenarios(specs: dict[str, str]) -> dict[tuple[str, str], tuple[str, str]]:
+    """正典の受け入れ条件（`#### Scenario:`）。(ファイル, 空白を除いた名前) → (名前, 空白を除いた中身)。同じ名前が 2 つの正典にある。"""
+    return {(path, squash(m[1])): (m[1].strip(), squash(b)) for path, text in specs.items()
+            for b in re.split(r"(?m)^(?=#{1,4} )", text) if (m := re.match(r"#### Scenario:[ \t]*(.+)", b))}
+
+
+def marks(lines: str) -> set[str]:
+    """試験の印の名前。echo "== Scenario: 名前" の形があるので、引用符の手前までの形も数える。"""
+    names = [line.split("Scenario:", 1)[1] for line in lines.splitlines() if "Scenario:" in line]
+    return {squash(n) for n in names} | {squash(re.split("[\"']", n)[0]) for n in names}
+
+
+def criteria(before: dict[str, str], after: dict[str, str], marked_before: set[str], marked: set[str]) -> str:
+    """場面の増減と、印の無い物。印は試験でない行の物も数えるので、試験があるか・中身を見ているかは、読まないと分からない。"""
+    old, new = scenarios(before), scenarios(after)
+    added = [k for k in new if k not in old]
+    changed = [k for k in new if k in old and new[k][1] != old[k][1]]
+    gone = [old[k][0] for k in old if k not in new]
+    bare = [new[k][0] for k in new if k[1] not in marked and (k in added or k in changed or k[1] in marked_before)]
+    size = f"足した {len(added)}・変えた {len(changed)}・消した {len(gone)}" if added or changed or gone else "場面は変えていない"
+    return size + (f"（消した: {'、'.join(gone)}）" if gone else "") + "。" + (
+        f"**同じ名前の印が無い: {'、'.join(bare)}**" if bare else "足した・変えた物の全部に、同じ名前の印がある（中身を見ているかは別）" if added or changed else "")
+
+
+def git(*args: str, ok: tuple[int, ...] = (0,)) -> str:
+    out = subprocess.run(["git", "-C", str(Path(__file__).resolve().parent.parent), *args], capture_output=True, text=True)
+    if out.returncode not in ok:
+        raise subprocess.CalledProcessError(out.returncode, args, stderr=out.stderr)
+    return out.stdout
+
+
+def pr_criteria(base: str, head: str) -> str:
+    def at(commit: str) -> tuple[dict[str, str], set[str]]:
+        paths = [p for p in git("ls-tree", "-r", "--name-only", commit, "openspec/specs/").splitlines() if p.endswith("/spec.md")]
+        found = git("grep", "-hF", "Scenario:", commit, "--", "crates", "web", "tools", "collector-android", ok=(0, 1))
+        return {p: git("show", f"{commit}:{p}") for p in paths}, marks(found)
+
+    try:
+        git("fetch", "-q", "--no-tags", "origin", base, head)
+        (before, marked_before), (after, marked) = at(base), at(head)
+    except subprocess.CalledProcessError as e:
+        return f"**見られない**（git: {(e.stderr or '').strip()[:120]}）"
+    return criteria(before, after, marked_before, marked)
+
+
 def ci(runs: list[dict]) -> str:
     """先頭の commit の CI。同じ名前は新しい方だけを見る。合否は required だけで言う。"""
     last = {r["name"]: r for r in sorted(runs, key=lambda r: r["id"])}
@@ -96,11 +146,13 @@ def report(number: str) -> str:
     head = pr["head"]["sha"]
     files = [f for p in pages(f"pulls/{number}/files?per_page=100") for f in p]
     runs = [r for p in pages(f"commits/{head}/check-runs?per_page=100") for r in p["check_runs"]]
+    base = pages(f"compare/{pr['base']['sha']}...{head}")[0]["merge_base_commit"]["sha"]
     return "\n".join([
         f"- 対象の commit: {head[:9]}",
         f"- CI: {ci(runs)}",
         f"- 変更の量: {sizes(files)}",
         f"- 行を消すか書き換えた試験と検査: {cut_checks(files)}",
+        f"- 受け入れ条件: {pr_criteria(base, head)}",
         f"- レビューの後の変更: {after_review(pr['body'], head, lambda a, b: pages(f'compare/{a}...{b}')[0])}"])
 
 
@@ -129,6 +181,15 @@ def self_test() -> None:
     assert cut_checks([inner, f("tools/check-a.sh", 0, 1), f("crates/b_tests.rs", 3)]) == "crates/installer/src/a.rs、tools/check-a.sh"
     assert cut_checks([{**f("crates/a.rs", 1, 1), "patch": "-let a = 1;\n+assert!(a)"}]) .startswith("見つからない")
     assert "見られない: crates/a.rs" in cut_checks([f("crates/a.rs", 1, 1)])
+
+    one = "### R\n#### Scenario: 前から ある\n- **THEN** 0 件\n"
+    two = one.replace("0 件", "5 件") + "#### Scenario: 足した\n- **THEN** 出る\n\n### 次\n"
+    both = marks('// Scenario: 前からある\necho "== Scenario: 足した"')
+    assert criteria({"a": one}, {"a": one}, set(), set()) == "場面は変えていない。"      # 前から印が無い物は出さない
+    assert criteria({"a": one}, {"a": two}, both, both).startswith("足した 1・変えた 1・消した 0。足した・変えた物の全部")
+    assert criteria({"a": one}, {"a": two}, both, marks("// Scenario: 足したもの")).endswith("印が無い: 前から ある、足した**")
+    assert criteria({"a": one}, {"a": one}, both, set()).endswith("印が無い: 前から ある**")      # 印だけを消した
+    assert criteria({"a": one, "b": one}, {"a": one}, both, both) == "足した 0・変えた 0・消した 1（消した: 前から ある）。"
 
     def gone(_a: str, _b: str) -> dict:
         raise subprocess.CalledProcessError(1, "gh")

@@ -67,7 +67,7 @@ async fn started_on(pool: &sqlx::PgPool, source: &str) -> Option<chrono::NaiveDa
 
 /// 登録簿から引いた行で、ある 1 日の状態を引く。
 async fn state_on(pool: &sqlx::PgPool, user: uuid::Uuid, source: &str, day: &str) -> DayState {
-    let rows = coverage::sources(pool, &[source.to_string()])
+    let rows = coverage::sources(pool, None, &[source.to_string()])
         .await
         .unwrap();
     let d = testdb::date(day);
@@ -330,7 +330,7 @@ async fn st09_cov_state_photos_before_the_start_do_not_make_an_outage() {
     let u = testdb::user();
     let s = started_media(&pool, "st-nooutage", "2026-10-20").await;
     testdb::put_event(&pool, u, &s, "2026-10-10T03:00:00Z").await;
-    let rows = coverage::sources(&pool, std::slice::from_ref(&s))
+    let rows = coverage::sources(&pool, None, std::slice::from_ref(&s))
         .await
         .unwrap();
     let got = coverage::of_source(

@@ -21,6 +21,7 @@ const COORDS_PATH: &str = "*#coords";
 /// 除いた理由（台帳の記録の行に残す。D18（仮））。
 pub const ERASED_STAY: &str = "erased-stay";
 pub const NO_LOCATION: &str = "no-location";
+pub const PAUSED_STAY: &str = "paused-stay";
 
 /// 欄の表の、解析した値（`part = parsed`）の 1 行。呼び出し側が論理ソースの `source_pattern` で絞って渡す。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -336,6 +337,20 @@ fn collect_name_keys(value: &Value, pointer: &str, units: &mut BTreeMap<String, 
             }
         }
         _ => {}
+    }
+}
+
+/// 気持ちの紐づけ先が写し取った滞在の始まりと終わりを除く（滞在は、位置を止めた時間の所で分かれている。今の形は滞在の記録が持つ）。
+pub fn drop_stay_span(stripped: &mut Stripped) {
+    for pointer in ["/target/start", "/target/end"] {
+        if stripped.value.pointer(pointer).is_some() {
+            remove_at(&mut stripped.value, pointer);
+            stripped.removed.push(Removed {
+                pointer: pointer.to_owned(),
+                reason: PAUSED_STAY.to_owned(),
+                key: false,
+            });
+        }
     }
 }
 

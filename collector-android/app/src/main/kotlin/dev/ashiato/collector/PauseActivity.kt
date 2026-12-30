@@ -139,6 +139,7 @@ open class PauseActivity : Activity() {
         }
         column.addView(notice)
         column.addView(text("止めた時間の記録は残しません。再開した後にも入りません。写真と動画は携帯に残ります。時間が来ると自動で再開します。"))
+        column.addView(text("ただし、止めた事が届く前にサーバに入っていた記録は、隠れるだけで、本文は残ります。"))
         pending = text("")
         column.addView(pending)
         list = column()

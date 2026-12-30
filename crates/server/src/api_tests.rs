@@ -245,7 +245,7 @@ async fn started_on_moves_back() {
     );
 
     // そして 04-01 は「導入前」ではなくなっている
-    let src = coverage::sources(&app.pool, std::slice::from_ref(&s))
+    let src = coverage::sources(&app.pool, None, std::slice::from_ref(&s))
         .await
         .unwrap();
     let got = coverage::of_source(

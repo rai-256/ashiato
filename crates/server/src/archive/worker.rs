@@ -1896,6 +1896,15 @@ async fn reread_archive(
     read
 }
 
+/// 読み始めの時刻。記録の届いた時刻・消えた時刻と比べるので、DB の時計で取る。取れなければ残さない
+/// （直近に置いた書庫の件数を、読み始めの時刻が無い行と同じに数えるだけなので、読みは止めない）。
+async fn reading_started_at(pool: &sqlx::PgPool) -> Option<chrono::DateTime<chrono::Utc>> {
+    sqlx::query_scalar("SELECT clock_timestamp()")
+        .fetch_one(pool)
+        .await
+        .ok()
+}
+
 async fn reread_copies(
     pool: &sqlx::PgPool,
     user_id: uuid::Uuid,
@@ -1905,6 +1914,7 @@ async fn reread_copies(
     require_confirmed: bool,
     place_unreadable: bool,
 ) -> anyhow::Result<Vec<String>> {
+    let started_at = reading_started_at(pool).await;
     let mut copy_error: Option<std::io::Error> = None;
     let sink = crate::PgSink::new(pool.clone());
     let mut stored_requests = Vec::new();
@@ -2036,8 +2046,8 @@ async fn reread_copies(
     let ledger: Option<i64> = sqlx::query_scalar(
         "INSERT INTO core.archive_ledger
            (user_id, sha256, parser_version, outcome, file_name, created_at, inbox_kind,
-            unreadable_count, unreadable_at)
-         VALUES ($1, $2, $3, 'read', $4, $5, $6, $7, $8) ON CONFLICT DO NOTHING RETURNING id",
+            unreadable_count, unreadable_at, started_at)
+         VALUES ($1, $2, $3, 'read', $4, $5, $6, $7, $8, $9) ON CONFLICT DO NOTHING RETURNING id",
     )
     .bind(user_id)
     .bind(archive_sha256)
@@ -2047,6 +2057,7 @@ async fn reread_copies(
     .bind(&meta.inbox_kind)
     .bind(i32::try_from(unreadable.len()).unwrap_or(i32::MAX))
     .bind(unreadable_summary(&unreadable))
+    .bind(started_at)
     .fetch_optional(&mut *tx)
     .await?;
     let ledger_id = match ledger {
@@ -2691,6 +2702,7 @@ pub fn spawn_inspecting(
                         sha256: sha256.clone(),
                         disposition: candidate.disposition,
                     };
+                    let reading_started = reading_started_at(&pool).await;
                     let files = match super::open::open_archive(&candidate_for_read.path) {
                         Ok(files) => files,
                         Err(error) => {
@@ -2998,8 +3010,8 @@ pub fn spawn_inspecting(
                             // 衝突で落とすと、同じトランザクションの確認待ちの一覧まで取り消される（#575）。
                             let inserted: Option<i64> = sqlx::query_scalar(
                                 "INSERT INTO core.archive_ledger
-                                   (user_id, sha256, parser_version, outcome, created_at, inbox_kind, unreadable_count, unreadable_at, skipped_file_count, file_name)
-                                 VALUES ($1, $2, $3, 'read', $4, $5, $6, $7, $8, $9)
+                                   (user_id, sha256, parser_version, outcome, created_at, inbox_kind, unreadable_count, unreadable_at, skipped_file_count, file_name, started_at)
+                                 VALUES ($1, $2, $3, 'read', $4, $5, $6, $7, $8, $9, $10)
                                  ON CONFLICT DO NOTHING RETURNING id",
                             )
                             .bind(user_id)
@@ -3011,6 +3023,7 @@ pub fn spawn_inspecting(
                             .bind(unreadable_summary(&unreadable_locations))
                             .bind(i32::try_from(result.skipped).unwrap_or(i32::MAX))
                             .bind(file_name_of(&candidate.path))
+                            .bind(reading_started)
                             .fetch_optional(&mut *tx)
                             .await
                             .map_err(|error| ("archive_ledger", error))?;

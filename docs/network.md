@@ -1,5 +1,7 @@
 # 網の手順書（ST28）
 
+> **この手順書のポート番号と `.env`・`tailscale serve` の命令は、clone して開発の形で動かす時の物。** 配った版をインストーラで入れた形は `docs/install.md` を見る。
+
 本システムは**許可した私設網の内側からしか届かない**。サーバと画面は 127.0.0.1 で待ち受け、網の外へは
 `tailscale serve` の HTTPS だけが出す（Q2 / design D12）。網の名前は雛形（`<machine>.<tailnet>.ts.net`）で書く。実値は `.env` と手元にだけ置く。
 

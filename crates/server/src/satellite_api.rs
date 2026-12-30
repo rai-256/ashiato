@@ -389,6 +389,8 @@ pub struct RecordsPage {
 
 /// 記録を読む口。承認した種類の記録を、出来事の時刻が `from` 以上 `to` 未満の期間で、1 回に 1,000 件まで返す。
 /// 返した記録は台帳に残る。
+///
+/// 記録が無い事は、出来事や利用が無かった事を意味しない。返さなかった記録があっても、その事は知らせない。
 #[utoipa::path(get, path = "/satellite/v1/records",
     params(
         ("kind" = String, Query, description = "種類の名前（1 回に 1 つ）"),
