@@ -26,8 +26,3 @@
 - 実機の OS を触る部分も機械で確かめる: Windows は `windows-latest` の実行時テスト（`crates/collector-windows/tests/runtime_windows.rs`）、
   Android はエミュレータの計測テスト（`tools/android-emulator.sh`。実機を繋いでも同じものが走る）
 - 移行の名前は作成時刻（`YYYYMMDDHHMM_<slug>.sql`）。連番にしない（並走する Story が番号を取り合う）。`tools/check-migrations.sh` が形を見る
-
-## 現在地（2026-09-09）
-
-- ST01: issue #2 を残 11 件の入口として再開。`check_scenarios` は 30 Scenario / 印 0 で FAIL（印を付けるのは ST01 の残作業。HTTP 層の結合テストを `crates/server/tests/` へ移すのと一緒にやる）
-- ST02: `review_triage` が FR-33 / NFR-13 の戻し漏れで FAIL（上流の残作業。deep-questions JSON は `/tmp` に書き捨てたため残っていない。次の回から commit する）
