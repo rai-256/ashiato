@@ -21,6 +21,7 @@
 | `crates/offsite-key` | 拠点外の写しに使う鍵の形・生成・指紋（Rust） | —（使う側のサーバとインストーラで見る） |
 | `crates/build-stamp` | 組み立ての印 `<版番号>+<commit>[.dirty][.debug]` を組む（Rust。各 `build.rs` が使う） | `src/` の `#[cfg(test)]`、`tools/check-build-stamp.sh` |
 | `crates/collector-windows` | C-02 PC の収集アプリ（Rust）。前景の窓・入力・ブラウザのアドレスバー（`platform.rs` `browsers.rs`）→ `engine.rs` → 送信（`outbox.rs` `sender.rs`）。`runtime.rs` が組み立て | 各モジュールの `#[cfg(test)]`、本物の Windows で走る `tests/runtime_windows.rs` |
+| `crates/ai-satellite` | AI の衛星 `ashiato-ai`（Rust）。AI のアプリが標準入出力の MCP で起こし、衛星向けの API（`/satellite/v1/…`）だけを読む。ツール・資格情報の置き場・手元のログと採点は `src/lib.rs`、引数は `src/bin/ashiato-ai.rs` | `tests/`（`st27_cli.rs` コマンド・`st27_mcp.rs` ツール・`st27_guard.rs` 守り。偽の本体は `tests/support/`） |
 | `collector-android` | C-01 携帯の収集アプリ（Kotlin / Android）。`app/src/main/kotlin/dev/ashiato/collector/` | `app/src/test`（JUnit4 + Robolectric）、`app/src/androidTest`（エミュレータ・実機の計測テスト） |
 | `migrations` | D-01 PostgreSQL の移行。`YYYYMMDDHHMM_<slug>.sql` と `.down.sql` の対。足したら **`migrations/ORDER`（適用順の正本）の末尾へ 1 行**。`LINEAGE` は旧名の移行の対応（`renamed` / `removed` / `rewritten`）を記録する | `tools/check-migrations.sh`・`tools/check-immutable.sh` |
 | `web/src` | V-01 画面（TypeScript + React + vite）。`App.tsx` が並び、画面の部品は `*View.tsx` / `*Panel.tsx` / `CoverageGrid.tsx`、API の型と文字列は `stays.ts` `coverage.ts` `attributes.ts` | `web/src/__tests__`（vitest + jsdom。指定と勘定まで） |
