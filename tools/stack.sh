@@ -40,7 +40,11 @@ export WEB_PORT="${WEB_PORT:-5180}"     # 開発用 vite（5173）と衝突し�
 
 if [ "$cmd" = "down" ]; then
   # 容器を消さない（消すと無名の volume の置き場が孤立する。design の Risks）
-  docker compose stop >/dev/null 2>&1 || true
+  # 止められなかったら黙って「止めた」と言わず、理由を出して落ちる（#658）
+  if ! out="$(docker compose stop 2>&1)"; then
+    printf '%s\n' "$out" >&2
+    echo "error: DB を止められなかった（docker compose stop の失敗。理由は上）" >&2; exit 1
+  fi
   echo "== DB を止めた"
   exit 0
 fi
