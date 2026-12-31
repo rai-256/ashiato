@@ -70,8 +70,11 @@ dbq "$A" "INSERT INTO core.event (id, user_id, logical_source, origin, event_tim
                   '2026-09-08T02:00:00Z',540,'Asia/Tokyo',1,'stop-check-hash','{}','{}')" >/dev/null
 [ "$(events "$A")" = 1 ] || ng "A に 1 件置けていない"
 running() { [ -n "$(COMPOSE_PROJECT_NAME="$1" docker compose ps --status running -q db)" ]; }
-COMPOSE_PROJECT_NAME="$A" setsid -w ./tools/stack.sh down >/dev/null
-running "$A" && ng "stack.sh down で A が止まっていない" || ok "stack.sh down で A が止まった（容器は残る）"
+COMPOSE_PROJECT_NAME="$A" setsid -w ./tools/stack.sh down >/dev/null || ng "stack.sh down が失敗した（理由は上）"
+if running "$A"; then
+  ng "stack.sh down で A が止まっていない"
+  COMPOSE_PROJECT_NAME="$A" docker compose ps -a >&2 || true   # 次に落ちたとき、容器の様子から原因を追えるように（#658）
+else ok "stack.sh down で A が止まった（容器は残る）"; fi
 if stk "$B" >/dev/null; then ok "B で立てられた"; else ng "A を止めたあと B で立てられない"; fi
 COMPOSE_PROJECT_NAME="$B" setsid -w ./tools/stack.sh down >/dev/null
 COMPOSE_PROJECT_NAME="$A" docker compose up -d --wait db >/dev/null
