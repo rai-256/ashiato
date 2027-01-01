@@ -2,7 +2,10 @@ name: label
 # ラベル（official・beta）を番号へ動かす・取り下げる手動実行（ST62 D4・D15）。タグ v* の push で起きる workflow は持たない。
 # 判定と書き込みは tools/release/label.sh に置く。YAML には論理を書かない。
 # plan: 読むだけの判定（Environment なし・鍵の secrets なし）。結果は run の要約に出る。下書きを読むため書き込みの権限の token を持つが、書く要求は出さない。
-# apply: 本人の承認（Environment release）を待ち、守りの確かめ → 判定をもう一度 → 署名 → 配布物の検査 → 書く。
+# apply: 本人の承認（Environment release）を待ち、守りの確かめ → 判定をもう一度 → 署名 → 配布物の検査 → 公開リリースの下書きに置く。
+# record: apply が通った後に、記録のタグ v<番号> を 1 つ作る。書き込み用のデプロイ鍵はこの job だけが持ち、署名の鍵とは同じ job に置かない。
+# publish: record の後に、置いた物が apply の照らした物と同じかを見て公開し、ラベルの行を書く。鍵は持たない。
+# 承認は apply の 1 回だけ。record と publish は、apply が通った run でしか始まらない（needs）。
 run-name: label ${{ inputs.op }} ${{ inputs.label }} ${{ inputs.number }}
 on:
   workflow_dispatch:
@@ -30,7 +33,7 @@ permissions:
   contents: read
 jobs:
   plan:
-    # 判定の job は Environment を持たずに書く権限の token（ルールセットの例外）を持つので、main の commit の label.sh だけを走らせる。
+    # 判定の job は Environment を持たずに書く権限の token を持つので、main の commit の label.sh だけを走らせる。
     # 承認の job は Environment release の枝の規則で main に限られ、needs: plan で判定の後にしか始まらない
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
@@ -61,6 +64,9 @@ jobs:
     runs-on: ubuntu-24.04
     environment:
       name: release
+    outputs:
+      commit: ${{ steps.move.outputs.commit }}
+      placed: ${{ steps.move.outputs.placed }}
     permissions:
       contents: write
       # check-guards.sh approvals が release Environment の保護規則を読める（GET environments は actions の読みが要る）
@@ -88,6 +94,7 @@ jobs:
           GIT_CONFIG_KEY_0: url.https://x-access-token:${{ github.token }}@github.com/.insteadOf
           GIT_CONFIG_VALUE_0: https://github.com/
       - if: inputs.op == 'move'
+        id: move
         shell: bash
         run: tools/release/label.sh apply "$LABEL" "$NUMBER"
         env:
@@ -106,3 +113,52 @@ jobs:
           # 正式版の照合番号は tools/release/official-cert.sha256 から読む。この値は、もうどの台本も正式版の署名と検査に使わない
           # （check-guards.sh の今の条件がこの行を求めるので残している）
           ASHIATO_EXPECT_CERT_SHA256: ${{ vars.ASHIATO_CERT_SHA256 }}
+  record:
+    # 記録のタグを 1 つ作るだけの job。台本はこの workflow の定義と同じ main の commit の物。タグが既にあれば、鍵を使わずに終わる
+    needs: apply
+    if: inputs.op == 'move'
+    runs-on: ubuntu-24.04
+    environment:
+      name: number
+    permissions:
+      contents: read
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ github.workflow_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - shell: bash
+        run: tools/release/number.sh tag v "$NUMBER" "$COMMIT" "$LABEL"
+        env:
+          NUMBER: ${{ inputs.number }}
+          COMMIT: ${{ needs.apply.outputs.commit }}
+          LABEL: ${{ inputs.label }}
+          ASHIATO_TAG_KEY: ${{ secrets.ASHIATO_TAG_KEY }}
+  publish:
+    needs: [apply, record]
+    if: inputs.op == 'move'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      # check-guards.sh が Environment の規則を、label.sh がラベルの操作の run の一覧を読む
+      actions: read
+      # label.sh が書く前の判定で、配布物の出どころの証明を読む
+      attestations: read
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ github.workflow_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - shell: bash
+        run: tools/release/label.sh publish "$LABEL" "$NUMBER"
+        env:
+          LABEL: ${{ inputs.label }}
+          NUMBER: ${{ inputs.number }}
+          GH_TOKEN: ${{ github.token }}
+          ASHIATO_LABELS_OPEN: ${{ vars.ASHIATO_LABELS_OPEN }}
+          ASHIATO_LABEL_COMMIT: ${{ needs.apply.outputs.commit }}
+          ASHIATO_LABEL_PLACED: ${{ needs.apply.outputs.placed }}

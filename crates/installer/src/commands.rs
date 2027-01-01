@@ -253,7 +253,7 @@ pub fn staging_reader_grant_command(directory: &Path, sid: &str) -> SetupCommand
 /// プログラムの置き場に別の組み立てのファイルがあるときの理由（review R50）。
 pub fn program_version_mismatch_message(path: &str) -> String {
     format!(
-        "プログラムの置き場に、この zip と違う {path} があります（別の版が入っています）。版を替える口はまだ無いので、何も替えずに止めます。入っている版の ashiato-setup.exe で走らせ直してください（docs/install.md）"
+        "プログラムの置き場に、この zip と違う {path} があります（別の版が入っています）。この組み合わせは入れ替えられないので、何も替えずに止めます。入っている版の ashiato-setup.exe で走らせ直してください（docs/install.md）"
     )
 }
 

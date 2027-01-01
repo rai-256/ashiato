@@ -20,8 +20,8 @@
 
 ### 番号の組み立ての置き場と欠番（D1・D7）
 
-- 番号を決めたら組む前に、その commit を指す印 `build-<番号>` を配布元へ push する（`tools/release/number.sh tag`）。同じ名前の印があれば断られる。配った印 `v*` ・開発版の印には数えない
-- 組み立てた配布物は、同じ名前の下書きのリリースに置く（`number.sh place`。署名していない携帯の APK `ashiato-collector-<番号>-unsigned.apk` も）。説明文の行は `ashiato-build: <番号> <commit の 40 桁>` と `ashiato-built-at: <UTC の日時>`。正式版かベータ版のラベルを一度も付けていない番号の下書きの配布物は、作った日時から 91 日を過ぎると番号付けが消す（`number.sh prune`。この change が入った時から消し、変数 `ASHIATO_LABELS_OPEN` は見ない。消す前に説明文へ `ashiato-pruned: <UTC の日時>` の行を足す）。ラベルを付けた番号の下書きとタグ `build-*` は消さない（下書きのリリースの説明文も残す）
+- 番号を決めたら組む前に、その commit を指す印 `build-<番号>` を配布元へ push する（`number.yml` の `tag` の job。`tools/release/number.sh tag build`。書き込み用のデプロイ鍵を使う。§3.2）。同じ名前の印があれば断られる。配った印 `v*` ・開発版の印には数えない
+- 組み立てた配布物は、同じ名前の下書きのリリースに置く（`number.sh place`。署名していない携帯の APK `ashiato-collector-<番号>-build-unsigned.apk` も）。説明文の行は `ashiato-build: <番号> <commit の 40 桁>` と `ashiato-built-at: <UTC の日時>`。正式版かベータ版のラベルを一度も付けていない番号の下書きの配布物は、作った日時から 91 日を過ぎると番号付けが消す（`number.sh prune`。この change が入った時から消し、変数 `ASHIATO_LABELS_OPEN` は見ない。消す前に説明文へ `ashiato-pruned: <UTC の日時>` の行を足す）。ラベルを付けた番号の下書きとタグ `build-*` は消さない（下書きのリリースの説明文も残す）
 - 番号付けの run が終わると、`.github/workflows/attest.yml` が、その run の成果物に出どころの証明（GitHub の artifact attestations）を付ける。証明は、組んだ物の SHA-256 と名前・証明を付けた workflow と枝・番号の commit を持ち、ラベルの操作（§4）が照らす。証明が無い番号にはラベルを付けられない（証明を付け始める前の番号も）。`attest` の run が落ちたら、番号付けの run より先に、その `attest` の run を走らせ直す（GitHub が走らせ直しを許すのは、最初に走ってから 30 日の間）。番号付けの run を走らせ直すときは「Re-run failed jobs」を選ぶ（全部を組み直すと、先に下書きへ置いた物の証明を付けられなくなる）。30 日を過ぎたら、次の番号で出す
 - 組み立てが落ちた番号は、番号付けの run を走らせ直せば同じ番号の欠けた配布物だけを足す（消した番号（`ashiato-pruned:` の行）には何も足さない）。走らせ直さずに次の番号が付けば、落ちた番号は欠番になる（中身は次の番号の組み立てに入っている）。欠番を別の commit に作り直さない。印を消さず動かさない
 - 下書きの説明文の commit が渡した commit と違うとき、`number.sh` は何も置かずに止まる（印を消して別の commit に作り直した形）
@@ -36,9 +36,7 @@
 
 ## 1. 版番号と準備
 
-> ★ 2026-11-21: **この手順書の §1・§6・§8 は置き換え中。** 要件の改訂（依頼 #352。`docs/requirements.md` FR-104・FR-105・FR-134〜FR-137）で、版番号は CI が通り製品が変わった main の commit に機械が付け（★ 2026-11-23 訂正。ST61 の深掘り Q1。整合の確認 `docs/audit/2026-11-23-st61-fr134-consistency.md` の C4）、正式版・ベータ版・開発版は番号を指す札になった。改訂を受ける Story が書き直すまで、§1・§6・§8 の手順で `Cargo.toml` の版を上げたり印 `v*` を打ったりしない（打つと旧い形の正式版ができる）。整合の確認 `docs/audit/2026-11-21-version-labels-consistency.md` の C10。
-
-版番号の出所は `Cargo.toml` の workspace の `version` だけとする。`tools/release/version.sh source` で読み、他のファイルに版番号を手書きしない。ベータ版は `v<出所>-beta.N` の印、開発版は出所に日付を足した `<出所>-dev.YYYYMMDD` とする。
+番号の付き方は §0、正式版とベータ版のラベルは §4。他のファイルに版番号を手書きしない。開発版は、最新の番号に日付を足した `<番号>-dev.YYYYMMDD` とする（`tools/release/version.sh nightly-plan`）。
 
 コードを変更した PR では、CI の `package-linux`・`package-windows`・`package-artifacts` の job が同じ版番号の Linux / Windows のサーバ、PC の収集アプリ、携帯の APK を組み立てる。配布物は `tools/release/check-artifacts.sh` で確認し、1つでも欠けたら公開しない。
 
@@ -55,8 +53,6 @@
 - 「PE として読めない」「遅延読み込みの表を持つ」と出たら、そのファイルを `objdump -p` で調べる。PE でないものが紛れたなら zip から外し、遅延読み込みなら読む DLL の名前を手で確かめる（この検査は遅延読み込みの名前を読めない）
 - 「例外の表の行は pgsql/lib の下に限る」と出たら、その行を消し、欠けた DLL を同梱して直す。Windows の一覧に足してよいのは、その DLL がまっさらな Windows 10・11 の System32 にあると確かめたときだけ（第三者の DLL を一覧に足すと、同梱が要る欠けを見逃す）
 - 「objdump が Windows の PE を読めない」と出たら、検査を走らせる環境の `objdump` を PE を読めるもの（`binutils` の `pei-x86-64` を持つもの）にする
-
-正式版を公開した後は、次の開発を始める前に `Cargo.toml` の workspace の `version` を次の版へ上げて commit する。これにより、開発版が直前に公開した正式版より古く見えないようにする。
 
 リポジトリの名前を変えると、配った版は 7 日後に「確かめられていない」を出します。配った版の更新の確認先は配布後に直せないため、名前を変える前に配布済みの版が参照する更新の確認先と更新係の確かめた記録を確認します。名前を変えた後は、新しいリポジトリを参照する版を改めて配り、利用者に入れ替えてもらいます。
 
@@ -87,7 +83,9 @@
 
 ### 3.1 エージェントの資格情報
 
-最初の公開の前に、ハーネスの token を、本人と別のアカウントの fine-grained token に差し替える（PR も push もそのアカウントの名義になる）。持たせる権限は Contents の読み書き、Pull requests と Issues の読み書き、Workflows の書き、Actions の読みだけとし、Administration・Environments・Deployments・Secrets は持たせない。
+最初の公開の前に、ハーネスの資格情報を、本人と別の、管理者でないアカウントの物に差し替える（PR も push もそのアカウントの名義になる）。そのアカウントには、この repo の書き込みまでを与え、管理者と maintain は与えない。使うのはコード・PR・issue・workflow の書き込みと Actions の読みだけとし、管理の設定・Environment・Secrets を変える権限は持たせない。
+
+fine-grained token は使えない。個人のアカウントの repo に共同作業者として入ったアカウントは対象外で、使えるのは classic token（GitHub の公式文書 [Managing your personal access tokens](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens) の「Fine-grained personal access tokens limitations」）。classic token は repo ごとに絞れないので、範囲はアカウントに与える権限で絞る。
 
 **正式な鍵を `release` に置く前に、ST53 で「受け入れて進める（リリースの前に判断し直す）」とした IMP-01・IMP-02 を判断し直す**（`python3 scripts/imp_ledger.py risks .` に出る。印を push できる人が main を通さずに鍵を読む経路と、本人の管理者の資格情報がエージェントと同じ OS の利用者に残る件。鍵は一度読まれると取り返せないので、鍵を置く前にここで必ず判断する）。
 
@@ -99,9 +97,39 @@ tools/release/check-guards.sh agent-credential --repo rai-256/ashiato
 
 ### 3.2 ルールセットと Environment `release`
 
-- ルールセット: 印 `v*` と `build-*` の作成・削除・付け替えを拒む（`creation`・`deletion`・`update` か `non_fast_forward`）。例外は GitHub Actions だけにする。開発版の印 `nightly` は毎回付け替えるので対象にしない
+- 印を作る鍵（書き込み用のデプロイ鍵）: 印 `v*` と `build-*` を作れるのは、この 1 本だけにする。秘密鍵は、枝 `main` からしか使えない Environment `number` の Secret `ASHIATO_TAG_KEY` だけに置く（リポジトリ全体の Secret と別の Environment には置かない）。鍵が渡るのは、印を 1 つ作るだけの job（`number.yml` の `tag`・`label.yml` の `record`）だけ。**Environment を先に作る**（枝を絞った後に鍵を置くため）。承認者は付けない（付けると、番号が付くたびに承認が要る）。鍵が無い間は、番号付けが `tag` の job で止まり、番号は付かない。鍵を置いた後、止まった run を「Re-run all jobs」で走らせ直せば付く（後の commit に先に番号が付いていれば、中身はその番号に入っているので、番号を付けずに終わる）
+
+  **鍵は本人が、AI の動いていない所で作る。** AI は鍵を作らず、中を読まない。秘密の側は、会話・ログ・repo・画面・コマンドの履歴に出さず、GitHub に置いたら手元から消す。WSL の中からは Windows のファイルも読めるので、WSL で AI を動かしている PC で作るなら、作業の間は AI の会話も、AI を起こす常駐の仕組みも止めておく（確実なのは、作業の前に Windows 側で `wsl --shutdown` を打ち、終わるまで WSL を開かない）。
+
+  1. Environment を作る。画面の Settings → Environments → New environment で `number` を作り、Deployment branches and tags を「Selected branches and tags」にして、枝 `main` だけを足す
+  2. クリップボードの履歴と、ほかの機器との同期を切る（Windows の設定 → システム → クリップボード）。切らないと、貼った後も秘密の側の写しが残る
+  3. Windows の PowerShell に、次を全部貼る。貼った後に `>>` のまま止まっていたら、Enter をもう 1 回押す。合言葉を 2 回聞かれるので、何も打たずに Enter を押す（合言葉つきの鍵は使えない）。秘密の側は画面に出ず、クリップボードに入る
+
+     ```powershell
+     $d = Join-Path $env:TEMP ([guid]::NewGuid()); New-Item -ItemType Directory $d | Out-Null
+     try {
+       ssh-keygen -q -t ed25519 -C ashiato-tags -f "$d/key"
+       if ($LASTEXITCODE -ne 0) { throw 'no key' }
+       Get-Content -Raw "$d/key" | Set-Clipboard
+       Read-Host 'Environment number の Secret ASHIATO_TAG_KEY に貼って保存したら Enter'
+       Get-Content "$d/key.pub"
+     } finally { Remove-Item -Recurse -Force $d; Set-Clipboard ' ' }
+     ```
+
+  4. 「貼って保存したら Enter」で止まったら、画面の Settings → Environments → `number` → Add environment secret で、名前を `ASHIATO_TAG_KEY`、値を貼り付けにして保存する。**保存できた時だけ Enter を押す。** 出てくる 1 行（`ssh-ed25519` で始まる）は公開鍵で、見えてよい。終わると、途中で落ちた時も、手元の鍵とクリップボードの中身は消える。最後に赤い字が出たら消えていないかもしれないので、下の「窓ごと閉じた時」と同じ所を見る
+  5. 公開鍵の 1 行を、画面の Settings → Deploy keys → Add deploy key で「Allow write access」に印を付けて足す
+  6. クリップボードの履歴を切り忘れていたら、Win + V → 「すべてクリア」で消す（ピン留めした物は残るので、個別に消す）
+
+  保存に失敗した・途中で閉じた時は、公開鍵を足さずに 3 からやり直す（公開鍵を足していない鍵では何もできない）。公開鍵を足した後にやり直すときは、先にそのデプロイ鍵を消す。PowerShell の窓ごと閉じた・PC が落ちた時は、`%TEMP%` に `key` の入ったフォルダが残っていないかを見て消し、別の文字をコピーしてクリップボードを上書きし、6 の「すべてクリア」もする。
+
+  秘密の側を PowerShell の窓に貼ってしまった時（窓では右クリックも貼り付けになる）は、その鍵を捨てる。公開鍵を足さず、Secret に置いた後なら Secret も消し、窓を閉じ、履歴のファイル（`(Get-PSReadLineOption).HistorySavePath` の場所）から貼った行を消して、3 からやり直す。
+
+  `gh` で置く方法もある。3 の `Set-Clipboard` の行の代わりに `Get-Content -Raw "$d/key" | gh secret set ASHIATO_TAG_KEY --repo rai-256/ashiato --env number` と `if ($LASTEXITCODE -ne 0) { throw 'not saved' }` の 2 行を打つ（クリップボードを使わない。置けなかった時は公開鍵を出さずに止まる）。ただし管理者の資格情報で `gh` にログインしている必要がある。WSL の中の AI は Windows の `gh` も呼べるので、その資格情報を残さないよう、終わったら `gh auth logout` する。公開鍵は `gh repo deploy-key add` で足さない（`gh` の認証を取り消すと、`gh` で足した鍵も消えて番号付けが止まる）。
+
+  鍵を替えるときは、先に古いデプロイ鍵を消し、同じ 3 で作り直す（書き込みできる鍵を 2 本にしない）。鍵を持つ job の action の版は、40 桁の commit で止めてある事だけを検査が見る。版を上げる PR では、その commit が公式の action の物かを見る。GitHub がホスト鍵を替えると印の push が止まるので、公式の文書の指紋と見比べて `number.sh` の値を PR で替える
+- ルールセット: 印 `v*` と `build-*` に、2 つに分けて入れる。作成を拒むルール（`creation` だけ）は、例外を「Deploy keys」だけにする。削除と付け替えを拒むルール（`deletion` と、`update` か `non_fast_forward`）には、例外を付けない。1 つに合わせると、例外が削除と付け替えにも効く。2 つがそろうまで、ラベルの操作は守りの確かめで止まる。入れた後に 1 本マージし、その番号が付く事を見てから、その番号を配る。開発版の印 `nightly` は毎回付け替えるので対象にしない
 - Environment `release`: 承認者は本人。管理者が飛ばせない設定にし、自分の承認を禁じない。**配る対象は枝 `main` だけ**（旧い印 `v*` ではない）。`nightly` Environment は今のまま枝 `main` だけ
-- 枝 `main` のルール: 配布の台本と CI の設定（`.github/CODEOWNERS` に並べた場所）の変更に、本人の承認を必須にする。GitHub では PR を出した人は自分の PR を承認できないので、エージェントの PR を本人と別の名義で出すようにした後（§3.1）に入れる。`.github/CODEOWNERS` が main に入った後、Settings → Rules → Rulesets の main のルールの「Require a pull request before merging」で、「Require review from Code Owners」「Dismiss stale pull request approvals when new commits are pushed」「Require approval of the most recent reviewable push」を入れる（2 つ目は、承認の後に足された commit を、承認し直すまで入れないため）。「Required approvals」の数は今のまま変えない（並べた場所に触れない PR の扱いを変えない）。入れた後、並べた場所に触れる PR が本人の承認の前にはマージできないことと、触れない PR が今までどおりマージできることを、画面で 1 本ずつ見る。触れない PR まで止まるなら、「Require approval of the most recent reviewable push」だけを外す（「Dismiss stale…」は残す）
+- 枝 `main` のルール: 配布の台本と CI の設定（`.github/CODEOWNERS` に並べた場所）の変更に、本人の承認を必須にする。GitHub では PR を出した人は自分の PR を承認できないので、エージェントの PR を本人と別の名義で出すようにした後（§3.1）に入れる。`.github/CODEOWNERS` が main に入った後、Settings → Rules → Rulesets の main のルールの「Require a pull request before merging」で、「Require review from Code Owners」「Dismiss stale pull request approvals when new commits are pushed」を入れる（2 つ目は、承認の後に足された commit を、承認し直すまで入れないため）。「Require approval of the most recent reviewable push」は入れない（「Required approvals」が 0 でも、並べた場所に触れない PR まで全部に承認が要るようになる。2026-12-29 に確かめた）。「Required approvals」の数は今のまま変えない（並べた場所に触れない PR の扱いを変えない）。入れた後、並べた場所に触れる PR が本人の承認の前にはマージできないことと、触れない PR が今までどおりマージできることを、画面で 1 本ずつ見る
 - 枝 `main` のルール（同じ画面）: 「Require status checks to pass」の中の「Require branches to be up to date before merging」に印を付ける。必須の検査 `required` はそのまま。別々に緑だった PR どうしを合わせた物が、検査されないまま main に入るのを止めるため。main が進んだ後の古い PR が、更新するまで入れられないと画面に出ることを見る
 
 ```bash
@@ -110,17 +138,17 @@ tools/release/check-guards.sh environments --repo rai-256/ashiato
 tools/release/check-guards.sh approvals --repo rai-256/ashiato
 ```
 
-どれかが `rc=0` でなければ鍵を置かず、公開しない。承認するときは、`label.yml` の判定の要約（§4）を見る。
+どれかが `rc=0` でなければ署名の鍵（§3.4）を置かず、公開しない。承認するときは、`label.yml` の判定の要約（§4）を見る。
 
 ### 3.3 `check-guards.sh owner`
 
-ルールセットの例外の一覧は workflow の token では返らないので、本人が管理者の資格情報で手元から走らせる。`v*`・`build-*` の規則の例外が GitHub Actions だけであることを見る。
+ルールセットの例外の一覧は workflow の token では返らないので、本人が管理者の資格情報で手元から走らせる。見るのは次の 3 つ: `v*`・`build-*` の規則がそろい、例外があるのは作成だけを拒む規則で、それがデプロイ鍵だけであること。書き込みできるデプロイ鍵が 1 本だけであること。鍵 `ASHIATO_TAG_KEY` が、枝 `main` だけに絞った Environment `number` だけにあること。枝のルールの例外にデプロイ鍵がいないことも見る（いると、この鍵で枝も変えられる）。
 
 ```bash
 tools/release/check-guards.sh owner --repo rai-256/ashiato
 ```
 
-`rc=0` でなければ鍵を置かない。走らせた後は、エージェントの資格情報へ戻す。
+`rc=0` でなければ署名の鍵（§3.4）を置かない。走らせた後は、エージェントの資格情報へ戻す。
 
 ### 3.4 鍵
 
@@ -137,8 +165,14 @@ tools/release/check-guards.sh owner --repo rai-256/ashiato
 
 1. Actions から `label.yml` を起こす。入力は `op`（`move`＝ラベルを番号へ動かす・`retract`＝取り下げ）・`label`（`official` / `beta`）・`number`（例 `0.4.1`）。起こすのは本人でもエージェントでも操作盤でもよい
 2. `plan` の job が、書かずに判定して run の要約に出す: ラベル・今の番号・次の番号・前の番号へ戻すか・ベータ版も動くか・付けられるか・その番号の依存の脆弱性の検査で効いた例外。下書きから取り寄せた 5 つの配布物は、中身を開く前に出どころの証明と照らす（`.github/workflows/attest.yml`・枝 `main`・番号の commit・配布物の名前と SHA-256）。要約の「次の番号の commit」の日時が、出したい版の頃かを見る。`plan` は Environment も鍵も持たず、main から起こしたときだけ走る（ほかの枝を選ぶと飛ばされ、`apply` も始まらない）
-3. 要約を見て、`apply` の job を承認する（Environment `release`。本人）。`apply` は `check-guards.sh rules`・`environments`・`approvals` を走らせ、判定をもう一度行う。続けて、照合番号のファイル（§5）があることを確かめ、下書きの配布物を取り寄せ直して出どころを照らし、その照らした物だけを使う。公開リリースの下書きに決めた名前でない物があれば止まり、公開の直前にも、置いた物が手元の物と同じかを見る。初めて付けるときだけ署名して、配布物を検査してから書く。落ちれば鍵を使わず何も書かない。書き始めた後に公開の直前の照らし合わせで止まったときは、下書き `v<番号>` の、名前の出た配布物を消してから走らせ直す（記録のタグは残してよい）
-4. `apply` は書いた後に `tools/release/label.sh verify-labels` を走らせる。見るのは公開リリースの説明文の行 `ashiato-labels:` の数の決まりだけ（`official` は通常のリリースがあればちょうど 1 つ・無ければ 0、`beta` は 1 つまで）。記録のタグ `v<番号>` との突き合わせはしない。手元から `tools/release/label.sh verify-labels` を走らせても同じものを見る
+3. 要約を見て、`apply` の job を承認する（Environment `release`。本人）。`apply` は `check-guards.sh rules`・`environments`・`approvals` を走らせ、判定をもう一度行う。続けて、照合番号のファイル（§5）があることを確かめ、下書きの配布物を取り寄せ直して出どころを照らし、その照らした物だけを使う。公開リリースの下書きに決めた名前でない物があれば止まる。初めて付けるときだけ署名して、配布物を検査してから、公開リリースの**下書き**に置く。守りの確かめか判定で落ちれば、鍵を使わず何も書かない。その後で落ちた時は、下の「途中で止まったら」の表
+4. `apply` が通ると、続けて 2 つの job が走る（承認はもう要らない）。`record` が、印を作る鍵（§3.2）で記録のタグ `v<番号>` を作る（もうあれば何もしない）。`publish` が、変数・守りの確かめ・`plan` の判定をもう一度通し、2 つの印が承認した commit を指すこと・置いた物が照らした物と同じことを見てから、公開してラベルの行を書く
+   - 途中で止まった時に何が残り、どうやり直すかは、下の「途中で止まったら」
+   - `record` か `publish` が一時的な理由で落ちたら、「Re-run failed jobs」で落ちた所から走らせ直せる（承認は取り直さない）。その間にラベルの別の操作が終わっていれば、古い承認では書かずに止まる。`label.yml` を新しく起こす
+   - `publish` が「置いた配布物が違う」で止まったときは、下書き `v<番号>` の、名前の出た配布物を消し、`label.yml` を新しく起こす（記録のタグは残してよい）。もう公開済みなら消さない（公開の後には足せないので、次からも止まる）。次の番号で出し直す
+   - `publish` が判定（脆弱性など）で止まったときは、main の例外の表や守りの設定で済む物なら、直してから `label.yml` を新しく起こす（走らせ直しは、元の run と同じ commit の台本と例外の表を使う）。番号の中身が悪いなら、main で直しても同じ番号は通らない。下の「その番号を捨てる」
+   - 90 日の期限（下の「番号が消えた」）は承認の後の `apply` で見る。`apply` が期限の中で通っていれば、`record`・`publish` の走らせ直しが期限を越えても公開できる（配布物が消えていれば止まる）
+   - `publish` は書いた後に `tools/release/label.sh verify-labels` を走らせる。見るのは公開リリースの説明文の行 `ashiato-labels:` の数の決まりだけ（`official` は通常のリリースがあればちょうど 1 つ・無ければ 0、`beta` は 1 つまで）。記録のタグ `v<番号>` との突き合わせはしない。手元から `tools/release/label.sh verify-labels` を走らせても同じものを見る
 5. 公開した配布物を手元で確かめるときは、最新の main を checkout した手元で取り寄せて検査する（`--channel` は `official` なら `release`、`beta` なら `beta`）。検査の台本は main の物を使う（記録のタグの commit には照合番号のファイルが無いことがある）。検査は APK の署名が正式な鍵かを見るので、次の 2 つが要る（無いと落ち、配布物が壊れて見える）
    - Android SDK の build-tools と cmdline-tools（`apksigner`・`aapt2`・`apkanalyzer`）。PATH に無ければ `ANDROID_HOME` で SDK を指す（`tools/release/android-tools.sh` が探す）
    - 正式な証明書の照合番号のファイル `tools/release/official-cert.sha256`（§5。main にある）
@@ -165,7 +199,39 @@ tools/release/check-guards.sh owner --repo rai-256/ashiato
 - 待ちは 1 本だけ。待ちの run があるときにさらに起こすと、前の待ちは取り消される。起こし直すのは前の run が終わってから
 - 取り消された run は何も書いていない（判定の job も始まっていない）。要る操作なら起こし直す
 
-手元から `label.sh --repo <owner/repo>` で走らせるとき、gh はそのリポジトリへ、印 `build-<番号>` と記録のタグ `v<番号>` の読み書き（git）は `ASHIATO_LABEL_REMOTE`（既定 `origin`）へ向く。`plan move` と `apply` は、その remote の URL が `--repo` と同じリポジトリを指さなければ何もせずに止まる。使い捨てのリポジトリへ向けるときは、そのリポジトリの clone から走らせる（main と印 `build-<番号>` をそのリポジトリへ入れておく）。
+手元から `label.sh --repo <owner/repo>` で走らせるとき、gh はそのリポジトリへ、印 `build-<番号>` と記録のタグ `v<番号>` の読み書き（git）は `ASHIATO_LABEL_REMOTE`（既定 `origin`）へ向く。`plan move`・`apply`・`publish` は、その remote の URL が `--repo` と同じリポジトリを指さなければ何もせずに止まる。使い捨てのリポジトリへ向けるときは、そのリポジトリの clone から走らせる（main と印 `build-<番号>` をそのリポジトリへ入れておく）。記録のタグは、そのリポジトリのデプロイ鍵を `ASHIATO_TAG_KEY` に入れ、`GITHUB_REPOSITORY=<owner/repo> tools/release/number.sh tag v <番号> <commit> <ラベル>` で作る（`apply` の後、`publish` の前）。
+
+### 途中で止まったら
+
+止まった段と所は、run の赤い job と、その最後の `NG:` の行で分かる。「走らせ直す」は、その run の「Re-run failed jobs」（承認は取り直さない）。「新しく起こす」は、同じ入力でもう一度 `label.yml` を起こす（`apply` の承認がもう一度要る。できている物は使い、足りない物だけを足す）。
+
+| 段 | 止まった所 | 残る物 | やり直し方 |
+|---|---|---|---|
+| `apply`（署名して下書き） | 下書きを作る前 | 何も残らない | 原因を直して新しく起こす |
+| | 配布物を一部だけ置いた | 下書き `v<番号>` と、置けた配布物 | 新しく起こす。置いてある物が違う・main の番号付けの組み立てだという証明が無い、と出たら（途中で切れた物もこうなる）、名前の出た配布物を下書き `v<番号>` から消してから |
+| | 5 つとも置いた | 下書き `v<番号>` の全部 | 新しく起こす |
+| `record`（印） | push の前（鍵が無い・読めない・登録されていない） | 下書きの全部。印は無い | 鍵を直して（§3.2）走らせ直す |
+| | push は通り、その後の確かめで落ちた | 下書きの全部と、印 `v<番号>` | 走らせ直す（印があるのを見て終わる） |
+| `publish`（公開） | 書く前 | 下書きの全部と、**消せない印** `v<番号>`。まだ公開されていない | 下の「印はできたが公開できなかった」 |
+| | 公開したが、ラベルの行がまだ | 公開された `v<番号>`（ラベルなし）。ラベルは前の番号にある | すぐ走らせ直す。今の更新の確認はラベルを見ず一番大きい版を取るので、もう利用者に届く。出したくないなら取り下げる（下） |
+| | ラベルの行は書いたが、前の番号から外す前 | 同じラベルが 2 つの番号にある | 走らせ直す（前の番号から外す）。それまで `verify-labels` は落ちる |
+| | 正式版は動いたが、一緒に動くベータ版がまだ | 正式版のラベルは新しい番号、ベータ版は前の番号。`v<番号>` は先行公開のまま。`verify-labels` は通るので、これでは気づけない（初めての正式版なら落ちる） | 走らせ直す |
+| | 前の番号から外したが、通常のリリースにする前（正式版だけ） | ラベルは正しく、`v<番号>` が先行公開のまま。初めての正式版なら、`verify-labels` は落ちる | 走らせ直す |
+
+走らせ直しが「古い承認では書かない」で止まる・30 日を過ぎて押せない時は、新しく起こす。もうある印と署名ファイルはそのまま使う。
+
+#### 印はできたが公開できなかった
+
+印 `v<番号>` は消せず、付け替えもできない。残したまま、次のどちらかにする。
+
+- **同じ番号でやり直す**: 番号の中身がそのままでよい時。GitHub の一時的な失敗・守りの設定・変数・例外の表・置いた配布物の差し替わり、など。原因を直し、走らせ直すか新しく起こす（main の例外の表を直した時は、新しく起こす）
+- **その番号を捨てる**: 番号の中身が悪い時。配布物が壊れている・例外にできない脆弱性がある・移行や契約の検査に落ちる、など。main で直して、次の番号にラベルを付ける。番号は使い回さない
+
+捨てた番号は、下書き `v<番号>` と `build-<番号>`・印 `v<番号>` が残るだけで、次の番号付け・判定・公開の邪魔をしない（ラベルの無い下書きは「今の番号」に数えない）。下書き `v<番号>` は消してもよい。ただし、**印の付いた番号は、公開していなくても「配った番号」に数える**:
+
+- その番号にある移行は、後から消せず、中身も変えられない。移行が悪くて捨てたときも、消さずに、直す移行を新しく足す。消すと、次の番号の判定も CI も落ちる
+- 送信契約の欄を変えるときは、その番号より版を上げる
+- 衛星の契約の「配った日」は、その番号の印の日からも数える。新しい版を初めて含む番号を捨てると、利用者に届く前から 6 か月が始まるので、古い版を外す前に、実際に公開した日から 6 か月たったかも見る
 
 ### 前の番号へ戻す（D10）
 

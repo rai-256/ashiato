@@ -1498,8 +1498,8 @@ fn owner_from_state_acl(layout: &layout::Layout) -> Result<String, String> {
 
 /// プログラムの置き場へ、zip を展開した置き場から写す（D29（仮））。無いファイルだけを、一時の名前に
 /// 写してから名前を替えて置く（途中で切れても半端なファイルを本来の名前で残さない。review R38）。
-/// 既にあるファイルが zip のものと違えば、別の版が入っているので何も替えずに止まる（版を替える口は
-/// まだ無い。古い実行ファイルのまま新しい版の記録を書かない。D34（仮）・review R50）。
+/// 既にあるファイルが zip のものと違えば、別の版が入っているので何も替えずに止まる（同じ系統の
+/// 新しい版への更新は、前の版を退けてからここへ来る。古い実行ファイルのまま新しい版の記録を書かない。D34（仮）・review R50）。
 fn copy_program_files(layout: &layout::Layout, trace: bool) -> Result<(), String> {
     let source = std::env::current_exe()
         .map_err(|error| format!("インストーラの場所を読めない: {error}"))?
