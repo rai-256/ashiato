@@ -4,6 +4,45 @@
 `.harness2/docs/flow-gates.md` にある（2026-10-01 にこのファイルから移した）。ここには ashiato2 だけの検査と規則を置く。
 テストの書き方は `docs/testing.md`。
 
+## harness2 で進める題
+
+Story と change をグラフで進める時だけの決まり（2027-01-01 に `CLAUDE.md` と `AGENTS.md` から移した）。harness3 の題には当てない。
+`.harness2` が要るので手元の PC だけで動く。
+
+- **正式な実行経路は LangGraph のグラフ（`scripts/hx`）だけ。** Story を手動のセッションで進めない。
+  操作: `scripts/hx dev` / `start ST<NN>` / `status` / `answer ST<NN> <file>` / `poke` / `retry ST<NN>` / `verify`
+- **要件から来ない作業（作り直し・lint・道具・画面の表面・見つかった不具合）も change としてグラフに流す。**
+  `scripts/hx change "<題>" --text "<依頼>"`（操作盤の「change を始める」）。`CH<NN>` が付き、Story と同じ流れを通る
+- **何を作るかは本人の同意の範囲の中だけ**（2026-12-11）。会話から `hx change` を叩くとき、本人がその内容（何を・利用者から見て・なぜ・どこまで）に
+  はっきり同意したときだけ `--consent '本人 <日付>: <同意の言葉>'` を付ける。利用者から見て変わるのに同意が無ければ、機械が GO で聞く。
+  AI の思いつきは `hx change` にせず受け皿へ（本人が操作盤で 進める／直す／見送る）。正本は `.harness2/docs/understanding.md` の「何を作るかの同意」
+- **`deep`（深掘り）で人間に問うのは、失う側がある問い（A）だけ。** 失わない側が高くつかず・範囲を越えず・要件を変えないなら、
+  AI が仮で進む（P）。仮は台帳（`provisional.py`）に載り、別の席（deep-review）が確かめ、確認バッチで人間が見る。
+  規則の正本は `.harness2/docs/flow-gates.md`。問い方の規範は `grilling` skill
+- **機械が判定できることは機械に決めさせる。** 規約に書く・人間に聞くで代替しない
+- 人間が止める場所は 3 つだけ: 深掘りの答え、merge、確認バッチ。人間は draft でない PR だけを merge する
+- superpowers の規範より本プロジェクトの取り決めが優先する（採否と理由は `.harness2/CATALOG.md`）。
+  要件は `grilling`、計画は OpenSpec、下流は `subagent-driven-development` の prompt をグラフが直接使う。並列はしない
+
+規律の届き方は executor で違う。手で `codex` / `claude` を起動したセッションには届かないので、そのセッションで Story を進めない。
+
+- **Codex**: グラフが `codex exec` を起こすたびに `developer_instructions` で渡す（`.harness2/codex/executor.md`）
+- **Claude**: implement / fix は prompt に埋め込まれた `.harness2/skills/story/task.md`、それ以外は呼ばれた skill が持つ
+
+依頼（`docs/changes/CH<NN>.md`）の「本人の決定」「下ごしらえ（調べ済み）」は前提として使い、同じ事を調べ直さない。
+
+依存の例外の表（`tools/check-vulns.sh`）を変えた Task は、ledger に `Ruling:` の行（ID と理由・期限）を置く。グラフの PR の本文は `scripts/pr_body.py` が組むので、そこから写る。
+
+### 企画の材料（AI の企画 `/hanasu 企画` が読む）
+
+- 製品の目的と価値観: `docs/brief.md`
+- 本番の様子と利用の記録: `docs/observations/`（配布の後に AI が書く。`docs/release.md` §7.5）
+- 本人が残した違和感: ラベル `違和感` の開いた issue
+- AI の試用（`/tsukau`）の結果と違和感の候補: `~/.local/state/harness2/tsukau/ashiato2/`（実行ごとのフォルダ）
+- 成功の基準と、それをどこで見るか: `docs/brief.md` の「成功の基準」
+- 今あるものと予定しているもの: `docs/stories/INDEX.md` の capability 表。企画が触る capability に限り、正典 `openspec/specs/<cap>/spec.md` も読む（全部は読まない）
+- 後回しにした約束: `docs/handoff/`（後の Story へ申し送った宿題）
+
 ## ashiato2 の検査（harness2 の「検査の一覧」に足すもの）
 
 | スクリプト | 見るもの | 走る場所 |
