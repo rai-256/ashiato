@@ -67,8 +67,8 @@
 控えを無くした時は次のとおり。サーバの記録は、どの場合も失わない。
 
 - USB だけを無くした: Environment `release` の鍵で署名を続けられる。鍵を取り出せないので、次に鍵を替えるまでに新しい鍵を用意するかを本人が決める
-- USB と Environment の両方を無くした: 鍵を作り直す。正式な鍵が変わると、Android は上書きの更新を断るので、携帯の収集アプリは消して入れ直す（先に未送信を 0 件にする。`docs/collector-setup.md`「携帯を替える前と、収集アプリを入れ直す前に」）。PC は、入っている版が新しい公開鍵を知らないので、自動の更新では届かず、手で入れ替える
-- USB が人の手に渡った: 漏れた鍵として扱い、両方をすぐ作り直して、古い公開鍵を main から外す（§7）
+- USB と Environment の両方を無くした: 鍵を作り直す。正式な鍵が変わると、Android は上書きの更新を断るので、携帯の収集アプリは消して入れ直す（先に未送信を 0 件にする。`docs/collector-setup.md`「携帯を替える前と、収集アプリを入れ直す前に」）。PC は、新しい版が自分に組み込まれた公開鍵で自分を確かめるので、ふだんの更新のしかたで入れ替えられる（`docs/collector-setup.md`）。どちらの鍵を替えた時も、新しい公開の値を main に入れた後に付いた番号から配る
+- USB が人の手に渡った: 漏れた鍵として扱い、両方をすぐ作り直して、古い公開鍵を main から外す（§7）。携帯の入れ直しと、先に未送信を 0 件にする事は上と同じ
 
 ### 開発版
 
@@ -93,7 +93,7 @@
 
 fine-grained token は使えない。個人のアカウントの repo に共同作業者として入ったアカウントは対象外で、使えるのは classic token（GitHub の公式文書 [Managing your personal access tokens](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens) の「Fine-grained personal access tokens limitations」）。classic token は repo ごとに絞れないので、範囲はアカウントに与える権限で絞る。
 
-**正式な鍵を `release` に置く前に、ST53 で「受け入れて進める（リリースの前に判断し直す）」とした IMP-01・IMP-02 を判断し直す**（2027-01-01 に本人が判断し直した。IMP-01 は解消、IMP-02 は条件つきで受け入れる。条件は本人の手元の記録にある。鍵を作り直して置く時も、もう一度ここで判断する。元の記録は `python3 scripts/imp_ledger.py risks .` に出る。印を push できる人が main を通さずに鍵を読む経路と、本人の管理者の資格情報がエージェントと同じ OS の利用者に残る件。鍵は一度読まれると取り返せないので、鍵を置く前にここで必ず判断する）。
+**正式な鍵を `release` に置く前に、ST53 で「受け入れて進める（リリースの前に判断し直す）」とした IMP-01・IMP-02 を判断し直す**（2027-01-01 に本人が判断し直した。鍵を作り直して置く時も、もう一度ここで判断する。元の記録は `python3 scripts/imp_ledger.py risks .` に出る。印を push できる人が main を通さずに鍵を読む経路と、本人の管理者の資格情報がエージェントと同じ OS の利用者に残る件。鍵は一度読まれると取り返せないので、鍵を置く前にここで必ず判断する）。
 
 ```bash
 tools/release/check-guards.sh agent-credential --repo rai-256/ashiato
