@@ -135,7 +135,7 @@ assert_trace_start_after_notice() {
   [[ -n "$start" && -n "$notice" && "$start" -gt "$notice" ]] || die '案内より後に更新係を開始していない'
 }
 
-# 更新係に見せる時刻は、本物の今から $1 日後。日付を直に書くと、本物の日付が追いついた日から落ちる
+# 更新係に見せる時刻は、本物の今から $1 日後。日付を直に書くと、本物の日付が追いついた日に落ちる
 # （インストール直後の確かめは本物の時計で記録され、24 時間たつまで次を確かめないため。2027-01-01 に実際に落ちた）
 test_clock_after_days() { date -u -d "+$1 day" +%Y-%m-%dT%H:%M:%SZ; }
 
@@ -295,12 +295,12 @@ check_zip() {
 
   echo '== Scenario: 切ると更新係のサービスが止まり、問い合わせが無くなる'
   local before=0; [[ -f "$WORK/requests" ]] && before="$(<"$WORK/requests")"
-  write_test_clock 0
+  write_test_clock 1
   "$PROGRAM/ashiato-setup.exe" update-check off >/dev/null 2>&1 || die 'update-check off が失敗'
   wait_state ashiato-updater 1
   if [[ "$archive" == *package-windows-test* ]]; then
     "$UPDATER" once >/dev/null 2>&1 || die '無効化後の 1 回目の確かめが失敗'
-    write_test_clock 1
+    write_test_clock 2
     "$UPDATER" once >/dev/null 2>&1 || die '無効化後の 2 回目の確かめが失敗'
   fi
   sleep 3
@@ -311,7 +311,7 @@ check_zip() {
   "$PROGRAM/ashiato-setup.exe" update-check on >/dev/null 2>&1 || die 'update-check on が失敗'
   wait_state ashiato-updater 4
   if [[ "$archive" == *package-windows-test* ]]; then
-    write_test_clock 2
+    write_test_clock 3
     wait_updater_request "$WORK/requests" "$((before + 1))"
     [[ "$(<"$WORK/requests")" == "$((before + 1))" ]] || die '有効化後の問い合わせが 1 件でない'
   fi
