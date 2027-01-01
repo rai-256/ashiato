@@ -5199,7 +5199,7 @@ THE SYSTEM SHALL 鍵を作る台本で、正式な鍵と開発版の鍵を RSA 4
 
 THE SYSTEM SHALL 開発版の識別子 `dev.ashiato.collector.dev` の APK に正式な鍵を、そうでない APK に開発版の鍵を当てようとしたら、署名せずに失敗する。
 導出元: 扉 34（識別子と署名鍵）。FR-106（開発版は別のアプリ）。ST52 の深掘り Q2・Q11（本人の答え。推奨と同じ）。ST52 の premises P2・P8・P12・review/deep.md R2・R3・R13・review/spec.md R10・review/code.md R26・D3（仮）・D21（仮）。
-ST54 の premises の C4・C5・P15。鍵の置き場は扉 34 の「手元の USB と拠点外の 2 か所」に GitHub の Environment を足す（ST52 Q2。扉 34 ★ 2026-11-01。Environment の値は GitHub から取り出せないので、控えの代わりにはならない）。
+ST54 の premises の C4・C5・P15。鍵の置き場は扉 34 の「手元の USB と拠点外の 2 か所」に GitHub の Environment を足す（ST52 Q2。扉 34 ★ 2026-11-01。Environment の値は GitHub から取り出せないので、控えの代わりにはならない）。★ 2027-01-01: 控えは手元の USB 1 本にした（本人の決定。issue #681）。
 ★ ST62: 正式な鍵の置き場を、印 `v*` の push の実行からラベルの操作の承認の後の job へ移した（FR-135 ★ 2026-11-21 補足。深掘り Q1。premises の P2・P5・C5。review/deep.md R5。D4（仮）・D7（仮））。旧い本文は「正式な鍵を、印 `v*` の push の実行にだけ開いた置き場（配布用の Environment）から」。
 ★ 2026-12-28: 正式な証明書の照合番号の置き場を、`release` Environment の変数から main のファイルにした（本人の言葉（作り始めてよい。2026-12-28。#645 のコメント））。開発版の期待値は今までどおり開発版の Environment の変数。
 
