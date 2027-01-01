@@ -135,8 +135,12 @@ assert_trace_start_after_notice() {
   [[ -n "$start" && -n "$notice" && "$start" -gt "$notice" ]] || die '案内より後に更新係を開始していない'
 }
 
+# 更新係に見せる時刻は、本物の今から $1 日後。日付を直に書くと、本物の日付が追いついた日に落ちる
+# （インストール直後の確かめは本物の時計で記録され、24 時間たつまで次を確かめないため。2027-01-01 に実際に落ちた）
+test_clock_after_days() { date -u -d "+$1 day" +%Y-%m-%dT%H:%M:%SZ; }
+
 write_test_clock() {
-  local value="$1"
+  local value; value="$(test_clock_after_days "$1")" || die 'にせの時計の時刻を作れない'
   [[ "$archive" == *package-windows-test* ]] || return 0
   local hooks="$UPDATER_DIR/settings/test-hooks.json"
   python - "$hooks" "$value" <<'PY'
@@ -291,12 +295,12 @@ check_zip() {
 
   echo '== Scenario: 切ると更新係のサービスが止まり、問い合わせが無くなる'
   local before=0; [[ -f "$WORK/requests" ]] && before="$(<"$WORK/requests")"
-  write_test_clock '2027-01-01T00:00:00Z'
+  write_test_clock 1
   "$PROGRAM/ashiato-setup.exe" update-check off >/dev/null 2>&1 || die 'update-check off が失敗'
   wait_state ashiato-updater 1
   if [[ "$archive" == *package-windows-test* ]]; then
     "$UPDATER" once >/dev/null 2>&1 || die '無効化後の 1 回目の確かめが失敗'
-    write_test_clock '2027-01-02T00:00:00Z'
+    write_test_clock 2
     "$UPDATER" once >/dev/null 2>&1 || die '無効化後の 2 回目の確かめが失敗'
   fi
   sleep 3
@@ -307,7 +311,7 @@ check_zip() {
   "$PROGRAM/ashiato-setup.exe" update-check on >/dev/null 2>&1 || die 'update-check on が失敗'
   wait_state ashiato-updater 4
   if [[ "$archive" == *package-windows-test* ]]; then
-    write_test_clock '2027-01-03T00:00:00Z'
+    write_test_clock 3
     wait_updater_request "$WORK/requests" "$((before + 1))"
     [[ "$(<"$WORK/requests")" == "$((before + 1))" ]] || die '有効化後の問い合わせが 1 件でない'
   fi
@@ -466,6 +470,11 @@ EOF
   prepare_repair_fixture "$work/repair-fixture/settings/server.json" "$work/server.json.away"
   [[ ! -e "$work/repair-fixture/settings/server.json" && -f "$work/server.json.away" ]] || die 'repair のためにサーバ設定を退けられない'
   [[ -f "$work/repair-fixture/settings/owner.json" && -f "$work/repair-fixture/check.json" ]] || die 'repair fixture が所有者または更新係の設定に触れた'
+  # にせの時計は、いつ走らせても、いま記録した確かめから 24 時間以上たった時刻になる
+  local checked_at; checked_at="$(date +%s)"
+  (( $(date -d "$(test_clock_after_days 1)" +%s) - checked_at >= 86400 )) || die 'にせの時計の 1 日後が、24 時間たっていない'
+  (( $(date -d "$(test_clock_after_days 2)" +%s) - checked_at >= 172800 )) || die 'にせの時計の 2 日後が、48 時間たっていない'
+  ! grep -Eq "write_test_clock +['\"]?[0-9]{4}-" "$0" || die 'にせの時計に日付を直に書いている'
   printf 2 >"$work/requests"
   ( SECONDS=0; wait_updater_request "$work/requests" 2; (( SECONDS < 5 )) ) || die "問い合わせの回数を読めない"
   password_lines="$(repair_password 'package-windows-release/ashiato-server-test.zip')"
